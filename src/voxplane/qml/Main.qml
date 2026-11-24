@@ -429,7 +429,10 @@ ApplicationWindow {
         CenterSections.CenterPanel {
             id: centerView
             objectName: "centerPanel"
-            Layout.minimumWidth: window.minimumReadingWidth
+            Layout.minimumWidth: rightPanel.showRadiomics && window.compactToolsRequired
+                ? Math.max(1, window.width - workspaceRow.horizontalOverhead
+                    - (window.detached ? 0 : seriesSidebar.width) - rightPanel.actualWidth)
+                : window.minimumReadingWidth
             Layout.minimumHeight: window.minimumReadingHeight + tabStripHeight
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -446,7 +449,11 @@ ApplicationWindow {
             toolsPanelVisible: rightPanel.visible
             toolsPanelCollapsed: rightPanel.collapsed
             canToggleToolsPanel: rightPanel.enabled && !window.compactToolsRequired
-            onToggleToolsPanel: appController.settingsController?.setValue("layout", "rightPanelCollapsed", !rightPanel.collapsed)
+            onToggleToolsPanel: {
+                const collapse = !rightPanel.collapsed
+                rightPanel.showRadiomics = false
+                appController.settingsController?.setValue("layout", "rightPanelCollapsed", collapse)
+            }
         }
 
         Components.WidthResizeHandle {
@@ -472,8 +479,8 @@ ApplicationWindow {
                 - (window.detached ? 0 : seriesSidebar.width) - window.minimumReadingWidth))
             readonly property real desiredWidth: dragWidth >= 0 ? dragWidth
                 : (appController.settingsController?.values.layout.rightPanelWidth ?? 300)
-            collapsed: window.rightCollapsedByUser || window.compactToolsRequired
-            readonly property real actualWidth: collapsed ? 44 : Math.min(widthLimit, desiredWidth)
+            collapsed: !showRadiomics && (window.rightCollapsedByUser || window.compactToolsRequired)
+            readonly property real actualWidth: collapsed ? 44 : Math.min(widthLimit, showRadiomics ? Math.max(desiredWidth, 340) : desiredWidth)
             enabled: !["loading", "error"].includes(window.workspaceController.activeLoadState?.status ?? "")
             onManualRequested: chapter => window.workspaceController.openManual(chapter)
             exportController: window.exportController

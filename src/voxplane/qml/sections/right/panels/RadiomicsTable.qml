@@ -3,13 +3,13 @@ import QtQuick
 import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 import "../../../theme"
+import "../../../components" as Components
 
 Rectangle {
     id: table
     objectName: "radiomicsTable"
     required property var features
-    readonly property bool showKey: width >= 570
-    readonly property int gutter: 14
+    readonly property int gutter: 9
     color: Theme.panelBackground
     border.color: Theme.borderDefault
     radius: 4
@@ -29,31 +29,28 @@ Rectangle {
         id: cells
         required property bool heading
         required property string feature
-        required property string keyText
         required property string valueText
         required property string unitText
         property string featureKey: ""
-        spacing: 10
-        Cell { heading: cells.heading; Layout.fillWidth: true; Layout.minimumWidth: 0; text: cells.feature }
+        spacing: 5
         Cell {
             heading: cells.heading
-            visible: table.showKey
-            Layout.preferredWidth: Math.floor(table.width * 0.35)
-            text: cells.keyText
-            font.pixelSize: cells.heading ? 13 : 12
-            color: Theme.textSecondary
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            text: cells.feature
+            wrapMode: Text.Wrap
         }
         Cell {
             heading: cells.heading
             objectName: cells.heading ? "radiomicsValueHeading" : "radiomicsValue_" + cells.featureKey
-            Layout.preferredWidth: table.width < 480 ? 92 : 118
+            Layout.preferredWidth: Math.min(92, Math.max(67, table.width * 0.27))
             horizontalAlignment: Text.AlignRight
             text: cells.valueText
         }
         Cell {
             heading: cells.heading
             objectName: cells.heading ? "radiomicsUnitHeading" : "radiomicsUnit_" + cells.featureKey
-            Layout.preferredWidth: 44
+            Layout.preferredWidth: 35
             text: cells.unitText
         }
     }
@@ -68,11 +65,10 @@ Rectangle {
             color: Theme.panelBackgroundStrong
             Cells {
                 anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: table.gutter + 10
+                anchors.leftMargin: 6
+                anchors.rightMargin: table.gutter + 3
                 heading: true
                 feature: qsTrId("ctAi.table.feature")
-                keyText: qsTrId("ctAi.table.key")
                 valueText: qsTrId("ctAi.table.value")
                 unitText: qsTrId("ctAi.table.unit")
             }
@@ -112,20 +108,31 @@ Rectangle {
                 }
                 Item {
                     width: parent.width
-                    height: 28
+                    id: featureRow
+                    objectName: "radiomicsRow_" + row.modelData.name
+                    readonly property string help: qsTrId("ctAi.help." + row.modelData.name.split("_").pop())
+                    height: Math.max(28, dataCells.implicitHeight + 6)
+                    activeFocusOnTab: true
+                    onActiveFocusChanged: if (activeFocus) list.positionViewAtIndex(row.index, ListView.Contain)
+                    Accessible.role: Accessible.Row
+                    Accessible.name: [dataCells.feature, dataCells.valueText, dataCells.unitText].join(" · ")
+                    Accessible.description: help
+                    HoverHandler { id: hover; cursorShape: Qt.WhatsThisCursor }
+                    Components.AppToolTip {
+                        objectName: "radiomicsHelp_" + row.modelData.name
+                        requested: hover.hovered || featureRow.activeFocus
+                        text: dataCells.feature + "\n" + featureRow.help
+                    }
                     Cells {
                         id: dataCells
                         anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: table.gutter + 10
+                        anchors.leftMargin: 6
+                        anchors.rightMargin: table.gutter + 3
                         heading: false
                         featureKey: row.modelData.name
                         feature: qsTrId("ctAi.feature." + featureKey.split("_").pop())
-                        keyText: featureKey
                         valueText: Number(row.modelData.value).toLocaleString(Qt.locale(), "g", 7)
                         unitText: row.modelData.unit === "1" ? "—" : row.modelData.unit
-                        Accessible.role: Accessible.Row
-                        Accessible.name: [feature, keyText, valueText, unitText].join(" · ")
                     }
                     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.borderSubtle }
                 }

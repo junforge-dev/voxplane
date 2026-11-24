@@ -16,6 +16,8 @@ ColumnLayout {
     property var tabController: null
     property var automaticController: typeof appController !== "undefined" ? (appController.localSegmentationController ?? null) : null
     readonly property var ctAnalysis: typeof appController !== "undefined" ? appController.ctAnalysisController ?? null : null
+    signal radiomicsRequested()
+    signal candidatesRequested()
     signal manualRequested(string chapter)
     readonly property var selected: controller?.selected ?? ({})
     readonly property bool hasSelection: !!selected.id
@@ -51,12 +53,6 @@ ColumnLayout {
         }
     }
 
-    CtAnalysisDialog {
-        id: analysisDialog
-        analysis: panel.ctAnalysis
-        tab: panel.tabController
-        voi: panel.controller
-    }
     AutomaticSegmentationDialog {
         id: automaticDialog
         controller: panel.automaticController
@@ -88,7 +84,7 @@ ColumnLayout {
                 Layout.columnSpan: panel.width < 360 ? 2 : 1
                 objectName: "ctAiOpen_" + modelData
                 text: qsTrId("ctAi." + modelData)
-                onClicked: { analysisDialog.tool = modelData; analysisDialog.open() }
+                onClicked: { if (modelData === "radiomics") panel.radiomicsRequested(); else panel.candidatesRequested() }
             }
         }
         GridLayout {

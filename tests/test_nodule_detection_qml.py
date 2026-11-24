@@ -6,10 +6,11 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QObject, Qt
+from PySide6.QtCore import QObject, QPointF, Qt
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 
+from test_mpr_voi_qml import _owner
 from test_dicom_tags import make_dicom, qt_app, wait_until
 from test_series_sidebar import sidebar_scene
 from test_tag_qml import click, descendants, find
@@ -130,6 +131,39 @@ def test_run_review_locate_restore_and_hide(sidebar_scene, tmp_path, monkeypatch
     wait_until(lambda: amber_pixels(window) > 30)
     assert window.grabWindow().save(str(tmp_path / "located.png"))
 
+    click(window, find(window, "ctAiOpen_nodules"))
+    click(window, find(window, "ctAiEditCandidate_0"))
+    voi = tab.voiController
+    assert voi.editMode == "paint" and len(voi.records) == 1
+    lesion = voi.records[0]
+    assert not lesion["mask"].any() and lesion["name"] == "Candidate lesion 1"
+    # Place a brush stroke in the visible axial canvas.
+    wait_until(lambda: not dialog.property("visible") and not any(v.render_pending for v in views))
+    axial = next(v for v in views if v.viewportType == "axial")
+    pixel = next(item for item in descendants(window.contentItem())
+                 if item.objectName() == "dicomPixelLayer" and _owner(item) is axial)
+    g = axial._plane_geometry
+    delta = center - g.image_origin_patient
+    col = np.dot(delta, g.column_direction_patient) / g.column_spacing + .5
+    row = np.dot(delta, g.row_direction_patient) / g.row_spacing + .5
+    point = pixel.mapToScene(QPointF(col - 4, row + 2)).toPoint()
+    end = pixel.mapToScene(QPointF(col + 4, row + 2)).toPoint()
+    QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, point)
+    QTest.mouseMove(window, end, 20)
+    assert voi._draft is not None
+    QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
+    wait_until(lambda: voi.records[0]["mask"].any())
+    count = voi.records[0]["mask"].sum()
+    mode = find(window, "segmentationEditMode")
+    mode.forceActiveFocus()
+    QTest.keyClick(window, Qt.Key_Down)
+    assert voi.editMode == "erase"
+    voi.setBrushDiameter(2)
+    QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+    assert 0 < voi.records[0]["mask"].sum() < count
+    expected_mask = voi.records[0]["mask"].copy()
+    assert window.grabWindow().save(str(tmp_path / "edited-lesion.png"))
+
     doc = app.workspaceDocumentController
     filename = tmp_path / "nodules.voxworkspace"
     assert doc.save_to(filename)
@@ -147,4 +181,8 @@ def test_run_review_locate_restore_and_hide(sidebar_scene, tmp_path, monkeypatch
     QTest.keyClick(window, Qt.Key_Escape)
     wait_until(lambda: not dialog.property("visible") and not overlays(tab))
     wait_until(lambda: amber_pixels(window) < 30)
+    click(window, find(window, "ctAiOpen_nodules"))
+    click(window, find(window, "ctAiEditCandidate_0"))
+    assert len(tab.voiController.records) == 1 and tab.voiController.selectedId == lesion["id"]
+    np.testing.assert_array_equal(tab.voiController.records[0]["mask"], expected_mask)
     assert not warnings, warnings

@@ -85,8 +85,8 @@ Recorded in the current application using a synthetic phantom and simulated infe
 ## Lung nodule candidates and lesion radiomics
 
 1. Open a chest CT in MPR or 4D. Choose **Segmentation → Lung nodule candidates → Install and analyze**. The first run downloads an isolated runtime and the MONAI model. Subsequent inference runs locally.
-2. Inspect scores, locate candidates in all three planes, and mark candidates as retained or dismissed. Draw or import a 3D lesion mask for feature extraction.
-3. Select the saved segmentation, open **Lesion radiomics**, and confirm the mask. PyRadiomics extracts 14 shape, first-order and texture features on the native HU grid. Export CSV from the results dialog. The workspace saves candidate reviews and per-mask reports. Recalculate after editing the mask.
+2. Choose **Locate** to review a candidate box in all three planes and mark it as retained or dismissed. Choose **Edit lesion** to draw its 3D mask with the brush or revise it with the eraser. Select the same candidate to resume editing. You can also import an existing mask from the segmentation panel.
+3. Select the lesion mask, open **Lesion radiomics**, and confirm the mask. The right sidebar shows 14 shape, first-order intensity and texture features calculated on the native CT grid. Hover over a row for its meaning or export the table as CSV. Edits mark the results as out of date. Confirm the revised mask and rerun to update them. The workspace saves reviews, masks and reports.
 
 [MONAI lung nodule detector](https://huggingface.co/MONAI/lung_nodule_ct_detection) · [PyRadiomics](https://pyradiomics.readthedocs.io/)
 

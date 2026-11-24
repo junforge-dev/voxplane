@@ -11,41 +11,33 @@ Components.AppDialog {
     required property var analysis
     required property var tab
     required property var voi
-    property string tool: "nodules"
+    readonly property string tool: "nodules"
+    property bool editUnavailable: false
+    onAboutToShow: editUnavailable = false
     readonly property bool ownsMessage: {
         const dependency = [analysis?.statusMessage, analysis?.messageTool, analysis?.activeTool, voi?.phaseIndex, visible]
         return !!analysis && !!tab && analysis.ownsMessage(tab, tool)
     }
-    readonly property bool detecting: tool === "nodules"
-    readonly property var selection: voi?.selected ?? ({})
     readonly property var report: {
-        const dependencies = [analysis?.revision, selection, voi?.phaseIndex, tab?.activeViewport?.imageSource]
+        const dependencies = [analysis?.revision, voi?.phaseIndex, tab?.activeViewport?.imageSource]
         return visible && analysis && tab ? analysis.resultFor(tab, tool) : ({})
     }
-    readonly property var rows: detecting ? report.candidates ?? [] : report.features ?? []
+    readonly property var rows: report.candidates ?? []
     readonly property string installation: {
         const revision = analysis?.revision
         const active = analysis?.activeTool
         return visible && analysis ? analysis.installationState(tool) : ""
     }
-    readonly property string maskTarget: (selection.id ?? "") + "/" + (voi?.phaseIndex ?? -1)
-    onMaskTargetChanged: confirmMask.checked = false
-    Connections {
-        target: dialog.voi
-        ignoreUnknownSignals: true
-        function onEditsChanged() { confirmMask.checked = false }
-    }
-    onOpened: confirmMask.checked = false
     parent: Basic.Overlay.overlay
     x: ((parent?.width ?? width) - width) / 2
     y: ((parent?.height ?? height) - height) / 2
     width: Math.min(760, (parent?.width ?? 800) - 32)
-    height: Math.min(detecting ? 620 : 810, (parent?.height ?? 660) - 32)
+    height: Math.min(620, (parent?.height ?? 660) - 32)
     title: qsTrId("ctAi." + tool)
     subtitle: {
         const dependency = [tab?.activeViewport?.imageSource, voi?.phaseIndex, visible]
         const title = visible && tab ? analysis?.sourceTitle(tab) ?? "" : ""
-        return (title ? title + " · " : "") + (detecting ? "MONAI · Lung Nodule CT Detection" : "PyRadiomics · CT / HU")
+        return (title ? title + " · " : "") + "MONAI · Lung Nodule CT Detection"
     }
     component Info: Text {
         Layout.fillWidth: true
@@ -56,54 +48,26 @@ Components.AppDialog {
     }
     contentItem: ColumnLayout {
         spacing: 10
-        Info { text: qsTrId(dialog.detecting ? "ctAi.detectHelp" : "ctAi.maskHelp") }
+        Info { text: qsTrId("ctAi.detectHelp") }
         Info {
             visible: dialog.installation !== "ready" && !!dialog.analysis
             readonly property var needs: dialog.analysis?.requirements(dialog.tool) ?? ({})
             text: (needs.platforms ?? "") + " · " + (needs.device ?? "") + " · "
                 + qsTrId("ctAi.space").replace("{size}", String(needs.min_free_gib ?? ""))
         }
-        Components.AppCheckBox {
-            id: confirmMask
-            objectName: "ctAiConfirmMask"
-            visible: !dialog.detecting
-            enabled: dialog.selection.kind === "segmentation"
-            text: enabled ? qsTrId("ctAi.confirm") + " · " + dialog.selection.name : qsTrId("ctAi.selectMask")
-        }
         Info {
-            visible: text.length > 0
-            text: dialog.report.stale ? qsTrId("ctAi.stale")
-                : dialog.report.completed ? new Date(dialog.report.completed).toLocaleString(Qt.locale(), Locale.ShortFormat) + " · " +
-                    (dialog.detecting ? (dialog.report.model ?? "") + " " + (dialog.report.bundle_version ?? "") + " · " + (dialog.report.device ?? "")
-                     : (dialog.report.version ?? "") + " · " + (dialog.report.maskName ?? "")) : ""
-        }
-        Info {
-            visible: !!dialog.report.completed && dialog.detecting
-            text: qsTrId("ctAi.count") + " " + dialog.rows.length
-        }
-        Info {
-            visible: !dialog.detecting && !!dialog.report.completed
-            text: (dialog.report.preset ?? "") + " · " + qsTrId("ctAi.presetHelp")
-        }
-        RadiomicsTable {
-            visible: !dialog.detecting && dialog.rows.length > 0
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            features: dialog.detecting ? [] : dialog.rows
-        }
-        Item {
-            visible: !dialog.detecting && dialog.rows.length === 0
-            Layout.fillHeight: true
+            visible: !!dialog.report.completed
+            text: qsTrId("ctAi.count") + " " + dialog.rows.length + " · " +
+                (dialog.report.bundle_version ?? "") + " · " + (dialog.report.device ?? "")
         }
         ListView {
             id: list
-            visible: dialog.detecting
-            objectName: dialog.detecting ? "ctAnalysisRows" : "ctCandidateRows"
+            objectName: "ctAnalysisRows"
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             spacing: 4
-            model: dialog.detecting ? dialog.rows : []
+            model: dialog.rows
             Basic.ScrollBar.vertical: Basic.ScrollBar {}
             delegate: RowLayout {
                 id: row
@@ -122,6 +86,14 @@ Components.AppDialog {
                     onActivated: i => dialog.analysis.review(dialog.tab, row.index, choices[i])
                 }
                 Components.AppButton {
+                    objectName: "ctAiEditCandidate_" + row.index
+                    text: qsTrId("ctAi.drawLesion")
+                    onClicked: {
+                        if (dialog.analysis.editCandidate(dialog.tab, row.index)) dialog.close()
+                        else dialog.editUnavailable = true
+                    }
+                }
+                Components.AppButton {
                     text: qsTrId("ctAi.locate")
                     onClicked: { dialog.analysis.locate(dialog.tab, row.index); dialog.close() }
                 }
@@ -129,7 +101,8 @@ Components.AppDialog {
         }
         Info {
             objectName: "ctAnalysisStatus"
-            text: dialog.ownsMessage ? dialog.analysis.statusMessage : dialog.analysis?.activeTool ? qsTrId("ctAi.otherJob") : ""
+            text: dialog.editUnavailable ? qsTrId("ctAi.waitForSlice")
+                : dialog.ownsMessage ? dialog.analysis.statusMessage : dialog.analysis?.activeTool ? qsTrId("ctAi.otherJob") : ""
             visible: text.length > 0
         }
         Basic.ProgressBar {
@@ -140,14 +113,7 @@ Components.AppDialog {
         RowLayout {
             Layout.fillWidth: true
             Components.AppButton {
-                objectName: "ctAiExportCsv"
-                text: qsTrId("ctAi.export")
-                visible: !dialog.detecting && dialog.rows.length > 0
-                enabled: !dialog.report.stale
-                onClicked: dialog.analysis.exportResults(dialog.tab)
-            }
-            Components.AppButton {
-                visible: dialog.detecting && dialog.rows.length > 0
+                visible: dialog.rows.length > 0
                 text: qsTrId("ctAi.hideBox")
                 onClicked: dialog.analysis.hideBox(dialog.tab)
             }
@@ -159,8 +125,7 @@ Components.AppDialog {
                     : dialog.installation === "unsupported" ? qsTrId("ctAi.unsupported")
                     : qsTrId(dialog.installation === "ready" ? "ctAi.run" : "ctAi.installRun")
                 enabled: !!dialog.analysis && ((dialog.analysis.activeTool === dialog.tool && dialog.ownsMessage)
-                    || (!dialog.analysis.activeTool && dialog.installation !== "unsupported"
-                        && (dialog.detecting || confirmMask.checked)))
+                    || (!dialog.analysis.activeTool && dialog.installation !== "unsupported"))
                 onClicked: {
                     if (dialog.analysis.activeTool) dialog.analysis.cancel()
                     else dialog.analysis.analyze(dialog.tool, dialog.tab)

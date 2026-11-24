@@ -509,6 +509,10 @@ Item {
                     endpointTolerance, lineTolerance, position.x, position.y)
                 return
             }
+            if (hit.valid && interactionLayer.activeInteraction === "mpr:segmentation"
+                    && interactionLayer.usesSelectedTool(Qt.LeftButton)
+                    && viewportRoot.viewportController.voiController?.dab(viewportRoot.viewportController, hit.column, hit.row))
+                return
             if (hit.valid && viewportRoot.viewportController?.cprTap?.(hit.column, hit.row, endpointTolerance)) return
             viewportRoot.viewportController.selectMeasurementAt(
                 hit.valid,

@@ -6,8 +6,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QObject, Qt
-from PySide6.QtTest import QTest
+from PySide6.QtCore import QObject, QPointF, QRect
 
 from test_dicom_tags import qt_app, wait_until
 from test_series_sidebar import sidebar_scene
@@ -31,9 +30,7 @@ def mpr_scene(sidebar_scene):
 
 def open_analysis(window):
     click(window, find(window, "ctAiOpen_radiomics"))
-    dialog = window.findChild(QObject, "ctAnalysisDialog")
-    assert dialog and dialog.property("visible")
-    return dialog
+    return find(window, "ctRadiomicsPanel")
 
 
 def add_mask(tab, offset, name):
@@ -48,24 +45,57 @@ def test_confirm_selected_mask_resets_after_switch_or_reopen(mpr_scene):
     dialog = open_analysis(window)
     confirm, run = find(window, "ctAiConfirmMask"), find(window, "ctAiAnalyze")
     assert not confirm.isEnabled() and not run.isEnabled()
+    tab.voiController.newSegment()
+    assert not confirm.isEnabled() and not run.isEnabled()
     first = add_mask(tab, (0, 42, 39), "Left target")
-    assert confirm.isEnabled() and first["name"] in confirm.property("text")
+    assert confirm.isEnabled() and first["name"] in [i.property("text") for i in descendants(dialog)]
     click(window, confirm)
     assert confirm.property("checked")
     second = add_mask(tab, (0, 48, 51), "Right target")
     assert not confirm.property("checked") and not run.isEnabled()
-    assert second["name"] in confirm.property("text")
+    assert second["name"] in [i.property("text") for i in descendants(dialog)]
     click(window, confirm)
-    QTest.keyClick(window, Qt.Key_Escape)
-    wait_until(lambda: not dialog.property("visible"))
+    click(window, find(window, "ctAiBackToMask"))
     open_analysis(window)
-    assert not confirm.property("checked") and not run.isEnabled()
+    assert not find(window, "ctAiConfirmMask").property("checked") and not find(window, "ctAiAnalyze").isEnabled()
     assert not app.ctAnalysisController.resultFor(tab, "radiomics")
     assert not warnings, warnings
 
 
+def test_open_table_from_compact_tools_on_small_screen(mpr_scene, monkeypatch):
+    window, app, tab, warnings = mpr_scene
+    geometry = app.windowManager._window_geometry["main"]
+    desktop = QRect(geometry.client_area())
+    desktop.setWidth(800)
+    desktop.setHeight(600)
+    monkeypatch.setattr(geometry, "client_area", lambda: desktop)
+    geometry.fit()
+    sidebar = find(window, "rightPanel")
+    wait_until(lambda: sidebar.property("collapsed"))
+    click(window, find(window, "compactTool-segmentation"))
+    popup = window.findChild(QObject, "compactVolumePanel")
+    wait_until(lambda: popup.property("opened"))
+    editor = popup.findChild(QObject, "mprVoiPanel")
+    button = find(editor.window(), "ctAiOpen_radiomics")
+    click(button.window(), button)
+    report = find(window, "ctRadiomicsPanel")
+    corner = report.mapToScene(QPointF(report.width(), report.height()))
+    assert corner.x() <= window.width() and corner.y() <= window.height()
+    reading = find(window, "workspaceLoader")
+    assert reading.mapToScene(QPointF(reading.width(), 0)).x() <= report.mapToScene(QPointF()).x()
+    click(window, find(window, "ctAiBackToMask"))
+    wait_until(lambda: popup.property("opened"))
+    assert sidebar.property("collapsed")
+    editor = popup.findChild(QObject, "mprVoiPanel")
+    button = find(editor.window(), "ctAiOpen_nodules")
+    click(button.window(), button)
+    assert window.findChild(QObject, "ctAnalysisDialog").property("visible")
+    assert not popup.property("visible")
+    assert not warnings, warnings
+
+
 def export_button(dialog):
-    return next(i for i in descendants(dialog.property("contentItem"))
+    return next(i for i in descendants(dialog)
                 if i.isVisible() and i.property("text") == "Export CSV" and i.metaObject().indexOfSignal("clicked()") >= 0)
 
 
@@ -90,7 +120,7 @@ def test_real_radiomics_from_panel_csv_and_saved_workspace(mpr_scene, monkeypatc
     volume = tab.activeViewport._voi_volume
     dialog = open_analysis(window)
     confirm, run = find(window, "ctAiConfirmMask"), find(window, "ctAiAnalyze")
-    assert record["name"] in confirm.property("text") and not run.isEnabled()
+    assert record["name"] in [i.property("text") for i in descendants(dialog)] and not run.isEnabled()
     click(window, confirm)
     assert confirm.property("checked") and run.isEnabled()
     if cold_install:
@@ -108,7 +138,7 @@ def test_real_radiomics_from_panel_csv_and_saved_workspace(mpr_scene, monkeypatc
     features = {row["name"]: row["value"] for row in result["features"]}
     assert features["original_shape_VoxelVolume"] == pytest.approx(expected_volume)
     row_text = [i.property("text") for i in descendants(rows) if i.isVisible()]
-    assert "original_shape_VoxelVolume" in row_text
+    assert "Voxel volume" in row_text and not any(str(t).startswith("original_") for t in row_text)
     assert any(isinstance(label, str) and label.endswith("mm³") for label in row_text)
     assert window.grabWindow().save(str(tmp_path / "mpr-radiomics.png"))
 
@@ -122,8 +152,7 @@ def test_real_radiomics_from_panel_csv_and_saved_workspace(mpr_scene, monkeypatc
     assert all(row["segmentation_id"] == record["id"] for row in exported)
     assert float(next(row["value"] for row in exported if row["name"] == "original_shape_VoxelVolume")) == pytest.approx(expected_volume)
 
-    QTest.keyClick(window, Qt.Key_Escape)
-    wait_until(lambda: not dialog.property("visible"))
+    click(window, find(window, "ctAiBackToMask"))
     manager = app.workspaceDocumentController
     path = tmp_path / "radiomics.voxworkspace"
     assert manager.save_to(path)
@@ -148,4 +177,10 @@ def test_real_radiomics_from_panel_csv_and_saved_workspace(mpr_scene, monkeypatc
     assert voi.selectedId == record["id"] and controller.resultFor(restored, "radiomics")["stale"]
     updated_dialog = open_analysis(window)
     assert not export_button(updated_dialog).isEnabled()
+    click(window, find(window, "ctAiConfirmMask"))
+    click(window, find(window, "ctAiAnalyze"))
+    wait_until(lambda: not controller.activeTool, timeout=60000)
+    revised = controller.resultFor(restored, "radiomics")
+    assert not revised["stale"] and revised["source"]["mask_sha256"] != result["source"]["mask_sha256"]
+    assert export_button(updated_dialog).isEnabled()
     assert not warnings, warnings

@@ -147,6 +147,14 @@ class CtAnalysisController(QObject):
         from voxplane.infrastructure import managed_ai
         return managed_ai.requirements(tool)
 
+    @Slot(QObject, result=bool)
+    def hasVolumetricMask(self, tab):
+        context = _context(tab)
+        record = _mask_record(*context) if context else None
+        # Stored masks are cropped to their occupied bounds. The worker also
+        # validates foreground extent and geometry against the original CT.
+        return record is not None and min(record['mask'].shape) >= 2
+
     @Slot(QObject, result=str)
     def sourceTitle(self, tab):
         context = _context(tab)
@@ -328,6 +336,32 @@ class CtAnalysisController(QObject):
             group['selectedCandidate'] = index
             tab._handle_crosshair_center_change_requested(tuple(rows[index]['center_lps_mm']))
             self._updated(tab)
+
+    @Slot(QObject, int, result=bool)
+    def editCandidate(self, tab, index):
+        context = _context(tab, starting=True)
+        detection = self._group(tab).get('nodules', {})
+        candidates = detection.get('candidates', [])
+        if not context or not 0 <= index < len(candidates):
+            return False
+        voi, volume = context
+        source = dict(fingerprint=volume.fingerprint, checkpoint=detection.get('checkpoint_sha256', ''),
+                      box=candidates[index]['box_lps_mm'])
+        mask = next((r for r in voi.current_records if r['series'] == volume.series_uid
+                     and r.get('nodule_candidate') == source), None)
+        if mask is None:
+            name = localize(message('ctAi.lesionNumber', number=index + 1))
+            if not voi.create_empty_segment(name, nodule_candidate=source):
+                return False
+        else:
+            voi.select(mask['id'])
+            if not mask['visible']:
+                voi.toggleVisible(mask['id'])
+            if not voi.enabled:
+                voi.setEnabled(True)
+            voi.setEditMode('paint')
+        self.locate(tab, index)
+        return True
 
     @Slot(QObject)
     def hideBox(self, tab):

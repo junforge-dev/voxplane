@@ -5,8 +5,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QLocale, QObject, QPointF, Qt
-from PySide6.QtTest import QTest
+from PySide6.QtCore import QLocale, QObject, QPointF
+
+from qt_pointer import move_pointer
 
 from test_dicom_tags import make_dicom, qt_app, wait_until
 from test_pacs_qml import scene
@@ -87,6 +88,9 @@ def test_reference_values_through_local_mpr_ui(scene, tmp_path, monkeypatch, cas
     slices = tuple(slice(start, start + n) for start, n in zip(offset, crop.shape))
     np.testing.assert_array_equal(crop, label[slices] == 1)
     assert np.count_nonzero(crop) == np.count_nonzero(label == 1)
+    # Show the reference lesion in the three planes for visual comparison with its report.
+    tab._handle_crosshair_center_change_requested(selected["region"].center)
+    wait_until(lambda: not any(v.render_pending for v in tab.viewports_by_id.values()), timeout=10000)
     assert window.grabWindow().save(str(tmp_path / f"{case}-mpr.png"))
     click(window, find(window, "ctAiOpen_radiomics"))
     click(window, find(window, "ctAiConfirmMask"))
@@ -94,11 +98,23 @@ def test_reference_values_through_local_mpr_ui(scene, tmp_path, monkeypatch, cas
     wait_until(lambda: not app.ctAnalysisController.activeTool, timeout=120000)
     rows = find(window, "ctAnalysisRows")
     assert rows.property("count") == 14, app.ctAnalysisController.statusMessage
-    dialog = window.findChild(QObject, "ctAnalysisDialog")
-    captions = {item.property("text") for item in descendants(dialog.property("contentItem")) if item.isVisible()
+    panel = find(window, "ctRadiomicsPanel")
+    captions = {item.property("text") for item in descendants(panel) if item.isVisible()
                 and isinstance(item.property("text"), str)}
-    assert {"特征", "PyRadiomics 标识", "数值", "单位", "形状", "一阶灰度统计", "纹理 · 灰度共生矩阵"} <= captions
+    assert {"特征", "数值", "单位", "形状", "一阶灰度统计"} <= captions
+    assert not any(t.startswith("original_") or "PyRadiomics 标识" in t for t in captions)
+    dock = find(window, "rightPanel")
+    assert panel.mapToScene(QPointF()).x() >= dock.mapToScene(QPointF()).x()
     assert window.grabWindow().save(str(tmp_path / f"{case}-table.png"))
+    row = find(window, "radiomicsRow_original_shape_VoxelVolume")
+    tip = row.findChild(QObject, "radiomicsHelp_original_shape_VoxelVolume")
+    window.requestActivate()
+    wait_until(window.isActive)
+    move_pointer(window, row.mapToScene(QPointF(15, row.height()/2)).toPoint())
+    wait_until(lambda: tip.property("visible"), timeout=5000)
+    assert "体素数" in tip.property("text")
+    move_pointer(window, dock.mapToScene(QPointF(5, 5)).toPoint())
+    wait_until(lambda: not tip.property("visible"))
 
     path = tmp_path / f"{case}.csv"
     monkeypatch.setattr("voxplane.ui.controller.ct_analysis_controller.QFileDialog.getSaveFileName",
@@ -113,6 +129,7 @@ def test_reference_values_through_local_mpr_ui(scene, tmp_path, monkeypatch, cas
                         if r["featureName"].startswith("original_")}
         for feature, unit in features.items():
             name = f"original_{group}_{feature}"
+            rows.positionViewAtIndex(len(evidence), 5)  # ListView.Contain
             value_cell = find(window, "radiomicsValue_" + name)
             y = value_cell.mapToItem(rows, QPointF(0, 0)).y()
             assert 0 <= y and y + value_cell.height() <= rows.height() + 1, name
@@ -129,10 +146,8 @@ def test_reference_values_through_local_mpr_ui(scene, tmp_path, monkeypatch, cas
         out = csv.writer(stream)
         out.writerow(["feature", "UI", "UI unit", "exported value", "upstream reference"])
         out.writerows(evidence)
-    # The result and unit stay in view when the technical identifier column collapses.
-    dialog.setProperty("width", 530)
-    dialog.setProperty("height", 580)
-    wait_until(lambda: not find(window, "radiomicsTable").property("showKey") and rows.property("contentHeight") > rows.height())
+    window.resize(1280, 720)
+    wait_until(lambda: rows.property("contentHeight") > rows.height())
     header = find(window, "radiomicsValueHeading")
     heading_y = header.mapToScene(QPointF()).y()
     # Scroll to the end and verify the final value and sticky header are both visible.
@@ -142,4 +157,4 @@ def test_reference_values_through_local_mpr_ui(scene, tmp_path, monkeypatch, cas
                <= rows.height() - last_cell.height() + 1)
     assert header.mapToScene(QPointF()).y() == heading_y
     assert not warnings, warnings
-    QTest.keyClick(window, Qt.Key_Escape)
+    click(window, find(window, "ctAiBackToMask"))

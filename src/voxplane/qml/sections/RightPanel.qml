@@ -8,6 +8,7 @@ import QtQuick.Layouts
 import "right" as Right
 import "../theme"
 import "../components" as Components
+import "right/panels" as Panels
 
 Rectangle {
     id: rightPanel
@@ -17,6 +18,25 @@ Rectangle {
     required property bool toolVisible
     required property var viewportController
     property bool collapsed: false
+    property bool showRadiomics: false
+    onTabControllerChanged: {
+        showRadiomics = false
+        if (candidatesDialog?.visible) candidatesDialog.close()
+    }
+    function openRadiomics() {
+        showRadiomics = true
+        compactPanel.close()
+    }
+    function openCandidates() {
+        compactPanel.close()
+        candidatesDialog.open()
+    }
+    Panels.CtAnalysisDialog {
+        id: candidatesDialog
+        analysis: typeof appController !== "undefined" ? appController.ctAnalysisController ?? null : null
+        tab: rightPanel.tabController
+        voi: rightPanel.tabController?.voiController ?? null
+    }
     readonly property string readingMenu: visible && enabled && toolVisible && !compactPanel.visible
         && (!collapsed || (compactRail.visible && compactRail.expandedTool === toolController?.activePanel))
         ? toolController?.activePanel || (!collapsed && toolController?.canResetActiveTool ? toolController.activeTool : "") : ""
@@ -143,9 +163,27 @@ Rectangle {
             implicitHeight: childrenRect.height
         }
 
+        Loader {
+            active: rightPanel.showRadiomics
+            visible: active
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.margins: active ? 10 : 0
+            sourceComponent: Panels.RadiomicsPanel {
+                tab: rightPanel.tabController
+                analysis: typeof appController !== "undefined" ? appController.ctAnalysisController ?? null : null
+                onBackRequested: {
+                    rightPanel.showRadiomics = false
+                    if (rightPanel.collapsed) {
+                        compactPanel.panelTool = "segmentation"
+                        compactPanel.open()
+                    }
+                }
+            }
+        }
         Flickable {
             id: detailFlickable
-            visible: !rightPanel.collapsed
+            visible: !rightPanel.collapsed && !rightPanel.showRadiomics
             objectName: "toolDetailFlickable"
 
             Layout.fillWidth: true
@@ -165,6 +203,8 @@ Rectangle {
                 }
             }
             Right.ToolDetailPanel {
+                onCandidatesRequested: rightPanel.openCandidates()
+                onRadiomicsRequested: rightPanel.openRadiomics()
                 id: toolDetailPanel
                 paletteHeadingHost: rightPanel.collapsed ? null : paletteHeadingSlot
                 availableHeight: detailFlickable.height
@@ -195,6 +235,7 @@ Rectangle {
         }
 
         Right.ToolResetBar {
+            visible: !rightPanel.showRadiomics
             Layout.fillWidth: true
             Layout.minimumHeight: implicitHeight
             toolController: rightPanel.toolController
@@ -217,6 +258,7 @@ Rectangle {
             rightPanel.revealRegionError()
         }
         function onActiveToolChanged() {
+            if (rightPanel.toolController.activeTool !== "segmentation") rightPanel.showRadiomics = false
             if (rightPanel.toolController.activeTool !== compactPanel.panelTool) compactPanel.close()
         }
     }
@@ -286,6 +328,8 @@ Rectangle {
                     && !controller?.recordingAction && ownsFocus(Window.window?.activeFocusItem)
             }
             Right.ToolDetailPanel {
+                onCandidatesRequested: rightPanel.openCandidates()
+                onRadiomicsRequested: rightPanel.openRadiomics()
                 id: compactDetails
                 availableHeight: Math.min(560, (rightPanel.Window.window?.height ?? 640) - 48)
                     - compactPanel.chromeHeight - compactPanel.footerHeight

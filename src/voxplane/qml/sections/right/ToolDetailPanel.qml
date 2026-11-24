@@ -17,6 +17,8 @@ Rectangle {
     property Item tabExportItem: null
     property Item paletteHeadingHost: null
     property real availableHeight: Infinity
+    signal radiomicsRequested()
+    signal candidatesRequested()
     signal manualRequested(string chapter)
     readonly property Item loadedPanel: contentLoader.item as Item
     readonly property string activeToolLabel:
@@ -156,6 +158,8 @@ Rectangle {
     Component {
         id: voiComponent
         Panels.MprVoiPanel {
+            onRadiomicsRequested: detailPanel.radiomicsRequested()
+            onCandidatesRequested: detailPanel.candidatesRequested()
             tabController: detailPanel.tabController
             controller: detailPanel.tabController?.voiController ?? detailPanel.viewportController?.voiController ?? null
             historyController: detailPanel.tabController?.historyController ?? null

@@ -216,6 +216,9 @@ class MprVoiController(QObject):
 
     @Slot()
     def newSegment(self):
+        self.create_empty_segment()
+
+    def create_empty_segment(self, name=None, **metadata):
         self.cancel()
         if not self._phase_ready or self._closed:
             return
@@ -231,8 +234,8 @@ class MprVoiController(QObject):
             return
         from voxplane.core.segmentation_masks import mask_record
         record, result = mask_record(volume, np.zeros((1, 1, 1), bool), (0, 0, 0),
-            name=f'{_msg("seg.segmentName")} {len(self.records)+1}',
-            color=self._next_color(), phase=self._phase, allow_empty=True, mask_origin="manual")
+            name=name or f'{_msg("seg.segmentName")} {len(self.records)+1}',
+            color=self._next_color(), phase=self._phase, allow_empty=True, mask_origin="manual", **metadata)
         self.records.append(record)
         self.evaluations[record["id"]] = result
         self._selected = record["id"]
@@ -241,6 +244,7 @@ class MprVoiController(QObject):
         self.itemsChanged.emit()
         self._commit()
         self.selectionChanged.emit()
+        return record["id"]
 
     def _begin_refine(self, viewport, column, row):
         from voxplane.core.segmentation_refine import connected_component
@@ -442,6 +446,15 @@ class MprVoiController(QObject):
             if hit is not None:
                 opposite = corners[(hit + 2) % 4]
         return dict(mode=mode, center=center, opposite=opposite) if mode else None
+
+    @Slot(QObject, float, float, result=bool)
+    def dab(self, viewport, column, row):
+        if self.tools.activePanel != "segmentation" or self._edit_mode not in ("paint", "erase"):
+            return False
+        if not self._draft:
+            self.begin(viewport, column, row, 0)
+            self.finish(viewport, column, row)
+        return True
 
     def begin(self, viewport, column, row, tolerance):
         if self.tools.activePanel == "segmentation" and self._edit_mode != "threshold":

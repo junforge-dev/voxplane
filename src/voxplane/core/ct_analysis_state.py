@@ -1,6 +1,7 @@
 """Workspace records for source- and phase-specific CT analysis."""
 from math import isfinite
 
+from voxplane.core.ai_tasks import TASKS
 from voxplane.core.nodule_detection import validate_candidates
 
 
@@ -8,11 +9,60 @@ def group_key(volume, phase):
     return f'{volume.series_uid}/{phase}/{volume.fingerprint}'
 
 
+TASK_IDS = tuple(t['id'] for t in TASKS)
+DECISIONS = ('pending', 'accepted', 'dismissed')
+
+
+def task_runs(group, task):
+    if task == 'nodules' and 'nodules' in group:
+        return [group['nodules'], *group.get('runs', {}).get(task, [])]
+    return group.get('runs', {}).get(task, [])
+
+
+def selected_run(group, task):
+    runs = task_runs(group, task)
+    selected = group.get('selectedRuns', {}).get(task)
+    if selected is None:
+        return runs[-1] if runs else {}
+    return next((r for r in runs if r.get('runId', 'legacy') == selected), {})
+
+
+def validate_detection(detection):
+    if not isinstance(detection, dict) or 'affine' not in detection or 'shape' not in detection:
+        raise ValueError('Invalid nodule detection record')
+    validate_candidates(detection, detection['affine'], detection['shape'])
+    for row in detection['candidates']:
+        if 'corners_lps_mm' not in row or row.get('review', 'pending') not in DECISIONS:
+            raise ValueError('Invalid candidate review')
+
+
+def validate_renal(report):
+    lesions = report.get('lesions')
+    if not isinstance(lesions, list) or len(lesions) > 4096:
+        raise ValueError('Invalid renal cyst result')
+    ids = set()
+    for row in lesions:
+        if (not isinstance(row, dict) or not isinstance(row.get('id'), str) or not row['id']
+                or row['id'] in ids or row.get('side') not in ('left', 'right')
+                or type(row.get('number')) != int or row['number'] < 1
+                or row.get('review', 'pending') not in DECISIONS):
+            raise ValueError('Invalid renal cyst lesion')
+        point = row.get('center_lps_mm')
+        if (not isinstance(point, list) or len(point) != 3
+                or not all(type(x) in (float, int) and isfinite(x) for x in point)):
+            raise ValueError('Invalid renal cyst location')
+        if 'volume_ml' in row:
+            volume = row['volume_ml']
+            if type(volume) not in (int, float) or not isfinite(volume) or volume <= 0:
+                raise ValueError('Invalid renal cyst volume')
+        ids.add(row['id'])
+
+
 def validate_state(groups):
     if not isinstance(groups, dict) or len(groups) > 4096:
         raise ValueError('Invalid CT analysis workspace')
     for key, group in groups.items():
-        if not isinstance(group, dict) or not set(group) <= {'nodules', 'radiomics', 'selectedCandidate'}:
+        if not isinstance(group, dict) or not set(group) <= {'nodules', 'radiomics', 'selectedCandidate', 'runs', 'selectedRuns'}:
             raise ValueError('Invalid CT analysis group')
         reports = group.get('radiomics', {})
         if not isinstance(reports, dict) or len(reports) > 4096:
@@ -40,17 +90,35 @@ def validate_state(groups):
                     raise ValueError('Invalid radiomics feature')
         results = list(reports.values())
         if 'nodules' in group:
-            detection = group['nodules']
-            if not isinstance(detection, dict) or 'affine' not in detection or 'shape' not in detection:
-                raise ValueError('Invalid nodule detection record')
-            validate_candidates(detection, detection['affine'], detection['shape'])
-            for row in detection['candidates']:
-                if 'corners_lps_mm' not in row or row.get('review', 'pending') not in ('pending', 'accepted', 'dismissed'):
-                    raise ValueError('Invalid candidate review')
-            results.append(detection)
+            validate_detection(group['nodules'])
+            results.append(group['nodules'])
+        runs = group.get('runs', {})
+        selection = group.get('selectedRuns', {})
+        if (not isinstance(runs, dict) or not set(runs) <= set(TASK_IDS)
+                or not isinstance(selection, dict) or not set(selection) <= set(TASK_IDS)):
+            raise ValueError('Invalid analysis tasks')
+        for task in TASK_IDS:
+            history = runs.get(task, [])
+            if not isinstance(history, list) or len(history) > 4096:
+                raise ValueError('Invalid analysis run history')
+            ids = {'legacy'} if task == 'nodules' and 'nodules' in group else set()
+            for report in history:
+                if (not isinstance(report, dict) or not isinstance(report.get('runId'), str)
+                        or not report['runId'] or report['runId'] in ids
+                        or not all(isinstance(report.get(k), str) and report[k]
+                                   for k in ('batchId', 'model', 'version'))):
+                    raise ValueError('Invalid analysis run')
+                ids.add(report['runId'])
+                if task == 'nodules':
+                    validate_detection(report)
+                else:
+                    validate_renal(report)
+                results.append(report)
+            if task in selection and (not isinstance(selection[task], str) or selection[task] not in ids):
+                raise ValueError('Unknown selected run')
         if 'selectedCandidate' in group:
             index = group['selectedCandidate']
-            if type(index) is not int or not 0 <= index < len(group.get('nodules', {}).get('candidates', [])):
+            if type(index) is not int or not 0 <= index < len(selected_run(group, 'nodules').get('candidates', [])):
                 raise ValueError('Invalid selected candidate')
         for result in results:
             phase = result.get('phase')

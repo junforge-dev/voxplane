@@ -360,7 +360,7 @@ class SettingsController(QObject):
         if section in ("ai", "services"):
             # Keep the persisted keys compatible with existing installations;
             # the two independent settings pages reset only their own options.
-            ai_keys = {"segmentationPython", "segmentationWeights", "segmentationDevice", "segmentationOrgans"}
+            ai_keys = {"aiEnabled", "segmentationPython", "segmentationWeights", "segmentationDevice", "segmentationOrgans"}
             candidate = deepcopy(self._data)
             for key, value in DEFAULTS["services"].items():
                 if (key in ai_keys) == (section == "ai"):

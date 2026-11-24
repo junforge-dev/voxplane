@@ -44,6 +44,8 @@ else:
     series=max(snapshot.series,key=lambda s:len(s.instances))
     app.panelController.update_series_session(snapshot);app.panelController._update_series_record(snapshot)
     app.workspaceController.createTab(series.series_instance_uid,'Local CT segmentation','mpr')
+if "--run" in sys.argv:
+    app.settingsController.setValue("services", "aiEnabled", True)
 c=app.localSegmentationController
 begun=False;computed=False;started=time.monotonic()
 

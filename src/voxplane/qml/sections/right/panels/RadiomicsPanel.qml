@@ -21,7 +21,7 @@ ColumnLayout {
         return analysis && tab ? analysis.resultFor(tab, "radiomics") : ({})
     }
     readonly property bool ownsJob: {
-        const dependencies = [analysis?.revision, analysis?.messageTool, analysis?.activeTool, voi?.phaseIndex]
+        const dependencies = [analysis?.revision, analysis?.messageTool, analysis?.activeTool, voi?.phaseIndex, selection, tab?.activeViewport?.imageSource]
         return !!analysis && !!tab && analysis.ownsMessage(tab, "radiomics")
     }
     readonly property string installation: {
@@ -29,6 +29,7 @@ ColumnLayout {
         return analysis?.installationState("radiomics") ?? ""
     }
     readonly property string maskTarget: (selection.id ?? "") + "/" + (voi?.phaseIndex ?? -1)
+    readonly property bool organSegmentationBusy: typeof appController !== "undefined" && !!appController.localSegmentationController?.busy
     signal backRequested()
     onMaskTargetChanged: confirm.checked = false
     Connections {
@@ -61,7 +62,7 @@ ColumnLayout {
     }
     Note {
         visible: panel.selection.kind === "segmentation" && !panel.volumetricMask
-        text: qsTrId("ctAi.maskExtent")
+        text: qsTrId("ctAi.extendMask")
     }
     Components.AppCheckBox {
         id: confirm
@@ -92,7 +93,7 @@ ColumnLayout {
                 : qsTrId(panel.installation === "ready" ? "ctAi.run" : "ctAi.installRun")
             enabled: !!panel.analysis && (panel.analysis.activeTool
                 ? panel.ownsJob && panel.analysis.activeTool === "radiomics"
-                : confirm.enabled && confirm.checked && panel.installation !== "unsupported")
+                : !panel.organSegmentationBusy && confirm.enabled && confirm.checked && panel.installation !== "unsupported")
             onClicked: {
                 if (panel.analysis.activeTool) panel.analysis.cancel()
                 else panel.analysis.analyze("radiomics", panel.tab)
@@ -114,7 +115,8 @@ ColumnLayout {
     }
     Note {
         objectName: "ctAnalysisStatus"
-        text: panel.ownsJob ? panel.analysis.statusMessage : panel.analysis?.activeTool ? qsTrId("ctAi.otherJob") : ""
+        text: panel.organSegmentationBusy ? qsTrId("ai.busy") : panel.ownsJob ? panel.analysis.statusMessage
+            : panel.analysis?.activeTool ? qsTrId("ctAi.otherJob") : ""
         visible: text.length > 0
     }
     RadiomicsTable {

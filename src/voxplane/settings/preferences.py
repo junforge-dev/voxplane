@@ -59,7 +59,7 @@ DEFAULTS = {
                     "linkLabelToShape": False, "cardTransparency": 8,
                     "decimalPlaces": DEFAULT_DECIMAL_PLACES,
                     "annotationFollowsCompleted": False, "annotationColor": "#c99cff", "annotationSize": 14},
-    "services": {"mtfFrequencyUnit": "lp/mm", "mtfGaussianEquivalent": True, "mtfSensitivityPercent": 20,
+    "services": {"aiEnabled": False, "mtfFrequencyUnit": "lp/mm", "mtfGaussianEquivalent": True, "mtfSensitivityPercent": 20,
                  "rampThicknessAngle": 23, "segmentationPython": "", "segmentationWeights": "",
                  "segmentationDevice": "auto", "segmentationOrgans": ["liver", "spleen", "kidney_left", "kidney_right"]},
     "roi": {key: True for key in METRICS},
@@ -237,7 +237,7 @@ def normalize_settings(raw):
     services = services if isinstance(services, dict) else {}
     if isinstance(legacy, dict):
         for key in DEFAULTS["services"]:
-            if key not in services and key in legacy:
+            if key != "aiEnabled" and key not in services and key in legacy:
                 services[key] = legacy[key]
     raw["services"] = services
     for section, entries in data.items():

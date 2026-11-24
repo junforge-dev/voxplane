@@ -10,6 +10,7 @@ import numpy as np
 from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer
 from PySide6.QtGui import QColor
 
+from voxplane.core.ct_analysis_state import group_key, selected_run
 from voxplane.core.segmentation_masks import evaluate_mask
 from voxplane.core.measurement_format import format_measurement
 from voxplane.core.mpr_voi import (automatic_depth, box_from_drag, circle_from_drag,
@@ -252,7 +253,7 @@ class MprVoiController(QObject):
         record = self._record()
         if record is not None and (record["kind"] != "segmentation" or record["series"] != volume.series_uid):
             return
-        if record is not None and not record["visible"]:
+        if record is not None and (not record["visible"] or not self._in_displayed_run(record, volume)):
             self._error = _msg("seg.editHidden")
             self.changed.emit()
             return
@@ -368,7 +369,8 @@ class MprVoiController(QObject):
 
     @_TextProperty('QVariantList', notify=_i18n_items, notify_name='_i18n_items', source_notify='itemsChanged')
     def items(self):
-        return [dict({key: r[key] for key in ("id", "kind", "name", "color", "visible")},
+        return [dict({key: r[key] for key in ("id", "kind", "name", "color")},
+                     visible=r["visible"] and self._in_displayed_run(r, self.sources.get(r["series"])),
                      fixedMask="mask" in r) for r in self.current_records]
 
     @_TextProperty('QVariantMap', notify=_i18n_selected, notify_name='_i18n_selected', source_notify='changed')
@@ -619,27 +621,35 @@ class MprVoiController(QObject):
 
     @Slot(str)
     def select(self, key):
+        record = next((r for r in self.current_records if r["id"] == key), None)
+        if record is None:
+            return
+        if self._show_record_run(record):
+            self.editsChanged.emit()
+            self.itemsChanged.emit()
+            self.changed.emit()
         if key == self._selected and self._record() and self.tools.activePanel == self._record()["kind"]:
             return
         self.cancel()
-        if any(r["id"] == key for r in self.current_records):
-            self._selected = key
-            self.tools.activateTool(self._record()["kind"])
-            self._overlay_cache.clear()
-            self.changed.emit()
-            self.selectionChanged.emit()
+        self._selected = key
+        self.tools.activateTool(record["kind"])
+        self._overlay_cache.clear()
+        self.changed.emit()
+        self.selectionChanged.emit()
 
-    def add_masks(self, records, evaluations):
+    def add_masks(self, records, evaluations, *, select_first=True):
         existing = {(r.get("source_seg_uid"), r.get("source_segment_number"), r.get("phase"))
                     for r in self.records if r.get("source_seg_uid")}
         if any((r.get("source_seg_uid"), r.get("source_segment_number"), r.get("phase")) in existing
                for r in records if r.get("source_seg_uid")):
             raise ValueError(_msg("seg.alreadyImported"))
-        self.cancel()
+        if select_first:
+            self.cancel()
+            self._selected = records[0]["id"]
+            self._enabled = True
         self.records.extend(records)
-        self.evaluations.update(evaluations)
-        self._selected = records[0]["id"]
-        self._enabled = True
+        if self._phase_ready and records[0].get("phase") == self._phase:
+            self.evaluations.update(evaluations)
         self.itemsChanged.emit()
         self._commit()
 
@@ -735,7 +745,7 @@ class MprVoiController(QObject):
     def toggleVisible(self, key):
         for r in self.current_records:
             if r["id"] == key:
-                r["visible"] = not r["visible"]
+                r["visible"] = self._show_record_run(r) or not r["visible"]
         self.itemsChanged.emit()
         self._overlay_cache.clear()
         self.changed.emit()
@@ -835,11 +845,10 @@ class MprVoiController(QObject):
         volume = getattr(viewport, "_voi_volume", None)
         groups = getattr(self.parent(), "_ct_analysis", None)
         if volume is not None and groups:
-            from voxplane.core.ct_analysis_state import group_key
             from voxplane.core.mpr_voi import box_plane_polygon
             group = groups.get(group_key(volume, self._phase), {})
             index = group.get("selectedCandidate")
-            candidates = group.get("nodules", {}).get("candidates", [])
+            candidates = selected_run(group, "nodules").get("candidates", [])
             if type(index) is int and 0 <= index < len(candidates):
                 polygon = box_plane_polygon(candidates[index]["corners_lps_mm"], g)
                 if polygon:
@@ -872,6 +881,27 @@ class MprVoiController(QObject):
         self._overlay_cache[key] = items
         return items
 
+    def _analysis_group(self, volume):
+        if volume is None:
+            return {}
+        return getattr(self.parent(), "_ct_analysis", {}).get(group_key(volume, self._phase), {})
+
+    def _in_displayed_run(self, record, volume):
+        run_id = record.get("analysis_run_id")
+        return not run_id or run_id == selected_run(self._analysis_group(volume), "renalCysts").get("runId")
+
+    def _show_record_run(self, record):
+        """Selecting or showing a historical mask in the editor reopens its run."""
+        run_id = record.get("analysis_run_id")
+        volume = self.sources.get(record["series"])
+        if not run_id or self._in_displayed_run(record, volume):
+            return False
+        group = self._analysis_group(volume)
+        if any(r["runId"] == run_id for r in group.get("runs", {}).get("renalCysts", [])):
+            group.setdefault("selectedRuns", {})["renalCysts"] = run_id
+            return True
+        return False
+
     def masks(self, viewport):
         """Raster masks update on results/slice changes, never on pointer moves."""
         g = viewport._plane_geometry
@@ -894,6 +924,7 @@ class MprVoiController(QObject):
             if preview is not None and record["id"] == self._draft["id"]:
                 result = preview
             if (not record["visible"] or record["kind"] != "segmentation" or result is None
+                    or not self._in_displayed_run(record, getattr(viewport, "_voi_volume", None))
                     or (self._draft and self._draft["mode"] != "brush" and self._draft["record"] is record)):
                 continue
             source = self._mask_renderer.source(viewport.viewportId, record["id"], result, g,

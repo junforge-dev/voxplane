@@ -18,26 +18,29 @@ Rectangle {
     required property bool toolVisible
     required property var viewportController
     property bool collapsed: false
-    property bool showRadiomics: false
-    onTabControllerChanged: {
-        showRadiomics = false
-        if (candidatesDialog?.visible) candidatesDialog.close()
+    property string workspacePage: ""
+    readonly property bool workspaceOpen: workspacePage !== ""
+    readonly property var analysis: typeof appController !== "undefined" ? appController.ctAnalysisController ?? null : null
+    readonly property bool ctSupported: {
+        const dependencies = [tabController?.voiController?.phaseIndex, viewportController?.imageSource,
+                              viewportController?.loadState, tabController?.loadState?.status, enabled]
+        return !!tabController && !!analysis && analysis.supportsAnalysis(tabController)
     }
-    function openRadiomics() {
-        showRadiomics = true
+    onTabControllerChanged: workspacePage = ""
+    function openPage(page) {
         compactPanel.close()
+        workspacePage = page
     }
-    function openCandidates() {
-        compactPanel.close()
-        candidatesDialog.open()
+    function backToMask() {
+        workspacePage = ""
+        if (toolController?.activeTool !== "segmentation")
+            toolController?.activateTool("segmentation")
+        if (collapsed) {
+            compactPanel.panelTool = "segmentation"
+            compactPanel.open()
+        }
     }
-    Panels.CtAnalysisDialog {
-        id: candidatesDialog
-        analysis: typeof appController !== "undefined" ? appController.ctAnalysisController ?? null : null
-        tab: rightPanel.tabController
-        voi: rightPanel.tabController?.voiController ?? null
-    }
-    readonly property string readingMenu: visible && enabled && toolVisible && !compactPanel.visible
+    readonly property string readingMenu: visible && enabled && toolVisible && !workspaceOpen && !compactPanel.visible
         && (!collapsed || (compactRail.visible && compactRail.expandedTool === toolController?.activePanel))
         ? toolController?.activePanel || (!collapsed && toolController?.canResetActiveTool ? toolController.activeTool : "") : ""
     readonly property var listPanel: collapsed ? compactRail.visiblePalette : toolDetailPanel.loadedPanel
@@ -86,6 +89,7 @@ Rectangle {
             toolController.activateTool(tool)
     }
     function selectPrimaryTool(tool) {
+        workspacePage = ""
         if (visible && collapsed) compactRail.selectFromShortcut(tool)
         else toolController?.activateTool(tool)
     }
@@ -107,6 +111,17 @@ Rectangle {
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
         }
+        Components.AppButton {
+            objectName: "ctAiOpen"
+            visible: rightPanel.ctSupported && !rightPanel.workspaceOpen
+            Layout.fillWidth: true
+            compact: true
+            text: rightPanel.collapsed ? "AI" : qsTrId("ctAi.workspace")
+            Accessible.name: qsTrId("ctAi.workspace")
+            textColor: Theme.textSecondary
+            normalColor: "transparent"
+            onClicked: rightPanel.openPage("ai")
+        }
         Right.CompactToolRail {
             id: compactRail
             visible: rightPanel.collapsed
@@ -122,7 +137,7 @@ Rectangle {
             }
         }
         Right.PrimaryToolBar {
-            visible: !rightPanel.collapsed
+            visible: !rightPanel.collapsed && !rightPanel.workspaceOpen
             Layout.fillWidth: true
             Layout.preferredHeight: implicitHeight
             toolController: rightPanel.toolController
@@ -154,7 +169,7 @@ Rectangle {
 
         Item {
             id: paletteHeadingSlot
-            visible: children.length > 0 && !rightPanel.collapsed
+            visible: children.length > 0 && !rightPanel.collapsed && !rightPanel.workspaceOpen
             Layout.fillWidth: true
             Layout.leftMargin: 12
             Layout.rightMargin: 22
@@ -164,7 +179,7 @@ Rectangle {
         }
 
         Loader {
-            active: rightPanel.showRadiomics
+            active: rightPanel.workspacePage === "radiomics"
             visible: active
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -172,18 +187,27 @@ Rectangle {
             sourceComponent: Panels.RadiomicsPanel {
                 tab: rightPanel.tabController
                 analysis: typeof appController !== "undefined" ? appController.ctAnalysisController ?? null : null
-                onBackRequested: {
-                    rightPanel.showRadiomics = false
-                    if (rightPanel.collapsed) {
-                        compactPanel.panelTool = "segmentation"
-                        compactPanel.open()
-                    }
-                }
+                onBackRequested: rightPanel.backToMask()
+            }
+        }
+        Loader {
+            active: rightPanel.workspacePage === "ai"
+            visible: active
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.margins: active ? 8 : 0
+            sourceComponent: Panels.CtTaskPanel {
+                tab: rightPanel.tabController
+                analysis: rightPanel.analysis
+                settings: appController.settingsController
+                onBackRequested: rightPanel.workspacePage = ""
+                onEditRequested: rightPanel.backToMask()
+                onRadiomicsRequested: rightPanel.openPage("radiomics")
             }
         }
         Flickable {
             id: detailFlickable
-            visible: !rightPanel.collapsed && !rightPanel.showRadiomics
+            visible: !rightPanel.collapsed && !rightPanel.workspaceOpen
             objectName: "toolDetailFlickable"
 
             Layout.fillWidth: true
@@ -203,8 +227,7 @@ Rectangle {
                 }
             }
             Right.ToolDetailPanel {
-                onCandidatesRequested: rightPanel.openCandidates()
-                onRadiomicsRequested: rightPanel.openRadiomics()
+                onRadiomicsRequested: rightPanel.openPage("radiomics")
                 id: toolDetailPanel
                 paletteHeadingHost: rightPanel.collapsed ? null : paletteHeadingSlot
                 availableHeight: detailFlickable.height
@@ -235,7 +258,7 @@ Rectangle {
         }
 
         Right.ToolResetBar {
-            visible: !rightPanel.showRadiomics
+            visible: hasActions && !rightPanel.workspaceOpen
             Layout.fillWidth: true
             Layout.minimumHeight: implicitHeight
             toolController: rightPanel.toolController
@@ -258,7 +281,7 @@ Rectangle {
             rightPanel.revealRegionError()
         }
         function onActiveToolChanged() {
-            if (rightPanel.toolController.activeTool !== "segmentation") rightPanel.showRadiomics = false
+            if (rightPanel.workspacePage === "radiomics" && rightPanel.toolController.activeTool !== "segmentation") rightPanel.workspacePage = ""
             if (rightPanel.toolController.activeTool !== compactPanel.panelTool) compactPanel.close()
         }
     }
@@ -328,8 +351,7 @@ Rectangle {
                     && !controller?.recordingAction && ownsFocus(Window.window?.activeFocusItem)
             }
             Right.ToolDetailPanel {
-                onCandidatesRequested: rightPanel.openCandidates()
-                onRadiomicsRequested: rightPanel.openRadiomics()
+                onRadiomicsRequested: rightPanel.openPage("radiomics")
                 id: compactDetails
                 availableHeight: Math.min(560, (rightPanel.Window.window?.height ?? 640) - 48)
                     - compactPanel.chromeHeight - compactPanel.footerHeight

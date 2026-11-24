@@ -19,6 +19,7 @@ def integrated(setup_voi,tmp_path):
     tab.tab_config=SimpleNamespace(tab_type='mpr')
     series=SimpleNamespace(modality='CT',series_description='CT example',instances=(),phases=())
     settings=SettingsController(path=tmp_path/'settings.json')
+    settings.setValue("services", "aiEnabled", True)
     controller=LocalSegmentationController(settings,SimpleNamespace(get_series=lambda uid:series),cache=tmp_path/'jobs')
     yield controller,tab,voi,volume,settings
     controller.shutdown()
@@ -216,6 +217,16 @@ def test_explicit_missing_python_never_falls_back_to_discovery(integrated):
     assert c.environmentState=='error' and not c.ready
 
 
+def test_organ_analysis_reuses_installed_renal_model(integrated, monkeypatch, tmp_path):
+    c, _, _, _, settings = integrated
+    runtime = SimpleNamespace(python=tmp_path / 'python', models=tmp_path / 'models')
+    monkeypatch.setattr('voxplane.infrastructure.managed_ai.paths', lambda tool: runtime)
+    assert c._configuration() == (str(runtime.python), str(runtime.models))
+    external_weights = str(tmp_path / 'external' / 'weights')
+    settings.setValue('services', 'segmentationWeights', external_weights)
+    assert c._configuration() == (str(runtime.python), external_weights)
+
+
 def test_python_picker_preserves_virtual_environment_symlink(integrated,monkeypatch,tmp_path):
     import voxplane.ui.controller.local_segmentation_controller as module
     from PySide6.QtWidgets import QFileDialog
@@ -337,3 +348,42 @@ if 'event' in response:
     c.checkEnvironment()
     wait_until(lambda: not c.busy)
     assert c.state == c.environmentState == 'ready' and c.ready
+
+
+def test_disabling_ai_discards_pending_work_and_prevents_probe_and_run(integrated, monkeypatch):
+    c, tab, voi, volume, settings = integrated
+    assert c.prepare(tab)
+    c._pending = payload(c, volume)
+    c._state = "pending"
+    settings.setValue("services", "aiEnabled", False)
+    assert c._cancel.is_set() and c._pending is None
+    c._poll_target()
+    assert not voi.records
+    monkeypatch.setattr(c, "_start", lambda *args: pytest.fail("worker started with AI disabled"))
+    c._environment = probe_result(model_ready=True)
+    assert not c.ready
+    c.start()
+    c.checkEnvironment()
+    assert not c.busy and not voi.records
+
+
+def test_legacy_profiles_and_ai_reset(integrated):
+    from voxplane.settings.preferences import normalize_settings
+    _, _, _, _, settings = integrated
+    profile = normalize_settings({"services": {"segmentationPython": "/old/python"}})["services"]
+    assert profile["segmentationPython"] == "/old/python" and profile["aiEnabled"] is False
+    assert not settings.setValue("services", "aiEnabled", "true")
+    assert settings.resetSection("services")
+    assert settings.values["services"]["aiEnabled"]
+    assert SettingsController(path=settings._path).section("services")["aiEnabled"]
+    assert settings.resetSection("ai")
+    assert not SettingsController(path=settings._path).section("services")["aiEnabled"]
+
+
+def test_shared_job_blocks_environment_probe_and_inference(integrated, monkeypatch):
+    c, *_ = integrated
+    c.ct_job_busy = lambda: True
+    monkeypatch.setattr(c, "_start", lambda *args: pytest.fail("second worker launched"))
+    c.checkEnvironment()
+    c.start()
+    assert c.state == "error" and not c.busy

@@ -175,6 +175,7 @@ def test_pet_secondary_controls(qt_app, paired_series, tmp_path):
 def test_automatic_segmentation_action_shares_selector_row(sidebar_scene):
     from test_tag_qml import find
     window, app, records, warnings = sidebar_scene
+    app.settingsController.setValue("services", "aiEnabled", True)
     workspace = app.workspaceController
     workspace.createTab(records[0].series_instance_uid, 'CT', 'mpr')
     wait_until(lambda: workspace.activeLoadState.status == 'ready')

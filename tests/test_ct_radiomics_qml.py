@@ -47,10 +47,27 @@ def test_confirm_selected_mask_resets_after_switch_or_reopen(mpr_scene):
     assert not confirm.isEnabled() and not run.isEnabled()
     tab.voiController.newSegment()
     assert not confirm.isEnabled() and not run.isEnabled()
+    volume = tab.activeViewport._voi_volume
+    thin, evaluation = mask_record(volume, np.ones((1, 6, 8), dtype=bool), (0, 42, 39), name="One slice")
+    tab.voiController.add_masks([thin], {thin["id"]: evaluation})
+    assert not confirm.isEnabled() and not run.isEnabled()
+    assert any(i.isVisible() and "adjacent slices" in (i.property("text") or "")
+               for i in descendants(dialog))
     first = add_mask(tab, (0, 42, 39), "Left target")
     assert confirm.isEnabled() and first["name"] in [i.property("text") for i in descendants(dialog)]
     click(window, confirm)
     assert confirm.property("checked")
+    organs = app.localSegmentationController
+    previous_state = organs._state
+    try:
+        organs._state = "running"
+        organs.changed.emit()
+        assert not run.isEnabled()
+        assert find(window, "ctAnalysisStatus").property("text") == "Wait for the current analysis to finish or cancel it."
+    finally:
+        organs._state = previous_state
+        organs.changed.emit()
+    assert run.isEnabled()
     second = add_mask(tab, (0, 48, 51), "Right target")
     assert not confirm.property("checked") and not run.isEnabled()
     assert second["name"] in [i.property("text") for i in descendants(dialog)]
@@ -87,9 +104,15 @@ def test_open_table_from_compact_tools_on_small_screen(mpr_scene, monkeypatch):
     wait_until(lambda: popup.property("opened"))
     assert sidebar.property("collapsed")
     editor = popup.findChild(QObject, "mprVoiPanel")
-    button = find(editor.window(), "ctAiOpen_nodules")
-    click(button.window(), button)
-    assert window.findChild(QObject, "ctAnalysisDialog").property("visible")
+    close_button = find(editor.window(), "compactVolumePanelClose")
+    click(close_button.window(), close_button)
+    click(window, find(window, "ctAiOpen"))
+    ai = find(window, "ctTaskPanel")
+    wait_until(lambda: not sidebar.property("collapsed"))
+    corner = ai.mapToScene(QPointF(ai.width(), ai.height()))
+    assert corner.x() <= window.width() and corner.y() <= window.height()
+    assert reading.mapToScene(QPointF(reading.width(), 0)).x() <= ai.mapToScene(QPointF()).x()
+    assert find(window, "ctAiEnable").isVisible()
     assert not popup.property("visible")
     assert not warnings, warnings
 

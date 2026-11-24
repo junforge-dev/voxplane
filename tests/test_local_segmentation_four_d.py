@@ -10,6 +10,7 @@ def test_automatic_masks_wait_for_original_four_d_phase(temporal,tmp_path):
     tab,requests,(_,workspace)=temporal
     from voxplane.ui.controller.settings_controller import SettingsController
     settings=SettingsController(path=False)
+    settings.setValue("services", "aiEnabled", True)
     c=LocalSegmentationController(settings,workspace._series_catalog,cache=tmp_path/'jobs')
     try:
         assert c.prepare(tab),c.message

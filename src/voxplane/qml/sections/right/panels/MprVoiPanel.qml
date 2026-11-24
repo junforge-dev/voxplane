@@ -17,7 +17,6 @@ ColumnLayout {
     property var automaticController: typeof appController !== "undefined" ? (appController.localSegmentationController ?? null) : null
     readonly property var ctAnalysis: typeof appController !== "undefined" ? appController.ctAnalysisController ?? null : null
     signal radiomicsRequested()
-    signal candidatesRequested()
     signal manualRequested(string chapter)
     readonly property var selected: controller?.selected ?? ({})
     readonly property bool hasSelection: !!selected.id
@@ -74,18 +73,14 @@ ColumnLayout {
         visible: panel.mode === "segmentation"
         Layout.fillWidth: true
         columns: 2
-        Repeater {
-            model: panel.ctAnalysis ? ["nodules", "radiomics"] : []
-            delegate: Components.AppButton {
-                required property string modelData
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                compact: true
-                Layout.columnSpan: panel.width < 360 ? 2 : 1
-                objectName: "ctAiOpen_" + modelData
-                text: qsTrId("ctAi." + modelData)
-                onClicked: { if (modelData === "radiomics") panel.radiomicsRequested(); else panel.candidatesRequested() }
-            }
+        Components.AppButton {
+            visible: !!panel.ctAnalysis
+            Layout.fillWidth: true
+            Layout.columnSpan: 2
+            compact: true
+            objectName: "ctAiOpen_radiomics"
+            text: qsTrId("ctAi.radiomics")
+            onClicked: panel.radiomicsRequested()
         }
         GridLayout {
             id: selectors
@@ -153,7 +148,7 @@ ColumnLayout {
                 spacing: 6
                 Controls.ToolActionButton {
                     objectName: "automaticSegmentationButton"
-                    visible: !!panel.automaticController
+                    visible: !!panel.automaticController && (appController.settingsController?.values.services.aiEnabled ?? false)
                     Layout.preferredWidth: 28
                     Layout.preferredHeight: 28
                     minimumButtonWidth: 28

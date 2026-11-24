@@ -3,32 +3,7 @@ from itertools import product
 
 import numpy as np
 
-from .workspace_state import MAX_MASK_VOXELS
-
-
-def prepare_detection_pixels(volume, modality):
-    """Return native HU samples, filling DICOM padding with air only for inference."""
-    if modality != "CT" or volume.pixel_value_meta.unit.upper() != "HU":
-        raise ValueError("Lung nodule detection requires a CT volume with calibrated HU values")
-    pixels = np.asarray(volume.modality_pixels)
-    affine = _numbers(volume.geometry.voxel_to_patient, (4, 4))
-    if (pixels.ndim != 3 or min(pixels.shape) < 2 or pixels.size > MAX_MASK_VOXELS
-            or pixels.dtype.kind not in "iuf" or not np.array_equal(affine[3], [0, 0, 0, 1])):
-        raise ValueError("Invalid CT volume for lung nodule detection")
-    basis = affine[:3, :3]
-    spacing = np.linalg.norm(basis, axis=0)
-    if (np.any(spacing <= 0) or not np.isfinite(spacing).all()
-            or not np.allclose((basis / spacing).T @ (basis / spacing), np.eye(3), atol=1e-5, rtol=0)):
-        raise ValueError("Lung nodule detection requires an orthogonal CT grid")
-    if np.isinf(pixels).any():
-        raise ValueError("CT volume contains infinite HU values")
-    padding = np.isnan(pixels)
-    if padding.all():
-        raise ValueError("CT volume contains only DICOM padding")
-    if padding.any():
-        pixels = pixels.copy()
-        pixels[padding] = -1024
-    return pixels
+from .ct_inference import prepare_ct_inference_pixels as prepare_detection_pixels
 
 
 def _numbers(value, shape):

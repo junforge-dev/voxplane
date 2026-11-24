@@ -14,7 +14,9 @@ from voxplane.infrastructure import managed_ai
 @pytest.fixture
 def running_job(temporal, monkeypatch, tmp_path):
     tab, _, (_, workspace) = temporal
-    controller = module.CtAnalysisController(workspace._series_catalog, None, root=tmp_path)
+    prefs = tab.toolController.settingsController
+    prefs.setValue("services", "aiEnabled", True)
+    controller = module.CtAnalysisController(workspace._series_catalog, SimpleNamespace(settings=prefs, busy=False), root=tmp_path)
     started, finish = Event(), Event()
     monkeypatch.setattr(managed_ai, 'install', lambda *args, **kwargs: SimpleNamespace())
     def analyze(tool, paths, volume, phase, record, cancel):

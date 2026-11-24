@@ -121,7 +121,7 @@ def read_nrrd(path):
             raise _invalid() from error
 
 
-def write_nrrd(path, pixels, affine, *, metadata=None, cancelled=lambda: False):
+def write_nrrd(path, pixels, affine, *, metadata=None, cancelled=lambda: False, compression_level=9):
     pixels, affine = np.asarray(pixels), np.asarray(affine, float)
     if pixels.ndim not in (3, 4) or affine.shape != (4, 4) or not np.isfinite(affine).all():
         raise _invalid()
@@ -148,7 +148,7 @@ def write_nrrd(path, pixels, affine, *, metadata=None, cancelled=lambda: False):
     try:
         with os.fdopen(fd, "wb") as file:
             file.write(("\n".join(lines) + "\n\n").encode("utf-8"))
-            with gzip.GzipFile(fileobj=file, mode="wb", mtime=0) as compressed:
+            with gzip.GzipFile(fileobj=file, mode="wb", mtime=0, compresslevel=compression_level) as compressed:
                 for slab in pixels:
                     if cancelled():
                         raise InterruptedError()

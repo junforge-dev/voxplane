@@ -1,0 +1,342 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls.Basic as Basic
+import QtQuick.Layouts
+import QtQuick.Window
+import "../../../components/ScrollFocus.js" as ScrollFocus
+import "../../../components" as Components
+import "../../../theme"
+
+ColumnLayout {
+    id: panel
+    objectName: "ctTaskPanel"
+    required property var analysis
+    required property var tab
+    required property var settings
+    readonly property bool aiEnabled: settings?.values.services.aiEnabled ?? false
+    readonly property var catalog: analysis?.taskCatalog ?? []
+    // Results are scoped to the source and phase currently displayed.
+    readonly property var context: [analysis?.revision, tab?.voiController?.phaseIndex, tab?.voiController?.selectedId,
+                                    tab?.activeViewport?.imageSource]
+    readonly property var states: {
+        const dep = [context, analysis?.activeTool, analysis?.statusMessage]
+        return analysis && tab ? analysis.taskStates(tab) : ({})
+    }
+    readonly property var resultTasks: {
+        const dep = context
+        if (aiEnabled) return catalog
+        return catalog.filter(t => tab && analysis.runsFor(tab, t.id).length > 0)
+    }
+    onResultTasksChanged: {
+        if (!resultTasks.some(t => t.id === task)) task = resultTasks[0]?.id ?? ""
+    }
+    property var selected: []
+    property string task: resultTasks[0]?.id ?? ""
+    readonly property var runs: { const dep = context; return task && tab ? analysis.runsFor(tab, task) : [] }
+    readonly property var report: { const dep = context; return task && tab ? analysis.resultFor(tab, task) : ({}) }
+    readonly property var rows: report.lesions ?? report.candidates ?? []
+    function chooseLesion(index) {
+        if (index < 0 || index >= rows.length) return
+        lesionIndex = index
+        analysis.locateLesion(tab, task, index)
+    }
+    property int lesionIndex: 0
+    readonly property var lesion: rows[lesionIndex] ?? ({})
+    readonly property var renalMask: task === "renalCysts" && lesion.id
+        ? (tab?.voiController?.items ?? []).find(r => r.id === lesion.id) : null
+    readonly property bool missingMask: task === "renalCysts" && !!lesion.id && !renalMask
+    property string notice: ""
+    readonly property bool busy: !!analysis?.activeTool
+    readonly property bool ownsJob: busy && Object.values(states).some(s => ["queued", "installing", "running"].includes(s.state))
+    readonly property bool canStart: {
+        const dep = [context, tab?.voiController?.selected, tab?.activeViewport?.loadState]
+        return !busy && !appController.localSegmentationController?.busy && !!tab && analysis.canAnalyzeNow(tab)
+    }
+    readonly property var retryTasks: selected.filter(id => ["failed", "cancelled"].includes(states[id]?.state))
+    readonly property var nextTasks: retryTasks.length ? retryTasks : selected
+    readonly property bool rerun: selected.length > 0 && selected.every(id => states[id]?.state === "completed")
+    readonly property var pendingModels: {
+        const dep = [context, analysis?.activeTool]
+        return catalog.filter(t => nextTasks.includes(t.id) && analysis.installationState(t.tool) !== "ready")
+    }
+    function runCaption(run) {
+        const stamp = new Date(run.completed)
+        const time = isNaN(stamp.getTime()) ? run.completed : Qt.formatDateTime(stamp, "yyyy-MM-dd HH:mm:ss")
+        return [time, run.id.slice(0, 8)].filter(Boolean).join(" · ")
+    }
+    signal backRequested()
+    signal editRequested()
+    signal radiomicsRequested()
+    onTaskChanged: { lesionIndex = 0; notice = "" }
+    onLesionIndexChanged: notice = ""
+    onRowsChanged: if (lesionIndex >= rows.length) lesionIndex = 0
+    spacing: 6
+
+    component Note: Text {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        wrapMode: Text.Wrap
+        textFormat: Text.PlainText
+        color: Theme.textSecondary
+        font.pixelSize: 12
+    }
+    component Button: Components.AppButton {
+        compact: true
+        Layout.fillWidth: true
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        Note { text: qsTrId("ctAi.workspace"); color: Theme.textPrimary; font.bold: true; font.pixelSize: 15 }
+        Components.AppButton {
+            objectName: "ctAiBack"
+            compact: true
+            text: qsTrId("ctAi.back")
+            onClicked: panel.backRequested()
+        }
+    }
+    Flickable {
+        id: scroll
+        objectName: "ctAiTaskScroll"
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        clip: true
+        contentWidth: width
+        contentHeight: body.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+        Basic.ScrollBar.vertical: Components.AppScrollBar {}
+        Connections {
+            target: panel.Window.window
+            function onActiveFocusItemChanged() {
+                ScrollFocus.revealFocused(scroll, panel.Window.window?.activeFocusItem)
+            }
+        }
+        ColumnLayout {
+            id: body
+            width: Math.max(0, scroll.width - 9)
+            spacing: 6
+            Note {
+                objectName: "ctAiSource"
+                text: {
+                    const dep = panel.context
+                    return panel.tab ? panel.analysis.sourceTitle(panel.tab) : ""
+                }
+                visible: !!text && (panel.aiEnabled || panel.resultTasks.length > 0)
+            }
+            Note {
+                objectName: "ctAiOptInHelp"
+                visible: !panel.aiEnabled
+                text: qsTrId("ctAi.optInHelp")
+            }
+            Button {
+                objectName: "ctAiEnable"
+                visible: !panel.aiEnabled
+                text: qsTrId("ctAi.enable")
+                onClicked: panel.settings.setValue("services", "aiEnabled", true)
+            }
+            Repeater {
+                model: panel.aiEnabled ? panel.catalog : []
+                delegate: ColumnLayout {
+                    id: card
+                    required property var modelData
+                    readonly property var status: panel.states[modelData.id] ?? ({})
+                    readonly property string installation: {
+                        const dep = [panel.context, panel.analysis.activeTool]
+                        return panel.analysis.installationState(modelData.tool)
+                    }
+                    Layout.fillWidth: true
+                    spacing: 1
+                    Components.AppCheckBox {
+                        objectName: "ctAiTask_" + card.modelData.id
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        enabled: !panel.busy && card.installation !== "unsupported"
+                        text: qsTrId(card.modelData.titleId)
+                        checked: panel.selected.includes(card.modelData.id)
+                        onClicked: {
+                            if (checked) {
+                                panel.selected = [...panel.selected, card.modelData.id]
+                                panel.task = card.modelData.id
+                            } else panel.selected = panel.selected.filter(id => id !== card.modelData.id)
+                        }
+                    }
+                    Note {
+                        Layout.leftMargin: 4
+                        text: qsTrId(card.modelData.descriptionId)
+                    }
+                    Note {
+                        objectName: "ctAiState_" + card.modelData.id
+                        Layout.leftMargin: 4
+                        text: [card.status.state ? qsTrId("ctAi.state." + card.status.state) : "",
+                               card.installation === "unsupported" ? qsTrId("ctAi.unsupported") : "",
+                               card.status.state === "failed" ? card.status.message : ""].filter(Boolean).join(" · ")
+                        visible: !!text
+                    }
+                }
+            }
+            Note {
+                visible: panel.aiEnabled && panel.selected.length > 0
+                text: qsTrId("ctAi.selectionCount").replace("{count}", String(panel.selected.length))
+            }
+            Note {
+                visible: panel.aiEnabled && panel.pendingModels.length > 0
+                objectName: "ctAiDownloadSummary"
+                text: panel.pendingModels.map(t => qsTrId("ctAi.model." + t.id) + " · " + qsTrId("ctAi.space").replace("{size}",
+                    String(panel.analysis.requirements(t.tool).min_free_gib ?? ""))).join("\n")
+            }
+            Button {
+                objectName: "ctAiAnalyze"
+                visible: panel.aiEnabled || panel.ownsJob
+                enabled: panel.busy ? panel.ownsJob : panel.canStart && panel.selected.length > 0
+                actionRole: "primary"
+                text: panel.ownsJob ? qsTrId("autoSeg.cancel") : qsTrId(panel.retryTasks.length ? "ctAi.retry" : panel.rerun ? "ctAi.rerun"
+                    : panel.pendingModels.length > 0 ? "ctAi.installRun" : "ctAi.run")
+                onClicked: {
+                    panel.notice = ""
+                    if (panel.ownsJob) panel.analysis.cancel()
+                    else if (panel.aiEnabled) panel.analysis.runTasks(panel.tab, panel.nextTasks)
+                }
+            }
+            Note {
+                objectName: "ctAnalysisStatus"
+                readonly property bool ownsMessage: {
+                    const dep = [panel.context, panel.analysis?.messageTool, panel.analysis?.statusMessage]
+                    return panel.catalog.some(t => panel.analysis.ownsMessage(panel.tab, t.id))
+                }
+                visible: !!text
+                text: ownsMessage ? panel.analysis.statusMessage : panel.busy ? qsTrId("ctAi.otherJob") : ""
+            }
+            Basic.ProgressBar {
+                visible: panel.ownsJob
+                Layout.fillWidth: true
+                indeterminate: visible
+            }
+            Note { visible: panel.resultTasks.length > 0; text: qsTrId("ctAi.results"); font.bold: true; color: Theme.textPrimary }
+            Components.AppComboBox {
+                objectName: "ctAiResultsTask"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                visible: panel.resultTasks.length > 0
+                Accessible.name: qsTrId("ctAi.results")
+                model: panel.resultTasks.map(t => qsTrId(t.titleId))
+                currentIndex: panel.resultTasks.findIndex(t => t.id === panel.task)
+                onActivated: i => panel.task = panel.resultTasks[i].id
+            }
+            Components.AppComboBox {
+                objectName: "ctAiRuns"
+                visible: panel.runs.length > 0
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Accessible.name: qsTrId("ctAi.savedRun")
+                model: panel.runs.map(r => panel.runCaption(r))
+                currentIndex: Math.max(0, panel.runs.findIndex(r => r.id === (panel.report.runId ?? "legacy")))
+                onActivated: i => {
+                    panel.lesionIndex = 0
+                    panel.notice = ""
+                    panel.analysis.selectRun(panel.tab, panel.task, panel.runs[i].id)
+                }
+            }
+            Note {
+                objectName: "ctAiResultSummary"
+                visible: panel.resultTasks.length > 0
+                text: panel.report.completed ? [qsTrId("ctAi.model." + panel.task), panel.report.bundle_version ?? panel.report.version,
+                    panel.report.device, qsTrId("ctAi.lesionCount").replace("{count}", String(panel.rows.length))].filter(Boolean).join(" · ")
+                    : qsTrId("ctAi.noRuns")
+            }
+            ColumnLayout {
+                visible: panel.rows.length > 0
+                Layout.fillWidth: true
+                spacing: 5
+                Components.AppComboBox {
+                    objectName: "ctAnalysisRows"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    model: panel.rows.map((r, i) => "#" + (r.number ?? i + 1)
+                        + (r.side ? " · " + qsTrId("ctAi.side." + r.side) : "")
+                        + (r.score !== undefined ? " · " + qsTrId("ctAi.score") + " " + Number(r.score).toFixed(3) : ""))
+                    currentIndex: panel.lesionIndex
+                    onActivated: i => panel.chooseLesion(i)
+                }
+                Note {
+                    objectName: "ctAiLesionGeometry"
+                    readonly property var center: panel.lesion.center_lps_mm ?? []
+                    readonly property string geometry: [center.length === 3
+                        ? "LPS (mm)  " + center.map(v => Number(v).toFixed(1)).join(", ") : "",
+                        panel.lesion.volume_ml !== undefined ? Number(panel.lesion.volume_ml).toPrecision(3) + " mL" : ""]
+                        .filter(Boolean).join(" · ")
+                    text: panel.task === "renalCysts" && geometry
+                        ? qsTrId("ctAi.originalEstimate").replace("{geometry}", geometry) : geometry
+                    visible: !!text
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: panel.rows.length > 1
+                    Button {
+                        objectName: "ctAiPrevious"
+                        text: qsTrId("ctAi.previous")
+                        enabled: panel.lesionIndex > 0
+                        onClicked: panel.chooseLesion(panel.lesionIndex - 1)
+                    }
+                    Button {
+                        objectName: "ctAiNext"
+                        text: qsTrId("ctAi.next")
+                        enabled: panel.lesionIndex + 1 < panel.rows.length
+                        onClicked: panel.chooseLesion(panel.lesionIndex + 1)
+                    }
+                }
+                Components.AppCheckBox {
+                    objectName: "ctAiShowMask"
+                    visible: !!panel.renalMask
+                    Layout.fillWidth: true
+                    text: qsTrId("ctAi.showMask")
+                    checked: !!panel.renalMask?.visible && !!panel.tab?.voiController?.enabled
+                    onClicked: panel.analysis.setLesionVisible(panel.tab, panel.task, panel.lesionIndex, checked)
+                }
+                Components.AppComboBox {
+                    objectName: "ctAiReview"
+                    Layout.fillWidth: true
+                    readonly property var choices: ["pending", "accepted", "dismissed"]
+                    model: choices.map(s => qsTrId("ctAi." + s))
+                    currentIndex: choices.indexOf(panel.lesion.review ?? "pending")
+                    onActivated: i => panel.analysis.reviewLesion(panel.tab, panel.task, panel.lesionIndex, choices[i])
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Button {
+                        objectName: "ctAiLocate"
+                        text: qsTrId("ctAi.locate")
+                        onClicked: panel.analysis.locateLesion(panel.tab, panel.task, panel.lesionIndex)
+                    }
+                    Button {
+                        objectName: "ctAiEditCandidate"
+                        enabled: !panel.missingMask
+                        text: qsTrId("ctAi.drawLesion")
+                        onClicked: {
+                            if (panel.analysis.editLesion(panel.tab, panel.task, panel.lesionIndex)) panel.editRequested()
+                            else panel.notice = qsTrId("ctAi.waitForSlice")
+                        }
+                    }
+                }
+                Button {
+                    objectName: "ctAiLesionRadiomics"
+                    enabled: !panel.missingMask
+                    text: qsTrId("ctAi.radiomics")
+                    onClicked: {
+                        if (panel.analysis.selectLesionMask(panel.tab, panel.task, panel.lesionIndex)) panel.radiomicsRequested()
+                        else panel.notice = qsTrId(panel.analysis.canAnalyzeNow(panel.tab) ? "ctAi.editMaskFirst" : "ctAi.waitForSlice")
+                    }
+                }
+                Button {
+                    objectName: "ctAiHideBox"
+                    visible: panel.task === "nodules"
+                    text: qsTrId("ctAi.hideBox")
+                    onClicked: panel.analysis.hideBox(panel.tab)
+                }
+                Note {
+                    objectName: "ctAiLesionNotice"
+                    visible: !!text
+                    text: panel.missingMask ? qsTrId("ctAi.missingRenalMask") : panel.notice
+                }
+            }
+        }
+    }
+}

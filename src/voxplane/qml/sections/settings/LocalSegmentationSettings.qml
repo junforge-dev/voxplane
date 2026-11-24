@@ -8,8 +8,9 @@ import "../../theme"
 SettingsSection {
     id: root
     property var controller: typeof appController !== "undefined" ? (appController.localSegmentationController ?? null) : null
+    readonly property bool ctBusy: typeof appController !== "undefined" && !!appController.ctAnalysisController?.activeTool
     sectionKey: "services-segmentation"
-    title: qsTrId("autoSeg.settings")
+    title: qsTrId("ai.totalConfig")
     description: ""
     property bool advanced: false
     Text {
@@ -59,7 +60,7 @@ SettingsSection {
             onModelChanged: Qt.callLater(syncSelection)
             onSelectedDeviceChanged: syncSelection()
             Component.onCompleted: syncSelection()
-            enabled: !!root.controller && !root.controller.busy
+            enabled: !!root.controller?.aiEnabled && !root.controller.busy && !root.ctBusy
             onActivated: index => root.settingsController.setValue("services", "segmentationDevice", keys[index])
         }
     }
@@ -69,7 +70,7 @@ SettingsSection {
             objectName: "autoSegDetect"
             Layout.fillWidth: true
             text: qsTrId("autoSeg.detect")
-            enabled: !!root.controller && !root.controller.busy
+            enabled: !!root.controller?.aiEnabled && !root.controller.busy && !root.ctBusy
             onClicked: root.controller.checkEnvironment()
             Components.AppToolTip { requested: parent.hovered; text: qsTrId("autoSeg.detectHelp") }
         }
@@ -94,7 +95,7 @@ SettingsSection {
             objectName: "autoSegChoosePython"
             Layout.fillWidth: true
             text: qsTrId("autoSeg.python")
-            enabled: !!root.controller && !root.controller.busy
+            enabled: !!root.controller?.aiEnabled && !root.controller.busy && !root.ctBusy
             onClicked: root.controller.choosePython()
             Components.AppToolTip {
                 requested: parent.hovered
@@ -105,14 +106,14 @@ SettingsSection {
             objectName: "autoSegChooseWeights"
             Layout.fillWidth: true
             text: qsTrId("autoSeg.weights")
-            enabled: !!root.controller && !root.controller.busy
+            enabled: !!root.controller?.aiEnabled && !root.controller.busy && !root.ctBusy
             onClicked: root.controller.chooseWeights()
             Components.AppToolTip { requested: parent.hovered; text: qsTrId("autoSeg.weightsHint") + "\n" + (root.controller?.weightsPath ?? "") }
         }
         Components.AppButton {
             Layout.fillWidth: true
             text: qsTrId("autoSeg.resetEnvironment")
-            enabled: !!root.controller && !root.controller.busy
+            enabled: !!root.controller?.aiEnabled && !root.controller.busy && !root.ctBusy
             onClicked: root.controller.resetEnvironment()
         }
     }

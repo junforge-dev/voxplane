@@ -39,6 +39,7 @@ def test_dialog_search_selection_and_responsive_size(scene,width):
     from PySide6.QtQml import QQmlComponent
     from pathlib import Path
     window,app,warnings=scene
+    app.settingsController.setValue("services", "aiEnabled", True)
     c=app.localSegmentationController
     c._environment={'model_ready':True,'devices':['cpu'],'organs':['liver','spleen','kidney_left','kidney_right']}
     c._state='ready'
@@ -68,6 +69,7 @@ def test_unsupported_target_error_is_not_replaced_by_automatic_probe(scene):
     from PySide6.QtQml import QQmlComponent,qmlEngine
     from pathlib import Path
     window,app,warnings=scene
+    app.settingsController.setValue("services", "aiEnabled", True)
     c=app.localSegmentationController
     assert not c.prepare(None)
     error=c.message
@@ -82,6 +84,7 @@ def test_unsupported_target_error_is_not_replaced_by_automatic_probe(scene):
 
 def test_settings_keep_unavailable_device_visible_and_advanced_reachable(scene):
     window,app,warnings=scene
+    app.settingsController.setValue("services", "aiEnabled", True)
     c=app.localSegmentationController
     app.settingsController.setValue('appearance','language','en-US')
     c._checked_config=c._configuration()
@@ -93,6 +96,9 @@ def test_settings_keep_unavailable_device_visible_and_advanced_reachable(scene):
     combo=find(window,'autoSegDevice')
     assert combo.property('currentText')=='CUDA · Unavailable'
     assert 'not tested' in c.compatibilityMessage
+    flick = find(window, 'displaySettingsScroll').property('contentItem')
+    flick.setProperty('contentY', flick.property('contentHeight') - flick.height())
+    QTest.qWait(30)
     click(window,find(window,'autoSegAdvanced'))
     button=find(window,'autoSegChoosePython')
     assert button.property('text')=='Choose Python interpreter'
@@ -104,6 +110,7 @@ def test_settings_keep_unavailable_device_visible_and_advanced_reachable(scene):
 
 def test_environment_refresh_keeps_explicit_device_selected(scene):
     window,app,warnings=scene
+    app.settingsController.setValue("services", "aiEnabled", True)
     c=app.localSegmentationController
     app.settingsController.setValue('services','segmentationDevice','mps')
     app.workspaceController.openSettings()
@@ -126,3 +133,24 @@ def test_environment_refresh_keeps_explicit_device_selected(scene):
     assert combo.property('currentText').startswith('CUDA · ')
     assert app.settingsController.values['services']['segmentationDevice']=='gpu'
     assert not warnings,warnings
+
+
+def test_model_catalog_opt_in_and_independent_radiomics(scene, monkeypatch):
+    from voxplane.infrastructure import managed_ai
+    window, app, warnings = scene
+    monkeypatch.setattr(managed_ai, "status", lambda *args, **kwargs: "available")
+    monkeypatch.setattr(managed_ai, "install", lambda *args, **kwargs: pytest.fail("unexpected installation"))
+    app.workspaceController.openSettings()
+    select_category(window, "ai")
+    toggle = find(window, "setting-services-aiEnabled")
+    models = [find(window, "ctAiInstall_" + t["tool"]) for t in app.ctAnalysisController.taskCatalog]
+    assert len(models) == 2 and not toggle.property("checked")
+    assert all(not button.isEnabled() for button in models)
+    assert find(window, "ctAiInstall_radiomics").isEnabled()
+    click(window, toggle)
+    assert app.settingsController.values["services"]["aiEnabled"]
+    assert all(button.isEnabled() for button in models) and not app.ctAnalysisController.activeTool
+    click(window, toggle)
+    assert not app.settingsController.values["services"]["aiEnabled"]
+    assert find(window, "ctAiInstall_radiomics").isEnabled()
+    assert not warnings, warnings

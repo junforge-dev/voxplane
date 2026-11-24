@@ -271,6 +271,11 @@ var labels = {
         "ramp.conversionHelp"
     ],
     "ai": [
+        "ai.enable",
+        "ai.task.nodules",
+        "ai.task.renalCysts",
+        "ai.totalConfig",
+        "ctAi.radiomics",
         "autoSeg.advanced",
         "autoSeg.auto",
         "autoSeg.details",

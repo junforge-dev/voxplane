@@ -1,5 +1,7 @@
 """Run optional CT tools off the GUI thread and retain results on the source tab."""
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from uuid import uuid4
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -9,7 +11,8 @@ import weakref
 
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
-from voxplane.core.ct_analysis_state import group_key
+from voxplane.core.ai_tasks import TASKS
+from voxplane.core.ct_analysis_state import DECISIONS, group_key, selected_run, task_runs
 from voxplane.core.nrrd_exchange import write_nrrd
 from voxplane.i18n import error_message, localize, message
 from voxplane.i18n.qt import translated_property
@@ -45,13 +48,17 @@ def _mask_record(voi, volume):
 def _analyze(tool, paths, volume, phase, record, cancel):
     from voxplane.core import ct_radiomics, nodule_detection
 
+    if tool == 'renalCysts':
+        from voxplane.core.renal_cysts import run_renal_cysts
+        return run_renal_cysts(paths, volume, phase, cancel)
+
     with TemporaryDirectory(prefix='voxplane-ct-analysis-') as temporary:
         folder = Path(temporary)
         bridges = Path(__file__).resolve().parents[2] / 'infrastructure'
         if tool == 'nodules':
             pixels = nodule_detection.prepare_detection_pixels(volume, 'CT')
             write_nrrd(folder / 'source.nrrd', pixels,
-                       volume.geometry.voxel_to_patient, cancelled=cancel.is_set)
+                       volume.geometry.voxel_to_patient, cancelled=cancel.is_set, compression_level=1)
             request = {'bundle': str(paths.models), 'device': 'auto'}
             (folder / 'request.json').write_text(json.dumps(request), encoding='utf-8')
             command = [str(paths.python), str(bridges / 'nodule_detection_bridge.py'), 'run', str(folder)]
@@ -83,6 +90,16 @@ def _analyze(tool, paths, volume, phase, record, cancel):
         return result
 
 
+@dataclass
+class Batch:
+    target: tuple
+    series: object
+    key: str
+    id: str
+    remaining: list
+    states: dict
+
+
 class CtAnalysisController(QObject):
     changed = Signal()
     resultsChanged = Signal()
@@ -103,8 +120,14 @@ class CtAnalysisController(QObject):
         self._cancel = Event()
         self._target = None
         self._revision = 0
+        self._batch = None
+        self._task_states = weakref.WeakKeyDictionary()
+        self._settings = segmentation.settings if segmentation is not None else None
+        if self._settings:
+            self._settings.sectionChanged.connect(self._settings_changed)
+            segmentation.ct_job_busy = lambda: bool(self._tool or self._batch)
         self._finished.connect(self._receive)
-        self._progress.connect(self._set_message)
+        self._progress.connect(self._progress_message)
 
     @Property(str, notify=changed)
     def activeTool(self):
@@ -127,6 +150,99 @@ class CtAnalysisController(QObject):
         self._message = value
         self.changed.emit()
 
+    def _ai_enabled(self):
+        return bool(self._settings and self._settings.section('services').get('aiEnabled'))
+
+    def _settings_changed(self, section):
+        if section == 'services' and self._tool and self._tool != 'radiomics' and not self._ai_enabled():
+            self.cancel()
+
+    @Slot(object)
+    def _progress_message(self, progress):
+        if self._cancel.is_set():
+            return
+        state, text = progress
+        if self._batch:
+            self._batch.states[self._tool] = dict(state=state, message=text)
+        self._set_message(text)
+
+    @Property('QVariantList', constant=True)
+    def taskCatalog(self):
+        return list(TASKS)
+
+    @Slot(QObject, result=bool)
+    def supportsAnalysis(self, tab):
+        context = _context(tab)
+        if not context:
+            return False
+        _, volume = context
+        series = self.catalog.get_series(volume.series_uid)
+        return bool(series and series.modality == 'CT' and volume.pixel_value_meta.unit.upper() == 'HU')
+
+    @Slot(QObject, result=bool)
+    def canAnalyzeNow(self, tab):
+        return self.supportsAnalysis(tab) and bool(_context(tab, starting=True))
+
+    @Slot(QObject, result='QVariantMap')
+    def taskStates(self, tab):
+        context = _context(tab)
+        if not context:
+            return {}
+        voi, volume = context
+        states = self._task_states.get(tab, {}).get(group_key(volume, voi._phase), {})
+        return {key: dict(state=value['state'], message=localize(value['message']))
+                for key, value in states.items()}
+
+    @Slot(QObject, 'QVariantList')
+    def runTasks(self, tab, ids):
+        if (not self._ai_enabled() or self._closed or self._tool or self._batch
+                or self.segmentation.busy or not self.supportsAnalysis(tab)):
+            return
+        valid_ids = {task['id'] for task in TASKS}
+        if not ids or not all(isinstance(task, str) and task in valid_ids for task in ids):
+            return
+        tasks = list(dict.fromkeys(ids))
+        context = _context(tab, starting=True)
+        if not context:
+            self._set_message(message('autoSeg.noTarget'))
+            return
+        voi, volume = context
+        key = group_key(volume, voi._phase)
+        states = self._task_states.setdefault(tab, {}).setdefault(key, {})
+        states.update({task: dict(state='queued', message='') for task in tasks})
+        self._batch = Batch((weakref.ref(tab), volume, voi._phase, None),
+                            self.catalog.get_series(volume.series_uid), key, uuid4().hex, tasks, states)
+        self._next_task()
+
+    def _next_task(self):
+        batch = self._batch
+        if not batch.remaining:
+            self._batch = None
+            self.changed.emit()
+            return
+        task = batch.remaining.pop(0)
+        self._message_scope = (batch.target[0], batch.key, '')
+        self._source_series = batch.series
+        self._start(task, batch.target)
+
+    @Slot(QObject, str, result='QVariantList')
+    def runsFor(self, tab, task):
+        return [dict(id=r.get('runId', 'legacy'), completed=r.get('completed', ''),
+                     model=r.get('model', ''), version=r.get('bundle_version') or r.get('version', ''))
+                for r in reversed(task_runs(self._group(tab), task))]
+
+    @Slot(QObject, str, str)
+    def selectRun(self, tab, task, run_id):
+        group = self._group(tab)
+        if any(r.get('runId', 'legacy') == run_id for r in task_runs(group, task)):
+            group.setdefault('selectedRuns', {})[task] = run_id
+            if task == 'nodules':
+                group.pop('selectedCandidate', None)
+            else:
+                tab.voiController.itemsChanged.emit()
+                tab.voiController.masksChanged.emit()
+            self._updated(tab)
+
     @Slot(str, result=str)
     def installationState(self, tool):
         from voxplane.infrastructure import managed_ai
@@ -138,9 +254,12 @@ class CtAnalysisController(QObject):
             return False
         if self._message_scope is None:
             return True
-        owner, phase = self._message_scope
-        voi = getattr(tab, '_voi_controller', None)
-        return owner() is tab and voi is not None and voi._phase == phase
+        owner, key, mask_id = self._message_scope
+        context = _context(tab)
+        if owner() is not tab or not context:
+            return False
+        voi, volume = context
+        return key == group_key(volume, voi._phase) and (tool != 'radiomics' or mask_id == voi.selectedId)
 
     @Slot(str, result='QVariantMap')
     def requirements(self, tool):
@@ -169,34 +288,41 @@ class CtAnalysisController(QObject):
 
     @Slot(str)
     def install(self, tool):
-        if tool in ('nodules', 'radiomics', 'totalseg'):
-            self._start(tool, None)
+        if tool in ('nodules', 'radiomics', 'totalseg') and (tool == 'radiomics' or self._ai_enabled()):
+            if not self._batch and not (self.segmentation and self.segmentation.busy):
+                self._start(tool, None)
 
     @Slot(str, QObject)
     def analyze(self, tool, tab):
-        if self._tool or tool not in ('nodules', 'radiomics'):
+        if tool in ('nodules', 'renalCysts'):
+            self.runTasks(tab, [tool])
+            return
+        if self._tool or self._batch or tool != 'radiomics':
             return
         self._message_tool = tool
-        self._message_scope = ((weakref.ref(tab), getattr(getattr(tab, '_voi_controller', None), '_phase', None))
-                               if tab is not None else None)
-        context = _context(tab, starting=True)
-        if context is None:
+        context = _context(tab)
+        self._message_scope = None
+        if context:
+            voi, volume = context
+            self._message_scope = weakref.ref(tab), group_key(volume, voi._phase), voi.selectedId
+        if self.segmentation and self.segmentation.busy:
+            self._set_message(message('ai.busy'))
+            return
+        if not _context(tab, starting=True):
             self._set_message(message('autoSeg.noTarget'))
             return
-        voi, volume = context
-        series = self.catalog.get_series(volume.series_uid)
-        if series is None or series.modality != 'CT' or volume.pixel_value_meta.unit.upper() != 'HU':
+        if not self.supportsAnalysis(tab):
             self._set_message(message('autoSeg.unsupported'))
             return
-        record = _mask_record(voi, volume) if tool == 'radiomics' else None
-        if tool == 'radiomics' and record is None:
+        record = _mask_record(voi, volume)
+        if record is None:
             self._set_message(message('ctAi.selectMask'))
             return
-        self._source_series = series
+        self._source_series = self.catalog.get_series(volume.series_uid)
         self._start(tool, (weakref.ref(tab), volume, voi._phase, record))
 
     def _start(self, tool, target):
-        if self._closed or self._tool or (tool == 'totalseg' and self.segmentation.busy):
+        if self._closed or self._tool:
             return
         from voxplane.infrastructure import managed_ai
         self._message_tool = tool
@@ -204,6 +330,9 @@ class CtAnalysisController(QObject):
             self._message_scope = None
         self._tool, self._target = tool, target
         self._cancel = cancel = Event()
+        package = next((t['tool'] for t in self.taskCatalog if t['id'] == tool), tool)
+        if self._batch:
+            self._batch.states[tool] = dict(state='installing', message=message('ctAi.preparing'))
         self._set_message(message('ctAi.preparing'))
         def report(stage):
             fixed = {'Preparing verified installer': 'ctAi.preparing', 'Installing locked dependencies': 'ctAi.dependencies',
@@ -214,16 +343,16 @@ class CtAnalysisController(QObject):
                 stage = message('ctAi.python', version=stage.removeprefix('Installing Python '))
             elif stage.startswith('Downloading '):
                 stage = message('ctAi.download', file=stage.removeprefix('Downloading '))
-            self._progress.emit(stage)
+            self._progress.emit(('installing', stage))
 
         def work():
             try:
-                paths = managed_ai.install(tool, cancel, report, root=self.root)
+                paths = managed_ai.install(package, cancel, report, root=self.root)
                 if cancel.is_set():
                     raise InterruptedError()
                 result = None
                 if target is not None:
-                    self._progress.emit(message('ctAi.running'))
+                    self._progress.emit(('running', message('ctAi.running')))
                     result = _analyze(tool, paths, *target[1:], cancel)
                 return paths, result, ''
             except InterruptedError:
@@ -241,49 +370,94 @@ class CtAnalysisController(QObject):
         tool, target = self._tool, self._target
         source_series, self._source_series = self._source_series, None
         self._tool, self._target = '', None
-        if self._cancel.is_set():
+        batch = self._batch
+        cancelled = self._cancel.is_set()
+        if cancelled:
             error = message('ctAi.cancelled')
-        if error:
-            self._set_message(error)
-            return
-        if tool == 'totalseg':
-            self.segmentation.settings.setValue('services', 'segmentationPython', str(paths.python))
-            self.segmentation.settings.setValue('services', 'segmentationWeights', str(paths.models))
-            self.segmentation.checkEnvironment()
-        if target is not None:
-            tab, volume, phase, _ = target
-            tab = tab()
-            voi = getattr(tab, '_voi_controller', None)
-            from shiboken6 import isValid
-            if (tab is None or not isValid(tab) or voi is None or voi._closed
-                    or self.catalog.get_series(volume.series_uid) is not source_series):
-                self._set_message(message('autoSeg.changed'))
-                return
-            current = voi.sources.get(volume.series_uid) if voi._phase == phase and voi._phase_ready else None
-            if current is not None and (current.fingerprint != volume.fingerprint
-                    or current.geometry != volume.geometry
-                    or (not volume.fingerprint and current.modality_pixels is not volume.modality_pixels)):
-                self._set_message(message('autoSeg.changed'))
-                return
-            key = group_key(volume, phase)
-            if not hasattr(tab, '_ct_analysis'):
-                tab._ct_analysis = {}
-            group = tab._ct_analysis.setdefault(key, {})
-            if tool == 'radiomics':
-                group.setdefault('radiomics', {})[result['maskId']] = result
-            else:
-                previous = group.get('nodules', {})
-                if previous.get('checkpoint_sha256') == result.get('checkpoint_sha256'):
-                    reviews = {tuple(row['box_lps_mm']): row['review'] for row in previous.get('candidates', [])
-                               if 'review' in row}
-                    for row in result['candidates']:
-                        decision = reviews.get(tuple(row['box_lps_mm']))
-                        if decision:
-                            row['review'] = decision
-                group['nodules'] = result
+        if not error:
+            try:
+                if tool == 'totalseg' and target is None:
+                    self.segmentation.settings.setValue('services', 'segmentationPython', str(paths.python))
+                    self.segmentation.settings.setValue('services', 'segmentationWeights', str(paths.models))
+                    self.segmentation.checkEnvironment()
+                elif target is not None:
+                    self._publish(tool, result, target, source_series)
+            except (ValueError, RuntimeError, OSError) as exc:
+                error = error_message(exc)
+        text = error or message('ctAi.finished' if target else 'ctAi.installed')
+        if batch:
+            state = 'cancelled' if cancelled else 'failed' if error else 'completed'
+            batch.states[tool] = dict(state=state, message=text)
+            if cancelled or not self._valid_source(target, source_series):
+                for queued in batch.remaining:
+                    batch.states[queued] = dict(state='cancelled', message=message('ctAi.cancelled'))
+                batch.remaining.clear()
+        self._set_message(text)
+        if batch:
+            self._next_task()
+
+    def _valid_source(self, target, series):
+        from shiboken6 import isValid
+        ref, volume, phase, _ = target
+        tab = ref()
+        if tab is None or not isValid(tab) or self.catalog.get_series(volume.series_uid) is not series:
+            return False
+        voi = getattr(tab, '_voi_controller', None)
+        if voi is None or voi._closed:
+            return False
+        current = voi.sources.get(volume.series_uid) if voi._phase == phase and voi._phase_ready else None
+        return current is None or (current.fingerprint == volume.fingerprint and current.geometry == volume.geometry
+                                   and (bool(volume.fingerprint) or current.modality_pixels is volume.modality_pixels))
+
+    def _publish(self, tool, result, target, series):
+        if not self._valid_source(target, series):
+            raise ValueError(message('autoSeg.changed'))
+        ref, volume, phase, _ = target
+        tab = ref()
+        key = group_key(volume, phase)
+        groups = getattr(tab, '_ct_analysis', {})
+        group = groups.get(key, {})
+        if tool == 'radiomics':
+            group.setdefault('radiomics', {})[result['maskId']] = result
+        else:
+            previous = selected_run(group, tool)
+            records, evaluations = [], {}
+            if tool == 'renalCysts':
+                result, records, evaluations = result
+            elif previous.get('checkpoint_sha256') == result.get('checkpoint_sha256'):
+                reviews = {tuple(row['box_lps_mm']): row['review'] for row in previous.get('candidates', [])
+                           if 'review' in row}
+                for row in result['candidates']:
+                    decision = reviews.get(tuple(row['box_lps_mm']))
+                    if decision:
+                        row['review'] = decision
+            catalog = next(t for t in self.taskCatalog if t['id'] == tool)
+            run_id = uuid4().hex
+            result.update(runId=run_id, batchId=self._batch.id, series=volume.series_uid, phase=phase,
+                          fingerprint=volume.fingerprint, model=result.get('model') or catalog['model'],
+                          version=result.get('version') or result.get('bundle_version') or catalog['version'],
+                          completed=datetime.now(timezone.utc).isoformat(timespec='seconds'))
+            if len(task_runs(group, tool)) >= 4096:
+                raise ValueError(message('seg.tooLarge'))
+            if records:
+                from voxplane.core.workspace_state import MAX_MASK_VOXELS, dumps
+                voi = tab.voiController
+                if sum(r['mask'].size for r in [*voi.records, *records] if 'mask' in r) > MAX_MASK_VOXELS:
+                    raise ValueError(message('seg.tooLarge'))
+                for record in records:
+                    record['analysis_run_id'] = run_id
+                dumps({'voi': [*voi.records, *records]})
+                voi.add_masks(records, evaluations, select_first=False)
+            group.setdefault('runs', {}).setdefault(tool, []).append(result)
+            group.setdefault('selectedRuns', {})[tool] = run_id
+            if tool == 'nodules':
                 group.pop('selectedCandidate', None)
-            self._updated(tab)
-        self._set_message(message('ctAi.finished' if target else 'ctAi.installed'))
+        groups[key] = group
+        tab._ct_analysis = groups
+        if tool == 'renalCysts':
+            tab.voiController.itemsChanged.emit()
+            tab.voiController.masksChanged.emit()
+        self._updated(tab)
 
     def _updated(self, tab):
         tab._voi_controller._overlay_cache.clear()
@@ -302,8 +476,8 @@ class CtAnalysisController(QObject):
     @Slot(QObject, str, result='QVariantMap')
     def resultFor(self, tab, tool):
         group = self._group(tab)
-        if tool == 'nodules':
-            return group.get('nodules', {})
+        if tool in ('nodules', 'renalCysts'):
+            return selected_run(group, tool)
         if tool == 'radiomics' and group:
             voi, volume = _context(tab)
             result = group.get('radiomics', {}).get(voi.selectedId)
@@ -331,8 +505,10 @@ class CtAnalysisController(QObject):
     @Slot(QObject, int)
     def locate(self, tab, index):
         group = self._group(tab)
-        rows = group.get('nodules', {}).get('candidates', [])
+        rows = selected_run(group, 'nodules').get('candidates', [])
         if 0 <= index < len(rows):
+            if not tab.voiController.enabled:
+                tab.voiController.setEnabled(True)
             group['selectedCandidate'] = index
             tab._handle_crosshair_center_change_requested(tuple(rows[index]['center_lps_mm']))
             self._updated(tab)
@@ -340,25 +516,18 @@ class CtAnalysisController(QObject):
     @Slot(QObject, int, result=bool)
     def editCandidate(self, tab, index):
         context = _context(tab, starting=True)
-        detection = self._group(tab).get('nodules', {})
+        detection = selected_run(self._group(tab), 'nodules')
         candidates = detection.get('candidates', [])
         if not context or not 0 <= index < len(candidates):
             return False
         voi, volume = context
         source = dict(fingerprint=volume.fingerprint, checkpoint=detection.get('checkpoint_sha256', ''),
                       box=candidates[index]['box_lps_mm'])
-        mask = next((r for r in voi.current_records if r['series'] == volume.series_uid
-                     and r.get('nodule_candidate') == source), None)
-        if mask is None:
+        if not self.selectLesionMask(tab, 'nodules', index):
             name = localize(message('ctAi.lesionNumber', number=index + 1))
             if not voi.create_empty_segment(name, nodule_candidate=source):
                 return False
         else:
-            voi.select(mask['id'])
-            if not mask['visible']:
-                voi.toggleVisible(mask['id'])
-            if not voi.enabled:
-                voi.setEnabled(True)
             voi.setEditMode('paint')
         self.locate(tab, index)
         return True
@@ -371,10 +540,79 @@ class CtAnalysisController(QObject):
 
     @Slot(QObject, int, str)
     def review(self, tab, index, decision):
-        rows = self._group(tab).get('nodules', {}).get('candidates', [])
-        if 0 <= index < len(rows) and decision in ('pending', 'accepted', 'dismissed'):
-            rows[index]['review'] = decision
+        self.reviewLesion(tab, 'nodules', index, decision)
+
+    def _lesion(self, tab, task, index):
+        result = selected_run(self._group(tab), task)
+        rows = result.get('candidates' if task == 'nodules' else 'lesions', [])
+        return rows[index] if 0 <= index < len(rows) else None
+
+    @Slot(QObject, str, int, str)
+    def reviewLesion(self, tab, task, index, decision):
+        row = self._lesion(tab, task, index)
+        if row is not None and decision in DECISIONS:
+            row['review'] = decision
             self._updated(tab)
+
+    @Slot(QObject, str, int)
+    def locateLesion(self, tab, task, index):
+        row = self._lesion(tab, task, index)
+        if row is None:
+            return
+        if task == 'nodules':
+            self.locate(tab, index)
+        else:
+            self.hideBox(tab)
+            self.setLesionVisible(tab, task, index, True)
+            tab._handle_crosshair_center_change_requested(tuple(row['center_lps_mm']))
+
+    @Slot(QObject, str, int, bool)
+    def setLesionVisible(self, tab, task, index, visible):
+        row = self._lesion(tab, task, index)
+        if task != 'renalCysts' or not row:
+            return
+        voi = tab.voiController
+        mask = next((r for r in voi.current_records if r['id'] == row['id']), None)
+        if mask is not None:
+            if visible and not voi.enabled:
+                voi.setEnabled(True)
+            if mask['visible'] != visible:
+                voi.toggleVisible(mask['id'])
+
+    @Slot(QObject, str, int, result=bool)
+    def selectLesionMask(self, tab, task, index):
+        row = self._lesion(tab, task, index)
+        context = _context(tab, starting=True)
+        if not row or not context:
+            return False
+        voi, volume = context
+        if task == 'nodules':
+            detection = selected_run(self._group(tab), task)
+            source = dict(fingerprint=volume.fingerprint, checkpoint=detection.get('checkpoint_sha256', ''),
+                          box=row['box_lps_mm'])
+            mask = next((r for r in voi.current_records if r['series'] == volume.series_uid
+                         and r.get('nodule_candidate') == source), None)
+        else:
+            mask = next((r for r in voi.current_records if r['id'] == row['id']
+                         and r['series'] == volume.series_uid), None)
+        if mask is None:
+            return False
+        voi.select(mask['id'])
+        if not mask['visible']:
+            voi.toggleVisible(mask['id'])
+        if not voi.enabled:
+            voi.setEnabled(True)
+        return True
+
+    @Slot(QObject, str, int, result=bool)
+    def editLesion(self, tab, task, index):
+        if task == 'nodules':
+            return self.editCandidate(tab, index)
+        if not self.selectLesionMask(tab, task, index):
+            return False
+        tab.voiController.setEditMode('paint')
+        self.locateLesion(tab, task, index)
+        return True
 
     @Slot(QObject)
     def exportResults(self, tab):

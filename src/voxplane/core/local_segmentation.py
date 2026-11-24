@@ -32,7 +32,7 @@ def same_grid(shape, affine, expected_shape, expected_affine):
     return bool(np.max(distances) <= .001)
 
 
-def read_results(root, volume, organs, *, phase=None, cancelled=lambda: False):
+def read_results(root, volume, organs, *, phase=None, cancelled=lambda: False, allow_empty=False):
     root = Path(root).resolve()
     document = json.loads((root / 'result.json').read_text(encoding='utf-8'))
     if document.get('protocol') != 1 or set(document.get('outputs', {})) != set(organs):
@@ -60,7 +60,7 @@ def read_results(root, volume, organs, *, phase=None, cancelled=lambda: False):
                 'source_fingerprint': volume.fingerprint})
         records.append(record)
         evaluations[record['id']] = evaluation
-    if not records:
+    if not records and not allow_empty:
         raise ValueError(_msg('autoSeg.empty'))
     if sum(r['mask'].size for r in records) > MAX_MASK_VOXELS:
         raise ValueError(_msg('seg.tooLarge'))

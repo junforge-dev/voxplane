@@ -71,6 +71,31 @@ def to_nifti(root):
     return source
 
 
+def renal_cyst_masks(input_path, output_dir, organs, device):
+    """Infer with anatomical context, then export only the requested cyst classes."""
+    import nibabel as nib
+    import numpy as np
+    from totalsegmentator.map_to_binary import class_map
+    from totalsegmentator.python_api import totalsegmentator
+
+    if set(organs) != {'kidney_cyst_left', 'kidney_cyst_right'}:
+        raise ValueError('Expected both renal cyst classes')
+    # roi_subset first crops around the cyst itself. That second pass can
+    # erase a genuine full-field prediction by discarding the kidney context.
+    image = totalsegmentator(input_path, None, task='total', fast=True, ml=True,
+                             device=device, nr_thr_resamp=2, nr_thr_saving=1)
+    labels = np.asanyarray(image.dataobj)
+    valid_ids = [0, *class_map['total']]
+    if (labels.ndim != 3 or labels.dtype.kind not in 'iu'
+            or any(not np.isin(slab, valid_ids).all() for slab in labels)):
+        raise ValueError('Invalid TotalSegmentator class map')
+    output_dir.mkdir()
+    for index, name in class_map['total'].items():
+        if name in organs:
+            mask = nib.Nifti1Image((labels == index).astype(np.uint8), image.affine)
+            nib.save(mask, output_dir / (name + '.nii.gz'))
+
+
 def main():
     mode, root_text = sys.argv[1:3]
     root=Path(root_text)
@@ -105,8 +130,11 @@ def main():
     import SimpleITK as sitk
     source=to_nifti(root)
     event('stage', stage='running')
-    totalsegmentator(root/'source.nii.gz',root/'masks',task='total',fast=True,
-        robust_crop=True,roi_subset=organs,device=device,nr_thr_resamp=2,nr_thr_saving=1)
+    if mode == 'renal-cysts':
+        renal_cyst_masks(root/'source.nii.gz', root/'masks', organs, device)
+    else:
+        totalsegmentator(root/'source.nii.gz',root/'masks',task='total',fast=True,
+            robust_crop=True,roi_subset=organs,device=device,nr_thr_resamp=2,nr_thr_saving=1)
     event('stage',stage='validating')
     outputs={}
     for organ in organs:
@@ -117,6 +145,8 @@ def main():
         outputs[organ]=filename
     result=dict(protocol=1,version=info['version'],device=device,model='total-fast-297',
         completed_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),outputs=outputs)
+    if 'source' in request:
+        result['source'] = request['source']
     (root/'result.json').write_text(json.dumps(result),encoding='utf-8')
 
 

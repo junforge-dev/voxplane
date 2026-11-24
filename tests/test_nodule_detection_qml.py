@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QObject, QPointF, Qt
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 
@@ -42,13 +42,10 @@ def sphere_series(tmp_path):
     return _build_series_record(instances)
 
 
-def button(dialog, caption):
-    def target():
-        return next((item for item in descendants(dialog.property("contentItem"))
-                     if item.isVisible() and item.property("text") == caption
-                     and item.metaObject().indexOfSignal("clicked()") >= 0), None)
-    wait_until(lambda: target() is not None)
-    return target()
+def panel_click(window, name):
+    item = find(window, name)
+    item.forceActiveFocus(Qt.TabFocusReason)
+    click(window, item)
 
 
 def overlays(tab):
@@ -98,22 +95,25 @@ def test_run_review_locate_restore_and_hide(sidebar_scene, tmp_path, monkeypatch
         monkeypatch.setattr("voxplane.ui.controller.ct_analysis_controller.run_process", run_worker)
 
     click(window, find(window, "primaryTool-segmentation"))
-    click(window, find(window, "ctAiOpen_nodules"))
-    dialog = window.findChild(QObject, "ctAnalysisDialog")
-    assert dialog.property("visible")
-    click(window, find(window, "ctAiAnalyze"))
-    wait_until(lambda: not analysis.activeTool, timeout=90000)
+    assert not app.settingsController.values["services"]["aiEnabled"]
+    click(window, find(window, "ctAiOpen"))
+    panel = find(window, "ctTaskPanel")
+    panel_click(window, "ctAiEnable")
+    assert app.settingsController.values["services"]["aiEnabled"] and not analysis.activeTool
+    panel_click(window, "ctAiTask_nodules")
+    panel_click(window, "ctAiAnalyze")
+    wait_until(lambda: not analysis.activeTool, timeout=180000)
     rows = analysis.resultFor(tab, "nodules").get("candidates", [])
     assert rows, analysis.statusMessage
     assert find(window, "ctAnalysisStatus").property("text") == "Analysis complete"
     assert np.linalg.norm(np.array(rows[0]["center_lps_mm"]) - expected) < 2
     assert find(window, "ctAnalysisRows").property("count") == len(rows)
-    combo = next(i for i in descendants(dialog.property("contentItem")) if i.property("choices") is not None)
+    combo = find(window, "ctAiReview")
     combo.forceActiveFocus()
     QTest.keyClick(window, Qt.Key_Down)
     wait_until(lambda: analysis.resultFor(tab, "nodules")["candidates"][0].get("review") == "accepted")
-    click(window, button(dialog, "Locate"))
-    wait_until(lambda: not dialog.property("visible") and len(overlays(tab)) == 3)
+    panel_click(window, "ctAiLocate")
+    wait_until(lambda: panel.isVisible() and len(overlays(tab)) == 3)
     center = np.asarray(rows[0]["center_lps_mm"])
     views = [v for v in tab.viewports_by_id.values() if v.viewportType in ("axial", "coronal", "sagittal")]
     # A large detection can intersect the old slices too. Wait for the actual
@@ -131,14 +131,13 @@ def test_run_review_locate_restore_and_hide(sidebar_scene, tmp_path, monkeypatch
     wait_until(lambda: amber_pixels(window) > 30)
     assert window.grabWindow().save(str(tmp_path / "located.png"))
 
-    click(window, find(window, "ctAiOpen_nodules"))
-    click(window, find(window, "ctAiEditCandidate_0"))
+    panel_click(window, "ctAiEditCandidate")
     voi = tab.voiController
     assert voi.editMode == "paint" and len(voi.records) == 1
     lesion = voi.records[0]
     assert not lesion["mask"].any() and lesion["name"] == "Candidate lesion 1"
     # Place a brush stroke in the visible axial canvas.
-    wait_until(lambda: not dialog.property("visible") and not any(v.render_pending for v in views))
+    wait_until(lambda: not any(v.render_pending for v in views))
     axial = next(v for v in views if v.viewportType == "axial")
     pixel = next(item for item in descendants(window.contentItem())
                  if item.objectName() == "dicomPixelLayer" and _owner(item) is axial)
@@ -175,14 +174,129 @@ def test_run_review_locate_restore_and_hide(sidebar_scene, tmp_path, monkeypatch
     wait_until(lambda: len(overlays(tab)) == 3)
     assert analysis.resultFor(tab, "nodules")["candidates"][0]["review"] == "accepted"
     np.testing.assert_allclose(tab._target_mpr_state.frame.center_patient, rows[0]["center_lps_mm"])
-    click(window, find(window, "ctAiOpen_nodules"))
-    dialog = window.findChild(QObject, "ctAnalysisDialog")
-    click(window, button(dialog, "Hide candidate box"))
-    QTest.keyClick(window, Qt.Key_Escape)
-    wait_until(lambda: not dialog.property("visible") and not overlays(tab))
+    app.settingsController.setValue("services", "aiEnabled", False)
+    click(window, find(window, "ctAiOpen"))
+    assert find(window, "ctAiEnable").isVisible()
+    panel_click(window, "ctAiHideBox")
+    wait_until(lambda: not overlays(tab))
     wait_until(lambda: amber_pixels(window) < 30)
-    click(window, find(window, "ctAiOpen_nodules"))
-    click(window, find(window, "ctAiEditCandidate_0"))
+    panel_click(window, "ctAiEditCandidate")
     assert len(tab.voiController.records) == 1 and tab.voiController.selectedId == lesion["id"]
     np.testing.assert_array_equal(tab.voiController.records[0]["mask"], expected_mask)
+    assert not warnings, warnings
+
+
+def test_ct_panel_opt_in_queue_cancel_retry_and_zero(sidebar_scene, monkeypatch, tmp_path):
+    from threading import Event
+    import voxplane.ui.controller.ct_analysis_controller as ct_analysis
+
+    window, app, records, warnings = sidebar_scene
+    window.resize(1280, 800)
+    app.languageController.selectLanguage("en-US")
+    workspace = app.workspaceController
+    workspace.createTab(records[0].series_instance_uid, "CT AI task queue", "mpr")
+    wait_until(lambda: workspace.activeLoadState.status == "ready")
+    tab = workspace.activeTab
+    analysis = app.ctAnalysisController
+    entered, release = Event(), Event()
+    calls = []
+    fail_renal = True
+
+    def install(tool, cancel, progress, **kwargs):
+        calls.append(tool)
+        entered.set()
+        assert release.wait(10)
+        return SimpleNamespace()
+
+    def analyze(task, paths, volume, phase, mask, cancel):
+        nonlocal fail_renal
+        if task == "renalCysts":
+            if fail_renal:
+                fail_renal = False
+                raise RuntimeError("temporary model failure")
+            return dict(model="total", version="test", lesions=[]), [], {}
+        return dict(model="lung_nodule_ct_detection", candidates=[], checkpoint_sha256="fixture")
+
+    monkeypatch.setattr(managed_ai, "status", lambda *args, **kwargs: "available")
+    monkeypatch.setattr(managed_ai, "install", install)
+    monkeypatch.setattr(ct_analysis, "_analyze", analyze)
+    click(window, find(window, "primaryTool-segmentation"))
+    assert not any(i.isVisible() and i.objectName() == "automaticSegmentationButton"
+                   for i in descendants(window.contentItem()))
+    click(window, find(window, "ctAiOpen"))
+    assert not any(i.isVisible() and i.objectName() == "ctAiResultsTask" for i in descendants(window.contentItem()))
+    assert "Settings → AI" in find(window, "ctAiOptInHelp").property("text")
+    assert window.grabWindow().save(str(tmp_path / "task-opt-in.png"))
+    panel_click(window, "ctAiEnable")
+    assert not calls and not analysis.activeTool
+    panel_click(window, "ctAiTask_nodules")
+    panel_click(window, "ctAiTask_renalCysts")
+    run = find(window, "ctAiAnalyze")
+    assert run.property("text") == "Install and analyze"
+    needs = find(window, "ctAiDownloadSummary").property("text")
+    assert "TotalSegmentator CT" in needs and "10 GiB" in needs
+    assert "MONAI Lung Nodule CT Detection" in needs and "4 GiB" in needs
+    try:
+        panel_click(window, "ctAiAnalyze")
+        wait_until(entered.is_set)
+        assert find(window, "ctAiState_renalCysts").property("text").startswith("Queued")
+        assert find(window, "ctAiState_nodules").property("text").startswith("Installing")
+        assert run.property("text") == "Cancel task" and run.isEnabled()
+        assert window.grabWindow().save(str(tmp_path / "task-queue.png"))
+        panel_click(window, "ctAiAnalyze")
+    finally:
+        release.set()
+    wait_until(lambda: not analysis.activeTool)
+    assert calls == ["nodules"]
+    assert find(window, "ctAiState_renalCysts").property("text").startswith("Cancelled")
+    assert run.property("text") == "Retry unfinished tasks"
+    panel_click(window, "ctAiAnalyze")
+    wait_until(lambda: not analysis.activeTool)
+    assert calls == ["nodules", "nodules", "totalseg"]
+    assert "temporary model failure" in find(window, "ctAiState_renalCysts").property("text")
+    assert run.property("text") == "Retry unfinished tasks"
+    panel_click(window, "ctAiAnalyze")
+    wait_until(lambda: not analysis.activeTool)
+    assert calls == ["nodules", "nodules", "totalseg", "totalseg"]
+    assert len(analysis.runsFor(tab, "nodules")) == 1
+    assert run.property("text") == "Run selected tasks again"
+    assert analysis.resultFor(tab, "renalCysts")["lesions"] == []
+    assert "Findings: 0" in find(window, "ctAiResultSummary").property("text")
+    assert find(window, "ctAiRuns").property("count") == 1
+    assert window.grabWindow().save(str(tmp_path / "task-results.png"))
+    assert not warnings, warnings
+
+
+def test_saved_renal_mask_visibility_and_deleted_mask_actions(sidebar_scene):
+    from test_ct_radiomics_qml import add_mask
+    from voxplane.core.ct_analysis_state import group_key
+
+    window, app, records, warnings = sidebar_scene
+    app.languageController.selectLanguage("en-US")
+    workspace = app.workspaceController
+    workspace.createTab(records[0].series_instance_uid, "Saved renal findings", "mpr")
+    wait_until(lambda: workspace.activeLoadState.status == "ready")
+    tab = workspace.activeTab
+    record = add_mask(tab, (0, 42, 39), "Renal finding")
+    voi = tab.voiController
+    volume = tab.activeViewport._voi_volume
+    center = (volume.geometry.voxel_to_patient @ [1, 45, 42, 1])[:3]
+    report = dict(model="total-fast-297", version="2.18.0", completed="2026-11-24", runId="saved-run",
+                  lesions=[dict(id=record["id"], center_lps_mm=center.tolist(), volume_ml=0.2,
+                                number=1, side="left", review="pending")])
+    tab._ct_analysis = {group_key(volume, voi._phase): {"runs": {"renalCysts": [report]}}}
+    voi.setEnabled(False)
+    click(window, find(window, "ctAiOpen"))
+    assert not app.settingsController.values["services"]["aiEnabled"]
+    assert find(window, "ctAiResultsTask").property("count") == 1
+    assert find(window, "ctAiLesionGeometry").property("text").startswith("Original model estimate")
+    visible = find(window, "ctAiShowMask")
+    assert not visible.property("checked")
+    panel_click(window, "ctAiShowMask")
+    assert voi.enabled and voi.items[0]["visible"] and visible.property("checked")
+    assert find(window, "ctAiEditCandidate").isEnabled() and find(window, "ctAiLesionRadiomics").isEnabled()
+    voi.remove(record["id"])
+    assert not find(window, "ctAiEditCandidate").isEnabled() and not find(window, "ctAiLesionRadiomics").isEnabled()
+    assert "removed" in find(window, "ctAiLesionNotice").property("text")
+    assert find(window, "ctAiLocate").isEnabled() and find(window, "ctAiReview").isEnabled()
     assert not warnings, warnings

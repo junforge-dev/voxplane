@@ -64,6 +64,7 @@ class LocalSegmentationController(QObject):
     def __init__(self, settings, catalog, parent=None, *, cache=None):
         super().__init__(parent)
         self.settings, self.catalog = settings, catalog
+        self.ct_job_busy = lambda: False
         self._temporary_cache = tempfile.TemporaryDirectory(prefix='voxplane-local-segmentation-') if cache is False else None
         self._cache = Path((self._temporary_cache.name if self._temporary_cache else cache) or Path(QStandardPaths.writableLocation(QStandardPaths.CacheLocation)) / 'local-segmentation')
         try:
@@ -109,7 +110,11 @@ class LocalSegmentationController(QObject):
     @Property(int,notify=changed)
     def targetPhase(self): return self._target[3] if self._target is not None and self._target[3] is not None else -1
     @Property(bool,notify=changed)
-    def ready(self): return bool(self._environment.get('model_ready'))
+    def aiEnabled(self):
+        return self.settings.section('services')['aiEnabled']
+
+    @Property(bool,notify=changed)
+    def ready(self): return self.aiEnabled and bool(self._environment.get('model_ready'))
     @translated_property('QVariantList',notify=_i18n_organs,notify_name='_i18n_organs',source_notify='changed')
     def organs(self):
         selected=set(self.settings.values['services']['segmentationOrgans'])
@@ -129,6 +134,8 @@ class LocalSegmentationController(QObject):
     def environmentState(self): return self._environment_state
     @translated_property(str,notify=_i18n_environmentMessage,notify_name='_i18n_environmentMessage',source_notify='changed')
     def environmentMessage(self):
+        if not self.aiEnabled:
+            return _msg('ai.disabled')
         return self._environment_message or _msg('autoSeg.'+self._environment_state)
     @translated_property(str,notify=_i18n_compatibilityMessage,notify_name='_i18n_compatibilityMessage',source_notify='changed')
     def compatibilityMessage(self):
@@ -147,14 +154,24 @@ class LocalSegmentationController(QObject):
     @Slot(str)
     def _settings_changed(self, section):
         if section=='services':
-            config=self._configuration()
-            if config != getattr(self,'_checked_config',None):
+            if not self.aiEnabled and self.busy:
+                self.cancel()
+            config = self._configuration() if self.aiEnabled else None
+            if config is None or config != getattr(self,'_checked_config',None):
                 self._environment={}
                 self._environment_state='idle';self._environment_message=''
         self.changed.emit()
 
     def _configuration(self):
-        values=self.settings.values['services']
+        values=self.settings.section('services')
+        if not values['aiEnabled']:
+            return values['segmentationPython'], values['segmentationWeights']
+        if not values['segmentationPython']:
+            from voxplane.infrastructure.managed_ai import paths
+            managed = paths('totalseg')
+            if managed:
+                weights = values['segmentationWeights'] or managed.models
+                return str(managed.python), str(normalize_weights(weights))
         if self._discovered_python is None:
             self._discovered_python=discover_python()
         python=values['segmentationPython'] or self._discovered_python
@@ -225,9 +242,21 @@ class LocalSegmentationController(QObject):
             self.cancel()
         self.changed.emit()
 
+    def _can_start_worker(self):
+        if self.busy or self._closed:
+            return False
+        if not self.aiEnabled:
+            self._fail(_msg('ai.disabled'))
+            return False
+        if self.ct_job_busy():
+            self._fail(_msg('ai.busy'))
+            return False
+        return True
+
     @Slot()
     def checkEnvironment(self):
-        if self.busy or self._closed:return
+        if not self._can_start_worker():
+            return
         self._discovered_python=None
         python,weights=self._configuration()
         self._environment={};self._environment_state='checking';self._environment_message=''
@@ -239,7 +268,8 @@ class LocalSegmentationController(QObject):
 
     @Slot()
     def start(self):
-        if self.busy or self._closed:return
+        if not self._can_start_worker():
+            return
         if not self._target:self._fail(_msg('autoSeg.noTarget'));return
         if not self.ready:self.checkEnvironment();return
         if not self.deviceAvailable:self._fail(_msg('autoSeg.deviceUnavailable'));return
@@ -380,6 +410,8 @@ class LocalSegmentationController(QObject):
                 used.add(color);record['color']=color;record['name']=names.get(record['name'],record['name'])
             dumps({'voi':[*voi.records,*records]})
             self._state='importing';self.changed.emit()
+            if self._cancel.is_set():
+                return
             voi.add_masks(records,evaluations)
             self._pending=None;self._state='done';self._timer.stop()
             self._message=_msg('autoSeg.done',count=len(records))

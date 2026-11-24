@@ -429,7 +429,7 @@ ApplicationWindow {
         CenterSections.CenterPanel {
             id: centerView
             objectName: "centerPanel"
-            Layout.minimumWidth: rightPanel.showRadiomics && window.compactToolsRequired
+            Layout.minimumWidth: rightPanel.workspaceOpen && window.compactToolsRequired
                 ? Math.max(1, window.width - workspaceRow.horizontalOverhead
                     - (window.detached ? 0 : seriesSidebar.width) - rightPanel.actualWidth)
                 : window.minimumReadingWidth
@@ -451,7 +451,7 @@ ApplicationWindow {
             canToggleToolsPanel: rightPanel.enabled && !window.compactToolsRequired
             onToggleToolsPanel: {
                 const collapse = !rightPanel.collapsed
-                rightPanel.showRadiomics = false
+                rightPanel.workspacePage = ""
                 appController.settingsController?.setValue("layout", "rightPanelCollapsed", collapse)
             }
         }
@@ -479,8 +479,8 @@ ApplicationWindow {
                 - (window.detached ? 0 : seriesSidebar.width) - window.minimumReadingWidth))
             readonly property real desiredWidth: dragWidth >= 0 ? dragWidth
                 : (appController.settingsController?.values.layout.rightPanelWidth ?? 300)
-            collapsed: !showRadiomics && (window.rightCollapsedByUser || window.compactToolsRequired)
-            readonly property real actualWidth: collapsed ? 44 : Math.min(widthLimit, showRadiomics ? Math.max(desiredWidth, 340) : desiredWidth)
+            collapsed: !workspaceOpen && (window.rightCollapsedByUser || window.compactToolsRequired)
+            readonly property real actualWidth: collapsed ? 44 : Math.min(widthLimit, workspaceOpen ? Math.max(desiredWidth, 340) : desiredWidth)
             enabled: !["loading", "error"].includes(window.workspaceController.activeLoadState?.status ?? "")
             onManualRequested: chapter => window.workspaceController.openManual(chapter)
             exportController: window.exportController

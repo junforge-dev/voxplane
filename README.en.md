@@ -78,15 +78,16 @@ Go from CT viewing to editable organ segmentation in the same workspace:
 
 [![VoxPlane automatic segmentation workflow: synthetic phantom selection, failure, retry and successful import](docs/screenshots/en/49-ai-workflow-voxplane-2.6.0.gif)](docs/screenshots/en/48-ai-complete-voxplane-2.6.0.png)
 
-Recorded in the current application using a synthetic phantom and simulated inference output to demonstrate selection, failure, retry and successful import; this does not indicate model accuracy or runtime. Use **Settings → AI** to install TotalSegmentator and the CT fast model or select an existing environment. Review and refine automatic results.
+Recorded in the current application using a synthetic phantom and simulated inference output to demonstrate selection, failure, retry and successful import; this does not indicate model accuracy or runtime. Enable local AI in **Settings → AI** to install TotalSegmentator and the CT fast model or select an existing environment. Review and refine automatic results.
 
 [Setup and workflow guide](https://junforge-dev.github.io/voxplane/en/segmentation.html) · [TotalSegmentator project](https://github.com/wasserth/TotalSegmentator)
 
-## Lung nodule candidates and lesion radiomics
+## CT lesion analysis and radiomics
 
-1. Open a chest CT in MPR or 4D. Choose **Segmentation → Lung nodule candidates → Install and analyze**. The first run downloads an isolated runtime and the MONAI model. Subsequent inference runs locally.
-2. Choose **Locate** to review a candidate box in all three planes and mark it as retained or dismissed. Choose **Edit lesion** to draw its 3D mask with the brush or revise it with the eraser. Select the same candidate to resume editing. You can also import an existing mask from the segmentation panel.
-3. Select the lesion mask, open **Lesion radiomics**, and confirm the mask. The right sidebar shows 14 shape, first-order intensity and texture features calculated on the native CT grid. Hover over a row for its meaning or export the table as CSV. Edits mark the results as out of date. Confirm the revised mask and rerun to update them. The workspace saves reviews, masks and reports.
+1. Open **CT AI analysis** in the CT sidebar and enable local AI. Select the tasks and choose **Install and analyze**. AI starts switched off. Enabling it alone downloads nothing. **Settings → AI** lists compatible platforms, devices and disk requirements and lets you install each model ahead of time.
+2. Open a calibrated CT in MPR or 4D. In the lesion analysis panel, select lung nodules, renal cysts or both and start the analysis. Review the results for the current series and phase. MONAI returns nodule boxes and scores. TotalSegmentator provides editable kidney cyst masks.
+3. Locate a lesion in the three planes, review its status and edit its mask as needed. Select a previous run in the sidebar to revisit its results. Saving the workspace preserves runs, masks and review decisions.
+4. In **Lesion radiomics**, confirm the 3D lesion mask to calculate 14 shape, intensity and texture features. Hover over a row for its meaning or export the table to CSV. You can also use a manually drawn or imported mask with AI switched off. Editing a mask marks its previous report as out of date. Rerun the analysis to update the report before exporting.
 
 [MONAI lung nodule detector](https://huggingface.co/MONAI/lung_nodule_ct_detection) · [PyRadiomics](https://pyradiomics.readthedocs.io/)
 

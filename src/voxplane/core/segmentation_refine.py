@@ -79,8 +79,8 @@ def brush(mask, offset, geometry, shape, start, end, diameter, *, erase=False, n
     return (mask, offset) if result is None else (result, lo)
 
 
-def connected_component(mask, seed):
-    """6-connected component, using runs to avoid a Python object per voxel."""
+def connected_component(mask, seed, *, fully_connected=False):
+    """Flood fill by row runs, using face adjacency or all 26 neighbors."""
     seed = tuple(map(int, seed))
     if any(a < 0 or a >= b for a, b in zip(seed, mask.shape)) or not mask[seed]:
         raise ValueError("Click inside the selected segment")
@@ -88,6 +88,9 @@ def connected_component(mask, seed):
     result = np.zeros_like(mask)
     queue = deque([seed])
     nz, ny, nx = mask.shape
+    neighbors = ((-1, 0), (1, 0), (0, -1), (0, 1))
+    if fully_connected:
+        neighbors = tuple((dz, dy) for dz in (-1, 0, 1) for dy in (-1, 0, 1) if dz or dy)
     while queue:
         z, y, x = queue.popleft()
         if not remaining[z, y, x]:
@@ -99,9 +102,11 @@ def connected_component(mask, seed):
             right += 1
         remaining[z, y, left:right] = False
         result[z, y, left:right] = True
-        for zz, yy in ((z-1, y), (z+1, y), (z, y-1), (z, y+1)):
+        start, stop = (max(0, left-1), min(nx, right+1)) if fully_connected else (left, right)
+        for dz, dy in neighbors:
+            zz, yy = z + dz, y + dy
             if 0 <= zz < nz and 0 <= yy < ny:
-                line = remaining[zz, yy, left:right]
+                line = remaining[zz, yy, start:stop]
                 starts = np.flatnonzero(line & ~np.r_[False, line[:-1]])
-                queue.extend((zz, yy, left + int(a)) for a in starts)
+                queue.extend((zz, yy, start + int(a)) for a in starts)
     return result

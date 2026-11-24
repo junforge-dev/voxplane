@@ -22,6 +22,7 @@ def automatic_scene(sidebar_scene, monkeypatch):
     ws = app.workspaceController
     ws.createTab(records[0].series_instance_uid, 'Automatic segmentation', 'mpr')
     wait_until(lambda: ws.activeLoadState.status == 'ready')
+    app.settingsController.setValue("services", "aiEnabled", True)
     c = app.localSegmentationController
     app.settingsController.setValue('services', 'segmentationOrgans', ['liver'])
     c._checked_config = c._configuration()

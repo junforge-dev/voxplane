@@ -237,3 +237,38 @@ def test_existing_base_python_uses_private_venv_and_detects_removed_base(runtime
     assert any('venv' in cmd and python in cmd and result.root / 'venv' in cmd for cmd in commands)
     python.unlink()
     assert ai.status('radiomics', root=runtime) == 'available'
+
+
+@pytest.mark.parametrize("known_size", [True, False])
+def test_network_error_retries_pypi_file_on_mirror_with_verified_progress(tmp_path, monkeypatch, known_size):
+    payload = b'x' * (2**20 + 1)
+    response = io.BytesIO(payload)
+    response.headers = {'Content-Length': str(len(payload))} if known_size else {}
+    calls, events = [], []
+    def fetch(url, **kwargs):
+        calls.append(url)
+        if len(calls) == 1:
+            raise ai.error.URLError("network unreachable")
+        return response
+    monkeypatch.setattr(ai.request, 'urlopen', fetch)
+    digest = hashlib.sha256(payload).hexdigest()
+    cached = ai._download(ai.PYPI + 'test.whl', digest, tmp_path, threading.Event(), events.append)
+    assert calls == [ai.PYPI + 'test.whl', ai.TUNA_PYPI + 'packages/test.whl']
+    assert cached.read_bytes() == payload and 'Retrying via TUNA' in events
+    assert events[-1] == ai.DownloadProgress(len(payload), len(payload) if known_size else 0)
+
+
+def test_dependency_retry_uses_same_lock_and_require_hashes(runtime, monkeypatch):
+    calls = []
+    run = ai._run
+    def fail_official(command, env, work, cancel):
+        if '--require-hashes' in command:
+            calls.append((list(command), env['UV_INDEX_URL']))
+            if len(calls) == 1:
+                raise RuntimeError("error sending request")
+        return run(command, env, work, cancel)
+    monkeypatch.setattr(ai, '_run', fail_official)
+    events = []
+    ai.install('radiomics', threading.Event(), events.append, root=runtime)
+    assert calls == [(calls[0][0], 'https://pypi.org/simple'), (calls[0][0], ai.TUNA_PYPI + 'simple')]
+    assert 'Retrying via TUNA' in events

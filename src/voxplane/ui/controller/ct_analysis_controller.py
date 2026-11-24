@@ -116,6 +116,8 @@ class CtAnalysisController(QObject):
         self._message = ''
         self._message_tool = ''
         self._installation_tool = ''
+        self._preparing_package = ''
+        self._download_percent = -1
         self._message_scope = None
         self._source_series = None
         self._cancel = Event()
@@ -146,6 +148,14 @@ class CtAnalysisController(QObject):
     def installationTool(self):
         return self._installation_tool
 
+    @Property(str, notify=changed)
+    def preparingPackage(self):
+        return self._preparing_package
+
+    @Property(int, notify=changed)
+    def downloadPercent(self):
+        return self._download_percent
+
     @Property(int, notify=changed)
     def revision(self):
         return self._revision
@@ -164,9 +174,12 @@ class CtAnalysisController(QObject):
 
     @Slot(object)
     def _progress_message(self, progress):
-        if self._cancel.is_set():
+        owner, state, text, percent = progress
+        if owner is not self._cancel or owner.is_set() or not self._tool or self._closed:
             return
-        state, text = progress
+        self._download_percent = percent
+        if state == 'running':
+            self._preparing_package = ''
         if self._batch:
             self._batch.states[self._tool] = dict(state=state, message=text)
         self._set_message(text)
@@ -342,6 +355,8 @@ class CtAnalysisController(QObject):
         self._tool, self._target = tool, target
         self._cancel = cancel = Event()
         package = next((t['tool'] for t in self.taskCatalog if t['id'] == tool), tool)
+        self._preparing_package = package
+        self._download_percent = -1
         if self._batch:
             self._batch.states[tool] = dict(state='installing', message=message('ctAi.preparing'))
         self._set_message(message('ctAi.preparing'))
@@ -350,9 +365,23 @@ class CtAnalysisController(QObject):
             services = self._settings.section('services')
             options['segmentation_config'] = (services['segmentationPython'], services['segmentationWeights'])
 
+        stage_label = message('ctAi.preparing')
         def report(stage):
+            nonlocal stage_label
+            if isinstance(stage, managed_ai.DownloadProgress):
+                size = f'{stage.received / 2**20:.1f}'
+                percent = -1
+                if stage.total > 0 and stage.received <= stage.total:
+                    percent = 100 * stage.received // stage.total
+                    detail = message('ai.fileProgress', size=size, total=f'{stage.total / 2**20:.1f}', percent=percent)
+                else:
+                    detail = message('ai.bytesReceived', size=size)
+                self._progress.emit((cancel, 'installing', stage_label + ' · ' + detail, percent))
+                return
             fixed = {'Checking existing TotalSegmentator': 'ai.checkExisting', 'Using compatible Python': 'ai.usePython',
-                     'Using existing CT fast model': 'ai.useWeights',
+                     'Using existing CT fast model': 'ai.useWeights', 'Retrying via TUNA': 'ai.mirrorRetry',
+                     'Unpacking model': 'ai.unpack', 'Downloading models/model.pt': 'ai.fetchModel',
+                     'Downloading CT fast model 297': 'ai.fetchModel', 'Downloading configs/inference.json': 'ai.fetchConfig',
                      'Preparing verified installer': 'ctAi.preparing', 'Installing locked dependencies': 'ctAi.dependencies',
                      'Checking installed runtime': 'ctAi.check'}
             if stage in fixed:
@@ -361,7 +390,8 @@ class CtAnalysisController(QObject):
                 stage = message('ctAi.python', version=stage.removeprefix('Installing Python '))
             elif stage.startswith('Downloading '):
                 stage = message('ctAi.download', file=stage.removeprefix('Downloading '))
-            self._progress.emit(('installing', stage))
+            stage_label = stage
+            self._progress.emit((cancel, 'installing', stage, -1))
 
         def work():
             try:
@@ -370,7 +400,7 @@ class CtAnalysisController(QObject):
                     raise InterruptedError()
                 result = None
                 if target is not None:
-                    self._progress.emit(('running', message('ctAi.running')))
+                    self._progress.emit((cancel, 'running', message('ctAi.running'), -1))
                     result = _analyze(tool, paths, *target[1:], cancel)
                 return paths, result, ''
             except InterruptedError:
@@ -388,6 +418,8 @@ class CtAnalysisController(QObject):
         tool, target = self._tool, self._target
         source_series, self._source_series = self._source_series, None
         self._tool, self._target = '', None
+        self._preparing_package = ''
+        self._download_percent = -1
         batch = self._batch
         cancelled = self._cancel.is_set()
         if cancelled:

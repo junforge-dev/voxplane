@@ -111,7 +111,9 @@ ColumnLayout {
     Basic.ProgressBar {
         Layout.fillWidth: true
         visible: !!panel.analysis?.activeTool && panel.ownsJob
-        indeterminate: visible
+        to: 100
+        value: panel.analysis?.downloadPercent ?? -1
+        indeterminate: visible && panel.analysis.downloadPercent < 0
     }
     Note {
         objectName: "ctAnalysisStatus"

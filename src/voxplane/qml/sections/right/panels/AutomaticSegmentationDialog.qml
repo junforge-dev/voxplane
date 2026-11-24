@@ -107,8 +107,10 @@ Components.AppDialog {
         }
         Basic.ProgressBar {
             Layout.fillWidth: true
-            visible: feedback.showing
-            indeterminate: true
+            visible: feedback.showing || dialog.installing
+            to: 100
+            value: dialog.installing ? dialog.analysis.downloadPercent : 0
+            indeterminate: visible && (!dialog.installing || dialog.analysis.downloadPercent < 0)
         }
         Text {
             objectName: "automaticSegmentationMessage"

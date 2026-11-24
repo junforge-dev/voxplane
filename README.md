@@ -78,7 +78,7 @@ VoxPlane 是 Voxenra 的新名称，Logo 保持不变。2.5.0 及更早版本需
 
 [![VoxPlane 自动分割流程：合成模体中的选择、失败重试与成功导入](docs/screenshots/49-ai-workflow-voxplane-2.6.0.gif)](docs/screenshots/48-ai-complete-voxplane-2.6.0.png)
 
-当前应用的合成模体流程演示，模拟推理输出以展示选择、失败重试和成功导入；不代表模型精度或计算耗时。在 **设置 → AI** 打开 **启用本地 AI**，在 **自动勾画 CT 器官和肾囊肿** 旁点击 **一键安装**。器官分割和肾囊肿分析共用同一份 TotalSegmentator。已有兼容环境时直接使用，缺少模型时只补模型。需要新装时，软件会在自己的目录安装依赖。需要手动指定环境时，可打开 CT 的 **MPR / 4D → 分割 → 自动分割 → 高级配置**。自动结果可核查和精修。
+当前应用的合成模体流程演示，模拟推理输出以展示选择、失败重试和成功导入；不代表模型精度或计算耗时。在 **设置 → AI** 打开 **启用本地 AI**，在 **CT 器官与病灶分割** 旁点击 **一键安装**。器官分割和肾囊肿分析共用同一份 TotalSegmentator。已有兼容环境时直接使用，缺少模型时只补模型。需要新装时，软件会在自己的目录安装依赖。需要手动指定环境时，可打开 CT 的 **MPR / 4D → 分割 → 自动分割 → 高级配置**。自动结果可核查和精修。
 
 [配置与使用教程](https://junforge-dev.github.io/voxplane/zh/segmentation.html) · [TotalSegmentator 项目](https://github.com/wasserth/TotalSegmentator)
 

@@ -208,7 +208,9 @@ ColumnLayout {
             Basic.ProgressBar {
                 visible: panel.ownsJob
                 Layout.fillWidth: true
-                indeterminate: visible
+                to: 100
+                value: panel.analysis?.downloadPercent ?? -1
+                indeterminate: visible && panel.analysis.downloadPercent < 0
             }
             Note { visible: panel.resultTasks.length > 0; text: qsTrId("ctAi.results"); font.bold: true; color: Theme.textPrimary }
             Components.AppComboBox {

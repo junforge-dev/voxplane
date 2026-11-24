@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 import "../../components" as Components
 import "../../theme"
@@ -22,6 +23,12 @@ ColumnLayout {
             const dependencies = [root.analysis?.activeTool, root.aiEnabled]
             return root.analysis?.installationState(tool) ?? "unsupported"
         }
+        readonly property var capabilities: {
+            const tasks = (root.analysis?.taskCatalog ?? []).filter(t => t.tool === tool).map(t => qsTrId(t.titleId))
+            if (tool === "totalseg") tasks.unshift(qsTrId("ai.organOutlines"))
+            return tasks
+        }
+        readonly property bool preparing: root.analysis?.preparingPackage === tool
         readonly property bool ownsInstall: root.analysis?.installationTool === tool
         readonly property bool installing: ownsInstall && root.analysis.activeTool === tool
         Layout.fillWidth: true
@@ -40,16 +47,28 @@ ColumnLayout {
             }
             Text {
                 Layout.fillWidth: true
-                text: row.info.name ?? ""
+                objectName: "installCapabilities_" + row.tool
+                text: row.capabilities.join(" · ")
+                visible: !!text
                 color: Theme.textSecondary
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
+            }
+            Basic.ProgressBar {
+                objectName: "installProgress_" + row.tool
+                Layout.fillWidth: true
+                visible: row.preparing
+                from: 0
+                to: 100
+                value: root.analysis?.downloadPercent ?? -1
+                indeterminate: visible && root.analysis.downloadPercent < 0
+                Accessible.name: root.analysis?.statusMessage ?? ""
             }
             Text {
                 objectName: "installStatus_" + row.tool
                 Layout.fillWidth: true
                 visible: !!text
-                text: row.ownsInstall && (row.installing || row.installation !== "ready" || root.analysis.statusMessage !== qsTrId("ctAi.installed"))
+                text: row.preparing || (row.ownsInstall && (row.installation !== "ready" || root.analysis.statusMessage !== qsTrId("ctAi.installed")))
                     ? root.analysis.statusMessage : ""
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
@@ -59,14 +78,14 @@ ColumnLayout {
         }
         Components.HelpButton {
             objectName: "installRequirements_" + row.tool
-            explanation: [row.info.platforms, row.info.device,
+            explanation: [row.info.name, row.info.platforms, row.info.device,
                 qsTrId("ctAi.space").replace("{size}", String(row.info.min_free_gib ?? ""))].join("\n")
         }
         Components.AppButton {
             objectName: "ctAiInstall_" + row.tool
-            text: qsTrId(row.installing ? "autoSeg.cancel" : row.installation === "ready" ? "ctAi.installed"
+            text: qsTrId(row.installing ? "autoSeg.cancel" : row.preparing ? "ctAi.state.installing" : row.installation === "ready" ? "ctAi.installed"
                 : row.installation === "unsupported" ? "ctAi.unsupported" : "ai.oneClickInstall")
-            Accessible.name: row.info.name + " · " + text
+            Accessible.name: (row.info.purposeId ? qsTrId(row.info.purposeId) + " · " : "") + text
             enabled: !!root.analysis && (row.installing || (!root.analysis.activeTool && !root.segmentation?.busy
                 && row.installation === "available" && (row.tool === "radiomics" || root.aiEnabled)))
             onClicked: {

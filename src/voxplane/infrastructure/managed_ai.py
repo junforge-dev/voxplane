@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 from dataclasses import dataclass, replace
 import hashlib
+from http.client import IncompleteRead
 import json
 import os
 from pathlib import Path
@@ -14,7 +15,8 @@ import ssl
 import subprocess
 import sys
 import tempfile
-from urllib import request
+from time import monotonic
+from urllib import error, request
 import uuid
 import zipfile
 
@@ -26,6 +28,7 @@ from .totalsegmentator_bridge import MODEL, TRAINER
 ASSETS = Path(__file__).with_name('managed_ai_assets')
 TOOLS = ('totalseg', 'nodules', 'radiomics')
 PYPI = 'https://files.pythonhosted.org/packages/'
+TUNA_PYPI = 'https://mirrors.tuna.tsinghua.edu.cn/pypi/web/'
 UV = {
     'darwin-arm64': ('7b/5e/cf7b94ed3b1932c2a62573dcd388ad6c1da5c52111cd71ab7f20faa4a0aa/uv-0.11.26-py3-none-macosx_11_0_arm64.whl',
                      '7b6d078d2ce83897884c2330c0676f27be4bf3d223fb2a409460f579fb5f0a98'),
@@ -164,29 +167,45 @@ def _check(cancel):
         raise InterruptedError('Installation cancelled')
 
 
-def _copy(src, dst, cancel, digest=None):
+@dataclass(frozen=True)
+class DownloadProgress:
+    received: int
+    total: int
+
+
+def _copy(src, dst, cancel, digest=None, report=None, total=0):
+    received = 0
+    next_update = 0
     while True:
         _check(cancel)
         block = src.read(1024 * 1024)
         if not block:
+            if report:
+                report(DownloadProgress(received, total))
             return
         if digest is not None:
             digest.update(block)
         if dst is not None:
             dst.write(block)
+        if report:
+            received += len(block)
+            now = monotonic()
+            if now >= next_update:
+                report(DownloadProgress(received, total))
+                next_update = now + 0.4
 
 
-def _download(url, digest, cache, cancel):
+def _download(url, digest, cache, cancel, report=None):
     """Publish only completely downloaded and verified content to the shared cache."""
     # Multiple tools share the bootstrap wheel and may install at the same time.
     # Serialize only this digest. Reuse the partial filename after a forced exit.
     lock = cache / '.locks' / digest
     lock.mkdir(parents=True, exist_ok=True)
     with _lock(lock, cancel):
-        return _download_locked(url, digest, cache, lock / 'partial', cancel)
+        return _download_locked(url, digest, cache, lock / 'partial', cancel, report)
 
 
-def _download_locked(url, digest, cache, pending, cancel):
+def _download_locked(url, digest, cache, pending, cancel, report):
     cached = cache / digest
     if cached.is_file():
         actual = hashlib.sha256()
@@ -195,6 +214,7 @@ def _download_locked(url, digest, cache, pending, cancel):
         if actual.hexdigest() == digest:
             return cached
     try:
+        source = url
         for attempt in range(3):
             _check(cancel)
             try:
@@ -204,17 +224,26 @@ def _download_locked(url, digest, cache, pending, cancel):
                 # Windows loads ROOT from the system store in create_default_context.
                 if sys.platform == 'darwin' and Path('/etc/ssl/cert.pem').is_file():
                     context.load_verify_locations('/etc/ssl/cert.pem')
-                with request.urlopen(url, timeout=20, context=context) as src, pending.open('wb') as dst:
-                    _copy(src, dst, cancel, actual)
+                with request.urlopen(source, timeout=20, context=context) as src, pending.open('wb') as dst:
+                    length = getattr(src, "headers", {}).get("Content-Length", "")
+                    _copy(src, dst, cancel, actual, report, int(length) if str(length).isdigit() else 0)
                 if actual.hexdigest() != digest:
                     raise ValueError(f'Checksum mismatch for {url.split("/")[-1]}')
                 os.replace(pending, cached)
                 return cached
             except InterruptedError:
                 raise
-            except OSError:
+            except (error.URLError, TimeoutError, ConnectionError, IncompleteRead) as exc:
+                if isinstance(exc, error.HTTPError) and exc.code not in (403, 408, 429) and exc.code < 500:
+                    raise
+                if isinstance(getattr(exc, 'reason', None), ssl.SSLCertVerificationError):
+                    raise
                 if attempt == 2:
                     raise
+                if source == url and url.startswith(PYPI):
+                    source = TUNA_PYPI + 'packages/' + url.removeprefix(PYPI)
+                    if report:
+                        report('Retrying via TUNA')
                 cancel.wait(1 + attempt)
     finally:
         pending.unlink(missing_ok=True)
@@ -289,7 +318,7 @@ def _install_models(tool, result, cache, cancel, report, *, local_weights=()):
     if tool == 'nodules':
         for name, digest in BUNDLE_FILES.items():
             report('Downloading ' + name)
-            data = _download(BUNDLE + name + '?download=true', digest, cache, cancel)
+            data = _download(BUNDLE + name + '?download=true', digest, cache, cancel, report)
             dest = result.models / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(data, dest)
@@ -307,7 +336,8 @@ def _install_models(tool, result, cache, cancel, report, *, local_weights=()):
                 raise ValueError('The existing CT model changed during installation')
             return
         report('Downloading CT fast model 297')
-        data = _download(TOTAL_ARCHIVE, TOTAL_DIGEST, cache, cancel)
+        data = _download(TOTAL_ARCHIVE, TOTAL_DIGEST, cache, cancel, report)
+        report('Unpacking model')
         with zipfile.ZipFile(data) as archive:
             for member in TOTAL_FILES:
                 dest = result.models / member
@@ -360,7 +390,7 @@ def _prepare_existing_totalseg(folder, config, cancel, report):
 
 
 def install(tool, cancel, on_event, *, root=None, segmentation_config=('', '')):
-    """Run on a worker thread. on_event receives human-readable stage descriptions."""
+    """Report installation stages and per-file download progress from the worker thread."""
     target = _target(tool)
     base = Path(root or default_root()).expanduser().resolve()
     cache = base / 'downloads'
@@ -407,7 +437,8 @@ def install(tool, cancel, on_event, *, root=None, segmentation_config=('', '')):
             pending.touch()
             on_event('Preparing verified installer')
             uv_file, digest = UV[target]
-            uv_wheel = _download(PYPI + uv_file, digest, cache, cancel)
+            uv_wheel = _download(PYPI + uv_file, digest, cache, cancel, on_event)
+            on_event('Preparing verified installer')
             name = 'uv.exe' if os.name == 'nt' else 'uv'
             uv = result.root / name
             with zipfile.ZipFile(uv_wheel) as whl, whl.open('uv-0.11.26.data/scripts/' + name) as src, uv.open('wb') as dst:
@@ -435,12 +466,24 @@ def install(tool, cancel, on_event, *, root=None, segmentation_config=('', '')):
                      env, result.root, cancel)
             on_event('Installing locked dependencies')
             pip = [uv, 'pip', 'install', '--python', result.python]
-            _run([*pip, '--require-hashes', '-r', ASSETS / f'{tool}-{target}.txt'], env, result.root, cancel)
+            command = [*pip, '--require-hashes', '-r', ASSETS / f'{tool}-{target}.txt']
+            try:
+                _run(command, env, result.root, cancel)
+            except RuntimeError as exc:
+                # uv includes the underlying transport error in its diagnostic.
+                reason = str(exc).lower()
+                if not any(term in reason for term in ('connection refused', 'connection reset', 'dns error',
+                                                        'timed out', 'error sending request',
+                                                        'temporary failure in name resolution')):
+                    raise
+                _check(cancel)
+                on_event('Retrying via TUNA')
+                _run(command, env | {'UV_INDEX_URL': TUNA_PYPI + 'simple'}, result.root, cancel)
             if tool == 'radiomics':
                 url, digest = RADIO[target]
                 if url.startswith('https:'):
                     wheel = result.root / url.rsplit('/', 1)[-1]
-                    shutil.copyfile(_download(url, digest, cache, cancel), wheel)
+                    shutil.copyfile(_download(url, digest, cache, cancel, on_event), wheel)
                 else:
                     wheel = ASSETS / url
                     if hashlib.sha256(wheel.read_bytes()).hexdigest() != digest:

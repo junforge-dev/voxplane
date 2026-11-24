@@ -126,7 +126,8 @@ def test_one_click_totalseg_from_settings(scene, tmp_path, monkeypatch):
     else:
         def install(tool, cancel, report, *, root, segmentation_config):
             assert tool == "totalseg" and root == analysis.root
-            report("Installing locked dependencies")
+            report("Downloading models/model.pt")
+            report(managed_ai.DownloadProgress(2**20, 4 * 2**20))
             assert done.wait(20)
             return SimpleNamespace(python=tmp_path / "python", models=tmp_path / "models")
         monkeypatch.setattr(managed_ai, "status", lambda *a, **kw: "ready" if done.is_set() else "available")
@@ -139,7 +140,9 @@ def test_one_click_totalseg_from_settings(scene, tmp_path, monkeypatch):
     select_category(window, "ai")
     install_button = find(window, "ctAiInstall_totalseg")
     assert not install_button.isEnabled() and install_button.property("text") == "一键安装"
-    assert find(window, "installPurpose_totalseg").property("text") == "自动勾画 CT 器官和肾囊肿"
+    assert find(window, "installPurpose_totalseg").property("text") == "CT 器官与病灶分割"
+    assert find(window, "installCapabilities_totalseg").property("text") == "器官勾画 · 肾囊肿候选"
+    assert find(window, "installCapabilities_nodules").property("text") == "肺结节候选"
     assert not any(i.isVisible() and i.objectName() == "autoSegChoosePython" for i in descendants(window.contentItem()))
     click(window, find(window, "setting-services-aiEnabled"))
     assert install_button.isEnabled() and not analysis.root.exists()
@@ -149,10 +152,16 @@ def test_one_click_totalseg_from_settings(scene, tmp_path, monkeypatch):
     try:
         click(window, install_button)
         wait_until(lambda: analysis.activeTool == "totalseg" and install_button.property("text") == "取消任务")
+        if not real:
+            bar = find(window, "installProgress_totalseg")
+            wait_until(lambda: not bar.property("indeterminate") and bar.property("value") == 25)
+            assert "1.0 / 4.0 MiB（25%）" in find(window, "installStatus_totalseg").property("text")
+            assert window.grabWindow().save(str(tmp_path / "settings-progress.png"))
     finally:
         done.set()
     wait_until(lambda: not analysis.activeTool and not segmentation.busy, timeout=900000 if real else 5000)
     assert install_button.property("text") == "已安装" and not install_button.isEnabled(), analysis.statusMessage
+    assert not any(i.isVisible() and i.objectName() == "installProgress_totalseg" for i in descendants(window.contentItem()))
     services = app.settingsController.section("services")
     if real:
         paths = managed_ai.paths("totalseg", root=analysis.root)
@@ -190,6 +199,13 @@ def test_one_click_reuses_existing_environment(scene, tmp_path, monkeypatch, mis
     select_category(window, "ai")
     click(window, find(window, "setting-services-aiEnabled"))
     click(window, find(window, "ctAiInstall_totalseg"))
+    if missing_weights:
+        wait_until(lambda: ("MiB" in analysis.statusMessage and
+                            (analysis.downloadPercent < 0 or analysis.downloadPercent >= 10))
+                   or not analysis.activeTool, timeout=120000)
+        assert "MiB" in analysis.statusMessage, analysis.statusMessage
+        assert find(window, "installProgress_totalseg").isVisible()
+        assert window.grabWindow().save(str(tmp_path / "model-download.png"))
     wait_until(lambda: not analysis.activeTool and not app.localSegmentationController.busy, timeout=120000)
     paths = managed_ai.paths("totalseg", root=analysis.root)
     assert paths and paths.python == Path(python) and app.localSegmentationController.ready, analysis.statusMessage

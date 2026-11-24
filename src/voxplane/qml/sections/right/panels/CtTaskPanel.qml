@@ -146,11 +146,17 @@ ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 1
                     Components.AppCheckBox {
+                        id: taskChoice
                         objectName: "ctAiTask_" + card.modelData.id
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         enabled: !panel.busy && card.installation !== "unsupported"
                         text: qsTrId(card.modelData.titleId)
+                        Accessible.description: qsTrId(card.modelData.descriptionId)
+                        Components.AppToolTip {
+                            requested: taskChoice.hovered || taskChoice.visualFocus
+                            text: taskChoice.Accessible.description
+                        }
                         checked: panel.selected.includes(card.modelData.id)
                         onClicked: {
                             if (checked) {
@@ -158,10 +164,6 @@ ColumnLayout {
                                 panel.task = card.modelData.id
                             } else panel.selected = panel.selected.filter(id => id !== card.modelData.id)
                         }
-                    }
-                    Note {
-                        Layout.leftMargin: 4
-                        text: qsTrId(card.modelData.descriptionId)
                     }
                     Note {
                         objectName: "ctAiState_" + card.modelData.id

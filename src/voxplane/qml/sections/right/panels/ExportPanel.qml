@@ -142,7 +142,7 @@ ColumnLayout {
         font.pixelSize: 12
         color: Theme.textMuted
     }
-    Basic.ProgressBar {
+    Components.AppProgressBar {
         Layout.fillWidth: true
         visible: imageFeedback.showing
         value: root.exportController ? root.exportController.progress : 0
@@ -211,7 +211,7 @@ ColumnLayout {
             onClicked: reportDialog.open()
         }
     }
-    Basic.ProgressBar { Layout.fillWidth: true; visible: reportFeedback.showing; value: root.report?.progress ?? 0; indeterminate: value === 0 }
+    Components.AppProgressBar { Layout.fillWidth: true; visible: reportFeedback.showing; value: root.report?.progress ?? 0; indeterminate: value === 0 }
     Components.AppButton {
         text: qsTrId("text.0656")
         visible: reportFeedback.showing
@@ -275,7 +275,7 @@ ColumnLayout {
         onClicked: root.dicomResults.exportNrrd()
     }
 
-    Basic.ProgressBar { Layout.fillWidth: true; visible: resultFeedback.showing; indeterminate: true }
+    Components.AppProgressBar { Layout.fillWidth: true; visible: resultFeedback.showing; indeterminate: true }
     Text {
         objectName: "dicomResultsMessage"
         Layout.fillWidth: true

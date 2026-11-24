@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic as Basic
 import "../../../components" as Components
 import "../../../theme"
 
@@ -34,7 +33,7 @@ Rectangle {
         width: Math.max(0, parent.width - 32)
         spacing: 10
         visible: root.volume?.loadState === "error" || feedback.showing
-        Basic.BusyIndicator {
+        Components.AppBusyIndicator {
             anchors.horizontalCenter: parent.horizontalCenter
             running: root.visible && root.volume?.loadState !== "error"
             visible: running

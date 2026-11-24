@@ -80,7 +80,7 @@ Basic.Dialog {
                     iconColor: Theme.primaryColor
                     visible: !feedback.showing
                 }
-                Basic.BusyIndicator {
+                Components.AppBusyIndicator {
                     objectName: "workspaceDocumentProgress"
                     anchors.fill: parent
                     visible: feedback.showing

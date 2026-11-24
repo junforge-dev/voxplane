@@ -38,6 +38,8 @@
         <file>src/voxplane/qml/sections/right/panels/MprLayoutPanel.qml</file>
         <file>src/voxplane/qml/sections/center/viewportArea/MprReferenceViewport.qml</file>
 
+        <file>src/voxplane/qml/components/AppProgressBar.qml</file>
+        <file>src/voxplane/qml/components/AppBusyIndicator.qml</file>
         <file>src/voxplane/qml/components/WorkspaceSaveIndicator.qml</file>
         <file>src/voxplane/qml/assets/icons/status-pending.svg</file>
         <file>src/voxplane/qml/components/AppToolTip.qml</file>

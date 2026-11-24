@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Controls.Basic as Basic
 import "../../../components" as Components
 import "../../../theme"
 import "../../settings" as Settings
@@ -49,7 +48,7 @@ ColumnLayout {
         enabled: panel.exportController?.canExportPng ?? false
         onClicked: panel.exportController.previewScreenshot(panel.exportItem, panel.tabExportItem, panel.screenshotDraft)
     }
-    Basic.ProgressBar {
+    Components.AppProgressBar {
         objectName: "cprExportProgress"
         Layout.fillWidth: true
         visible: feedback.showing

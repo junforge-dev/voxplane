@@ -105,7 +105,7 @@ Components.AppDialog {
                 onClicked: dialog.controller.selectOrgan(organId, checked)
             }
         }
-        Basic.ProgressBar {
+        Components.AppProgressBar {
             Layout.fillWidth: true
             visible: feedback.showing || dialog.installing
             to: 100

@@ -335,7 +335,7 @@ Item {
                     id: tileFeedback
                     active: tile.loadState === "loading"
                 }
-                Basic.BusyIndicator {
+                Components.AppBusyIndicator {
                     anchors.centerIn: parent
                     running: tileFeedback.showing
                     visible: running

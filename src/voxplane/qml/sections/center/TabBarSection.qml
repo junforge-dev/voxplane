@@ -334,7 +334,7 @@ Basic.TabBar {
                     activityKey: tabButton.modelData.tabId
                 }
 
-                Basic.BusyIndicator {
+                Components.AppBusyIndicator {
                     objectName: "tabLoading-" + tabButton.modelData.tabId
                     Layout.preferredWidth: 14
                     Layout.preferredHeight: 14

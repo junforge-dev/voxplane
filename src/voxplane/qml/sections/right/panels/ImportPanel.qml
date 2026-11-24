@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Controls.Basic as Basic
 import "../../../components" as Components
 import "../../../theme"
 
@@ -27,7 +26,7 @@ ColumnLayout {
         enabled: !!panel.controller && !panel.controller.busy
         onClicked: panel.controller.importSegmentation()
     }
-    Basic.ProgressBar {
+    Components.AppProgressBar {
         Layout.fillWidth: true
         visible: feedback.showing
         indeterminate: true

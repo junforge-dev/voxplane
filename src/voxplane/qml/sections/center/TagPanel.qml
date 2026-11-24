@@ -432,7 +432,7 @@ Rectangle {
                         spacing: 12
                         visible: readFeedback.showing || (!panel.tagController.loading
                             && (panel.tagController.errorMessage !== "" || panel.tagController.tagModel.matchCount === 0))
-                        Basic.BusyIndicator {
+                        Components.AppBusyIndicator {
                             Layout.alignment: Qt.AlignHCenter
                             visible: panel.tagController.loading
                             running: visible

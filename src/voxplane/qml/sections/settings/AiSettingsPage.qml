@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 import "../../components" as Components
 import "../../theme"
@@ -57,7 +56,7 @@ ColumnLayout {
                 font.weight: Font.Normal
                 wrapMode: Text.Wrap
             }
-            Basic.ProgressBar {
+            Components.AppProgressBar {
                 objectName: "installProgress_" + row.tool
                 Layout.fillWidth: true
                 visible: row.preparing

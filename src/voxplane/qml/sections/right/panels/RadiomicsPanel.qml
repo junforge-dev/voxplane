@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 import "../../../components" as Components
 import "../../../theme"
@@ -108,7 +107,7 @@ ColumnLayout {
             onClicked: panel.analysis.exportResults(panel.tab)
         }
     }
-    Basic.ProgressBar {
+    Components.AppProgressBar {
         Layout.fillWidth: true
         visible: !!panel.analysis?.activeTool && panel.ownsJob
         to: 100

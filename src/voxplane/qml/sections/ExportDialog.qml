@@ -154,7 +154,7 @@ Components.AppDialog {
                 enabled: dialog.controller && !dialog.controller.busy
                 onClicked: dialog.settingsController.chooseExportDirectory()
             }
-            Basic.ProgressBar {
+            Components.AppProgressBar {
                 objectName: "exportProgress"
                 Layout.fillWidth: true
                 visible: feedback.showing

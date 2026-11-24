@@ -32,17 +32,13 @@ Components.AppDialog {
             color: dialog.controller.state === "error" ? Theme.dangerColor : Theme.textSecondary
             font.pixelSize: 13
         }
-        Basic.ProgressBar {
+        Components.AppProgressBar {
             objectName: "applicationUpdateProgress"
             Layout.fillWidth: true
             visible: feedback.showing
             indeterminate: dialog.controller.state !== "downloading"
             value: dialog.controller.progress
-            background: Rectangle { implicitHeight: 5; color: Theme.controlBackground; radius: 2 }
-            contentItem: Item {
-                implicitHeight: 5
-                Rectangle { width: parent.width * (dialog.controller.state === "downloading" ? dialog.controller.progress : 0.25); height: parent.height; radius: 2; color: Theme.primaryColor }
-            }
+            implicitHeight: 5
         }
         Text {
             Layout.fillWidth: true

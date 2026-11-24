@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 import "../../components" as Components
 import "../../theme"
@@ -27,7 +26,7 @@ Rectangle {
         anchors.centerIn: parent
         width: Math.min(360, Math.max(0, parent.width - 40))
         spacing: 14
-        Basic.BusyIndicator {
+        Components.AppBusyIndicator {
             objectName: "workspaceBusyIndicator"
             Layout.alignment: Qt.AlignHCenter
             running: root.loading && root.visible

@@ -586,7 +586,7 @@ Rectangle {
                 onClicked: browser.pacsController.cancel()
             }
         }
-        Basic.ProgressBar {
+        Components.AppProgressBar {
             Layout.fillWidth: true
             visible: feedback.showing
             value: browser.pacsController.progress

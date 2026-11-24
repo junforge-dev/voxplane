@@ -207,7 +207,7 @@ ColumnLayout {
                 visible: !!text
                 text: ownsMessage ? panel.analysis.statusMessage : panel.busy ? qsTrId("ctAi.otherJob") : ""
             }
-            Basic.ProgressBar {
+            Components.AppProgressBar {
                 visible: panel.ownsJob
                 Layout.fillWidth: true
                 to: 100

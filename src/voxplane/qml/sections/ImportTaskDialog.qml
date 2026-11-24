@@ -124,34 +124,13 @@ Basic.Dialog {
                 wrapMode: TextEdit.Wrap
             }
         }
-        Basic.ProgressBar {
+        Components.AppProgressBar {
             objectName: "importTaskProgress"
             Layout.fillWidth: true
             Layout.preferredHeight: 4
             visible: dialog.controller.scanning
             indeterminate: dialog.controller.importProgress < 0
             value: Math.max(0, dialog.controller.importProgress)
-            background: Rectangle {
-                color: Theme.controlBackground
-                radius: 2
-            }
-            contentItem: Item {
-                id: progressTrack
-                property real phase: 0
-                clip: true
-                NumberAnimation on phase {
-                    running: dialog.visible && dialog.controller.scanning && dialog.controller.importProgress < 0
-                    from: 0; to: 1; duration: 1200; loops: Animation.Infinite
-                }
-                Rectangle {
-                    x: dialog.controller.importProgress < 0 ? progressTrack.width * 0.72 * progressTrack.phase : 0
-                    width: progressTrack.width * (dialog.controller.importProgress < 0 ? 0.28
-                        : Math.max(0, Math.min(1, dialog.controller.importProgress)))
-                    height: progressTrack.height
-                    radius: 2
-                    color: Theme.primaryColor
-                }
-            }
         }
         Text {
             Layout.fillWidth: true

@@ -3,6 +3,13 @@
     "locale": "en-US",
     "name": "English",
     "messages": {
+        "ctAi.table.feature": "Feature",
+        "ctAi.table.key": "PyRadiomics key",
+        "ctAi.table.value": "Value",
+        "ctAi.table.unit": "Unit",
+        "ctAi.table.shape": "Shape",
+        "ctAi.table.firstorder": "First-order intensity",
+        "ctAi.table.glcm": "Texture · Gray-level co-occurrence matrix",
         "ctAi.feature.VoxelVolume": "Voxel volume",
         "ctAi.feature.MeshVolume": "Mesh volume",
         "ctAi.feature.SurfaceArea": "Surface area",

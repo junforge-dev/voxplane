@@ -40,7 +40,7 @@ Components.AppDialog {
     x: ((parent?.width ?? width) - width) / 2
     y: ((parent?.height ?? height) - height) / 2
     width: Math.min(760, (parent?.width ?? 800) - 32)
-    height: Math.min(620, (parent?.height ?? 660) - 32)
+    height: Math.min(detecting ? 620 : 810, (parent?.height ?? 660) - 32)
     title: qsTrId("ctAi." + tool)
     subtitle: {
         const dependency = [tab?.activeViewport?.imageSource, voi?.phaseIndex, visible]
@@ -85,14 +85,25 @@ Components.AppDialog {
             visible: !dialog.detecting && !!dialog.report.completed
             text: (dialog.report.preset ?? "") + " · " + qsTrId("ctAi.presetHelp")
         }
+        RadiomicsTable {
+            visible: !dialog.detecting && dialog.rows.length > 0
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            features: dialog.detecting ? [] : dialog.rows
+        }
+        Item {
+            visible: !dialog.detecting && dialog.rows.length === 0
+            Layout.fillHeight: true
+        }
         ListView {
             id: list
-            objectName: "ctAnalysisRows"
+            visible: dialog.detecting
+            objectName: dialog.detecting ? "ctAnalysisRows" : "ctCandidateRows"
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             spacing: 4
-            model: dialog.rows
+            model: dialog.detecting ? dialog.rows : []
             Basic.ScrollBar.vertical: Basic.ScrollBar {}
             delegate: RowLayout {
                 id: row
@@ -100,37 +111,17 @@ Components.AppDialog {
                 required property int index
                 width: list.width - 14
                 Info {
-                    text: dialog.detecting ? "#" + (row.index + 1) + "   " + qsTrId("ctAi.score") + " "
+                    text: "#" + (row.index + 1) + "   " + qsTrId("ctAi.score") + " "
                         + Number(row.modelData.score).toFixed(3) + "   LPS (mm)  "
                         + (row.modelData.center_lps_mm ?? []).map(v => Number(v).toFixed(1)).join(", ")
-                        : qsTrId("ctAi.feature." + (row.modelData.name ?? "").split("_").pop())
-                }
-                Text {
-                    visible: !dialog.detecting && list.width >= 550
-                    Layout.preferredWidth: list.width * 0.39
-                    text: dialog.detecting ? "" : row.modelData.name
-                    textFormat: Text.PlainText
-                    font.pixelSize: 11
-                    color: Theme.textMuted
-                    elide: Text.ElideRight
-                }
-                Text {
-                    visible: !dialog.detecting
-                    Layout.preferredWidth: dialog.detecting ? 0 : 118
-                    horizontalAlignment: Text.AlignRight
-                    color: Theme.textPrimary
-                    text: dialog.detecting ? "" : Number(row.modelData.value).toLocaleString(Qt.locale(), "g", 7)
-                        + (row.modelData.unit === "1" ? "" : "  " + (row.modelData.unit ?? ""))
                 }
                 Components.AppComboBox {
-                    visible: dialog.detecting
                     readonly property var choices: ["pending", "accepted", "dismissed"]
                     model: choices.map(s => qsTrId("ctAi." + s))
                     currentIndex: choices.indexOf(row.modelData.review ?? "pending")
                     onActivated: i => dialog.analysis.review(dialog.tab, row.index, choices[i])
                 }
                 Components.AppButton {
-                    visible: dialog.detecting
                     text: qsTrId("ctAi.locate")
                     onClicked: { dialog.analysis.locate(dialog.tab, row.index); dialog.close() }
                 }
@@ -149,6 +140,7 @@ Components.AppDialog {
         RowLayout {
             Layout.fillWidth: true
             Components.AppButton {
+                objectName: "ctAiExportCsv"
                 text: qsTrId("ctAi.export")
                 visible: !dialog.detecting && dialog.rows.length > 0
                 enabled: !dialog.report.stale

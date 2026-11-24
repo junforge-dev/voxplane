@@ -3,6 +3,13 @@
 "locale": "pt-BR",
 "name": "Português (Brasil)",
 "messages": {
+        "ctAi.table.feature": "Atributo",
+        "ctAi.table.key": "Identificador PyRadiomics",
+        "ctAi.table.value": "Valor",
+        "ctAi.table.unit": "Unidade",
+        "ctAi.table.shape": "Forma",
+        "ctAi.table.firstorder": "Intensidade de primeira ordem",
+        "ctAi.table.glcm": "Textura · Matriz de coocorrência de níveis de cinza",
         "ctAi.feature.VoxelVolume": "Volume dos voxels",
         "ctAi.feature.MeshVolume": "Volume da malha",
         "ctAi.feature.SurfaceArea": "Área de superfície",

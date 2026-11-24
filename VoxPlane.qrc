@@ -444,6 +444,7 @@
         <file>src/voxplane/qml/sections/right/panels/AnalysisInfoPopup.qml</file>
         <file>src/voxplane/qml/sections/right/panels/AutomaticSegmentationDialog.qml</file>
         <file>src/voxplane/qml/sections/right/panels/CtAnalysisDialog.qml</file>
+        <file>src/voxplane/qml/sections/right/panels/RadiomicsTable.qml</file>
         <file>src/voxplane/qml/sections/right/panels/FwhmResults.qml</file>
         <file>src/voxplane/qml/sections/right/panels/MeasurementResults.qml</file>
         <file>src/voxplane/qml/sections/right/panels/RampProfileChart.qml</file>

@@ -3,6 +3,13 @@
     "locale": "zh-CN",
     "name": "简体中文",
     "messages": {
+        "ctAi.table.feature": "特征",
+        "ctAi.table.key": "PyRadiomics 标识",
+        "ctAi.table.value": "数值",
+        "ctAi.table.unit": "单位",
+        "ctAi.table.shape": "形状",
+        "ctAi.table.firstorder": "一阶灰度统计",
+        "ctAi.table.glcm": "纹理 · 灰度共生矩阵",
         "ctAi.feature.VoxelVolume": "体素体积",
         "ctAi.feature.MeshVolume": "网格体积",
         "ctAi.feature.SurfaceArea": "表面积",

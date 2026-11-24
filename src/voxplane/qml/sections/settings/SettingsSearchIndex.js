@@ -277,22 +277,7 @@ var labels = {
         "ai.purpose.totalseg",
         "ai.purpose.nodules",
         "ai.purpose.radiomics",
-        "ai.totalConfig",
-        "ctAi.radiomics",
-        "autoSeg.advanced",
-        "autoSeg.auto",
-        "autoSeg.details",
-        "autoSeg.detect",
-        "autoSeg.detectHelp",
-        "autoSeg.device",
-        "autoSeg.help",
-        "autoSeg.idle",
-        "autoSeg.log",
-        "autoSeg.python",
-        "autoSeg.pythonHint",
-        "autoSeg.resetEnvironment",
-        "autoSeg.settings",
-        "autoSeg.weights",
-        "autoSeg.weightsHint"
+        "ai.oneClickInstall",
+        "ctAi.radiomics"
     ]
 }

@@ -104,18 +104,4 @@ ColumnLayout {
         description: qsTrId("ai.radiomicsHelp")
         ToolRow { tool: "radiomics" }
     }
-    Components.AppButton {
-        id: advanced
-        objectName: "autoSegAdvanced"
-        compact: true
-        checkable: true
-        text: qsTrId("ai.totalConfig")
-        Accessible.checkable: true
-        Accessible.checked: checked
-    }
-    LocalSegmentationSettings {
-        visible: advanced.checked
-        settingsController: root.settingsController
-        Layout.fillWidth: true
-    }
 }

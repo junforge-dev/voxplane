@@ -162,3 +162,52 @@ def test_segmentation_enter_starts_once_escape_cancels_then_dismisses(automatic_
     assert not tab.voiController.records
     QTest.keyClick(window, Qt.Key_Escape)
     assert not dialog.property('visible') and not warnings, warnings
+
+
+def test_advanced_configuration_shows_unavailable_device(automatic_scene):
+    window, app, tab, c, job, warnings = automatic_scene
+    dialog = open_selection(window, app, "en-US")
+    c._checked_config=c._configuration()
+    c._environment={'model_ready':True,'devices':['cpu'],'organs':['liver'],'version':'2.19.0'}
+    c._environment_state='ready'
+    app.settingsController.setValue('services','segmentationDevice','gpu')
+    click(window,find(window,'autoSegAdvanced'))
+    combo=find(window,'autoSegDevice')
+    assert combo.property('currentText')=='CUDA · Unavailable'
+    assert 'not tested' in c.compatibilityMessage
+    button=find(window,'autoSegChoosePython')
+    assert button.property('text')=='Choose Python interpreter'
+    from PySide6.QtCore import QPointF
+    point=button.mapToScene(QPointF())
+    assert point.x()>=0 and point.x()+button.width()<=window.width()
+    click(window, find(window, 'autoSegConfigurationClose'))
+    assert dialog.property('visible') and find(window, 'automaticSegmentationStart').isVisible()
+    assert not warnings, warnings
+
+
+def test_environment_refresh_keeps_explicit_device_selected(automatic_scene):
+    window, app, tab, c, job, warnings = automatic_scene
+    dialog = open_selection(window, app, "en-US")
+    app.settingsController.setValue('services','segmentationDevice','mps')
+    click(window,find(window,'autoSegAdvanced'))
+    combo=find(window,'autoSegDevice')
+    assert combo.property('currentText').startswith('MPS')
+    # A real background probe rebuilds the model and its display labels.
+    c._checked_config=c._configuration()
+    c._environment={'model_ready':True,'devices':['mps','cpu'],'organs':['liver'],'version':'2.18.0'}
+    c._environment_state='ready';c.changed.emit();QTest.qWait(60)
+    assert combo.property('currentText')=='MPS'
+    assert app.settingsController.values['services']['segmentationDevice']=='mps'
+    c.changed.emit();QTest.qWait(60)
+    assert combo.property('currentText')=='MPS'
+    app.settingsController.setValue('services','segmentationDevice','cpu')
+    QTest.qWait(30)
+    assert combo.property('currentText')=='CPU'
+    app.settingsController.setValue('services','segmentationDevice','gpu')
+    QTest.qWait(30)
+    assert combo.property('currentText').startswith('CUDA · ')
+    assert app.settingsController.values['services']['segmentationDevice']=='gpu'
+    click(window, find(window, 'autoSegConfigurationHelp'))
+    assert find(window, 'operationManual').isVisible()
+    assert app.workspaceController.manualController.chapterId == 'ai-setup'
+    assert not warnings, warnings

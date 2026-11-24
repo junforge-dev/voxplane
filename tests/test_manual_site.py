@@ -123,7 +123,7 @@ def test_product_home_is_bilingual_and_keeps_manual_urls(tmp_path):
         assert 'id="ai"' in source and 'href="#ai"' in source
         assert "TotalSegmentator" in source
         assert "feature-ai-segmentation.gif?v=" in source
-        assert ("需另行安装 TotalSegmentator" if page.parent == tmp_path else "Requires a separate TotalSegmentator") in source
+        assert ("一键安装器官分割工具" if page.parent == tmp_path else "install the organ segmentation tool in Settings → AI") in source
         assert "feature-water-qa.png" in source
         assert "feature-mtf.png" in source
         assert 'feature-mtf.png?v=' in source

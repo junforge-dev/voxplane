@@ -54,6 +54,7 @@ ColumnLayout {
 
     AutomaticSegmentationDialog {
         id: automaticDialog
+        onManualRequested: panel.manualRequested("ai-setup")
         controller: panel.automaticController
         settingsController: panel.automaticController ? appController.settingsController : null
     }

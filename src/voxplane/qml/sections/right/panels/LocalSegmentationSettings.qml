@@ -1,14 +1,14 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
-import "../../components" as Components
-import "../../theme"
+import "../../../components" as Components
+import "../../../theme"
 
 ColumnLayout {
     id: root
-    property var controller: typeof appController !== "undefined" ? (appController.localSegmentationController ?? null) : null
+    required property var controller
     readonly property bool ctBusy: typeof appController !== "undefined" && !!appController.ctAnalysisController?.activeTool
+    signal manualRequested()
     required property var settingsController
     Text {
         objectName: "autoSegEnvironmentStatus"
@@ -46,7 +46,7 @@ ColumnLayout {
             Accessible.name: qsTrId("autoSeg.device")
             readonly property var keys: root.controller?.devices ?? ["auto"]
             readonly property var available: root.controller?.environment.devices ?? []
-            readonly property string selectedDevice: root.settingsController.values.services.segmentationDevice
+            readonly property string selectedDevice: root.settingsController?.values.services.segmentationDevice ?? "auto"
             function syncSelection() { currentIndex = keys.indexOf(selectedDevice) }
             function deviceName(key) { return key === "gpu" ? "CUDA" : key.toUpperCase() }
             model: keys.map(k => k === "auto"
@@ -72,10 +72,11 @@ ColumnLayout {
             Components.AppToolTip { requested: parent.hovered; text: qsTrId("autoSeg.detectHelp") }
         }
         Components.AppButton {
+            objectName: "autoSegConfigurationHelp"
             iconName: "manual"
             compact: true
             Accessible.name: qsTrId("autoSeg.help")
-            onClicked: appController.workspaceController.openManual("segmentation")
+            onClicked: root.manualRequested()
             Components.AppToolTip { requested: parent.hovered; text: qsTrId("autoSeg.help") }
         }
     }
@@ -105,33 +106,6 @@ ColumnLayout {
             text: qsTrId("autoSeg.resetEnvironment")
             enabled: !!root.controller?.aiEnabled && !root.controller.busy && !root.ctBusy
             onClicked: root.controller.resetEnvironment()
-        }
-    }
-    Components.AppButton {
-        visible: (root.controller?.logs ?? "").length > 0
-        text: qsTrId("autoSeg.details")
-        compact: true
-        onClicked: diagnostics.open()
-    }
-    Components.AppDialog {
-        id: diagnostics
-        parent: Basic.Overlay.overlay
-        width: Math.min(680, (parent?.width ?? 720) - 32)
-        height: Math.min(500, (parent?.height ?? 540) - 32)
-        x: ((parent?.width ?? width) - width)/2
-        y: ((parent?.height ?? height) - height)/2
-        title: qsTrId("autoSeg.log")
-        contentItem: Basic.ScrollView {
-            clip: true
-            Basic.TextArea {
-                text: root.controller?.logs ?? ""
-                readOnly: true
-                selectByMouse: true
-                wrapMode: TextEdit.Wrap
-                textFormat: TextEdit.PlainText
-                color: Theme.textPrimary
-                font.pixelSize: 11
-            }
         }
     }
 }

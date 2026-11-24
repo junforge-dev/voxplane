@@ -19,6 +19,7 @@ Components.AppDialog {
     }
     readonly property bool installing: analysis?.activeTool === "totalseg" && analysis.installationTool === "totalseg"
     property var settingsController: null
+    signal manualRequested()
     parent: Basic.Overlay.overlay
     width: Math.min(620, (parent?.width ?? 660) - 32)
     height: Math.min(720, (parent?.height ?? 760) - 32)
@@ -51,7 +52,7 @@ Components.AppDialog {
     }
     ListModel { id: organModel }
     onOpened: { if (controller && controller.hasTarget && !controller.ready && !controller.busy) controller.checkEnvironment() }
-    onClosed: details.close()
+    onClosed: { details.close(); configuration.close() }
     Connections {
         target: dialog.controller
         function onChanged() {
@@ -137,9 +138,10 @@ Components.AppDialog {
         RowLayout {
             Layout.fillWidth: true
             Components.AppButton {
-                text: qsTrId("autoSeg.detect")
-                enabled: !dialog.analysis?.activeTool && !(dialog.controller?.busy ?? false)
-                onClicked: dialog.controller?.checkEnvironment()
+                objectName: "autoSegAdvanced"
+                text: qsTrId("autoSeg.advanced")
+                enabled: !!dialog.settingsController && !dialog.analysis?.activeTool && !dialog.controller?.busy
+                onClicked: configuration.open()
             }
             Components.AppButton {
                 objectName: "automaticSegmentationInstall"
@@ -157,6 +159,27 @@ Components.AppDialog {
                 text: dialog.controller?.busy ? qsTrId("autoSeg.cancel") : qsTrId("autoSeg.start")
                 enabled: !!dialog.controller && (dialog.controller.busy || (dialog.controller.ready && dialog.controller.hasTarget))
                 onClicked: { if (dialog.controller.busy) dialog.controller.cancel(); else dialog.controller.start() }
+            }
+        }
+    }
+    Components.AppDialog {
+        id: configuration
+        objectName: "autoSegConfiguration"
+        parent: Basic.Overlay.overlay
+        width: Math.min(460, (parent?.width ?? 500) - 32)
+        height: Math.min(implicitHeight, (parent?.height ?? 600) - 32)
+        x: ((parent?.width ?? width) - width) / 2
+        y: ((parent?.height ?? height) - height) / 2
+        title: qsTrId("ai.totalConfig")
+        contentItem: Basic.ScrollView {
+            id: optionsScroll
+            clip: true
+            contentWidth: availableWidth
+            LocalSegmentationSettings {
+                width: optionsScroll.availableWidth
+                controller: dialog.controller
+                settingsController: dialog.settingsController
+                onManualRequested: { dialog.close(); dialog.manualRequested() }
             }
         }
     }

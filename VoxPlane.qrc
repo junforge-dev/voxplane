@@ -447,6 +447,7 @@
         <file>src/voxplane/qml/sections/right/panels/RadiomicsPanel.qml</file>
         <file>src/voxplane/qml/sections/right/panels/RadiomicsTable.qml</file>
         <file>src/voxplane/qml/sections/right/panels/FwhmResults.qml</file>
+        <file>src/voxplane/qml/sections/right/panels/LocalSegmentationSettings.qml</file>
         <file>src/voxplane/qml/sections/right/panels/MeasurementResults.qml</file>
         <file>src/voxplane/qml/sections/right/panels/RampProfileChart.qml</file>
         <file>src/voxplane/qml/sections/right/panels/ReportDialog.qml</file>
@@ -456,7 +457,6 @@
         <file>src/voxplane/qml/sections/settings/AiSettingsPage.qml</file>
         <file>src/voxplane/qml/sections/settings/ExportPresetPicker.qml</file>
         <file>src/voxplane/qml/sections/settings/InitialDisplaySettings.qml</file>
-        <file>src/voxplane/qml/sections/settings/LocalSegmentationSettings.qml</file>
         <file>src/voxplane/qml/sections/settings/MeasurementCardPreview.qml</file>
         <file>src/voxplane/qml/sections/settings/PresetPreview.qml</file>
         <file>src/voxplane/qml/sections/settings/ReportSettingsContent.qml</file>

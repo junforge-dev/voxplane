@@ -84,60 +84,6 @@ def test_unsupported_target_error_is_not_replaced_by_automatic_probe(scene):
     QMetaObject.invokeMethod(dialog,'close');dialog.deleteLater()
 
 
-def test_settings_keep_unavailable_device_visible_and_advanced_reachable(scene):
-    window,app,warnings=scene
-    app.settingsController.setValue("services", "aiEnabled", True)
-    c=app.localSegmentationController
-    app.settingsController.setValue('appearance','language','en-US')
-    c._checked_config=c._configuration()
-    c._environment={'model_ready':True,'devices':['cpu'],'organs':['liver'],'version':'2.19.0'}
-    c._environment_state='ready'
-    app.settingsController.setValue('services','segmentationDevice','gpu')
-    app.workspaceController.openSettings();window.resize(1280,720)
-    select_category(window,'ai');QTest.qWait(60)
-    click(window,find(window,'autoSegAdvanced'))
-    combo=find(window,'autoSegDevice')
-    assert combo.property('currentText')=='CUDA · Unavailable'
-    assert 'not tested' in c.compatibilityMessage
-    flick = find(window, 'displaySettingsScroll').property('contentItem')
-    flick.setProperty('contentY', flick.property('contentHeight') - flick.height())
-    QTest.qWait(30)
-    button=find(window,'autoSegChoosePython')
-    assert button.property('text')=='Choose Python interpreter'
-    from PySide6.QtCore import QPointF
-    point=button.mapToScene(QPointF())
-    assert point.x()>=0 and point.x()+button.width()<=window.width()
-    assert not warnings,warnings
-
-
-def test_environment_refresh_keeps_explicit_device_selected(scene):
-    window,app,warnings=scene
-    app.settingsController.setValue("services", "aiEnabled", True)
-    c=app.localSegmentationController
-    app.settingsController.setValue('services','segmentationDevice','mps')
-    app.workspaceController.openSettings()
-    select_category(window,'ai');QTest.qWait(60)
-    click(window,find(window,'autoSegAdvanced'))
-    combo=find(window,'autoSegDevice')
-    assert combo.property('currentText').startswith('MPS')
-    # A real background probe rebuilds the model and its display labels.
-    c._checked_config=c._configuration()
-    c._environment={'model_ready':True,'devices':['mps','cpu'],'organs':['liver'],'version':'2.18.0'}
-    c._environment_state='ready';c.changed.emit();QTest.qWait(60)
-    assert combo.property('currentText')=='MPS'
-    assert app.settingsController.values['services']['segmentationDevice']=='mps'
-    c.changed.emit();QTest.qWait(60)
-    assert combo.property('currentText')=='MPS'
-    app.settingsController.setValue('services','segmentationDevice','cpu')
-    QTest.qWait(30)
-    assert combo.property('currentText')=='CPU'
-    app.settingsController.setValue('services','segmentationDevice','gpu')
-    QTest.qWait(30)
-    assert combo.property('currentText').startswith('CUDA · ')
-    assert app.settingsController.values['services']['segmentationDevice']=='gpu'
-    assert not warnings,warnings
-
-
 def test_model_catalog_opt_in_and_independent_radiomics(scene, monkeypatch):
     from voxplane.infrastructure import managed_ai
     window, app, warnings = scene
@@ -197,6 +143,8 @@ def test_one_click_totalseg_from_settings(scene, tmp_path, monkeypatch):
     assert not any(i.isVisible() and i.objectName() == "autoSegChoosePython" for i in descendants(window.contentItem()))
     click(window, find(window, "setting-services-aiEnabled"))
     assert install_button.isEnabled() and not analysis.root.exists()
+    advanced_names = {"autoSegAdvanced", "autoSegChoosePython", "autoSegChooseWeights", "autoSegDevice", "autoSegDetect"}
+    assert not any(i.isVisible() and i.objectName() in advanced_names for i in descendants(window.contentItem()))
     assert window.grabWindow().save(str(tmp_path / "settings-before.png"))
     try:
         click(window, install_button)

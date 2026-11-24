@@ -63,7 +63,7 @@ def test_category_click_waits_for_reveal_after_resize(scene, monkeypatch):
     select_category(window, 'ai')
     assert resized and clicks.count() == 1
     assert app.settingsController.activeCategory == 'ai'
-    assert find(window, 'autoSegDetect').isVisible()
+    assert find(window, 'ctAiInstall_totalseg').isVisible()
     assert not warnings, warnings
 
 

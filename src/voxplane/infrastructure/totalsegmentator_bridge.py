@@ -61,6 +61,7 @@ def capabilities(weights):
     if torch.backends.mps.is_available(): devices.append('mps')
     devices.append('cpu')
     return dict(protocol=1, version=importlib.metadata.version('TotalSegmentator'),
+        package_file=inspect.getfile(get_task_config),
         devices=devices, organs=list(class_map['total'].values()), model_ready=model['ready'], model_issues=model['issues'])
 
 

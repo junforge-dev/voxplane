@@ -5,14 +5,11 @@ import QtQuick.Layouts
 import "../../components" as Components
 import "../../theme"
 
-SettingsSection {
+ColumnLayout {
     id: root
     property var controller: typeof appController !== "undefined" ? (appController.localSegmentationController ?? null) : null
     readonly property bool ctBusy: typeof appController !== "undefined" && !!appController.ctAnalysisController?.activeTool
-    sectionKey: "services-segmentation"
-    title: qsTrId("ai.totalConfig")
-    description: ""
-    property bool advanced: false
+    required property var settingsController
     Text {
         objectName: "autoSegEnvironmentStatus"
         Layout.fillWidth: true
@@ -75,12 +72,6 @@ SettingsSection {
             Components.AppToolTip { requested: parent.hovered; text: qsTrId("autoSeg.detectHelp") }
         }
         Components.AppButton {
-            objectName: "autoSegAdvanced"
-            Layout.fillWidth: true
-            text: qsTrId("autoSeg.advanced")
-            onClicked: root.advanced = !root.advanced
-        }
-        Components.AppButton {
             iconName: "manual"
             compact: true
             Accessible.name: qsTrId("autoSeg.help")
@@ -89,7 +80,6 @@ SettingsSection {
         }
     }
     ColumnLayout {
-        visible: root.advanced
         Layout.fillWidth: true
         Components.AppButton {
             objectName: "autoSegChoosePython"

@@ -78,7 +78,7 @@ Go from CT viewing to editable organ segmentation in the same workspace:
 
 [![VoxPlane automatic segmentation workflow: synthetic phantom selection, failure, retry and successful import](docs/screenshots/en/49-ai-workflow-voxplane-2.6.0.gif)](docs/screenshots/en/48-ai-complete-voxplane-2.6.0.png)
 
-Recorded in the current application using a synthetic phantom and simulated inference output to demonstrate selection, failure, retry and successful import; this does not indicate model accuracy or runtime. Enable local AI in **Settings → AI** to install TotalSegmentator and the CT fast model or select an existing environment. Review and refine automatic results.
+Recorded in the current application using a synthetic phantom and simulated inference output to demonstrate selection, failure, retry and successful import; this does not indicate model accuracy or runtime. In **Settings → AI**, enable local AI and click **Install** next to **Outline CT organs and kidney cysts**. Both functions share one TotalSegmentator installation. Setup reuses a compatible environment and downloads just the model if needed. New installations keep their dependencies in an app-specific environment. You can also select an existing environment in **Advanced organ segmentation settings**. Review and refine automatic results.
 
 [Setup and workflow guide](https://junforge-dev.github.io/voxplane/en/segmentation.html) · [TotalSegmentator project](https://github.com/wasserth/TotalSegmentator)
 

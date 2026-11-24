@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import contextlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import os
@@ -18,6 +18,8 @@ from urllib import request
 import uuid
 import zipfile
 
+from .existing_totalseg import ExistingRuntime, find_runtime, registered_runtime, verified_weights
+from .local_segmentation_environment import normalize_weights, weight_locations
 from .local_inference_process import external_dll_directory, external_environment, terminate_tree
 from .totalsegmentator_bridge import MODEL, TRAINER
 
@@ -96,7 +98,9 @@ def requirements(tool):
         raise ValueError('Unknown AI tool')
     platforms = ('Windows x64, macOS 11+ Intel or Apple Silicon' if tool == 'radiomics'
                  else 'Windows x64, macOS 14+ Apple Silicon')
-    return {'min_free_gib': {'totalseg': 10, 'nodules': 4, 'radiomics': 2}[tool],
+    names = {'totalseg': 'TotalSegmentator', 'nodules': 'MONAI', 'radiomics': 'PyRadiomics'}
+    return {'name': names[tool], 'purposeId': 'ai.purpose.' + tool,
+            'min_free_gib': {'totalseg': 10, 'nodules': 4, 'radiomics': 2}[tool],
             'platforms': platforms, 'device': 'CPU / Apple MPS' if tool == 'totalseg' else 'CPU'}
 
 
@@ -117,14 +121,25 @@ def _target(tool):
 
 def paths(tool, *, root=None):
     """Read the atomic completion record and verify expected local files exist."""
-    target = _target(tool)
-    if target is None:
-        return None
     folder = Path(root or default_root()) / tool
+    if tool == 'totalseg':
+        external = registered_runtime(folder)
+        if external:
+            return external
+    return _managed_paths(tool, folder)
+
+
+def _managed_paths(tool, folder):
+    target = _target(tool)
     try:
         record = json.loads((folder / 'current.json').read_text(encoding='utf-8'))
-        if record['version'] != 1 or record['target'] != target or not re.fullmatch('[a-f0-9]{32}', record['id']):
+        if target is None or record['version'] != 1 or record['target'] != target or not re.fullmatch('[a-f0-9]{32}', record['id']):
             return None
+        if 'base_python' in record:
+            path, size, modified = record['base_python']
+            stat = Path(path).stat()
+            if (stat.st_size, stat.st_mtime_ns) != (size, modified):
+                return None
         result = ToolPaths(folder / record['id'])
         if not result.python.is_file():
             return None
@@ -139,9 +154,9 @@ def paths(tool, *, root=None):
 
 
 def status(tool, *, root=None):
-    if not _target(tool):
-        return 'unsupported'
-    return 'ready' if paths(tool, root=root) else 'available'
+    if paths(tool, root=root):
+        return 'ready'
+    return 'available' if _target(tool) else 'unsupported'
 
 
 def _check(cancel):
@@ -230,10 +245,11 @@ def _run(command, env, work, cancel):
                 while proc.poll() is None:
                     if cancel.wait(.15):
                         raise InterruptedError('Installation cancelled')
+                log.seek(max(0, log.tell() - 8192))
+                output = log.read().decode('utf-8', errors='replace').strip()
                 if proc.returncode:
-                    log.seek(max(0, log.tell() - 3000))
-                    raise RuntimeError(log.read().decode('utf-8', errors='replace').strip()
-                                       or f'Installer exited with code {proc.returncode}')
+                    raise RuntimeError(output or f'Installer exited with code {proc.returncode}')
+                return output
             finally:
                 if proc.poll() is None:
                     terminate_tree(proc)
@@ -268,7 +284,7 @@ def _lock(folder, cancel):
         yield
 
 
-def _install_models(tool, result, cache, cancel, report):
+def _install_models(tool, result, cache, cancel, report, *, local_weights=()):
     result.models.mkdir()
     if tool == 'nodules':
         for name, digest in BUNDLE_FILES.items():
@@ -278,6 +294,18 @@ def _install_models(tool, result, cache, cancel, report):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(data, dest)
     elif tool == 'totalseg':
+        for source in local_weights:
+            if not verified_weights(source, cancel):
+                continue
+            report('Using existing CT fast model')
+            for name in TOTAL_FILES:
+                dest = result.models / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with (source / name).open('rb') as src, dest.open('wb') as dst:
+                    _copy(src, dst, cancel)
+            if not verified_weights(result.models, cancel):
+                raise ValueError('The existing CT model changed during installation')
+            return
         report('Downloading CT fast model 297')
         data = _download(TOTAL_ARCHIVE, TOTAL_DIGEST, cache, cancel)
         with zipfile.ZipFile(data) as archive:
@@ -288,19 +316,74 @@ def _install_models(tool, result, cache, cancel, report):
                     _copy(src, dst, cancel)
 
 
-def install(tool, cancel, on_event, *, root=None):
+def _base_python(uv, version, target, env, work, cancel):
+    # uv checks the interpreter's implementation, architecture and exact patch release.
+    platforms = {'windows-amd64': 'windows-x86_64', 'darwin-arm64': 'macos-aarch64',
+                 'darwin-x86_64': 'macos-x86_64'}
+    request = f'cpython-{version}-{platforms[target]}-none'
+    discovery = dict(env)
+    discovery.pop('UV_PYTHON_INSTALL_DIR', None)
+    try:
+        path = _run([uv, 'python', 'find', '--no-project', '--system', '--offline', '--resolve-links',
+                     request], discovery, work, cancel)
+    except RuntimeError:
+        return None  # No matching interpreter. Use the app's private Python installation.
+    if path and Path(path).is_absolute() and Path(path).is_file():
+        return Path(path)
+    return None
+
+
+def _prepare_existing_totalseg(folder, config, cancel, report):
+    report('Checking existing TotalSegmentator')
+    runtime, has_weights = find_runtime(config, cancel)
+    if runtime is None:
+        return None
+    if not has_weights:
+        models = folder / 'shared-models'
+        if not verified_weights(models, cancel):
+            # Extraction never touches the user's model directory. Publish only complete output.
+            with tempfile.TemporaryDirectory(dir=folder) as stage:
+                staged = ExistingRuntime(runtime.python, Path(stage) / 'models')
+                _install_models('totalseg', staged, folder.parent / 'downloads', cancel, report)
+                _check(cancel)
+                if models.exists():
+                    models = folder / ('shared-models-' + uuid.uuid4().hex)
+                staged.models.rename(models)
+        runtime = replace(runtime, models=models)
+    _check(cancel)
+    marker = folder / 'existing.tmp'
+    marker.write_text(json.dumps(dict(version=1, python=str(runtime.python),
+                                     models=str(runtime.models), package_file=str(runtime.package_file),
+                                     files=runtime.signature())), encoding='utf-8')
+    os.replace(marker, folder / 'existing.json')
+    return runtime
+
+
+def install(tool, cancel, on_event, *, root=None, segmentation_config=('', '')):
     """Run on a worker thread. on_event receives human-readable stage descriptions."""
     target = _target(tool)
-    if not target:
-        raise RuntimeError('This AI tool has no compatible runtime for this platform')
     base = Path(root or default_root()).expanduser().resolve()
     cache = base / 'downloads'
     folder = base / tool
     folder.mkdir(parents=True, exist_ok=True)
     with _lock(folder, cancel):
-        installed = paths(tool, root=base)
+        installed = _managed_paths(tool, folder)
+        if tool == 'totalseg':
+            linked = registered_runtime(folder)
+            python, weights = segmentation_config
+            if linked and not python and not weights:
+                python, weights = str(linked.python), str(linked.models)
+            if not installed or (python and Path(python) != installed.python
+                                 or weights and normalize_weights(weights) != installed.models):
+                existing = _prepare_existing_totalseg(folder, (python, weights), cancel, on_event)
+                if existing:
+                    return existing
         if installed:
+            if tool == 'totalseg':
+                (folder / 'existing.json').unlink(missing_ok=True)
             return installed
+        if not target:
+            raise RuntimeError('This AI tool has no compatible runtime for this platform')
         # Only a transaction which never published its completion record carries
         # this marker. Keep old completed environments for already-running jobs.
         for marker in folder.glob('*/.incomplete'):
@@ -340,9 +423,16 @@ def install(tool, cancel, on_event, *, root=None):
                        UV_CACHE_DIR=str(base / 'package-cache'), UV_NO_CONFIG='1', UV_SYSTEM_CERTS='1', UV_INDEX_URL='https://pypi.org/simple',
                        PYTHONNOUSERSITE='1', PYTHONUTF8='1')
             version = '3.9.25' if tool == 'radiomics' else '3.12.13'
-            on_event('Installing Python ' + version)
-            _run([uv, 'python', 'install', version, '--no-bin', '--no-registry'], env, result.root, cancel)
-            _run([uv, 'venv', '--managed-python', '--python', version, result.root / 'venv'], env, result.root, cancel)
+            base_python = _base_python(uv, version, target, env, result.root, cancel)
+            if base_python:
+                on_event('Using compatible Python')
+                _run([uv, 'venv', '--no-python-downloads', '--python', base_python, result.root / 'venv'],
+                     env, result.root, cancel)
+            else:
+                on_event('Installing Python ' + version)
+                _run([uv, 'python', 'install', version, '--no-bin', '--no-registry'], env, result.root, cancel)
+                _run([uv, 'venv', '--managed-python', '--python', version, result.root / 'venv'],
+                     env, result.root, cancel)
             on_event('Installing locked dependencies')
             pip = [uv, 'pip', 'install', '--python', result.python]
             _run([*pip, '--require-hashes', '-r', ASSETS / f'{tool}-{target}.txt'], env, result.root, cancel)
@@ -356,17 +446,27 @@ def install(tool, cancel, on_event, *, root=None):
                     if hashlib.sha256(wheel.read_bytes()).hexdigest() != digest:
                         raise ValueError('Bundled PyRadiomics checksum mismatch')
                 _run([*pip, '--no-deps', wheel], env, result.root, cancel)
-            _install_models(tool, result, cache, cancel, on_event)
+            local_weights = []
+            if tool == 'totalseg':
+                python, weights = segmentation_config
+                local_weights = [normalize_weights(p) for p in [weights, *weight_locations(python)] if p]
+            _install_models(tool, result, cache, cancel, on_event, local_weights=local_weights)
             on_event('Checking installed runtime')
             _run([result.python, '-I', '-c', CHECK[tool]], env | result.env, result.root, cancel)
             _check(cancel)
             files = {p.relative_to(result.models).as_posix(): p.stat().st_size
                      for p in result.models.rglob('*') if p.is_file()}
             marker = result.root / 'complete.json'
-            marker.write_text(json.dumps(dict(version=1, target=target, id=generation, files=files)), encoding='utf-8')
+            record = dict(version=1, target=target, id=generation, files=files)
+            if base_python:
+                stat = base_python.stat()
+                record['base_python'] = [str(base_python), stat.st_size, stat.st_mtime_ns]
+            marker.write_text(json.dumps(record), encoding='utf-8')
             uv.unlink()
             pending.unlink()
             os.replace(marker, folder / 'current.json')
+            if tool == 'totalseg':
+                (folder / 'existing.json').unlink(missing_ok=True)
             return result
         except BaseException:
             shutil.rmtree(result.root, ignore_errors=True)

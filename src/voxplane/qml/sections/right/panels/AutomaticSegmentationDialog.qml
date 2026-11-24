@@ -13,6 +13,11 @@ Components.AppDialog {
     objectName: "automaticSegmentationDialog"
     property var controller: null
     readonly property var analysis: typeof appController !== "undefined" ? appController.ctAnalysisController ?? null : null
+    readonly property string installation: {
+        const dependencies = [analysis?.activeTool, controller?.aiEnabled]
+        return analysis?.installationState("totalseg") ?? "unsupported"
+    }
+    readonly property bool installing: analysis?.activeTool === "totalseg" && analysis.installationTool === "totalseg"
     property var settingsController: null
     parent: Basic.Overlay.overlay
     width: Math.min(620, (parent?.width ?? 660) - 32)
@@ -133,14 +138,16 @@ Components.AppDialog {
             Layout.fillWidth: true
             Components.AppButton {
                 text: qsTrId("autoSeg.detect")
-                enabled: !(dialog.controller?.busy ?? false)
+                enabled: !dialog.analysis?.activeTool && !(dialog.controller?.busy ?? false)
                 onClicked: dialog.controller?.checkEnvironment()
             }
             Components.AppButton {
                 objectName: "automaticSegmentationInstall"
                 visible: !!dialog.analysis && !dialog.controller?.ready
-                enabled: !dialog.controller?.busy && (!dialog.analysis?.activeTool || dialog.analysis.activeTool === "totalseg")
-                text: dialog.analysis?.activeTool === "totalseg" ? qsTrId("autoSeg.cancel") : qsTrId("ctAi.install")
+                enabled: dialog.installing || (!!dialog.controller?.aiEnabled && !dialog.controller.busy
+                    && !dialog.analysis?.activeTool && dialog.installation !== "unsupported")
+                text: qsTrId(dialog.installing ? "autoSeg.cancel" : dialog.installation === "unsupported" ? "ctAi.unsupported"
+                    : dialog.installation === "ready" ? "ai.useInstalledTotal" : "ai.installTotal")
                 onClicked: { if (dialog.analysis.activeTool) dialog.analysis.cancel(); else dialog.analysis.install("totalseg") }
             }
             Item { Layout.fillWidth: true }

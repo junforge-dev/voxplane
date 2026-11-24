@@ -10,57 +10,68 @@ ColumnLayout {
     readonly property var analysis: typeof appController !== "undefined" ? appController.ctAnalysisController ?? null : null
     readonly property var segmentation: typeof appController !== "undefined" ? appController.localSegmentationController ?? null : null
     readonly property bool aiEnabled: settingsController.values.services.aiEnabled
+    // Organ segmentation and renal cyst analysis share one TotalSegmentator installation.
+    readonly property var aiTools: [...new Set(["totalseg", ...(analysis?.taskCatalog ?? []).map(t => t.tool)])]
     spacing: 12
 
     component ToolRow: RowLayout {
-        id: toolRow
+        id: row
         required property string tool
-        required property string title
-        required property string details
-        property bool requiresAI: true
-        readonly property var needs: root.analysis?.requirements(tool) ?? ({})
+        readonly property var info: root.analysis?.requirements(tool) ?? ({})
         readonly property string installation: {
-            const dependency = root.analysis?.activeTool
+            const dependencies = [root.analysis?.activeTool, root.aiEnabled]
             return root.analysis?.installationState(tool) ?? "unsupported"
         }
+        readonly property bool ownsInstall: root.analysis?.installationTool === tool
+        readonly property bool installing: ownsInstall && root.analysis.activeTool === tool
         Layout.fillWidth: true
+        spacing: 8
         ColumnLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            spacing: 3
+            spacing: 2
             Text {
+                objectName: "installPurpose_" + row.tool
                 Layout.fillWidth: true
-                text: toolRow.title
+                text: row.info.purposeId ? qsTrId(row.info.purposeId) : ""
                 font.bold: true
                 color: Theme.textPrimary
                 wrapMode: Text.Wrap
             }
             Text {
                 Layout.fillWidth: true
-                text: toolRow.details
-                color: Theme.textSecondary
-                wrapMode: Text.Wrap
-            }
-            Text {
-                Layout.fillWidth: true
-                text: [toolRow.needs.platforms, toolRow.needs.device,
-                    qsTrId("ctAi.space").replace("{size}", String(toolRow.needs.min_free_gib ?? "")),
-                    qsTrId(toolRow.installation === "ready" ? "ctAi.installed" : toolRow.installation === "unsupported"
-                        ? "ctAi.unsupported" : "ai.notInstalled")].join(" · ")
+                text: row.info.name ?? ""
                 color: Theme.textSecondary
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
             }
+            Text {
+                objectName: "installStatus_" + row.tool
+                Layout.fillWidth: true
+                visible: !!text
+                text: row.ownsInstall && (row.installing || row.installation !== "ready" || root.analysis.statusMessage !== qsTrId("ctAi.installed"))
+                    ? root.analysis.statusMessage : ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.textSecondary
+                font.pixelSize: 12
+            }
+        }
+        Components.HelpButton {
+            objectName: "installRequirements_" + row.tool
+            explanation: [row.info.platforms, row.info.device,
+                qsTrId("ctAi.space").replace("{size}", String(row.info.min_free_gib ?? ""))].join("\n")
         }
         Components.AppButton {
-            objectName: "ctAiInstall_" + toolRow.tool
-            text: qsTrId(root.analysis?.activeTool === toolRow.tool ? "autoSeg.cancel" : "ctAi.install")
-            enabled: !!root.analysis && (root.analysis.activeTool === toolRow.tool
-                || (!root.analysis.activeTool && !root.segmentation?.busy && toolRow.installation === "available"
-                    && (!toolRow.requiresAI || root.aiEnabled)))
+            objectName: "ctAiInstall_" + row.tool
+            text: qsTrId(row.installing ? "autoSeg.cancel" : row.installation === "ready" ? "ctAi.installed"
+                : row.installation === "unsupported" ? "ctAi.unsupported" : "ai.oneClickInstall")
+            Accessible.name: row.info.name + " · " + text
+            enabled: !!root.analysis && (row.installing || (!root.analysis.activeTool && !root.segmentation?.busy
+                && row.installation === "available" && (row.tool === "radiomics" || root.aiEnabled)))
             onClicked: {
-                if (root.analysis.activeTool === toolRow.tool) root.analysis.cancel()
-                else root.analysis.install(toolRow.tool)
+                if (row.installing) root.analysis.cancel()
+                else root.analysis.install(row.tool)
             }
         }
     }
@@ -78,12 +89,10 @@ ColumnLayout {
             onClicked: root.settingsController.setValue("services", "aiEnabled", checked)
         }
         Repeater {
-            model: root.analysis?.taskCatalog ?? []
+            model: root.aiTools
             delegate: ToolRow {
-                required property var modelData
-                tool: modelData.tool
-                title: qsTrId(modelData.titleId)
-                details: qsTrId(modelData.descriptionId)
+                required property string modelData
+                tool: modelData
             }
         }
     }
@@ -92,22 +101,20 @@ ColumnLayout {
         settingsController: root.settingsController
         sectionKey: "services-radiomics"
         title: qsTrId("ctAi.radiomics")
-        ToolRow {
-            requiresAI: false
-            tool: "radiomics"
-            title: "PyRadiomics"
-            details: qsTrId("ai.radiomicsHelp")
-        }
+        description: qsTrId("ai.radiomicsHelp")
+        ToolRow { tool: "radiomics" }
     }
-    Text {
-        Layout.fillWidth: true
-        text: root.analysis?.statusMessage ?? ""
-        visible: text.length > 0
-        wrapMode: Text.Wrap
-        textFormat: Text.PlainText
-        color: Theme.textSecondary
+    Components.AppButton {
+        id: advanced
+        objectName: "autoSegAdvanced"
+        compact: true
+        checkable: true
+        text: qsTrId("ai.totalConfig")
+        Accessible.checkable: true
+        Accessible.checked: checked
     }
     LocalSegmentationSettings {
+        visible: advanced.checked
         settingsController: root.settingsController
         Layout.fillWidth: true
     }

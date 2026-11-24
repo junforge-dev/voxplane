@@ -115,6 +115,7 @@ class CtAnalysisController(QObject):
         self._tool = ''
         self._message = ''
         self._message_tool = ''
+        self._installation_tool = ''
         self._message_scope = None
         self._source_series = None
         self._cancel = Event()
@@ -140,6 +141,10 @@ class CtAnalysisController(QObject):
     @Property(str, notify=changed)
     def messageTool(self):
         return self._message_tool
+
+    @Property(str, notify=changed)
+    def installationTool(self):
+        return self._installation_tool
 
     @Property(int, notify=changed)
     def revision(self):
@@ -246,7 +251,11 @@ class CtAnalysisController(QObject):
     @Slot(str, result=str)
     def installationState(self, tool):
         from voxplane.infrastructure import managed_ai
-        return managed_ai.status(tool, root=self.root)
+        state = managed_ai.status(tool, root=self.root)
+        if state == 'unsupported' and tool == 'totalseg' and self._ai_enabled():
+            if getattr(self.segmentation, 'pythonPath', ''):
+                return 'available'
+        return state
 
     @Slot(QObject, str, result=bool)
     def ownsMessage(self, tab, tool):
@@ -300,6 +309,7 @@ class CtAnalysisController(QObject):
         if self._tool or self._batch or tool != 'radiomics':
             return
         self._message_tool = tool
+        self._installation_tool = ''
         context = _context(tab)
         self._message_scope = None
         if context:
@@ -326,6 +336,7 @@ class CtAnalysisController(QObject):
             return
         from voxplane.infrastructure import managed_ai
         self._message_tool = tool
+        self._installation_tool = tool if target is None else ''
         if target is None:
             self._message_scope = None
         self._tool, self._target = tool, target
@@ -334,8 +345,15 @@ class CtAnalysisController(QObject):
         if self._batch:
             self._batch.states[tool] = dict(state='installing', message=message('ctAi.preparing'))
         self._set_message(message('ctAi.preparing'))
+        options = {'root': self.root}
+        if package == 'totalseg' and self._settings:
+            services = self._settings.section('services')
+            options['segmentation_config'] = (services['segmentationPython'], services['segmentationWeights'])
+
         def report(stage):
-            fixed = {'Preparing verified installer': 'ctAi.preparing', 'Installing locked dependencies': 'ctAi.dependencies',
+            fixed = {'Checking existing TotalSegmentator': 'ai.checkExisting', 'Using compatible Python': 'ai.usePython',
+                     'Using existing CT fast model': 'ai.useWeights',
+                     'Preparing verified installer': 'ctAi.preparing', 'Installing locked dependencies': 'ctAi.dependencies',
                      'Checking installed runtime': 'ctAi.check'}
             if stage in fixed:
                 stage = message(fixed[stage])
@@ -347,7 +365,7 @@ class CtAnalysisController(QObject):
 
         def work():
             try:
-                paths = managed_ai.install(package, cancel, report, root=self.root)
+                paths = managed_ai.install(package, cancel, report, **options)
                 if cancel.is_set():
                     raise InterruptedError()
                 result = None
@@ -385,6 +403,10 @@ class CtAnalysisController(QObject):
             except (ValueError, RuntimeError, OSError) as exc:
                 error = error_message(exc)
         text = error or message('ctAi.finished' if target else 'ctAi.installed')
+        if not error and not target and tool == 'totalseg':
+            from voxplane.infrastructure.existing_totalseg import ExistingRuntime
+            if isinstance(paths, ExistingRuntime):
+                text = message('ai.reused')
         if batch:
             state = 'cancelled' if cancelled else 'failed' if error else 'completed'
             batch.states[tool] = dict(state=state, message=text)

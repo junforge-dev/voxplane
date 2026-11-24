@@ -5,7 +5,7 @@ import shutil
 import sys
 
 
-def discover_python(*, home=None, platform=None, environ=None, path_python=False):
+def installed_pythons(*, home=None, platform=None, environ=None, path_python=False):
     home = Path(home or Path.home())
     windows = (platform or sys.platform) == 'win32'
     env = os.environ if environ is None else environ
@@ -38,8 +38,11 @@ def discover_python(*, home=None, platform=None, environ=None, path_python=False
         packages = [root/'Lib/site-packages/totalsegmentator/__init__.py'] if windows else list(
             (root/'lib').glob('python*/site-packages/totalsegmentator/__init__.py'))
         if any(p.is_file() for p in packages):
-            return str(python)  # Resolving symlinks can escape a venv.
-    return ''
+            yield str(python)  # Resolving symlinks can escape a venv.
+
+
+def discover_python(**options):
+    return next(installed_pythons(**options), '')
 
 
 def normalize_weights(path):
@@ -51,13 +54,23 @@ def normalize_weights(path):
     return path
 
 
+def weight_locations(python):
+    prefix = Path(python).parent
+    if prefix.name.lower() in ('scripts', 'bin'):
+        prefix = prefix.parent
+    candidates = []
+    if configured := os.environ.get('TOTALSEG_WEIGHTS_PATH'):
+        candidates.append(Path(configured))
+    if home := os.environ.get('TOTALSEG_HOME_DIR'):
+        candidates.append(Path(home) / 'nnunet/results')
+    return list(dict.fromkeys([*candidates, prefix.parent / 'models/nnunet/results',
+                               prefix.parent / 'models', Path.home() / 'Applications/TotalSegmentator-Local/models/nnunet/results',
+                               Path.home() / '.totalsegmentator/nnunet/results']))
+
+
 def discover_weights(python):
-    env = Path(python).parent
-    if env.name.lower() in ('scripts', 'bin'):
-        env = env.parent
-    local = env.parent/'models/nnunet/results'
-    for path in (local, Path.home()/'Applications/TotalSegmentator-Local/models/nnunet/results',
-                 Path.home()/'.totalsegmentator/nnunet/results'):
-        if path.is_dir():
+    candidates = weight_locations(python)
+    for path in candidates:
+        if (normalize_weights(path) / 'Dataset297_TotalSegmentator_total_3mm_1559subj').is_dir():
             return str(path)
-    return str(Path.home()/'.totalsegmentator/nnunet/results')
+    return str(next((path for path in candidates if path.is_dir()), candidates[-1]))

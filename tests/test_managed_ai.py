@@ -140,3 +140,100 @@ def test_concurrent_installers_fetch_shared_bootstrap_once(tmp_path, monkeypatch
         futures = [pool.submit(ai._download, 'unused', digest, tmp_path, threading.Event()) for _ in range(2)]
         assert [future.result(timeout=5) for future in futures] == [tmp_path / digest] * 2
     assert calls == [1]
+
+
+@pytest.fixture
+def existing_total(tmp_path, monkeypatch):
+    from voxplane.infrastructure import existing_totalseg as external
+    python = tmp_path / 'existing' / 'bin' / 'python'
+    python.parent.mkdir(parents=True)
+    python.touch()
+    models = tmp_path / 'user weights'
+    files = {name: name.encode() for name in external._FILES}
+    monkeypatch.setattr(external, '_FILES', {name: hashlib.sha256(data).hexdigest() for name, data in files.items()})
+    monkeypatch.setattr(external, 'installed_pythons', lambda: [str(python)])
+    monkeypatch.setattr(external, 'weight_locations', lambda p: [models])
+    package_file = python.parent / 'python_api.py'
+    package_file.touch()
+    monkeypatch.setattr(external, 'probe_runtime', lambda candidate, cancel:
+                        external.ExistingRuntime(candidate.python, candidate.models, package_file) if candidate.python == python else None)
+    archive = tmp_path / '297.zip'
+    with zipfile.ZipFile(archive, 'w') as zipped:
+        for name, data in files.items():
+            zipped.writestr(f'{ai.MODEL}/{ai.TRAINER}/{name}', data)
+    return python, models, archive
+
+
+def test_compatible_totalseg_missing_weights_installs_only_private_model(tmp_path, existing_total, monkeypatch):
+    python, models, archive = existing_total
+    root = tmp_path / 'managed'
+    calls = []
+    def download(url, *args):
+        calls.append(url)
+        return archive
+    monkeypatch.setattr(ai, '_download', download)
+    monkeypatch.setattr(ai, '_run', lambda *args: pytest.fail('Tried to install Python or dependencies'))
+    cancel = threading.Event()
+    # Broken input weights must stay untouched, even when model setup is retried.
+    original = models / ai.TOTAL_FILES[-1]
+    original.parent.mkdir(parents=True)
+    original.write_bytes(b'incomplete')
+    result = ai.install('totalseg', cancel, lambda text: None, root=root)
+    assert result.python == python and result.models.is_relative_to(root)
+    assert ai.verified_weights(result.models, cancel) and original.read_bytes() == b'incomplete'
+    assert ai.paths('totalseg', root=root) == result
+    assert ai.install('totalseg', cancel, lambda text: None, root=root) == result
+    assert calls == [ai.TOTAL_ARCHIVE]
+    (python.parent / 'python_api.py').unlink()
+    assert ai.paths('totalseg', root=root) is None
+
+
+def test_incompatible_totalseg_falls_back_without_replacing_its_python_or_downloading_weights(runtime, existing_total, monkeypatch):
+    from voxplane.infrastructure import existing_totalseg as external
+    python, models, archive = existing_total
+    with zipfile.ZipFile(archive) as zipped:
+        zipped.extractall(models)
+    monkeypatch.setattr(external, 'probe_runtime', lambda candidate, cancel: None)
+    original_download = ai._download
+    def download(url, *args):
+        assert url != ai.TOTAL_ARCHIVE
+        return original_download(url, *args)
+    monkeypatch.setattr(ai, '_download', download)
+    cancel = threading.Event()
+    result = ai.install('totalseg', cancel, lambda text: None, root=runtime,
+                        segmentation_config=(str(python), str(models)))
+    assert result.python != python and python.read_bytes() == b''
+    assert result.models.is_relative_to(runtime) and ai.verified_weights(result.models, cancel)
+    assert result.models != models and ai.verified_weights(models, cancel)
+
+
+def test_cancel_during_local_probe_never_falls_back_to_install(tmp_path, existing_total, monkeypatch):
+    from voxplane.infrastructure import existing_totalseg as external
+    def interrupt(*args):
+        raise InterruptedError()
+    monkeypatch.setattr(external, 'probe_runtime', interrupt)
+    monkeypatch.setattr(ai, '_download', lambda *args: pytest.fail('Unexpected download after cancellation'))
+    with pytest.raises(InterruptedError):
+        ai.install('totalseg', threading.Event(), lambda text: None, root=tmp_path / 'managed')
+    assert not list((tmp_path / 'managed').rglob('*.json'))
+
+
+def test_existing_base_python_uses_private_venv_and_detects_removed_base(runtime, monkeypatch):
+    python = runtime.parent / 'python'
+    python.touch()
+    commands = []
+    original_run = ai._run
+    def run(command, *args):
+        commands.append(command)
+        if 'find' in command:
+            assert '--offline' in command and 'cpython-3.9.25-macos-aarch64-none' in command
+            return str(python)
+        return original_run(command, *args)
+    monkeypatch.setattr(ai, '_run', run)
+    result = ai.install('radiomics', threading.Event(), lambda text: None, root=runtime)
+    assert ai.status('radiomics', root=runtime) == 'ready'
+    assert not any('python' in cmd and 'install' in cmd for cmd in commands)
+    assert all(cmd[cmd.index('--python') + 1] == result.python for cmd in commands if 'pip' in cmd)
+    assert any('venv' in cmd and python in cmd and result.root / 'venv' in cmd for cmd in commands)
+    python.unlink()
+    assert ai.status('radiomics', root=runtime) == 'available'

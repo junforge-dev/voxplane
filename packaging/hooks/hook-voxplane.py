@@ -14,6 +14,11 @@ for source in sorted(root.rglob("*")):
     datas.append((str(source), str(Path("voxplane/qml") / relative.parent)))
 
 # Executed by the separately configured Python, not imported into the bundle.
-for name in ("totalsegmentator_bridge.py", "posix_inference_supervisor.py"):
+for name in ("totalsegmentator_bridge.py", "nodule_detection_bridge.py", "radiomics_bridge.py", "posix_inference_supervisor.py"):
     helper = root.parent / "infrastructure" / name
     datas.append((str(helper), "voxplane/infrastructure"))
+
+assets = root.parent / "infrastructure" / "managed_ai_assets"
+for source in sorted(assets.rglob("*")):
+    if source.is_file() and not source.name.startswith("."):
+        datas.append((str(source), str(Path("voxplane/infrastructure/managed_ai_assets") / source.relative_to(assets).parent)))

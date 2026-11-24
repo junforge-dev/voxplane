@@ -1,10 +1,55 @@
 """Cancellable process-tree execution, with bounded diagnostics and structured events."""
+import contextlib
 import json
 import os
 from pathlib import Path
 import signal
 import subprocess
+import sys
+import threading
 import time
+
+
+_DLL_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def external_dll_directory():
+    if os.name != 'nt' or not getattr(sys, 'frozen', False):
+        yield
+        return
+    import ctypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.SetDllDirectoryW.argtypes = [ctypes.c_wchar_p]
+    kernel.GetDllDirectoryW.argtypes = [ctypes.c_uint32, ctypes.c_wchar_p]
+    with _DLL_LOCK:
+        previous = ctypes.create_unicode_buffer(32768)
+        kernel.GetDllDirectoryW(len(previous), previous)
+        kernel.SetDllDirectoryW(None)
+        try:
+            yield
+        finally:
+            kernel.SetDllDirectoryW(previous.value or None)
+
+
+def external_environment():
+    """Keep external Python and native libraries independent of the desktop bundle."""
+    env = os.environ.copy()
+    for key in ('PYTHONHOME', 'PYTHONPATH', '__PYVENV_LAUNCHER__', 'QT_PLUGIN_PATH',
+                'QT_QPA_PLATFORM_PLUGIN_PATH', 'QML2_IMPORT_PATH', 'QML_IMPORT_PATH'):
+        env.pop(key, None)
+    bundle = getattr(sys, '_MEIPASS', None)
+    if bundle:
+        for key in list(env):
+            if key.startswith(('_PYI_', 'DYLD_', 'PYINSTALLER_')) or key == '_MEIPASS2':
+                env.pop(key)
+        env['PATH'] = os.pathsep.join(path for path in env.get('PATH', '').split(os.pathsep)
+                                      if path and not Path(path).is_relative_to(bundle))
+        original = env.pop('LD_LIBRARY_PATH_ORIG', None)
+        env.pop('LD_LIBRARY_PATH', None)
+        if original:
+            env['LD_LIBRARY_PATH'] = original
+    return env
 
 
 def terminate_tree(process):
@@ -34,15 +79,13 @@ def terminate_tree(process):
         process.wait()
 
 
-def run_process(command, log_path, cancel, on_event=lambda event: None, *, timeout=None):
+def run_process(command, log_path, cancel, on_event=lambda event: None, *, timeout=None, env=None):
     if cancel.is_set():
         raise InterruptedError()
     options = ({'creationflags':subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW | 4}
                if os.name == 'nt' else {'start_new_session':True})
-    environment=os.environ.copy()
-    # A packaged Qt application may set these to its own Python/Qt runtime.
-    for key in ('PYTHONHOME','PYTHONPATH','QT_PLUGIN_PATH','QT_QPA_PLATFORM_PLUGIN_PATH'):
-        environment.pop(key,None)
+    environment = external_environment()
+    environment.update(env or {})
     environment.update(PYTHONUNBUFFERED='1',PYTHONIOENCODING='utf-8')
     started=time.monotonic()
     with open(log_path,'w',encoding='utf-8') as log:
@@ -60,7 +103,8 @@ def run_process(command, log_path, cancel, on_event=lambda event: None, *, timeo
             # sys.executable can be the frozen GUI; command[0] is external Python.
             command = [command[0], str(helper), str(lifetime_read), *command]
         try:
-            process=subprocess.Popen(command,stdout=log,stderr=subprocess.STDOUT,env=environment,**options)
+            with external_dll_directory():
+                process=subprocess.Popen(command,stdout=log,stderr=subprocess.STDOUT,env=environment,**options)
         except BaseException:
             if job:job.close()
             if lifetime_write is not None:os.close(lifetime_write)

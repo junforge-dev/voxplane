@@ -1,0 +1,151 @@
+"""Exercise the MPR panel, native CT worker, CSV and workspace restoration."""
+import csv
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from PySide6.QtCore import QObject, Qt
+from PySide6.QtTest import QTest
+
+from test_dicom_tags import qt_app, wait_until
+from test_series_sidebar import sidebar_scene
+from test_tag_qml import click, descendants, find
+from voxplane.core.segmentation_masks import mask_record
+from voxplane.core.workspace_document import read_document
+from voxplane.infrastructure import managed_ai
+
+
+@pytest.fixture
+def mpr_scene(sidebar_scene):
+    window, app, records, warnings = sidebar_scene
+    window.resize(1280, 800)
+    app.languageController.selectLanguage("en-US")
+    ws = app.workspaceController
+    ws.createTab(records[0].series_instance_uid, "CT radiomics", "mpr")
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    click(window, find(window, "primaryTool-segmentation"))
+    return window, app, ws.activeTab, warnings
+
+
+def open_analysis(window):
+    click(window, find(window, "ctAiOpen_radiomics"))
+    dialog = window.findChild(QObject, "ctAnalysisDialog")
+    assert dialog and dialog.property("visible")
+    return dialog
+
+
+def add_mask(tab, offset, name):
+    volume = tab.activeViewport._voi_volume
+    record, result = mask_record(volume, np.ones((3, 6, 8), dtype=bool), offset, name=name)
+    tab.voiController.add_masks([record], {record["id"]: result})
+    return record
+
+
+def test_confirm_selected_mask_resets_after_switch_or_reopen(mpr_scene):
+    window, app, tab, warnings = mpr_scene
+    dialog = open_analysis(window)
+    confirm, run = find(window, "ctAiConfirmMask"), find(window, "ctAiAnalyze")
+    assert not confirm.isEnabled() and not run.isEnabled()
+    first = add_mask(tab, (0, 42, 39), "Left target")
+    assert confirm.isEnabled() and first["name"] in confirm.property("text")
+    click(window, confirm)
+    assert confirm.property("checked")
+    second = add_mask(tab, (0, 48, 51), "Right target")
+    assert not confirm.property("checked") and not run.isEnabled()
+    assert second["name"] in confirm.property("text")
+    click(window, confirm)
+    QTest.keyClick(window, Qt.Key_Escape)
+    wait_until(lambda: not dialog.property("visible"))
+    open_analysis(window)
+    assert not confirm.property("checked") and not run.isEnabled()
+    assert not app.ctAnalysisController.resultFor(tab, "radiomics")
+    assert not warnings, warnings
+
+
+def export_button(dialog):
+    return next(i for i in descendants(dialog.property("contentItem"))
+                if i.isVisible() and i.property("text") == "Export CSV" and i.metaObject().indexOfSignal("clicked()") >= 0)
+
+
+def test_real_radiomics_from_panel_csv_and_saved_workspace(mpr_scene, monkeypatch, tmp_path):
+    window, app, tab, warnings = mpr_scene
+    python = os.environ.get("VOXPLANE_RADIOMICS_PYTHON")
+    root = os.environ.get("VOXPLANE_RADIOMICS_MANAGED_ROOT")
+    cold_install = os.environ.get("VOXPLANE_TEST_AI_DOWNLOAD") == "1"
+    if cold_install:
+        app.ctAnalysisController.root = tmp_path / "new managed environment"
+        assert managed_ai.status("radiomics", root=app.ctAnalysisController.root) == "available"
+    elif root:
+        assert managed_ai.status("radiomics", root=root) == "ready"
+        app.ctAnalysisController.root = Path(root)
+    elif python:
+        # A standalone test interpreter can exercise the same UI and worker.
+        monkeypatch.setattr(managed_ai, "install", lambda *a, **kw: SimpleNamespace(python=Path(python), env={}))
+        monkeypatch.setattr(managed_ai, "status", lambda *a, **kw: "ready")
+    else:
+        pytest.skip("Set VOXPLANE_RADIOMICS_MANAGED_ROOT or VOXPLANE_RADIOMICS_PYTHON")
+    record = add_mask(tab, (0, 42, 39), "Reference target")
+    volume = tab.activeViewport._voi_volume
+    dialog = open_analysis(window)
+    confirm, run = find(window, "ctAiConfirmMask"), find(window, "ctAiAnalyze")
+    assert record["name"] in confirm.property("text") and not run.isEnabled()
+    click(window, confirm)
+    assert confirm.property("checked") and run.isEnabled()
+    if cold_install:
+        assert run.property("text") == "Install and analyze"
+    click(window, run)
+    controller = app.ctAnalysisController
+    wait_until(lambda: not controller.activeTool, timeout=600000 if cold_install else 60000)
+    result = controller.resultFor(tab, "radiomics")
+    assert result and not result["stale"], controller.statusMessage
+    assert controller.statusMessage == "Analysis complete"
+    assert result["source"]["segmentation_id"] == record["id"]
+    rows = find(window, "ctAnalysisRows")
+    assert rows.property("count") == 14
+    expected_volume = record["mask"].sum() * abs(np.linalg.det(volume.geometry.voxel_to_patient[:3, :3]))
+    features = {row["name"]: row["value"] for row in result["features"]}
+    assert features["original_shape_VoxelVolume"] == pytest.approx(expected_volume)
+    row_text = [i.property("text") for i in descendants(rows) if i.isVisible()]
+    assert "original_shape_VoxelVolume" in row_text
+    assert any(isinstance(label, str) and label.endswith("mm³") for label in row_text)
+    assert window.grabWindow().save(str(tmp_path / "mpr-radiomics.png"))
+
+    csv_path = tmp_path / "result.csv"
+    monkeypatch.setattr("voxplane.ui.controller.ct_analysis_controller.QFileDialog.getSaveFileName",
+                        lambda *a: (str(csv_path), "CSV (*.csv)"))
+    click(window, export_button(dialog))
+    with csv_path.open(encoding="utf-8-sig", newline="") as stream:
+        exported = list(csv.DictReader(stream))
+    assert len(exported) == len(features)
+    assert all(row["segmentation_id"] == record["id"] for row in exported)
+    assert float(next(row["value"] for row in exported if row["name"] == "original_shape_VoxelVolume")) == pytest.approx(expected_volume)
+
+    QTest.keyClick(window, Qt.Key_Escape)
+    wait_until(lambda: not dialog.property("visible"))
+    manager = app.workspaceDocumentController
+    path = tmp_path / "radiomics.voxworkspace"
+    assert manager.save_to(path)
+    wait_until(lambda: not manager.busy)
+    assert not manager.isError, manager.message
+    assert read_document(path)["tabs"][0]["ctAnalysis"]
+    assert manager.restore_from(path)
+    wait_until(lambda: not manager.busy and not manager.restoring, timeout=15000)
+    assert not manager.isError, manager.message
+    restored = app.workspaceController.activeTab
+    wait_until(lambda: bool(controller.resultFor(restored, "radiomics")))
+    assert controller.resultFor(restored, "radiomics") == result
+
+    # An ordinary brush edit retains the segment identity but changes its voxels.
+    voi = restored.voiController
+    view = restored.activeViewport
+    voi.setEditMode("paint")
+    voi.setBrushRelative(False)
+    voi.setBrushDiameter(4)
+    voi.begin(view, 48, 55, .1)
+    voi.finish(view, 48, 55)
+    assert voi.selectedId == record["id"] and controller.resultFor(restored, "radiomics")["stale"]
+    updated_dialog = open_analysis(window)
+    assert not export_button(updated_dialog).isEnabled()
+    assert not warnings, warnings

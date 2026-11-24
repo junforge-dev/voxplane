@@ -140,7 +140,12 @@ def plane_polygon(box, geometry):
     """Intersect the physical region with an arbitrary/oblique MPR plane."""
     if box.shape == "ellipsoid":
         return _ellipsoid_section(box, geometry)
-    corners = box.corners
+    return box_plane_polygon(box.corners, geometry)
+
+
+def box_plane_polygon(corners, geometry):
+    """Intersect the eight binary-ordered physical corners with the displayed plane."""
+    corners = np.asarray(corners, dtype=float)
     normal = np.cross(geometry.column_direction_patient, geometry.row_direction_patient)
     distances = (corners - geometry.image_origin_patient) @ normal
     points = []

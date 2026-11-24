@@ -70,11 +70,15 @@ class AppController(QObject):
         self._local_segmentation_controller = LocalSegmentationController(
             self._settings_controller, self._series_catalog, self,
             cache=(False if settings_path is False else Path(settings_path).parent / "local-segmentation" if settings_path else None))
+        from voxplane.ui.controller.ct_analysis_controller import CtAnalysisController
+        self._ct_analysis_controller = CtAnalysisController(self._series_catalog, self._local_segmentation_controller, self,
+            root=Path(settings_path).parent / "ai-tools" if settings_path else None)
         self._signal_connect()
         from voxplane.ui.file_drop_filter import NativeFileDropFilter
         self._file_drop_filter = NativeFileDropFilter(self)
         from voxplane.ui.controller.workspace_document_controller import WorkspaceDocumentController
         self._workspace_document_controller = WorkspaceDocumentController(self, settings_path=settings_path)
+        self._ct_analysis_controller.resultsChanged.connect(self._workspace_document_controller.mark_dirty)
         from voxplane.ui.controller.update_controller import UpdateController
         self._update_controller = UpdateController(self._settings_controller, self,
             cache=Path(settings_path).parent / "updates" if settings_path else None)
@@ -163,6 +167,10 @@ class AppController(QObject):
         return self._local_segmentation_controller
 
     @Property(QObject, constant=True)
+    def ctAnalysisController(self):
+        return self._ct_analysis_controller
+
+    @Property(QObject, constant=True)
     def feedbackController(self):
         return self._feedback_controller
 
@@ -196,6 +204,7 @@ class AppController(QObject):
 
     @Slot()
     def shutdown(self) -> None:
+        self._ct_analysis_controller.shutdown()
         self._local_segmentation_controller.shutdown()
         self._shortcut_controller.cancelRecording()
         self._feedback_controller.shutdown()

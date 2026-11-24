@@ -78,9 +78,17 @@ VoxPlane 是 Voxenra 的新名称，Logo 保持不变。2.5.0 及更早版本需
 
 [![VoxPlane 自动分割流程：合成模体中的选择、失败重试与成功导入](docs/screenshots/49-ai-workflow-voxplane-2.6.0.gif)](docs/screenshots/48-ai-complete-voxplane-2.6.0.png)
 
-当前应用的合成模体流程演示，模拟推理输出以展示选择、失败重试和成功导入；不代表模型精度或计算耗时。需另行安装 TotalSegmentator 和 CT 快速模型；在 **设置 → AI** 检测环境。自动结果可核查和精修。
+当前应用的合成模体流程演示，模拟推理输出以展示选择、失败重试和成功导入；不代表模型精度或计算耗时。在 **设置 → AI** 可一键安装 TotalSegmentator 及 CT 快速模型，也可选择已有环境。自动结果可核查和精修。
 
 [配置与使用教程](https://junforge-dev.github.io/voxplane/zh/segmentation.html) · [TotalSegmentator 项目](https://github.com/wasserth/TotalSegmentator)
+
+## 肺结节候选与病灶组学
+
+1. 打开胸部 CT 的 MPR 或 4D 页签，进入 **分割 → 肺结节候选**。首次点击 **安装并分析** 会下载独立 Python 环境、依赖和 MONAI 模型。后续推理使用本地模型。
+2. 在候选列表查看置信度，点击 **定位**，在三个切面复核候选框。可标记为保留或排除。候选框用于定位病灶，提取组学前请绘制或导入三维病灶分割。
+3. 选择已保存的分割，打开 **病灶组学** 并确认掩膜。PyRadiomics 在原始 HU 网格上提取 14 项形状、一阶和纹理特征。独立窗口支持 CSV 导出。工作区保存候选、复核状态和各掩膜结果；修改分割后可重新计算。
+
+[MONAI 肺结节检测模型](https://huggingface.co/MONAI/lung_nodule_ct_detection) · [PyRadiomics](https://pyradiomics.readthedocs.io/)
 
 ## 二维阅片与序列对比
 

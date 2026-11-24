@@ -78,9 +78,17 @@ Go from CT viewing to editable organ segmentation in the same workspace:
 
 [![VoxPlane automatic segmentation workflow: synthetic phantom selection, failure, retry and successful import](docs/screenshots/en/49-ai-workflow-voxplane-2.6.0.gif)](docs/screenshots/en/48-ai-complete-voxplane-2.6.0.png)
 
-Recorded in the current application using a synthetic phantom and simulated inference output to demonstrate selection, failure, retry and successful import; this does not indicate model accuracy or runtime. Install TotalSegmentator and its CT fast model separately, then check the environment in **Settings → AI**. Review and refine automatic results.
+Recorded in the current application using a synthetic phantom and simulated inference output to demonstrate selection, failure, retry and successful import; this does not indicate model accuracy or runtime. Use **Settings → AI** to install TotalSegmentator and the CT fast model or select an existing environment. Review and refine automatic results.
 
 [Setup and workflow guide](https://junforge-dev.github.io/voxplane/en/segmentation.html) · [TotalSegmentator project](https://github.com/wasserth/TotalSegmentator)
+
+## Lung nodule candidates and lesion radiomics
+
+1. Open a chest CT in MPR or 4D. Choose **Segmentation → Lung nodule candidates → Install and analyze**. The first run downloads an isolated runtime and the MONAI model. Subsequent inference runs locally.
+2. Inspect scores, locate candidates in all three planes, and mark candidates as retained or dismissed. Draw or import a 3D lesion mask for feature extraction.
+3. Select the saved segmentation, open **Lesion radiomics**, and confirm the mask. PyRadiomics extracts 14 shape, first-order and texture features on the native HU grid. Export CSV from the results dialog. The workspace saves candidate reviews and per-mask reports. Recalculate after editing the mask.
+
+[MONAI lung nodule detector](https://huggingface.co/MONAI/lung_nodule_ct_detection) · [PyRadiomics](https://pyradiomics.readthedocs.io/)
 
 ## 2D viewing and comparison
 

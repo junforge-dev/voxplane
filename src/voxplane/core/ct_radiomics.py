@@ -1,0 +1,126 @@
+"""Prepare and validate native-grid, segment-based CT radiomics."""
+import csv
+from hashlib import sha256
+import io
+import json
+import math
+from pathlib import Path
+from uuid import uuid4
+
+import numpy as np
+
+from voxplane.core.local_segmentation import same_grid
+from voxplane.core.measurement_report import cell
+from voxplane.core.nrrd_exchange import write_nrrd
+from voxplane.core.workspace_state import MAX_MASK_VOXELS, atomic_write
+from voxplane.infrastructure.radiomics_bridge import FEATURES, PRESET, SETTINGS
+
+
+LIMITATIONS = (
+    "Native-grid texture uses a distance of one voxel. Physical neighbor distances depend "
+    "on acquisition spacing. Features depend on reconstruction and segmentation. Mesh "
+    "volume and voxel-count volume use different boundary definitions."
+)
+
+
+def mask_digest(mask):
+    return sha256(np.packbits(mask)).hexdigest()
+
+
+def prepare_inputs(folder, volume, record, *, modality, phase=None, cancelled=lambda: False):
+    """Write one explicitly selected segmentation and its matching CT HU samples."""
+    folder = Path(folder)
+    if cancelled():
+        raise InterruptedError()
+    if modality != "CT" or volume.pixel_value_meta.unit.upper() != "HU":
+        raise ValueError("Radiomics requires CT with calibrated HU values")
+    if (record.get("kind") != "segmentation" or not record.get("id")
+            or record.get("series") != volume.series_uid or record.get("phase") != phase):
+        raise ValueError("Select a saved segmentation from the active series and phase")
+    auto_source = record.get("automatic_segmentation", {}).get("source_fingerprint")
+    if auto_source and auto_source != volume.fingerprint:
+        raise ValueError("The selected segmentation refers to a different CT source")
+
+    pixels = volume.modality_pixels
+    affine = volume.geometry.voxel_to_patient
+    basis = affine[:3, :3]
+    spacing = np.linalg.norm(basis, axis=0)
+    mask = np.asarray(record.get("mask"))
+    offset = np.asarray(record.get("mask_offset"))
+    if (pixels.ndim != 3 or not np.isfinite(affine).all() or np.any(spacing <= 0)
+            or not np.allclose((basis / spacing).T @ (basis / spacing), np.eye(3), atol=1e-5, rtol=0)
+            or not same_grid(pixels.shape, np.asarray(record.get("mask_affine")), pixels.shape, affine)
+            or mask.dtype != bool or mask.ndim != 3 or not all(mask.shape)
+            or math.prod(n + 2 for n in mask.shape) > MAX_MASK_VOXELS
+            or offset.shape != (3,) or offset.dtype.kind not in "iu"
+            or any(a < 0 or int(a) + b > n for a, b, n in zip(offset, mask.shape, pixels.shape))):
+        raise ValueError("The segmentation must match the native orthogonal CT grid")
+    for axis in range(3):
+        occupied = mask.any(axis=tuple(i for i in range(3) if i != axis))
+        if np.count_nonzero(occupied) < 2:
+            raise ValueError("Radiomics requires a foreground extent of at least two voxels along each axis")
+
+    crop = pixels[tuple(slice(int(a), int(a) + n) for a, n in zip(offset, mask.shape))]
+    samples = crop[mask]
+    if not np.isfinite(samples).all():
+        raise ValueError("The selected segmentation contains DICOM padding or invalid HU samples")
+    # PyRadiomics allocates a dense square GLCM indexed by the full bin range.
+    bin_width = SETTINGS["binWidth"]
+    if math.floor(float(samples.max()) / bin_width) - math.floor(float(samples.min()) / bin_width) >= 512:
+        raise ValueError("The selected HU range exceeds the native preset limit of 512 texture bins")
+    # Always include background, even for a filled cuboid touching the source edge.
+    # Only foreground HU contribute to Original-image segment features.
+    image = np.zeros(tuple(n + 2 for n in mask.shape), dtype=crop.dtype)
+    image[1:-1, 1:-1, 1:-1][mask] = samples
+    binary = np.pad(mask.astype(np.uint8), 1)
+    cropped_affine = affine.copy()
+    cropped_affine[:3, 3] = (affine @ [*(offset.astype(int) - 1), 1])[:3]
+    write_nrrd(folder / "source.nrrd", image, cropped_affine, cancelled=cancelled)
+    write_nrrd(folder / "mask.nrrd", binary, cropped_affine, cancelled=cancelled)
+    source = {
+        "run_id": uuid4().hex, "series_uid": volume.series_uid, "phase": phase,
+        "source_fingerprint": volume.fingerprint, "segmentation_id": str(record["id"]),
+        "segmentation_name": str(record.get("name", "")), "voxel_count": int(samples.size),
+        "mask_offset_kji": offset.tolist(), "mask_shape_kji": list(mask.shape),
+        "mask_sha256": mask_digest(mask),
+        "spacing_kji_mm": spacing.tolist(), "voxel_to_lps_mm": affine.tolist(),
+    }
+    atomic_write(folder / "request.json", json.dumps({
+        "protocol": 1, "preset": PRESET, "run_id": source["run_id"],
+    }).encode("utf-8"))
+    return source
+
+
+def read_result(folder, provenance):
+    data = json.loads((Path(folder) / "result.json").read_text(encoding="utf-8"))
+    units = {f"original_{group}_{name}": unit for group, features in FEATURES.items()
+             for name, unit in features.items()}
+    values = data.get("features")
+    if (data.get("protocol") != 1 or data.get("preset") != PRESET or data.get("engine") != "PyRadiomics"
+            or data.get("run_id") != provenance["run_id"] or not isinstance(values, dict)
+            or set(values) != set(units)
+            or any(type(value) not in (int, float) or not math.isfinite(value) for value in values.values())
+            or not all(isinstance(data.get(k), str) and data[k]
+                       for k in ("version", "simpleitk_version", "numpy_version", "completed_at"))):
+        raise ValueError("Incomplete or mismatched PyRadiomics result")
+    return {
+        **data, "source": provenance, "settings": {**SETTINGS, "imageType": "Original"},
+        "limitations": LIMITATIONS,
+        "features": [{"name": name, "value": values[name], "unit": unit} for name, unit in units.items()],
+    }
+
+
+def export_csv(path, result):
+    """Write each numeric feature with its source, ROI, engine and preset."""
+    context = {k: result[k] for k in ("engine", "version", "simpleitk_version", "numpy_version",
+                                      "preset", "completed_at", "limitations")}
+    context.update(result["source"])
+    context["settings"] = result["settings"]
+    context = {k: json.dumps(v, separators=(",", ":")) if isinstance(v, (list, dict)) else cell(v)
+               for k, v in context.items()}
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=["name", "value", "unit", *context])
+    writer.writeheader()
+    for feature in result["features"]:
+        writer.writerow({**feature, **context})
+    atomic_write(Path(path), output.getvalue().encode("utf-8-sig"))

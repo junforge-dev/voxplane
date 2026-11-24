@@ -819,6 +819,19 @@ class MprVoiController(QObject):
         if key in self._overlay_cache:
             return self._overlay_cache[key]
         items = []
+        volume = getattr(viewport, "_voi_volume", None)
+        groups = getattr(self.parent(), "_ct_analysis", None)
+        if volume is not None and groups:
+            from voxplane.core.ct_analysis_state import group_key
+            from voxplane.core.mpr_voi import box_plane_polygon
+            group = groups.get(group_key(volume, self._phase), {})
+            index = group.get("selectedCandidate")
+            candidates = group.get("nodules", {}).get("candidates", [])
+            if type(index) is int and 0 <= index < len(candidates):
+                polygon = box_plane_polygon(candidates[index]["corners_lps_mm"], g)
+                if polygon:
+                    items.append(dict(polygon=polygon, color="#ffb947", selected=True,
+                                      handles=[], fill=False, id="nodule-candidate"))
         for r in self.current_records:
             if not r["visible"] or "mask" in r:
                 continue

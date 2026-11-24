@@ -12,6 +12,7 @@ Components.AppDialog {
     Components.DelayedActivity { id: feedback; active: dialog.visible && (dialog.controller?.busy ?? false) }
     objectName: "automaticSegmentationDialog"
     property var controller: null
+    readonly property var analysis: typeof appController !== "undefined" ? appController.ctAnalysisController ?? null : null
     property var settingsController: null
     parent: Basic.Overlay.overlay
     width: Math.min(620, (parent?.width ?? 660) - 32)
@@ -113,6 +114,14 @@ Components.AppDialog {
             wrapMode: Text.Wrap
             font.pixelSize: 12
         }
+        Text {
+            Layout.fillWidth: true
+            visible: dialog.analysis?.messageTool === "totalseg" && !dialog.controller?.ready
+            text: dialog.analysis?.statusMessage ?? ""
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: Theme.textSecondary
+        }
         Components.AppButton {
             objectName: "automaticSegmentationDetails"
             visible: (dialog.controller?.logs ?? "").length > 0
@@ -126,6 +135,13 @@ Components.AppDialog {
                 text: qsTrId("autoSeg.detect")
                 enabled: !(dialog.controller?.busy ?? false)
                 onClicked: dialog.controller?.checkEnvironment()
+            }
+            Components.AppButton {
+                objectName: "automaticSegmentationInstall"
+                visible: !!dialog.analysis && !dialog.controller?.ready
+                enabled: !dialog.controller?.busy && (!dialog.analysis?.activeTool || dialog.analysis.activeTool === "totalseg")
+                text: dialog.analysis?.activeTool === "totalseg" ? qsTrId("autoSeg.cancel") : qsTrId("ctAi.install")
+                onClicked: { if (dialog.analysis.activeTool) dialog.analysis.cancel(); else dialog.analysis.install("totalseg") }
             }
             Item { Layout.fillWidth: true }
             Components.AppButton {

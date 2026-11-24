@@ -194,6 +194,11 @@ def _validate_tab(tab):
     if "closedId" in tab and (not isinstance(tab["closedId"], str)
                                or not 1 <= len(tab["closedId"]) <= 4096):
         raise ValueError(_msg('text.0221'))
+    if "ctAnalysis" in tab:
+        from voxplane.core.ct_analysis_state import validate_state
+        if tab["type"] not in ("mpr", "4d"):
+            raise ValueError(_msg('text.0221'))
+        validate_state(tab["ctAnalysis"])
     utility = tab["type"] in ("settings", "pacs", "manual")
     if tab["type"] == "cpr":
         from voxplane.core.cpr_session import validate_cpr_session

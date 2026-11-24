@@ -160,6 +160,9 @@ def tab_snapshot(tab):
     if config.tab_type == TabType.FOUR_D:
         record["phaseIdentifiers"] = tab._phase_identifiers
     if getattr(tab, "_voi_controller", None) is not None:
+        if getattr(tab, "_ct_analysis", None):
+            from copy import deepcopy
+            record["ctAnalysis"] = deepcopy(tab._ct_analysis)
         record["segmentationTool"] = tab.voiController.persistent_selection()
     if tab.mprLayout is not None:
         record["mprLayout"] = tab.mprLayout.snapshot()
@@ -335,6 +338,7 @@ def apply_tab_snapshot(tab, record):
         tab.setScrollMode(record.get("compareScrollMode", "relative"))
     tab.toolController.restore_selection(record.get("toolSelection"), record.get("tool"))
     if getattr(tab, "_voi_controller", None) is not None:
+        tab._ct_analysis = record.get("ctAnalysis", {})
         tab.voiController.restore_selection(record.get("segmentationTool"))
     if tab.mprLayout is not None:
         tab.mprLayout.sync_state()

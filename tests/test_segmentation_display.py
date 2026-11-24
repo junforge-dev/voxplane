@@ -1,3 +1,4 @@
+import pytest
 import base64
 
 import numpy as np
@@ -26,10 +27,27 @@ def test_outline_preserves_holes_islands_and_image_edges():
         fill = segmentation_rgba(mask, (20, 120, 240), "fill", opacity)
         both = segmentation_rgba(mask, (20, 120, 240), "fill-outline", opacity)
         assert np.all(fill[mask, 3] == round(255*opacity/100))
-        np.testing.assert_array_equal(both[..., 3], np.maximum(fill[..., 3], outline[..., 3]))
+        edge = outline[..., 3] == 255
+        np.testing.assert_array_equal(both[edge], outline[edge])
+        assert np.all(both[..., 3] >= np.maximum(fill[..., 3], outline[..., 3]))
         assert not both[~mask, 3].any()
     np.testing.assert_array_equal(mask, before)
     assert not segmentation_rgba(np.zeros((2, 2), bool), (1, 2, 3)).any()
+
+
+@pytest.mark.parametrize("color, contrast", [((246, 210, 70), 24), ((34, 12, 150), 245)])
+def test_combined_outline_has_contrast_only_immediately_inside_the_boundary(color, contrast):
+    mask = np.zeros((11, 14), bool)
+    mask[1:10, 1:10] = True
+    mask[5, 5] = False
+    mask[3, 11:14] = True
+    shown = segmentation_rgba(mask, color)
+    for y, x in [(1, 5), (5, 4), (3, 12)]:
+        assert tuple(shown[y, x]) == (*color, 255)
+    for y, x in [(2, 5), (5, 3)]:
+        assert tuple(shown[y, x]) == (contrast, contrast, contrast, 185)
+    assert tuple(shown[3, 3]) == (*color, 76)
+    assert not shown[~mask].any()
 
 
 def test_display_does_not_resample_recalculate_or_mutate_masks(setup_voi, monkeypatch):

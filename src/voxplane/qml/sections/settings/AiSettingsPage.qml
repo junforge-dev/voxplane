@@ -32,16 +32,18 @@ ColumnLayout {
         readonly property bool ownsInstall: root.analysis?.installationTool === tool
         readonly property bool installing: ownsInstall && root.analysis.activeTool === tool
         Layout.fillWidth: true
-        spacing: 8
+        spacing: 10
+        Layout.topMargin: 4
         ColumnLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            spacing: 2
+            spacing: 4
             Text {
                 objectName: "installPurpose_" + row.tool
                 Layout.fillWidth: true
                 text: row.info.purposeId ? qsTrId(row.info.purposeId) : ""
-                font.bold: true
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
                 color: Theme.textPrimary
                 wrapMode: Text.Wrap
             }
@@ -51,7 +53,8 @@ ColumnLayout {
                 text: row.capabilities.join(" · ")
                 visible: !!text
                 color: Theme.textSecondary
-                font.pixelSize: 12
+                font.pixelSize: 13
+                font.weight: Font.Normal
                 wrapMode: Text.Wrap
             }
             Basic.ProgressBar {
@@ -72,7 +75,7 @@ ColumnLayout {
                     ? root.analysis.statusMessage : ""
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
-                color: Theme.textSecondary
+                color: row.preparing ? Theme.primaryColor : Theme.textSecondary
                 font.pixelSize: 12
             }
         }

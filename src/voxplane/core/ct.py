@@ -37,12 +37,49 @@ def _values(value):
     return tuple(str(v) for v in value)
 
 
+def ct_rescale(dataset) -> tuple[float, float] | None:
+    """Return the linear transform of this classic instance or flattened Enhanced frame."""
+    # DICOM modality processing applies a populated LUT before considering a
+    # slope/intercept pair. Such pixels do not represent this linear transform.
+    if dataset.get("ModalityLUTSequence"):
+        return None
+    try:
+        slope, intercept = float(dataset.RescaleSlope), float(dataset.RescaleIntercept)
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+    if not isfinite(slope) or not isfinite(intercept) or slope == 0:
+        return None
+    return slope, intercept
+
+
+def ct_uses_stored_values(dataset) -> bool:
+    return (str(dataset.get("Modality", "")).upper() == "CT"
+            and not dataset.get("ModalityLUTSequence") and ct_rescale(dataset) is None)
+
+
+def uncalibrated_ct_values() -> PixelValueMeta:
+    return PixelValueMeta(unit="a.u.", quantification="unavailable", warning=_msg("ct.invalidRescale"))
+
+
+def _image_type(dataset):
+    return tuple(v.strip().upper() for v in _values(getattr(dataset, "ImageType", None)))
+
+
 def ct_frame_group(dataset):
-    return tuple((name, _values(getattr(dataset, name))) for name in _GROUP_ATTRIBUTES
-                 if name in dataset)
+    attributes = []
+    for name in _GROUP_ATTRIBUTES:
+        if name in dataset:
+            element = dataset.data_element(name)
+            values = _values(element.value)
+            if element.VR == "CS" or (name == "RescaleType" and
+                                      str(element.value).strip().upper() == "HU"):
+                values = tuple(v.strip().upper() for v in values)
+            attributes.append((name, values))
+    return tuple(attributes)
 
 
 def validate_ct_dataset(dataset):
+    """Check whether the Enhanced frame can be displayed, independently of HU eligibility."""
     if not is_enhanced_ct(dataset):
         return
     frame = getattr(dataset, "_voxplane_frame_index", None)
@@ -53,13 +90,7 @@ def validate_ct_dataset(dataset):
             or str(getattr(dataset, "PhotometricInterpretation", "")) != "MONOCHROME2"
             or int(getattr(dataset, "Rows", 0)) < 1 or int(getattr(dataset, "Columns", 0)) < 1):
         raise ValueError(_msg("ct.unsupportedPixels"))
-    try:
-        slope, intercept = float(dataset.RescaleSlope), float(dataset.RescaleIntercept)
-        if not isfinite(slope) or not isfinite(intercept) or slope == 0:
-            raise ValueError()
-    except (AttributeError, TypeError, ValueError):
-        raise ValueError(_msg("ct.invalidRescale")) from None
-    presentation = str(getattr(dataset, "PixelPresentation", "MONOCHROME"))
+    presentation = str(getattr(dataset, "PixelPresentation", "MONOCHROME")).strip().upper()
     if presentation == "COLOR":
         from voxplane.core.ct_display import palette_lut
         try:
@@ -72,13 +103,15 @@ def validate_ct_dataset(dataset):
 
 def classic_ct_value_meta(dataset: Dataset) -> PixelValueMeta:
     """Identify the modality-rescaled domain for single-frame CT images."""
+    if ct_rescale(dataset) is None:
+        return uncalibrated_ct_values()
     source = str(getattr(dataset, "RescaleType", "") or "").strip()
     if source:
         unit = {"HU": "HU", "MGML": "mg/mL", "US": "a.u.", "UNSPECIFIED": "a.u."}.get(
             source.upper(), source)
         return PixelValueMeta(unit=unit, source_unit=source)
 
-    image_type = tuple(v.strip().upper() for v in _values(getattr(dataset, "ImageType", None)))
+    image_type = _image_type(dataset)
     energy = str(getattr(dataset, "MultienergyCTAcquisition", "NO")).strip().upper()
     classic = str(getattr(dataset, "SOPClassUID", "")) == CTImageStorage
     original = (len(image_type) >= 3 and image_type[0] == "ORIGINAL"
@@ -90,22 +123,20 @@ def classic_ct_value_meta(dataset: Dataset) -> PixelValueMeta:
               and str(getattr(dataset, "NumberOfFrames", 1)) == "1"
               and str(getattr(dataset, "SamplesPerPixel", "")) == "1"
               and getattr(dataset, "PhotometricInterpretation", "") in ("MONOCHROME1", "MONOCHROME2"))
-    if legacy:
-        try:
-            slope, intercept = float(dataset.RescaleSlope), float(dataset.RescaleIntercept)
-            legacy = isfinite(slope) and slope != 0 and isfinite(intercept)
-        except (AttributeError, TypeError, ValueError):
-            legacy = False
     return PixelValueMeta(unit="HU" if classic and energy == "NO" and (original or legacy) else "a.u.")
 
 
 def ct_dataset_supports_hu(dataset: Dataset) -> bool:
-    if (str(getattr(dataset, "SamplesPerPixel", "")) != "1"
+    if (str(getattr(dataset, "Modality", "")).strip().upper() != "CT"
+            or set(_image_type(dataset)) & {"SCOUT", "LOCALIZER"}
+            or str(getattr(dataset, "SamplesPerPixel", "")) != "1"
             or getattr(dataset, "PhotometricInterpretation", "") not in ("MONOCHROME1", "MONOCHROME2")):
         return False
     if is_enhanced_ct(dataset):
-        return (getattr(dataset, "RescaleType", "") == "HU"
-                and getattr(dataset, "PixelPresentation", "MONOCHROME") == "MONOCHROME")
+        return (getattr(dataset, "_voxplane_frame_index", None) is not None
+                and ct_rescale(dataset) is not None
+                and str(getattr(dataset, "RescaleType", "")).strip().upper() == "HU"
+                and str(getattr(dataset, "PixelPresentation", "MONOCHROME")).strip().upper() == "MONOCHROME")
     return (getattr(dataset, "SOPClassUID", "") == CTImageStorage
             and classic_ct_value_meta(dataset).unit == "HU")
 

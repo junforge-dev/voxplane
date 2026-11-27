@@ -467,12 +467,14 @@ class PetWorkspaceController(TabController):
         target = self.pet_display.target
         ct_volume = self._last_result.ct_volume if self._last_result else None
         ct_voi = ct_volume.representative_instance_meta.voi_lut_function if ct_volume else "LINEAR_EXACT"
+        ct_inverted = (ct_volume.representative_instance_meta.grayscale_inverted(self._ct_inverted)
+                       if ct_volume else self._ct_inverted)
         for view in self._viewport_dict.values():
             pixels = view._modality_pixel
             if pixels is None:
                 continue
             if view.viewportRole == "ct":
-                image = DicomLoader.apply_window(pixels, self._ct_window, self._ct_inverted,
+                image = DicomLoader.apply_window(pixels, self._ct_window, ct_inverted,
                                                  self.ctMinimumWindowWidth, voi_lut_function=ct_voi)
                 view._state = replace(view._state, window=self._ct_window, inverted=self._ct_inverted)
             else:
@@ -482,7 +484,7 @@ class PetWorkspaceController(TabController):
                 if view.viewportRole == "fusion":
                     if view._ct_pixels is None:
                         continue
-                    ct_gray = DicomLoader.apply_window(view._ct_pixels, self._ct_window, self._ct_inverted,
+                    ct_gray = DicomLoader.apply_window(view._ct_pixels, self._ct_window, ct_inverted,
                                                        self.ctMinimumWindowWidth, voi_lut_function=ct_voi)
                     image = blend_pet_ct(ct_gray, gray, pixels, self._opacity, self._fusion_color)
                 else:

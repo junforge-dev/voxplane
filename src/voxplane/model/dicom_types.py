@@ -99,6 +99,10 @@ class InstanceDisplayMeta:
     voi_lut_function: str = "LINEAR_EXACT"
     continuous_width_limit: float | None = None
 
+    def grayscale_inverted(self, manual: bool = False) -> bool:
+        """Combine source grayscale polarity and the user's display inversion once."""
+        return manual ^ (self.photometric_interpretation.strip().upper() == "MONOCHROME1")
+
     def minimum_window_width(self, default: float) -> float:
         if self.voi_lut_function == "LINEAR":
             return max(default, 1.0)

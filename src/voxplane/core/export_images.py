@@ -3,9 +3,10 @@ from voxplane.i18n import message as _msg
 
 import numpy as np
 from pydicom.dataset import Dataset
-from pydicom.pixels import apply_color_lut, apply_modality_lut, apply_voi_lut
+from pydicom.pixels import apply_voi
 from PySide6.QtGui import QImage
 
+from voxplane.core.ct import ct_uses_stored_values
 from voxplane.core.dicom_loader import DicomLoader, source_voi
 from voxplane.model import WindowLevel
 
@@ -29,11 +30,15 @@ def full_range_review_image(pixels, *, inverted):
     return QImage(gray.data, width, height, gray.strides[0], QImage.Format_Grayscale8).copy()
 
 
-def frame_image(pixels, dataset, frame_index=0):
+def frame_image(pixels, dataset, frame_index=0, *, thumbnail=False):
     """Render a decoded frame using its DICOM window and modality transform."""
     # Enhanced objects can override the shared transform/window per frame.
     metadata = Dataset()
     metadata.update(dataset)
+    if hasattr(dataset, "file_meta"):
+        metadata.file_meta = dataset.file_meta
+    else:
+        metadata.set_original_encoding(*dataset.original_encoding)
     for sequence, index in (("SharedFunctionalGroupsSequence", 0),
                             ("PerFrameFunctionalGroupsSequence", frame_index)):
         groups = getattr(dataset, sequence, [])
@@ -60,21 +65,31 @@ def frame_image(pixels, dataset, frame_index=0):
         pixels = result.image
         image_format = QImage.Format_RGB888 if pixels.ndim == 3 else QImage.Format_Grayscale8
     elif pixels.ndim == 2:
-        pixels = np.asarray(apply_modality_lut(pixels, metadata), dtype=np.float64)
+        values = DicomLoader.rescale_pixels(pixels, metadata)
+        valid = np.isfinite(values)
         window, function = source_voi(metadata)
-        if getattr(metadata, "VOILUTSequence", None):
-            pixels = apply_voi_lut(pixels, metadata)
-            bits = int(metadata.VOILUTSequence[0].LUTDescriptor[2])
-            pixels = np.clip(pixels.astype(float) * 255 / (2 ** bits - 1), 0, 255).astype(np.uint8)
-            if photometric == "MONOCHROME1":
-                pixels = 255 - pixels
+        if getattr(metadata, "VOILUTSequence", None) and not ct_uses_stored_values(metadata):
+            # LUTs index modality values. Clamp in that domain before integer
+            # conversion, keeping invalid samples out of both lookup and inversion.
+            count, first, bits = map(int, metadata.VOILUTSequence[0].LUTDescriptor)
+            last = first + (count or 65536) - 1
+            inputs = np.floor(np.clip(values[valid], first, last)).astype(np.int64)
+            mapped = apply_voi(inputs, metadata).astype(float)
+            gray = np.clip(mapped * 255 / (2 ** bits - 1), 0, 255).astype(np.uint8)
+            pixels = np.zeros(values.shape, dtype=np.uint8)
+            pixels[valid] = 255 - gray if photometric == "MONOCHROME1" else gray
         else:
             if window is None:
-                finite = pixels[np.isfinite(pixels)]
-                low, high = (float(finite.min()), float(finite.max())) if finite.size else (0, 1)
+                finite = values[valid]
+                if not finite.size:
+                    low, high = 0., 1.
+                elif thumbnail:
+                    low, high = np.percentile(finite, [1, 99])
+                else:
+                    low, high = float(finite.min()), float(finite.max())
                 window = WindowLevel((low + high) / 2, max(1, high - low))
             pixels = DicomLoader.apply_window(
-                pixels, window, photometric == "MONOCHROME1",
+                values, window, photometric == "MONOCHROME1",
                 minimum_width=min(1.0, window.width), voi_lut_function=function,
             )
         image_format = QImage.Format_Grayscale8

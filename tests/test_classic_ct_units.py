@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 import pydicom
 import pytest
+from pydicom.dataset import Dataset
 from pydicom.uid import CTImageStorage, SecondaryCaptureImageStorage
 
 from voxplane.application.series_catalog import SeriesCatalog
@@ -18,7 +19,7 @@ from test_pacs_qml import scene
 from test_tag_qml import descendants, find
 
 
-def ct_stack(root, image_type, rescale_type, multi_energy=None, storage=CTImageStorage):
+def ct_stack(root, image_type, rescale_type, multi_energy=None, storage=CTImageStorage, *, slope=2):
     source = Path(__file__).parent / 'fixtures/upgrades/v2.5.0/images'
     paths = []
     for path in sorted(source.glob('*.dcm')):
@@ -30,7 +31,7 @@ def ct_stack(root, image_type, rescale_type, multi_energy=None, storage=CTImageS
             ds.RescaleType = rescale_type
         if multi_energy:
             ds.MultienergyCTAcquisition = multi_energy
-        ds.RescaleSlope, ds.RescaleIntercept = 2, -3
+        ds.RescaleSlope, ds.RescaleIntercept = slope, -3
         paths.append(root / path.name)
         ds.save_as(paths[-1], enforce_file_format=True)
     return list(DicomFolderScanner().scan_files(paths, folder=root))[-1]
@@ -38,6 +39,7 @@ def ct_stack(root, image_type, rescale_type, multi_energy=None, storage=CTImageS
 
 @pytest.mark.parametrize('image_type,source,energy,storage,expected', [
     (r'ORIGINAL\PRIMARY\AXIAL', None, None, CTImageStorage, 'HU'),
+    (r'DERIVED\PRIMARY\AXIAL', 'HU', 'YES', CTImageStorage, 'HU'),
     (None, None, None, CTImageStorage, 'HU'),  # Legacy workspace source
     (r'DERIVED\SECONDARY\AXIAL', 'HU', None, CTImageStorage, 'HU'),
     (r'DERIVED\SECONDARY\AXIAL', 'MGML', None, CTImageStorage, 'mg/mL'),
@@ -71,6 +73,75 @@ def test_classic_ct_stack_units(tmp_path, image_type, source, energy, storage, e
             VolumeManager().get_or_build(series)
 
 
+@pytest.mark.parametrize("keyword,value", [
+    ("RescaleSlope", None), ("RescaleIntercept", None), ("RescaleSlope", 0),
+    ("RescaleSlope", "NaN"), ("RescaleSlope", "Inf"), ("RescaleIntercept", "-Inf"),
+])
+@pytest.mark.parametrize("source_type", [None, "HU"])
+def test_uncalibrated_ct_remains_viewable_and_never_forms_hu_volume(tmp_path, keyword, value, source_type):
+    snapshot = ct_stack(tmp_path, r"ORIGINAL\PRIMARY\AXIAL", source_type)
+    series = snapshot.series[0]
+    paths = [i.path for i in series.instances]
+    ds = pydicom.dcmread(paths[1])
+    if value is None:
+        delattr(ds, keyword)
+    else:
+        setattr(ds, keyword, value)
+    ds.WindowCenter, ds.WindowWidth = 30000, 10
+    ds.save_as(paths[1], enforce_file_format=True)
+
+    # Recheck the decoded frame even if the scan predates a file replacement.
+    with pytest.raises(VolumeBuildError):
+        VolumeManager().get_or_build(series)
+    snapshot = list(DicomFolderScanner().scan_files(paths, folder=tmp_path))[-1]
+    series = snapshot.series[0]
+    assert not ct_view_error(series, "2d")
+    assert ct_view_error(series, "mpr")
+    catalog = SeriesCatalog()
+    catalog.update(snapshot)
+    assert not catalog.get_series_display_meta(series.series_instance_uid).supports_ct_analysis
+
+    result = DicomLoader().load_dataset(ds, None, False)
+    assert result.pixel_value_meta.unit == "a.u."
+    assert result.pixel_value_meta.quantification == "unavailable"
+    np.testing.assert_array_equal(result.modality_pixel, ds.pixel_array)
+    assert result.image.min() == 0 and result.image.max() == 255
+
+
+def test_modality_lut_takes_precedence_over_declared_hu_transform(tmp_path):
+    snapshot = ct_stack(tmp_path, r"ORIGINAL\PRIMARY\AXIAL", "HU")
+    series = snapshot.series[0]
+    path = series.first_file
+    ds = pydicom.dcmread(path)
+    lut = Dataset()
+    lut.LUTDescriptor = [2, 0, 16]
+    lut.LUTData = np.array([11, 23], dtype="<u2").tobytes()
+    ds.ModalityLUTSequence = [lut]
+    ds.save_as(path, enforce_file_format=True)
+    with pytest.raises(VolumeBuildError):
+        VolumeManager().get_or_build(series)
+    result = DicomLoader().load_dataset(ds, None, False)
+    np.testing.assert_array_equal(result.modality_pixel, np.where(ds.pixel_array < 1, 11, 23))
+    assert result.pixel_value_meta.unit == "a.u."
+
+
+@pytest.mark.parametrize("projection", ["LOCALIZER", "SCOUT"])
+def test_explicit_units_and_zero_intercept_on_ct_projection(tmp_path, projection):
+    snapshot = ct_stack(tmp_path, rf"ORIGINAL\PRIMARY\{projection}", "HU")
+    series = snapshot.series[0]
+    ds = pydicom.dcmread(series.first_file)
+    ds.RescaleIntercept = 0
+    result = DicomLoader().load_dataset(ds, None, False)
+    assert result.pixel_value_meta.unit == "HU"
+    np.testing.assert_array_equal(result.modality_pixel, ds.pixel_array.astype(float) * 2)
+    assert not ct_view_error(series, "2d") and ct_view_error(series, "3d")
+    catalog = SeriesCatalog()
+    catalog.update(snapshot)
+    assert not catalog.get_series_display_meta(series.series_instance_uid).supports_ct_analysis
+    with pytest.raises(VolumeBuildError):
+        VolumeManager().get_or_build(series)
+
+
 @pytest.mark.parametrize("change", ["missing-calibration", "derived"])
 def test_untagged_legacy_ct_requires_calibration_and_no_derivation(tmp_path, change):
     snapshot = ct_stack(tmp_path, None, None)
@@ -98,20 +169,23 @@ def test_mixed_or_replaced_source_cannot_form_hu_volume(tmp_path):
     assert not catalog.get_series_display_meta(series.series_instance_uid).supports_ct_analysis
 
 
-def test_derived_ct_qml_browsing_and_analysis(scene, tmp_path):
+@pytest.mark.parametrize("rescale_type,slope,unit,center_value", [
+    ("MGML", 2, "mg/mL", 11), ("HU", 0, "a.u.", 7),
+])
+def test_nonquantitative_ct_qml_browsing_and_analysis(scene, tmp_path, rescale_type, slope, unit, center_value):
     window, app, warnings = scene
-    snapshot = ct_stack(tmp_path, r'DERIVED\SECONDARY\AXIAL', 'MGML')
+    snapshot = ct_stack(tmp_path, r'DERIVED\SECONDARY\AXIAL', rescale_type, slope=slope)
     app.panelController.acceptPacsImport(snapshot)
     workspace = app.workspaceController
     wait_until(lambda: workspace.activeViewport is not None and bool(workspace.activeViewport.imageSource))
     view = workspace.activeViewport
     assert find(window, 'openView-montage').isEnabled()
     assert not view.supportsCtWindow
-    assert view.displayMapping['unit'] == 'mg/mL'
+    assert view.displayMapping['unit'] == unit
     view.updateCursorPosition(64, 64, 64, 64, 64, 64, True, 1, 1)
     cursor = view.cursorController.cursorInfo
-    assert cursor['unit'] == 'mg/mL' and float(cursor['value']) == 11
-    wait_until(lambda: any('11 mg/mL' in str(item.property('text'))
+    assert cursor['unit'] == unit and float(cursor['value']) == center_value
+    wait_until(lambda: any(f'{center_value} {unit}' in str(item.property('text'))
                            for item in descendants(window.contentItem())
                            if item.objectName() == 'cornerInformationLine' and item.isVisible()))
     assert 'service' not in [item['toolType'] for item in workspace.activeTab.toolController.tools]

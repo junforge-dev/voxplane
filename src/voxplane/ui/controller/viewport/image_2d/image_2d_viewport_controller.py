@@ -1225,7 +1225,7 @@ class Image2DViewportController(ViewportController):
             return
         window = DicomLoader.normalize_window(self.current_window, minimum_width=self.minimumWindowWidth)
         voi_function = frame.instance_meta.voi_lut_function
-        inverted = self.inverted ^ (self.isMrViewport and frame.instance_meta.photometric_interpretation == "MONOCHROME1")
+        inverted = frame.instance_meta.grayscale_inverted(self.inverted)
         intent = self._state.display_mapping
         if intent.applies_to(frame.pixel_value_meta.unit):
             pixels = self._modality_pixel
@@ -1265,8 +1265,6 @@ class Image2DViewportController(ViewportController):
         if pixels is None or pixels.ndim != 2 or window is None:
             return
         minimum = self.minimumWindowWidth
-        source_inverted = (self.isMrViewport and self._frame_meta is not None
-                           and self._frame_meta.instance_meta.photometric_interpretation == "MONOCHROME1")
         if self.isPetViewport:
             target = self._pet_display.target
             # A unit switch needs newly converted samples; never relabel old data.
@@ -1275,7 +1273,7 @@ class Image2DViewportController(ViewportController):
             window, minimum = target.window, target.minimum
         from voxplane.core.display_mapping import map_display
         frame = self._frame_meta
-        gray = DicomLoader.apply_window(pixels, window, self.inverted ^ source_inverted, minimum,
+        gray = DicomLoader.apply_window(pixels, window, frame.instance_meta.grayscale_inverted(self.inverted), minimum,
                                         voi_lut_function=frame.instance_meta.voi_lut_function)
         overlay = frame.supplemental_overlay
         self.present_display_image(map_display(gray, self._modality_pixel, frame.pixel_value_meta,

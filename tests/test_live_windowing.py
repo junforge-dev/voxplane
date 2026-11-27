@@ -137,9 +137,15 @@ def test_ct_drag_publishes_every_view_before_worker_finishes(comparison, mode):
     source.endInteraction(164, 92, True, 0, 0)
 
 
-def test_montage_all_retained_slices_window_live_and_release_samples(comparison):
+@pytest.mark.parametrize("photometric", ["MONOCHROME1", "MONOCHROME2"])
+def test_montage_all_retained_slices_window_live_and_release_samples(comparison, photometric):
+    import pydicom
     app, records = comparison
     ws, provider = app.workspaceController, app._image_provider
+    for instance in records[0].instances:
+        ds = pydicom.dcmread(instance.path)
+        ds.PhotometricInterpretation = photometric
+        ds.save_as(instance.path, enforce_file_format=True)
     ws.createTab(records[0].series_instance_uid, 'Montage', 'montage')
     view = ws.activeTab.activeViewport
     view.setVisibleRange(0, 2)
@@ -154,7 +160,8 @@ def test_montage_all_retained_slices_window_live_and_release_samples(comparison)
         for index in range(3):
             assert view._slice_model.item(index)['imageSource'] != before[index]
             assert_image(provider, view.image_key(index), DicomLoader.apply_window(
-                view._display_samples[index], view.viewport_state.window, view.inverted, voi_lut_function="LINEAR"))
+                view._display_samples[index], view.viewport_state.window,
+                view.inverted ^ (photometric == "MONOCHROME1"), voi_lut_function="LINEAR"))
     drain(app, pending)
     view.dispose()
     assert not view._display_samples

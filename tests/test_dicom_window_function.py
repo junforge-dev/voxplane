@@ -66,7 +66,8 @@ def test_eight_bit_identity_window_preserves_every_level(function, center, width
     np.testing.assert_array_equal(actual, 255 - ramp if inverted else ramp)
 
 
-def test_ct_voi_reaches_cached_montage_mpr_and_pet_ct_fusion(paired_series):
+@pytest.mark.parametrize("photometric", ["MONOCHROME1", "MONOCHROME2"])
+def test_ct_voi_reaches_cached_montage_mpr_and_pet_ct_fusion(paired_series, photometric):
     import pydicom
     from voxplane.core.pet_reconstruction import PetReconstructor
     from voxplane.core.volume_manager import VolumeManager
@@ -77,6 +78,7 @@ def test_ct_voi_reaches_cached_montage_mpr_and_pet_ct_fusion(paired_series):
     catalog, ct, pet = paired_series
     for instance in ct.instances:
         ds = pydicom.dcmread(instance.path)
+        ds.PhotometricInterpretation = photometric
         ds.WindowCenter, ds.WindowWidth, ds.VOILUTFunction = 1000, 2000, "SIGMOID"
         ds.save_as(instance.path, enforce_file_format=True)
 
@@ -101,6 +103,84 @@ def test_ct_voi_reaches_cached_montage_mpr_and_pet_ct_fusion(paired_series):
         assert result.frame_meta.instance_meta.voi_lut_function == "SIGMOID"
         window = result.frame_meta.window
         values = result.modality_pixel.astype(float)
-        expected = 255 / (1 + np.exp(-4 * (values - window.center) / window.width))
+        exponent = 4 if photometric == "MONOCHROME1" else -4
+        expected = 255 / (1 + np.exp(exponent * (values - window.center) / window.width))
         np.testing.assert_array_equal(result.image, np.nan_to_num(expected).astype(np.uint8))
     np.testing.assert_array_equal(batch.frames[1].image, np.repeat(batch.frames[0].image[..., None], 3, axis=-1))
+
+
+@pytest.mark.parametrize("photometric", ["MONOCHROME1", "MONOCHROME2"])
+@pytest.mark.parametrize("mode", ["window", "auto", "lut", "all-padding-lut", "uncalibrated-ct-lut"])
+def test_padding_and_source_polarity_in_png_and_thumbnail(tmp_path, photometric, mode):
+    from pydicom.dataset import Dataset
+    from PySide6.QtGui import QImage
+    from voxplane.core.series_export import export_series, ExportRequest
+    path = tmp_path / "padding.dcm"
+    ds = make_dicom(path)
+    ds.Modality = "CT" if mode == "uncalibrated-ct-lut" else "DX"
+    ds.PhotometricInterpretation = photometric
+    ds.NumberOfFrames = 1
+    ds.RescaleSlope, ds.RescaleIntercept = 2, -2
+    ds.PixelPaddingValue, ds.PixelPaddingRangeLimit = 4095, 4094
+    samples = [4094, 4095] * 3 if mode == "all-padding-lut" else [4094, 1, 2, 3, 4, 4095]
+    stored = np.tile(np.repeat(np.array(samples, np.uint16), 8), (24, 1))
+    ds.Rows, ds.Columns = stored.shape
+    ds.PixelData = stored.tobytes()
+    if mode == "window":
+        ds.WindowCenter, ds.WindowWidth = 3, 6
+        ds.VOILUTFunction = "LINEAR_EXACT"
+    else:
+        del ds.WindowCenter, ds.WindowWidth
+    if mode == "uncalibrated-ct-lut":
+        del ds.RescaleSlope
+    if mode.endswith("lut"):
+        lut = Dataset()
+        lut.LUTDescriptor = [7, 0, 8]
+        lut.add_new(0x00283006, "OW", np.array([17, 24, 32, 54, 70, 201, 240], "<u2").tobytes())
+        ds.VOILUTSequence = [lut]
+    ds.save_as(path, enforce_file_format=True)
+    before = path.read_bytes()
+    result = export_series(ExportRequest((path,), tmp_path / "out", "png", True))
+    full = QImage(str(next(result.directory.glob("*.png"))))
+    thumb = read_series_thumbnail(path)
+    values = [17, 32, 70, 240] if mode == "lut" else [0, 85, 170, 255]
+    if photometric == "MONOCHROME1":
+        values = [255 - v for v in values]
+    expected = [0] * 6 if mode == "all-padding-lut" else [0, *values, 0]
+    for image in (full, thumb):
+        assert [image.pixelColor(int((i + .5) * image.width() / 6), image.height() // 2).red()
+                for i in range(6)] == expected
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("modality", ["CT", "DX"])
+@pytest.mark.parametrize("photometric", ["MONOCHROME1", "MONOCHROME2"])
+def test_stack_and_cached_montage_combine_manual_and_source_polarity(tmp_path, modality, photometric):
+    from voxplane.core.dicom_scanner import _read_instance, _build_series_record
+    from voxplane.core.volume_manager import VolumeManager
+    from voxplane.model import MontageRenderRequest, StackRenderRequest
+    from voxplane.ui.workers.dicom_render_worker import DicomRenderWorker
+    from test_dicom_tags import catalog_for
+    path = tmp_path / "mono.dcm"
+    ds = make_dicom(path)
+    ds.Modality, ds.PhotometricInterpretation = modality, photometric
+    ds.NumberOfFrames, ds.Rows, ds.Columns = 1, 2, 5
+    ds.WindowCenter, ds.WindowWidth = -1, 7
+    ds.RescaleSlope, ds.RescaleIntercept = 2, -5
+    ds.PixelPaddingValue = 4095
+    ds.PixelData = np.tile(np.array([4095, 1, 2, 3, 4], np.uint16), (2, 1)).tobytes()
+    ds.save_as(path, enforce_file_format=True)
+    series = _build_series_record([_read_instance(path)])
+    worker = DicomRenderWorker(catalog_for(series, tmp_path), VolumeManager())
+    results = []
+    worker.render_finished.connect(results.append)
+    for manual in (False, True, False):
+        for request in (StackRenderRequest, MontageRenderRequest):
+            worker.handleRenderRequest(request(request_id="mono", viewport_id="view",
+                series_uid=series.series_instance_uid, slice_index=0, inverted=manual, window=None))
+            result = results.pop()
+            assert result.frame_meta.inverted == manual
+            assert np.isnan(result.modality_pixel[0, 0])
+            combined = manual ^ (photometric == "MONOCHROME1")
+            expected = [0, 191, 106, 21, 0] if combined else [0, 63, 148, 233, 255]
+            assert result.image[0].tolist() == expected

@@ -14,7 +14,8 @@ from voxplane.i18n import message as _msg
 from voxplane.i18n.messages import error_message, localize
 from voxplane.i18n.qt import translated_property
 from voxplane.i18n.widgets import QFileDialog
-from voxplane.core.local_segmentation import DEFAULT_ORGANS, validate_input, read_results
+from voxplane.core.ct_inference import prepare_ct_inference_pixels
+from voxplane.core.local_segmentation import DEFAULT_ORGANS, read_results
 from voxplane.core.nrrd_exchange import write_nrrd
 from voxplane.core.workspace_state import dumps, MAX_MASK_VOXELS
 from voxplane.infrastructure.local_inference_process import run_process
@@ -295,8 +296,8 @@ class LocalSegmentationController(QObject):
             try:
                 if mode=='run':
                     volume=target[2];series=target[4]
-                    validate_input(volume,series.modality)
-                    write_nrrd(root/'source.nrrd',volume.modality_pixels,volume.geometry.voxel_to_patient,cancelled=cancel.is_set)
+                    write_nrrd(root / 'source.nrrd', prepare_ct_inference_pixels(volume, series.modality),
+                               volume.geometry.voxel_to_patient, cancelled=cancel.is_set)
                 (root/'request.json').write_text(json.dumps(request),encoding='utf-8')
                 # A data resource: never statically import the external runtime.
                 bridge=Path(__file__).resolve().parents[2] / 'infrastructure/totalsegmentator_bridge.py'

@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from test_mpr_reslicer import _volume
 from voxplane.model import PixelValueMeta
+from voxplane.core.ct_inference import prepare_ct_inference_pixels
 from voxplane.core.nrrd_exchange import write_nrrd
 
 
@@ -17,12 +18,17 @@ def api():
     return local_segmentation
 
 
-def test_ct_input_rejects_non_hu_shear_and_nonfinite():
-    v=ct(); api().validate_input(v,'CT')
+def test_ct_input_rejects_non_hu_shear_and_nonfinite(monkeypatch):
+    v = ct()
+    assert prepare_ct_inference_pixels(v, 'CT') is v.modality_pixels
     for bad,modality in [(v,'MR'),(replace(v,pixel_value_meta=PixelValueMeta()),'CT'),
         (replace(v,geometry=replace(v.geometry,slice_index_direction_patient=(.1,0,1))),'CT'),
-        (replace(v,modality_pixels=np.full(v.modality_pixels.shape,np.nan)),'CT')]:
-        with pytest.raises(ValueError): api().validate_input(bad,modality)
+        (replace(v,modality_pixels=np.full(v.modality_pixels.shape,np.nan)),'CT'),
+        (replace(v,modality_pixels=np.full(v.modality_pixels.shape,np.inf)),'CT')]:
+        with pytest.raises(ValueError): prepare_ct_inference_pixels(bad,modality)
+    monkeypatch.setattr('voxplane.core.ct_inference.MAX_MASK_VOXELS', v.modality_pixels.size - 1)
+    with pytest.raises(ValueError):
+        prepare_ct_inference_pixels(v, 'CT')
 
 
 def output(root,v,shift=0):

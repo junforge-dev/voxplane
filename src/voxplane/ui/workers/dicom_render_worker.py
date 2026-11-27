@@ -227,7 +227,7 @@ class DicomRenderWorker(QObject):
         image = cached.color_image if cached.color_image is not None else loader.apply_window(
             modality_pixels=cached.window_pixels if cached.window_pixels is not None else cached.modality_pixels,
             target_window=effective_window,
-            inverted=request.inverted ^ (is_mr and cached.instance_meta.photometric_interpretation == "MONOCHROME1"),
+            inverted=cached.instance_meta.grayscale_inverted(request.inverted),
             minimum_width=minimum,
             voi_lut_function=cached.instance_meta.voi_lut_function,
         )
@@ -414,7 +414,7 @@ class DicomRenderWorker(QObject):
         image = loader.apply_window(
             modality_pixels=plane_pixels,
             target_window=effective_window,
-            inverted=request.inverted ^ (series.modality.upper() == "MR" and volume.representative_instance_meta.photometric_interpretation == "MONOCHROME1"),
+            inverted=volume.representative_instance_meta.grayscale_inverted(request.inverted),
             minimum_width=minimum,
             voi_lut_function=volume.representative_instance_meta.voi_lut_function,
         )

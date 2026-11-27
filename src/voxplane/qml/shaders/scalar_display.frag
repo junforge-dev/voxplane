@@ -39,7 +39,9 @@ void main() {
             delta += 0.5;
         }
         float distance = width / 2.0 + (inverted > 0.5 ? -delta : delta);
-        index = floor(clamp(distance, 0.0, width) * 255.0 / width + 0.00001);
+        // Packed texture decoding and interpolation accumulate a few float32
+        // ulps at 255. Keep exact identity-window integers on their level.
+        index = floor(clamp(distance, 0.0, width) * 255.0 / width + 0.00005);
     }
     if (sampled.y < 0.99999) index=0.0;
     fragColor = texture(colorLut,vec2((index+0.5)/256.0,0.5))*qt_Opacity;

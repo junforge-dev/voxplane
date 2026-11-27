@@ -7,7 +7,11 @@ from .workspace_state import MAX_MASK_VOXELS
 
 
 def prepare_ct_inference_pixels(volume, modality):
-    """Replace DICOM padding with air in the exchange image, retaining source HU."""
+    """Prepare an exchange image from a calibrated CT volume on its native grid.
+
+    The DICOM loader rejects non-finite calibrated samples outside the stored
+    padding range. Its NaNs can therefore be filled without changing source HU.
+    """
     pixels = np.asarray(volume.modality_pixels)
     affine = np.asarray(volume.geometry.voxel_to_patient)
     if (modality != "CT" or volume.pixel_value_meta.unit.upper() != "HU"

@@ -12,6 +12,7 @@ from test_dicom_tags import qt_app, wait_until
 from test_series_sidebar import phantom_series
 from test_workspace_persistence import draw_length
 from test_pet_fusion import paired_series
+from test_pacs_qml import scene
 
 
 @pytest.fixture
@@ -248,3 +249,63 @@ def test_multi_compare_picker_retains_mpr_mode_and_workspace(comparison, tmp_pat
     assert ws.activeTabType == 'comparempr'
     wait_until(lambda: all(v.loadState == 'ready' for v in ws.activeTab.viewports_by_id.values()))
     assert len(ws.activeTab.viewports_by_id) == 6
+
+
+def test_comparison_renders_each_source_polarity_and_keeps_padding_black(scene, tmp_path):
+    import os
+
+    import numpy as np
+    from PySide6.QtCore import QPointF
+    from voxplane.core.dicom_scanner import _read_instance, _build_series_record
+    from test_dicom_tags import make_dicom
+    from test_tag_qml import descendants, find
+
+    window, app, _ = scene
+    records = []
+    for i, (modality, photometric) in enumerate([("CT", "MONOCHROME1"), ("DX", "MONOCHROME2")]):
+        path = tmp_path / f"view-{i}.dcm"
+        ds = make_dicom(path, i + 1)
+        ds.SeriesInstanceUID = f"1.2.826.0.1.3680043.10.999.{100+i}"
+        ds.Modality, ds.PhotometricInterpretation = modality, photometric
+        ds.RescaleSlope, ds.RescaleIntercept = 1, 0
+        ds.WindowCenter, ds.WindowWidth = 128, 256
+        ds.NumberOfFrames, ds.Rows, ds.Columns = 1, 80, 80
+        ds.PixelSpacing = [1, 1]
+        ds.PixelPaddingValue = 4095
+        ds.PixelData = np.tile(np.repeat(np.array([4095, 0, 85, 170, 255], np.uint16), 16),
+                               (80, 1)).tobytes()
+        ds.save_as(path, enforce_file_format=True)
+        records.append(_build_series_record([_read_instance(path)]))
+    snapshot = DicomFolderScanSnapshot(tmp_path, 2, 2, 0, records)
+    app.panelController.update_series_session(snapshot)
+    app.panelController._update_series_record(snapshot)
+    tab, (ct, dx) = open_pair(app, records)
+    tab.setSyncOperation("invert", False)
+
+    def rendered(view, expected):
+        cell = find(window, "imageViewport-" + view.viewportId)
+        layer = next(i for i in descendants(cell) if i.objectName() == "dicomPixelLayer")
+        shader = next(i for i in descendants(layer) if i.objectName() == "scalarDisplayShader")
+        if os.environ.get("QSG_RHI_BACKEND") in ("metal", "d3d11"):
+            assert shader.isVisible()
+        def matches():
+            image = window.grabWindow()
+            if image.isNull():
+                return False
+            points = [layer.mapToScene(QPointF(x, 43.5)) * image.devicePixelRatio()
+                      for x in (8, 24, 40, 56, 72)]
+            return [image.pixelColor(p.toPoint()).red() for p in points] == expected
+        wait_until(matches)
+
+    positive, negative = [0, 0, 85, 170, 255], [0, 255, 170, 85, 0]
+    assert not ct.inverted and ct.scalarDisplay["inverted"]
+    assert not dx.supportsGrayscaleWindow
+    dx.toggleInverted()
+    assert not dx.inverted and not dx.scalarDisplay["inverted"]
+    rendered(ct, negative)
+    rendered(dx, positive)
+    for manual in (True, False):
+        ct.toggleInverted()
+        assert ct.inverted == manual and ct.scalarDisplay["inverted"] != manual
+        rendered(ct, positive if manual else negative)
+        rendered(dx, positive)

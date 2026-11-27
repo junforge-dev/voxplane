@@ -214,7 +214,6 @@ class MontageViewportController(ViewportController):
         self._display_revision = 0
         self._image_revisions: dict[int, int] = {}
         self._display_samples: dict[int, np.ndarray] = {}
-        self._display_polarities: dict[int, bool] = {}
         self._display_palettes: dict[int, np.ndarray | None] = {}
         self._display_values: dict[int, np.ndarray] = {}
         self._display_frames: dict[int, object] = {}
@@ -497,7 +496,7 @@ class MontageViewportController(ViewportController):
                 from voxplane.core.display_mapping import map_display
                 frame = self._display_frames[index]
                 gray = DicomLoader.apply_window(pixels, self._state.window,
-                    self.inverted ^ self._display_polarities.get(index, False),
+                    frame.instance_meta.grayscale_inverted(self.inverted),
                     frame.instance_meta.minimum_window_width(self.minimumWindowWidth),
                     voi_lut_function=frame.instance_meta.voi_lut_function)
                 image = map_display(gray, self._display_values[index], frame.pixel_value_meta,
@@ -523,7 +522,6 @@ class MontageViewportController(ViewportController):
 
         for slice_index in self._retained_indices - retained:
             self._display_samples.pop(slice_index, None)
-            self._display_polarities.pop(slice_index, None)
             self._display_palettes.pop(slice_index, None)
             self._display_values.pop(slice_index, None)
             self._display_frames.pop(slice_index, None)
@@ -654,8 +652,6 @@ class MontageViewportController(ViewportController):
                 self._display_values[slice_index] = result.modality_pixel
                 self._display_frames[slice_index] = result.frame_meta
                 self.accept_mapping_frame(result.frame_meta)
-                self._display_polarities[slice_index] = (self.isMrViewport and
-                    result.frame_meta.instance_meta.photometric_interpretation == "MONOCHROME1")
             self._publish_slice(slice_index)
         else:
             # The initial slice can finish before the asynchronous grid exists.
@@ -1003,7 +999,6 @@ class MontageViewportController(ViewportController):
             return
         self._disposed = True
         self._display_samples.clear()
-        self._display_polarities.clear()
         self._display_palettes.clear()
         self._display_values.clear()
         self._display_frames.clear()

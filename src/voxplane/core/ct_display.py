@@ -5,6 +5,7 @@ pixels never pass through windowing, inversion, or a user pseudocolor map.
 """
 import numpy as np
 
+from voxplane.core.ct import ct_rescale, uncalibrated_ct_values
 from voxplane.model.dicom_types import PixelValueMeta
 
 
@@ -36,11 +37,15 @@ def palette_lut(dataset):
 
 
 def stored_values(dataset, modality_pixels):
-    return (modality_pixels.astype(np.float64)-float(dataset.RescaleIntercept))/float(dataset.RescaleSlope)
+    calibration = ct_rescale(dataset)
+    if calibration is None:
+        return modality_pixels
+    slope, intercept = calibration
+    return (modality_pixels.astype(np.float64) - intercept) / slope
 
 
 def supplemental_overlay(dataset, modality_pixels):
-    if str(getattr(dataset, 'PixelPresentation', 'MONOCHROME')) != 'COLOR':
+    if str(getattr(dataset, 'PixelPresentation', 'MONOCHROME')).strip().upper() != 'COLOR':
         return None
     first, lut = palette_lut(dataset)
     stored = np.rint(stored_values(dataset, modality_pixels))
@@ -60,9 +65,11 @@ def composite_palette(image, overlay):
 
 
 def quantitative_values(dataset, modality_pixels):
+    if ct_rescale(dataset) is None:
+        return modality_pixels, uncalibrated_ct_values()
     source = str(getattr(dataset, 'RescaleType', '')).strip()
     unit = source if source and source.upper() not in ('US', 'UNSPECIFIED') else 'a.u.'
-    if source.upper() == 'HU' and str(getattr(dataset, 'PixelPresentation', 'MONOCHROME')) == 'MONOCHROME':
+    if source.upper() == 'HU' and str(getattr(dataset, 'PixelPresentation', 'MONOCHROME')).strip().upper() == 'MONOCHROME':
         return modality_pixels, PixelValueMeta(unit='HU', source_unit=source)
     mappings = getattr(dataset, 'RealWorldValueMappingSequence', ())
     if len(mappings) == 1:

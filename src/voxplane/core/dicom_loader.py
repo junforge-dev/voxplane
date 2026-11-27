@@ -10,7 +10,7 @@ import pydicom
 from pydicom import FileDataset
 from pydicom.multival import MultiValue
 from pydicom.pixels import apply_modality_lut
-from voxplane.core.ct import classic_ct_value_meta, validate_ct_dataset
+from voxplane.core.ct import classic_ct_value_meta, ct_rescale, ct_uses_stored_values, validate_ct_dataset
 from voxplane.core.enhanced_frames import is_enhanced_ct
 from voxplane.core.mr import MR_MINIMUM_WINDOW, automatic_mr_window, read_mr_parameters, validate_mr_dataset
 from voxplane.core.pet_timing import (
@@ -44,6 +44,8 @@ def _optional_float(value: Any) -> float | None:
 
 def source_voi(dataset, *, numeric_range=False) -> tuple[WindowLevel | None, str]:
     """Return a valid source WC/WW pair and its DICOM window function."""
+    if ct_uses_stored_values(dataset):
+        return None, "LINEAR_EXACT"
     center = _optional_float(getattr(dataset, "WindowCenter", None))
     width = _optional_float(getattr(dataset, "WindowWidth", None))
     function = str(getattr(dataset, "VOILUTFunction", "LINEAR")).strip().upper()
@@ -65,7 +67,7 @@ def _ct_needs_numeric_window(dataset):
         return False
     if is_enhanced_ct(dataset):
         # Enhanced CT VOI is applied before the real-world value mapping.
-        return str(dataset.get("RescaleType", "")).upper() != "HU"
+        return ct_rescale(dataset) is None or str(dataset.get("RescaleType", "")).strip().upper() != "HU"
     return classic_ct_value_meta(dataset).unit != "HU"
 
 
@@ -344,7 +346,7 @@ class DicomLoader:
         image = self.apply_window(
             modality_pixels=window_pixels,
             target_window=effective_window,
-            inverted=inverted ^ (modality == "MR" and getattr(dataset, "PhotometricInterpretation", "") == "MONOCHROME1"),
+            inverted=inverted if modality == "PT" else instance_meta.grayscale_inverted(inverted),
             minimum_width=instance_meta.minimum_window_width(minimum_width),
             voi_lut_function=instance_meta.voi_lut_function,
         )
@@ -376,10 +378,16 @@ class DicomLoader:
         if is_color(dataset):
             return np.ascontiguousarray(stored)
         padding_mask = DicomLoader._padding_mask(stored, dataset)
-        values = np.asarray(
-            apply_modality_lut(stored, dataset),
-            dtype=np.float32,
-        )
+        with np.errstate(over="ignore", invalid="ignore"):
+            transformed = stored if ct_uses_stored_values(dataset) else apply_modality_lut(stored, dataset)
+            values = np.asarray(transformed, dtype=np.float32)
+        if str(dataset.get("Modality", "")).upper() == "CT" and ct_rescale(dataset) is not None:
+            # Only a stored padding match is allowed to introduce NaN into a CT volume.
+            invalid = ~np.isfinite(values)
+            if padding_mask is not None:
+                invalid &= ~padding_mask
+            if invalid.any():
+                raise ValueError(_msg("ct.invalidSamples"))
         if padding_mask is not None:
             values = values.copy()
             values[padding_mask] = np.nan

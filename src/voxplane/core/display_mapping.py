@@ -2,15 +2,18 @@
 import numpy as np
 from voxplane.model.display_mapping import DisplayMappingIntent, SourcePalette
 from voxplane.core.color_maps import apply_color_map
+from voxplane.core.ct import ct_rescale
 from voxplane.core.ct_display import composite_palette, palette_lut, quantitative_values
 
 
 def source_palette(dataset):
-    if str(getattr(dataset, 'PixelPresentation', '')) != 'COLOR':
+    calibration = ct_rescale(dataset)
+    if str(getattr(dataset, 'PixelPresentation', '')).strip().upper() != 'COLOR' or calibration is None:
         return None
     first, colors = palette_lut(dataset)
     stored = np.arange(first, first+len(colors), dtype=np.float64)
-    values, meta = quantitative_values(dataset, stored*float(dataset.RescaleSlope)+float(dataset.RescaleIntercept))
+    slope, intercept = calibration
+    values, meta = quantitative_values(dataset, stored*slope+intercept)
     if len(values)<2 or not np.isfinite(values).all() or values[0] == values[-1]:
         return None
     if values[0] > values[-1]:

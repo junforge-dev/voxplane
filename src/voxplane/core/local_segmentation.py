@@ -1,4 +1,4 @@
-"""Validate local AI inputs/results without importing an inference runtime."""
+"""Validate local organ segmentation results without importing an inference runtime."""
 from itertools import product
 import json
 from pathlib import Path
@@ -9,19 +9,6 @@ from .workspace_state import MAX_MASK_VOXELS
 from voxplane.i18n import message as _msg
 
 DEFAULT_ORGANS = ('liver', 'spleen', 'kidney_left', 'kidney_right')
-
-
-def validate_input(volume, modality):
-    pixels = volume.modality_pixels
-    affine = volume.geometry.voxel_to_patient
-    basis = affine[:3, :3]
-    spacing = np.linalg.norm(basis, axis=0)
-    if (modality != 'CT' or volume.pixel_value_meta.unit.upper() != 'HU'
-            or pixels.ndim != 3 or min(pixels.shape) < 2
-            or pixels.size > MAX_MASK_VOXELS or not np.isfinite(affine).all()
-            or np.any(spacing <= 0) or not np.isfinite(pixels).all()
-            or not np.allclose((basis / spacing).T @ (basis / spacing), np.eye(3), atol=1e-5, rtol=0)):
-        raise ValueError(_msg('autoSeg.unsupported'))
 
 
 def same_grid(shape, affine, expected_shape, expected_affine):

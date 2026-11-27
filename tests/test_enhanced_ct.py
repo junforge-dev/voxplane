@@ -105,7 +105,7 @@ def test_enhanced_ct_pixels_windows_geometry_and_volumes(tmp_path, storage, comp
 
 
 @pytest.mark.parametrize('defect', ['count', 'position', 'dimension', 'spacing', 'orientation',
-                                   'cardinality', 'slope', 'color', 'supplemental'])
+                                   'cardinality', 'color', 'supplemental'])
 def test_invalid_frames_remain_tag_accessible(tmp_path, defect):
     d = enhanced_ct_dataset()
     frame = d.PerFrameFunctionalGroupsSequence[1]
@@ -115,7 +115,6 @@ def test_invalid_frames_remain_tag_accessible(tmp_path, defect):
     if defect == 'spacing': d.SharedFunctionalGroupsSequence[0].PixelMeasuresSequence[0].PixelSpacing = [0, .8]
     if defect == 'orientation': d.SharedFunctionalGroupsSequence[0].PlaneOrientationSequence[0].ImageOrientationPatient = [0]*6
     if defect == 'cardinality': frame.CTExposureSequence.append(item(XRayTubeCurrentInmA=2))
-    if defect == 'slope': frame.PixelValueTransformationSequence[0].RescaleSlope = 0
     if defect == 'color': d.PhotometricInterpretation = 'RGB'
     if defect == 'supplemental': d.SharedFunctionalGroupsSequence[0].CTImageFrameTypeSequence[0].PixelPresentation = 'COLOR'
     _, snapshot = save_and_scan(tmp_path, d)
@@ -125,6 +124,42 @@ def test_invalid_frames_remain_tag_accessible(tmp_path, defect):
     assert ct_view_error(series, 'mpr')
     assert not ct_view_error(series, 'tag')
     with pytest.raises(VolumeBuildError): VolumeManager().get_or_build(series)
+
+
+@pytest.mark.parametrize("bad_attribute", ["missing-slope", "zero-slope", "projection"])
+def test_enhanced_ct_uses_normalized_frame_calibration_and_eligibility(tmp_path, bad_attribute):
+    d = enhanced_ct_dataset()
+    # A stale top-level transform must never rescue an invalid frame.
+    d.RescaleSlope, d.RescaleIntercept, d.RescaleType = 1, 0, "HU"
+    for index, group in enumerate(d.PerFrameFunctionalGroupsSequence):
+        transform = group.PixelValueTransformationSequence[0]
+        transform.RescaleType = "hu" if index % 2 else "HU"
+        transform.RescaleIntercept = 0
+    bad_group = d.PerFrameFunctionalGroupsSequence[1]
+    if bad_attribute == "missing-slope":
+        del bad_group.PixelValueTransformationSequence[0].RescaleSlope
+    elif bad_attribute == "zero-slope":
+        bad_group.PixelValueTransformationSequence[0].RescaleSlope = 0
+    else:
+        bad_group.CTImageFrameTypeSequence = [item(FrameType=["ORIGINAL", "PRIMARY", "SCOUT", "NONE"])]
+    path, snapshot = save_and_scan(tmp_path, d)
+    assert len(snapshot.series) == (3 if bad_attribute == "projection" else 2)
+    for series in snapshot.series:
+        assert not ct_view_error(series, "2d")
+        for instance in series.instances:
+            assert instance.ct_hu_supported == (instance.frame_index != 1)
+        if any(instance.frame_index == 1 for instance in series.instances):
+            assert ct_view_error(series, "mpr")
+            with pytest.raises(VolumeBuildError):
+                VolumeManager().get_or_build(series)
+        elif len(series.instances) == 3:
+            assert VolumeManager().get_or_build(series).pixel_value_meta.unit == "HU"
+    loader = DicomLoader()
+    metadata, pixels = loader.read_frame(path, 1)
+    result = loader.load_dataset(metadata, None, False, modality_pixels=pixels)
+    if bad_attribute != "projection":
+        np.testing.assert_array_equal(result.modality_pixel, d.pixel_array[1])
+        assert result.pixel_value_meta.unit == "a.u." and np.ptp(result.image) > 0
 
 
 @pytest.mark.parametrize('kind', ['unknown-dimension', 'kernel', 'stack'])

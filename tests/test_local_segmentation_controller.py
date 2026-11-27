@@ -31,6 +31,88 @@ def payload(c,v):
     return [r],{r['id']:e},[]
 
 
+def ct_padding_stack(folder):
+    from test_dicom_tags import make_dicom
+    from voxplane.core.dicom_scanner import _build_series_record, _read_instance
+
+    instances = []
+    for z in range(4):
+        path = folder / f'padding-{z}.dcm'
+        ds = make_dicom(path, z + 1)
+        ds.NumberOfFrames = 1
+        ds.Rows, ds.Columns = 2, 6
+        ds.ImageOrientationPatient = [1, 0, 0, 0, 1, 0]
+        ds.ImagePositionPatient = [-11, 7, 20 + z * 2.5]
+        ds.RescaleSlope = .5
+        stored = np.array([[0, 24, 25, 27, 28, 2097], [2, 4, 6, 8, 10, 12]], np.uint16)
+        ds.PixelData = stored.tobytes()
+        if z == 0:
+            ds.PixelPaddingValue, ds.PixelPaddingRangeLimit = 27, 24
+        elif z == 1:
+            ds.PixelPaddingValue = 24
+        elif z == 2:
+            ds.PixelPaddingValue = 2000
+        ds.save_as(path, enforce_file_format=True)
+        instances.append(_read_instance(path))
+    return _build_series_record(instances)
+
+
+def test_organ_worker_writes_only_stored_padding_as_air(integrated, monkeypatch, tmp_path):
+    import json
+    from pathlib import Path
+    from test_dicom_tags import wait_until
+    from voxplane.core.nrrd_exchange import read_nrrd, write_nrrd
+    from voxplane.core.volume_manager import VolumeManager
+    import voxplane.ui.controller.local_segmentation_controller as module
+
+    controller, tab, voi, _, settings = integrated
+    volume = VolumeManager().get_or_build(ct_padding_stack(tmp_path))
+    source = np.tile([[-1024, -1012, -1011.5, -1010.5, -1010, 24.5],
+                      [-1023, -1022, -1021, -1020, -1019, -1018]], (4, 1, 1))
+    source[0, 0, 1:4] = source[1, 0, 1] = np.nan
+    expected = np.where(np.isnan(source), -1024, source)
+    tab.activeViewport._voi_volume = volume
+    voi.set_source(volume)
+    settings.setValue('services', 'segmentationOrgans', ['liver'])
+    controller._checked_config = controller._configuration()
+    controller._environment = probe_result()
+
+    def bridge(command, *args, **kwargs):
+        root = Path(command[-1])
+        pixels, affine, _ = read_nrrd(root / 'source.nrrd')
+        np.testing.assert_array_equal(pixels, expected)
+        np.testing.assert_array_equal(affine, [[0, 0, .8, -11], [0, .7, 0, 7],
+                                               [2.5, 0, 0, 20], [0, 0, 0, 1]])
+        mask = np.ones(pixels.shape, dtype=np.uint8)
+        write_nrrd(root / 'liver.nrrd', mask, affine)
+        (root / 'result.json').write_text(json.dumps({'protocol': 1, 'outputs': {'liver': 'liver.nrrd'}}))
+
+    monkeypatch.setattr(module, 'run_process', bridge)
+    assert controller.prepare(tab)
+    controller.start()
+    wait_until(lambda: not controller.busy)
+    assert controller.state == 'done', controller.message
+    np.testing.assert_array_equal(volume.modality_pixels, source)
+    assert voi.evaluations[voi.selectedId].metrics['mean'] == pytest.approx(np.nanmean(source))
+
+
+def test_ct_volume_rejects_nonpadding_nan_in_stored_pixels(tmp_path):
+    import pydicom
+    from voxplane.core.volume_manager import VolumeManager
+
+    series = ct_padding_stack(tmp_path)
+    path = series.instances[0].path
+    ds = pydicom.dcmread(path)
+    stored = ds.pixel_array.astype(np.float32)
+    stored[1, 1] = np.nan
+    del ds.PixelData
+    ds.BitsAllocated = 32
+    ds.FloatPixelData = stored.tobytes()
+    ds.save_as(path, enforce_file_format=True)
+    with pytest.raises(ValueError):
+        VolumeManager().get_or_build(series)
+
+
 def test_pending_phase_and_edit_do_not_import_until_original_target_ready(integrated):
     c,tab,voi,v,_=integrated
     assert c.prepare(tab)

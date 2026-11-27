@@ -294,3 +294,82 @@ def test_changed_source_is_refused_after_dialog_confirmation(qt_app, tmp_path):
         assert not controller.outputDirectory and not destination.exists()
     finally:
         controller.shutdown()
+
+
+@pytest.mark.parametrize("dimension", ["stack", "kernel"])
+@pytest.mark.parametrize("with_time", [False, True])
+def test_anonymous_enhanced_ct_preserves_frame_groups(tmp_path, dimension, with_time):
+    from test_enhanced_ct import enhanced_ct_dataset, item, save_and_scan
+    from voxplane.core.dicom_scanner import DicomFolderScanner
+
+    dataset = enhanced_ct_dataset()
+    for index, group in enumerate(dataset.PerFrameFunctionalGroupsSequence):
+        content = group.FrameContentSequence[0]
+        half = index // 3
+        if not with_time:
+            content.TemporalPositionIndex = 1
+            content.DimensionIndexValues = [int(content.InStackPositionNumber), 1]
+        if dimension == "stack":
+            content.StackID = ["SECRET-SMITH", "SECRET-JONES"][half]
+        else:
+            group.CTReconstructionSequence = [item(ConvolutionKernel=[["B30", "B70"][half], "SECRET-SMITH"])]
+    source, before = save_and_scan(tmp_path, dataset)
+    def frame_groups(snapshot):
+        return sorted(sorted(i.frame_index for i in series.instances) for series in snapshot.series)
+    expected = [[0, 1, 2], [3, 4, 5]]
+    assert frame_groups(before) == expected
+    exported = export_series(ExportRequest((source,), tmp_path / "out"))
+    after = list(DicomFolderScanner().scan(exported.directory))[-1]
+    assert frame_groups(after) == expected
+    path = next(exported.directory.glob("*.dcm"))
+    assert b"SECRET" not in path.read_bytes()
+    frames = pydicom.dcmread(path).PerFrameFunctionalGroupsSequence
+    if dimension == "kernel":
+        kernels = [frame.CTReconstructionSequence[0].ConvolutionKernel for frame in frames]
+        assert [list(kernel)[0] for kernel in kernels] == ["B30"] * 3 + ["B70"] * 3
+        assert all(len(kernel) == 2 for kernel in kernels)
+        assert len({kernel[1] for kernel in kernels}) == 1
+    else:
+        stacks = [frame.FrameContentSequence[0].StackID for frame in frames]
+        assert stacks[0] != stacks[-1] and stacks == [stacks[0]] * 3 + [stacks[-1]] * 3
+
+
+def test_anonymous_nested_codes_and_technical_fields_rebuild_safe_values(tmp_path):
+    from test_enhanced_mr import item
+    paths = []
+    standard_context = "1.2.840.10008.6.1.918"
+    # A plausible numeric suffix on the DICOM root is insufficient.
+    unknown_context = "1.2.840.10008.6.1.999999"
+    for index in (1, 2):
+        path = tmp_path / f"source-{index}.dcm"
+        ds = make_dicom(path, index)
+        ds.StackID = "SECRET-SMITH"
+        ds.ConvolutionKernel = ["B30", "SECRET-SMITH", "SECRET-JONES", "B30", "SECRET-SMITH"]
+        ds.AnatomicRegionSequence = [item(CodeValue="39607008", CodingSchemeDesignator="SCT",
+            CodeMeaning="SECRET NAME", ContextUID="1.2.840.10008.6.1.2")]
+        ds.RealWorldValueMappingSequence = [item(MeasurementUnitsCodeSequence=[
+            item(CodeValue="mm", CodingSchemeDesignator="UCUM", CodeMeaning="SECRET^NAME",
+                 CodingSchemeVersion="SECRET", ContextUID=standard_context),
+            item(CodeValue="SECRET-LOCAL", CodingSchemeDesignator="99SECRET", CodeMeaning="SECRET^NAME",
+                 ContextUID=unknown_context),
+            item(LongCodeValue="SECRET IN A LONG VALUE", CodingSchemeDesignator="SCT", CodeMeaning="SECRET"),
+            item(URNCodeValue="urn:example:SECRET", CodeMeaning="SECRET"),
+        ])]
+        ds.save_as(path, enforce_file_format=True)
+        paths.append(path)
+    output = export_series(ExportRequest(tuple(paths), tmp_path / "output"))
+    mapped = []
+    for path in sorted(output.directory.glob("*.dcm")):
+        assert b"SECRET" not in path.read_bytes()
+        clean = pydicom.dcmread(path)
+        units = clean.RealWorldValueMappingSequence[0].MeasurementUnitsCodeSequence
+        assert (units[0].CodingSchemeDesignator, units[0].CodeValue, units[0].CodeMeaning) == ("UCUM", "mm", "mm")
+        assert units[0].ContextUID == standard_context
+        assert units[1].ContextUID != unknown_context
+        assert clean.AnatomicRegionSequence[0].CodeMeaning.lower().startswith("lung")
+        assert clean.AnatomicRegionSequence[0].ContextUID == "1.2.840.10008.6.1.2"
+        kernels = clean.ConvolutionKernel
+        assert len(kernels) == 5 and kernels[0] == kernels[3] == "B30"
+        assert kernels[1] == kernels[4] and kernels[1] != kernels[2]
+        mapped.append((clean.StackID, tuple(kernels), units[1].ContextUID))
+    assert mapped[0] == mapped[1]

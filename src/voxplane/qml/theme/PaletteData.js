@@ -5,6 +5,9 @@ var data = {
   "formatVersion": 1,
   "defaults": {
     "primaryColor": "#66d0ff",
+    "progressTrack": "#667888",
+    "progressFill": "#aeebff",
+    "neutralButtonOutline": "transparent",
     "primaryStrong": "#2a95e4",
     "primaryHover": "#7bd8ff",
     "primaryPressed": "#237fbd",
@@ -102,6 +105,9 @@ var data = {
     "dark": {},
     "light": {
       "primaryColor": "#2f6f97",
+      "progressTrack": "#7c8d99",
+      "progressFill": "#17364e",
+      "neutralButtonOutline": "#728598",
       "primaryStrong": "#245e85",
       "primaryHover": "#245e85",
       "primaryPressed": "#194866",
@@ -194,6 +200,9 @@ var data = {
     },
     "graphite": {
       "primaryColor": "#81c7d4",
+      "progressTrack": "#767676",
+      "progressFill": "#d3f6ff",
+      "neutralButtonOutline": "transparent",
       "primaryStrong": "#63b3c2",
       "primaryHover": "#a0d9e2",
       "primaryPressed": "#5ba6b4",

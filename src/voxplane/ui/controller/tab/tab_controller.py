@@ -4,6 +4,8 @@ import uuid
 from math import isfinite
 from types import MappingProxyType
 
+import numpy as np
+
 from PySide6.QtCore import QObject, QTimer, Signal, Slot, Property
 
 from voxplane.model import (
@@ -527,6 +529,21 @@ class TabController(QObject):
         self._tool_controller.mprProjectionChanged.connect(
             self._handle_mpr_projection_changed
         )
+
+    def full_reset_scope(self):
+        view = self.activeViewport
+        return self._full_reset_scope((view,), "reset.current", isinstance(view, MprViewportController))
+
+    def _full_reset_scope(self, views, label, resets_mpr_orientation):
+        losses = dict.fromkeys(key for view in views if hasattr(view, "full_reset_losses")
+                               for key in view.full_reset_losses())
+        initial, current = self._initial_mpr_state, self._target_mpr_state
+        if resets_mpr_orientation and initial is not None and current is not None:
+            if (initial.view_rolls != current.view_rolls or not np.allclose(
+                    initial.frame.mpr_to_patient[:3, :3], current.frame.mpr_to_patient[:3, :3],
+                    rtol=0, atol=1e-6)):
+                losses["reset.orientation"] = None
+        return tuple(views), self._current_phase_index, label, tuple(losses)
 
     @Slot(str)
     def _handle_tool_command(self, command: str) -> None:

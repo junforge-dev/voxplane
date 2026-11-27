@@ -122,6 +122,7 @@ class CtAnalysisController(QObject):
         self._preparing_package = ''
         self._download_percent = -1
         self._message_scope = None
+        self._csv_failure = None
         self._source_series = None
         self._cancel = Event()
         self._target = None
@@ -715,18 +716,36 @@ class CtAnalysisController(QObject):
         self.locateLesion(tab, task, index)
         return True
 
+    @Slot(QObject, result=str)
+    def csvError(self, tab):
+        if not self._csv_failure:
+            return ""
+        owner, key, mask_id, detail = self._csv_failure
+        context = _context(tab)
+        if owner() is tab and context:
+            voi, volume = context
+            if key == group_key(volume, voi._phase) and mask_id == voi.selectedId:
+                return localize(detail)
+        return ""
+
     @Slot(QObject)
     def exportResults(self, tab):
         result = self.resultFor(tab, 'radiomics')
         if not result or result['stale']:
             return
+        voi, volume = _context(tab)
+        scope = weakref.ref(tab), group_key(volume, voi._phase), voi.selectedId
         path, _ = QFileDialog.getSaveFileName(None, message('ctAi.export'), 'radiomics.csv', 'CSV (*.csv)')
         if path:
             from voxplane.core.ct_radiomics import export_csv
             try:
                 export_csv(Path(path), result)
             except (OSError, ValueError) as exc:
-                self._set_message(str(exc))
+                self._csv_failure = (*scope,
+                                     message("analysis.csvFailed", reason=error_message(exc)))
+            else:
+                self._csv_failure = None
+            self.changed.emit()
 
     @Slot()
     def cancel(self):

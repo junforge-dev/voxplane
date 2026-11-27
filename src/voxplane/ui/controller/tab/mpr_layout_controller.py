@@ -313,6 +313,9 @@ class MprLayoutController(QObject):
             self._view.referenceChanged.emit()
 
     @Slot()
+    def full_reset_scope(self):
+        return self.tab._full_reset_scope((self._view,), "reset.current", False)
+
     def _reference_load_changed(self):
         if self.tab.temporalPlayback and self._view.loadState == "error":
             self.tab.pausePlayback()

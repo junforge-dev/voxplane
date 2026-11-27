@@ -19,6 +19,7 @@ Rectangle {
     property bool canMaximizeViewport: false
     property bool viewportMaximized: false
     signal toggleViewportMaximize()
+    property string toolsPanelBackLabel: ""
     property bool toolsPanelVisible: false
     property bool toolsPanelCollapsed: false
     property bool canToggleToolsPanel: true
@@ -91,7 +92,7 @@ Rectangle {
                 minimumButtonWidth: 32
                 compact: true
                 iconName: centerPanel.toolsPanelCollapsed ? "chevron-left" : "chevron-right"
-                Accessible.name: qsTrId(centerPanel.toolsPanelCollapsed ? "tools.expand" : "tools.collapse")
+                Accessible.name: centerPanel.toolsPanelBackLabel || qsTrId(centerPanel.toolsPanelCollapsed ? "tools.expand" : "tools.collapse")
                 Accessible.description: enabled ? Accessible.name : qsTrId("layout.expandNeedsSpace")
                 onClicked: centerPanel.toggleToolsPanel()
                 Components.AppToolTip {

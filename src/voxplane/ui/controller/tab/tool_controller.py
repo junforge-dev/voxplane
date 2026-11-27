@@ -67,6 +67,7 @@ class ToolController(QObject):
     activeServiceChanged = Signal()
     serviceSelected = Signal(str)
     commandRequested = Signal(str)
+    fullResetConfirmationRequested = Signal(str, "QVariantList")
     resetRequested = Signal(str)
     resetStateChanged = Signal()
     mprProjectionChanged = Signal()
@@ -86,6 +87,7 @@ class ToolController(QObject):
 
         self._settings_controller = resolve_settings(parent)
         self._settings_controller.changed.connect(self._settings_changed)
+        self._pending_full_reset = None
         self._tab_type = tab_type
         self._modality = modality.strip().upper()
         self._supports_ct_analysis = supports_ct_analysis and not is_color
@@ -269,8 +271,26 @@ class ToolController(QObject):
                 self._set_active_panel(definition.tool_type)
 
             case ToolBehavior.COMMAND | ToolBehavior.TOGGLE:
+                if definition.command == "viewport:reset":
+                    scope = getattr(self.parent(), "full_reset_scope", None)
+                    self._pending_full_reset = scope() if scope else None
+                    if self._pending_full_reset and self._pending_full_reset[-1]:
+                        _, _, title, losses = self._pending_full_reset
+                        self.fullResetConfirmationRequested.emit(title, list(losses))
+                        return
+                    self._pending_full_reset = None
                 if definition.command is not None:
                     self.commandRequested.emit(definition.command)
+
+    @Slot()
+    def cancelFullReset(self):
+        self._pending_full_reset = None
+
+    @Slot()
+    def confirmFullReset(self):
+        pending, self._pending_full_reset = self._pending_full_reset, None
+        if pending is not None and pending == self.parent().full_reset_scope():
+            self.commandRequested.emit("viewport:reset")
 
     @Slot(str)
     def activateDirectTool(self, value):

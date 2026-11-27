@@ -837,6 +837,10 @@ class WaterQaController(QObject):
         else:
             self.stateChanged.emit()
 
+    @property
+    def has_reset_work(self):
+        return bool(self._records or self._result is not None or self._status == "calculating")
+
     @Slot()
     def reset(self):
         self._restored = False

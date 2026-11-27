@@ -486,8 +486,15 @@ ApplicationWindow {
             onToggleViewportMaximize: window.viewportMaximized = !window.viewportMaximized
             toolsPanelVisible: rightPanel.visible
             toolsPanelCollapsed: rightPanel.collapsed
-            canToggleToolsPanel: rightPanel.enabled && !window.compactToolsRequired
+            toolsPanelBackLabel: window.compactToolsRequired && rightPanel.workspaceOpen
+                ? qsTrId(rightPanel.workspacePage === "radiomics" ? "ctAi.backToMask" : "ctAi.back") : ""
+            canToggleToolsPanel: rightPanel.enabled && (!window.compactToolsRequired || rightPanel.workspaceOpen)
             onToggleToolsPanel: {
+                if (window.compactToolsRequired && rightPanel.workspaceOpen) {
+                    if (rightPanel.workspacePage === "radiomics") rightPanel.backToMask()
+                    else rightPanel.workspacePage = ""
+                    return
+                }
                 const collapse = !rightPanel.collapsed
                 rightPanel.workspacePage = ""
                 appController.settingsController?.setValue("layout", "rightPanelCollapsed", collapse)
@@ -660,6 +667,7 @@ ApplicationWindow {
         manager: window.windowManager
         sourceWindowId: window.workspaceController.windowId ?? "main"
     }
+    Components.FullResetDialog { tools: window.toolController }
     Components.AppDialog {
         id: tabMoveError
         objectName: "tabMoveError"

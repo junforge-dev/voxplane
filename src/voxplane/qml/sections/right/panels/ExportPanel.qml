@@ -20,6 +20,8 @@ ColumnLayout {
     readonly property var dicomResults: exportController?.dicomResults ?? null
     ReportDialog {
         id: reportDialog
+        objectName: "measurementReportDialog"
+        initialScope: reportScope.currentIndex
         parent: Basic.Overlay.overlay
         reportController: root.report
         settingsController: root.settingsController
@@ -28,6 +30,16 @@ ColumnLayout {
     signal manualRequested()
     ScreenshotPreviewDialog { preview: root.exportController?.screenshotPreview ?? null }
     spacing: 10
+    Text {
+        objectName: "exportTargetIdentity"
+        Layout.fillWidth: true
+        text: root.exportController?.targetDescription ?? ""
+        visible: text !== ""
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        color: Theme.textSecondary
+        font.pixelSize: 12
+    }
     Components.DelayedActivity { id: imageFeedback; active: root.visible && (root.exportController?.busy ?? false) }
     Components.DelayedActivity { id: reportFeedback; active: root.visible && (root.report?.busy ?? false) }
     Components.DelayedActivity { id: resultFeedback; active: root.visible && (root.dicomResults?.busy ?? false) }
@@ -173,17 +185,12 @@ ColumnLayout {
     }
     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.borderDefault }
     Text { Layout.fillWidth: true; Layout.minimumWidth: 0; wrapMode: Text.Wrap; text: qsTrId("text.1016"); color: Theme.textPrimary; font.pixelSize: 13; font.weight: Font.DemiBold }
-    ExportOption {
-        id: allTabs
-        objectName: "reportAllTabs"
-        text: qsTrId("text.1017")
-        enabled: !root.report?.busy
-    }
-    ExportOption {
-        id: reportImages
-        objectName: "reportIncludeImages"
-        text: qsTrId("text.1018")
-        checked: true
+    Components.AppComboBox {
+        id: reportScope
+        objectName: "measurementReportScope"
+        Layout.fillWidth: true
+        Accessible.name: qsTrId("export.reportScope")
+        model: [qsTrId("report.currentTab"), qsTrId("report.currentStudy"), qsTrId("report.allTabs")]
         enabled: !root.report?.busy
     }
     GridLayout {
@@ -198,7 +205,7 @@ ColumnLayout {
             compact: true
             Layout.fillWidth: true
             enabled: !!root.report && !root.report.busy
-            onClicked: root.report.exportReport("csv", allTabs.checked, anonymous.checked, false)
+            onClicked: root.report.exportReport("csv", reportScope.currentIndex > 0, anonymous.checked, false, reportScope.currentIndex === 1)
         }
         Components.AppButton {
             objectName: "exportMeasurementPdf"

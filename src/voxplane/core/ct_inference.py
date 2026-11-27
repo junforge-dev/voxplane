@@ -26,10 +26,10 @@ def prepare_ct_inference_pixels(volume, modality):
             or not np.allclose((basis / spacing).T @ (basis / spacing), np.eye(3), atol=1e-5, rtol=0)):
         raise ValueError(message("autoSeg.unsupported"))
     if np.isinf(pixels).any():
-        raise ValueError("CT volume contains infinite HU values")
+        raise ValueError(message("analysis.infiniteHU"))
     padding = np.isnan(pixels)
     if padding.all():
-        raise ValueError("CT volume contains only DICOM padding")
+        raise ValueError(message("analysis.onlyPadding"))
     if padding.any():
         pixels = pixels.copy()
         pixels[padding] = -1024

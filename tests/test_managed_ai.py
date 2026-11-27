@@ -79,8 +79,11 @@ def test_hash_failure_does_not_publish_download(tmp_path, monkeypatch):
     digest = hashlib.sha256(b'correct').hexdigest()
     cache = tmp_path / 'downloads'
     monkeypatch.setattr(ai.request, 'urlopen', lambda *a, **kw: io.BytesIO(b'corrupt'))
-    with pytest.raises(ValueError, match='Checksum'):
+    with pytest.raises(ValueError) as failure:
         ai._download('https://example.test/archive', digest, cache, threading.Event())
+    from voxplane.i18n import error_message
+    assert error_message(failure.value).key == 'ai.checksumFailed'
+    assert error_message(failure.value).values == {'name': 'archive'}
     assert not (cache / digest).exists()
     assert not list(cache.rglob('partial'))
     monkeypatch.setattr(ai.request, 'urlopen', lambda *a, **kw: io.BytesIO(b'correct'))

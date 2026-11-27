@@ -184,7 +184,9 @@ def test_open_table_from_compact_tools_on_small_screen(mpr_scene, monkeypatch):
     assert corner.x() <= window.width() and corner.y() <= window.height()
     reading = find(window, "workspaceLoader")
     assert reading.mapToScene(QPointF(reading.width(), 0)).x() <= report.mapToScene(QPointF()).x()
-    click(window, find(window, "ctAiBackToMask"))
+    preference = app.settingsController.values["layout"]["rightPanelCollapsed"]
+    click(window, find(window, "toggleRightPanel"))
+    assert app.settingsController.values["layout"]["rightPanelCollapsed"] == preference
     wait_until(lambda: popup.property("opened"))
     assert sidebar.property("collapsed")
     editor = popup.findChild(QObject, "mprVoiPanel")
@@ -198,6 +200,9 @@ def test_open_table_from_compact_tools_on_small_screen(mpr_scene, monkeypatch):
     assert reading.mapToScene(QPointF(reading.width(), 0)).x() <= ai.mapToScene(QPointF()).x()
     assert find(window, "ctAiEnable").isVisible()
     assert not popup.property("visible")
+    click(window, find(window, "toggleRightPanel"))
+    wait_until(lambda: sidebar.property("collapsed") and sidebar.property("workspacePage") == "")
+    assert app.settingsController.values["layout"]["rightPanelCollapsed"] == preference
     assert not warnings, warnings
 
 
@@ -290,4 +295,108 @@ def test_real_radiomics_from_panel_csv_and_saved_workspace(mpr_scene, monkeypatc
     revised = controller.resultFor(restored, "radiomics")
     assert not revised["stale"] and revised["source"]["mask_sha256"] != result["source"]["mask_sha256"]
     assert export_button(updated_dialog).isEnabled()
+    assert not warnings, warnings
+
+
+def test_short_radiomics_panel_scrolls_controls_separately_and_reveals_complete_values(mpr_scene, tmp_path):
+    from PySide6.QtCore import QUrl
+    from PySide6.QtQuick import QQuickView
+    from shiboken6 import delete
+    from voxplane.core.ct_analysis_state import group_key
+    from voxplane.core.ct_radiomics import mask_digest
+
+    _, app, tab, _ = mpr_scene
+    target = add_mask(tab, (0, 42, 39), "Synthetic target")
+    volume = tab.activeViewport._voi_volume
+    value = -1.234567898765432e+59
+    key = "original_glcm_JointEnergy"
+    source = dict(mask_offset_kji=list(target["mask_offset"]), mask_shape_kji=list(target["mask"].shape),
+                  mask_sha256=mask_digest(target["mask"]))
+    report = dict(completed=True, source=source, features=[dict(name=key, value=value, unit="mm3")])
+    tab._ct_analysis = {group_key(volume, None): dict(radiomics={target["id"]: report})}
+    from PySide6.QtGui import QColor
+    view = QQuickView()
+    view.setColor(QColor(app.appearanceController.colors["panelBackground"]))
+    view.rootContext().setContextProperty("appController", app)
+    view.setResizeMode(QQuickView.SizeRootObjectToView)
+    view.setInitialProperties(dict(analysis=app.ctAnalysisController, tab=tab))
+    path = Path(__file__).resolve().parents[1] / "src/voxplane/qml/sections/right/panels/RadiomicsPanel.qml"
+    view.setSource(QUrl.fromLocalFile(str(path)))
+    assert view.status() == QQuickView.Ready, view.errors()
+    view.resize(180, 150)
+    view.show()
+    view.requestActivate()
+    try:
+        upper = find(view, "radiomicsControls")
+        rows = find(view, "ctAnalysisRows")
+        assert upper.property("interactive") and upper.height() < upper.property("contentHeight")
+        assert rows.height() >= 28 and rows.mapToScene(QPointF()).y() >= upper.height()
+        row = find(view, "radiomicsRow_" + key)
+        row.forceActiveFocus()
+        value_cell = find(view, "radiomicsValue_" + key)
+        wait_until(lambda: 0 <= value_cell.mapToItem(rows, QPointF()).y()
+                   <= rows.height() - value_cell.height() + 1)
+        tip = row.findChild(QObject, "radiomicsHelp_" + key)
+        wait_until(lambda: tip.property("requested"))
+        assert str(value) in tip.property("text") and "mm3" in tip.property("text")
+        group = next(item for item in descendants(rows) if item.property("text") == "Texture · Gray-level co-occurrence matrix")
+        assert group.property("truncated") and group.property("activeFocusOnTab")
+        assert view.grabWindow().save(str(tmp_path / "radiomics-short.png"))
+        view.resize(300, 650)
+        wait_until(lambda: not upper.property("interactive"))
+    finally:
+        view.close()
+        delete(view)
+
+
+def test_light_mask_row_uses_readable_text_and_retains_mask_swatch(mpr_scene, tmp_path):
+    from PySide6.QtQml import QQmlProperty
+    from voxplane.ui.theme_palette import palette_for
+
+    window, app, tab, _ = mpr_scene
+    app.settingsController.setValue("appearance", "theme", "light")
+    record = add_mask(tab, (0, 42, 39), "Yellow target")
+    tab.voiController.setColor(record["id"], "#ffff00")
+    select = find(window, "voiSelect-" + record["id"])
+    swatch = find(window, "voiColor-" + record["id"])
+    visibility = find(window, "voiVisibility-" + record["id"])
+    palette = palette_for("light")
+    assert select.property("contentItem").property("color").name() == palette["textPrimary"]
+    assert swatch.property("textColor").name() == "#ffff00"
+    background = visibility.property("background")
+    wait_until(lambda: QQmlProperty(background, "border.color").read().name() == palette["neutralButtonOutline"])
+    assert QQmlProperty(background, "border.width").read() >= 1
+    find(window, "dicomPixelLayer")
+    from PySide6.QtTest import QTest
+    QTest.qWait(150)
+    assert window.grabWindow().save(str(tmp_path / "light-mask-controls.png"))
+
+
+def test_csv_error_is_visible_for_original_mask_without_replacing_job_status(mpr_scene, monkeypatch, tmp_path):
+    from voxplane.core.ct_analysis_state import group_key
+    from voxplane.core.ct_radiomics import mask_digest
+    from voxplane.i18n.widgets import QFileDialog
+
+    window, app, tab, warnings = mpr_scene
+    first = add_mask(tab, (0, 42, 39), "Original")
+    mask = first["mask"]
+    source = dict(mask_offset_kji=list(first["mask_offset"]), mask_shape_kji=list(mask.shape),
+                  mask_sha256=mask_digest(mask))
+    key = group_key(tab.activeViewport._voi_volume, tab.voiController._phase)
+    tab._ct_analysis = {key: {"radiomics": {first["id"]: dict(completed="2026-11-27", source=source, features=[])}}}
+    analysis = app.ctAnalysisController
+    open_analysis(window)
+    analysis._set_message("Background task status")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(tmp_path), ""))
+    def deny(*args):
+        raise PermissionError("read-only folder")
+    monkeypatch.setattr("voxplane.core.ct_radiomics.export_csv", deny)
+    click(window, find(window, "ctAiExportCsv"))
+    error = find(window, "radiomicsCsvError")
+    assert "read-only folder" in error.property("text")
+    assert analysis.statusMessage == "Background task status"
+    add_mask(tab, (0, 48, 51), "Other")
+    wait_until(lambda: not error.isVisible())
+    tab.voiController.select(first["id"])
+    wait_until(lambda: error.isVisible())
     assert not warnings, warnings

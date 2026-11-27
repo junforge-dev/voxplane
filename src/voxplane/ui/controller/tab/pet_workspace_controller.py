@@ -667,6 +667,9 @@ class PetWorkspaceController(TabController):
             self._error = error_message(error)
         self.settingsChanged.emit()
 
+    def full_reset_scope(self):
+        return self._full_reset_scope(tuple(self._viewport_dict.values()), "reset.petLayout", True)
+
     def _handle_tool_command(self, command):
         if command == "viewport:reset":
             self._target_mpr_state = self._initial_mpr_state

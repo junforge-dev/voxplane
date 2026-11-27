@@ -80,7 +80,7 @@ ColumnLayout {
         }
         Components.HelpButton {
             objectName: "installRequirements_" + row.tool
-            explanation: [row.info.name, row.info.platforms, row.info.device,
+            explanation: [row.info.name, (row.tool === "radiomics" ? qsTrId("analysis.platformRadiomics") : qsTrId("analysis.platformSeg")), row.info.device,
                 qsTrId("ctAi.space").replace("{size}", String(row.info.min_free_gib ?? ""))].join("\n")
         }
         Components.AppButton {

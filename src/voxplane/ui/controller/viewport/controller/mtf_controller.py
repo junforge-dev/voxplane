@@ -744,6 +744,10 @@ class MtfController(QObject):
             self.recordsChanged.emit()
         self.stateChanged.emit()
 
+    @property
+    def has_reset_work(self):
+        return bool(self._records or self._roi.committed_measurements)
+
     @Slot()
     def reset(self):
         self._restored = False

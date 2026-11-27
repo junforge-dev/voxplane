@@ -128,7 +128,8 @@ Item {
                 listing.positionViewAtIndex(index, ListView.Contain)
             }
             Accessible.role: Accessible.Button
-            Accessible.name: modelData.label + " · " + modelData.modality
+            readonly property bool reading: rail.workspaceController?.readingSeriesUid === uid
+            Accessible.name: (reading ? qsTrId("reading.currentSeries") + " · " : "") + modelData.label + " · " + modelData.modality
                 + (modelData.subtitle ? " · " + modelData.subtitle : "")
             Accessible.focusable: true
             Accessible.checkable: true
@@ -189,6 +190,14 @@ Item {
                     compact: true
                 }
                 Rectangle {
+                    objectName: "compactReadingSeries-" + entry.uid
+                    visible: entry.reading
+                    anchors.left: parent.left
+                    anchors.bottom: parent.bottom
+                    width: parent.width; height: 3
+                    color: Theme.primaryColor
+                }
+                Rectangle {
                     visible: entry.selected
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
@@ -223,7 +232,7 @@ Item {
             Components.AppToolTip {
                 requested: mouse.containsMouse
                 delay: 700
-                text: entry.modelData.label + " · " + entry.modelData.modality
+                text: (entry.reading ? qsTrId("reading.currentSeries") + " · " : "") + entry.modelData.label + " · " + entry.modelData.modality
                     + (entry.modelData.subtitle ? "\n" + entry.modelData.subtitle : "")
             }
         }

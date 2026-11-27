@@ -186,6 +186,9 @@ class PetVolumeViewportController(VolumeViewportController):
         else:
             super().reset_tool_state(tool)
 
+    def full_reset_losses(self):
+        return []  # This fusion camera reset only changes display settings.
+
     def reset_all_view_state(self):
         self._set_state(VolumeViewState())
         self.resetSceneDisplay()

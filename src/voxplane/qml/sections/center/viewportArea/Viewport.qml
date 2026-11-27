@@ -219,10 +219,10 @@ Item {
         }
     }
 
-    readonly property var labelReservedRegions: metadataOverlay.occupiedRegions.map(r =>
+    readonly property var edgeLabelRegions: metadataOverlay.occupiedRegions.map(r =>
         ({x: r.x + metadataOverlay.x, y: r.y + metadataOverlay.y, width: r.width, height: r.height}))
         .concat(directionOverlay.occupiedRegions)
-        .concat(viewportScale.occupiedRegions.map(r =>
+    readonly property var labelReservedRegions: edgeLabelRegions.concat(viewportScale.occupiedRegions.map(r =>
             ({x: r.x + viewportScale.x, y: r.y + viewportScale.y, width: r.width, height: r.height})))
         .concat(viewportColorBar.visible
             ? [{x: viewportColorBar.x, y: viewportColorBar.y, width: viewportColorBar.width, height: viewportColorBar.height}] : [])
@@ -261,7 +261,9 @@ Item {
             ? Math.max(32, metadataOverlay.bottomTextHeight + 20) : 32
         z: 11
         pixelsPerMm: imageCanvas.pixelsPerMillimeter
-        visible: viewportRoot.captureScale && viewportRoot.viewportController?.showScaleBar === true && lengthMm > 0
+        reservedRegions: viewportRoot.edgeLabelRegions
+        visible: viewportRoot.captureScale && viewportRoot.viewportController?.showScaleBar === true
+            && lengthMm > 0 && !overlapsLabels
         calibrated: viewportRoot.viewportController?.hasPhysicalSpacing ?? false
         options: viewportRoot.viewportController?.settingsController?.values?.scale ?? ({})
     }

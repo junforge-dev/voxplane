@@ -69,6 +69,9 @@ QtObject {
     readonly property color overlayOutline: PaletteData.data.imaging.overlayOutline
 
     // Generic controls.
+    readonly property color progressTrack: palette.progressTrack ?? PaletteData.data.defaults.progressTrack
+    readonly property color progressFill: palette.progressFill ?? PaletteData.data.defaults.progressFill
+    readonly property color neutralButtonOutline: palette.neutralButtonOutline ?? PaletteData.data.defaults.neutralButtonOutline
     readonly property color controlBackground: palette.controlBackground ?? PaletteData.data.defaults.controlBackground
     readonly property color controlHover: palette.controlHover ?? PaletteData.data.defaults.controlHover
     readonly property color controlPressed: palette.controlPressed ?? PaletteData.data.defaults.controlPressed

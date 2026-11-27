@@ -146,6 +146,11 @@ def test_bed_toggle_coexists_with_tools_and_crop_reset(qt_app, loaded_tab, ct_vo
     wait_edit(qt_app, view)
     crop = view.crop_mask.copy()
     np.testing.assert_array_equal(view.visible_mask, bed & crop)
+    prompts = []
+    tools.fullResetConfirmationRequested.connect(lambda scope, losses: prompts.append(losses))
+    tools.activateTool("reset")
+    assert prompts == [["reset.crop"]] and view.hasCrop
+    tools.cancelFullReset()
     assert not view.selection_points
     tools.activateTool("volume-bed")
     assert not view.bedRemovalEnabled and tools.activePanel == "volume-crop"

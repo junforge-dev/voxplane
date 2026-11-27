@@ -426,6 +426,13 @@ Rectangle {
                                 modality: entry.modelData.modality
                             }
                             Text {
+                                objectName: "readingSeries-" + entry.modelData.seriesInstanceUid
+                                visible: entry.isSeries && leftPanel.workspaceController?.readingSeriesUid === entry.modelData.seriesInstanceUid
+                                text: qsTrId("reading.currentSeries")
+                                color: Theme.textPrimary
+                                font.pixelSize: 10
+                            }
+                            Text {
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
                                 text: entry.modelData.seriesNumber >= 0 ? "Series " + entry.modelData.seriesNumber : ""

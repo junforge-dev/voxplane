@@ -66,3 +66,21 @@ def test_neutral_theme_surfaces_are_gray_and_image_roles_stay_identical():
         assert color.red() == color.green() == color.blue(), role
     imaging = json.loads((THEME / 'palettes.json').read_text())['imaging']
     assert {key: neutral[key] for key in imaging} == imaging
+
+
+def test_control_boundaries_and_progress_contrast_on_panel_and_card():
+    def lightness(hex_color):
+        c = QColor(hex_color)
+        def linear(v):
+            return v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
+        return .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF()) + .05
+
+    for theme in ('light', 'graphite', 'dark'):
+        palette = palette_for(theme)
+        pairs = [('progressTrack', 'cardBackground'), ('progressTrack', 'panelBackground'),
+                 ('progressTrack', 'progressFill')]
+        if theme == 'light':
+            pairs.extend([('neutralButtonOutline', 'panelBackground'), ('neutralButtonOutline', 'cardBackground')])
+        for a, b in pairs:
+            low, high = sorted(lightness(palette[role]) for role in (a, b))
+            assert high / low >= 3, (theme, a, b)

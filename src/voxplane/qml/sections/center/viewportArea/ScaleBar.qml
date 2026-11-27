@@ -21,8 +21,12 @@ Item {
     readonly property real barPixels: lengthMm * pixelsPerMm
     visible: options.enabled !== false && lengthMm > 0
     readonly property real inkWidth: Math.max(barPixels, scaleText.implicitWidth)
-    readonly property var occupiedRegions: visible
-        ? [{x: (width - inkWidth)/2, y: scaleText.y, width: inkWidth, height: height - scaleText.y + 4}] : []
+    readonly property rect inkRect: Qt.rect((width - inkWidth)/2, scaleText.y, inkWidth, height - scaleText.y + 4)
+    readonly property var occupiedRegions: visible ? [inkRect] : []
+    property var reservedRegions: []
+    readonly property bool overlapsLabels: reservedRegions.some(r =>
+        x + inkRect.x < r.x + r.width && x + inkRect.x + inkRect.width > r.x
+        && y + inkRect.y < r.y + r.height && y + inkRect.y + inkRect.height > r.y)
     height: 28
     Rectangle {
         id: line

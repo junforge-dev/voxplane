@@ -58,7 +58,7 @@ def tab_presentation(tab, *, sources=(), hide_identity=False):
     if hide_identity:
         hidden = _msg('reading.hiddenIdentity')
         return dict(row, tabLabel=hidden, tabPrimary=hidden, tabSecondary='', tabTooltip=hidden, tabPatient='', tabDescription=hidden)
-    primary, secondary, details, patients = [], [], [], []
+    primary, secondary, details, patients, targets = [], [], [], [], []
     for meta in metas:
         patient = meta.patient_name or _msg('text.0258')
         description = meta.series_description or _msg('text.0259')
@@ -71,6 +71,7 @@ def tab_presentation(tab, *, sources=(), hide_identity=False):
             description = _join(('[' + source_code(meta.series_uid) + ']', description))
         if meta.patient_name.strip():
             patients.append(meta.patient_name)
+        targets.append(_join((patient, meta.patient_id or "—", number, description)))
         primary.append(description)
         context = []
         if format_study_date(meta.study_date):
@@ -86,7 +87,7 @@ def tab_presentation(tab, *, sources=(), hide_identity=False):
     label_parts = [_join(values, ' ↔ ') for values in (primary, patients, secondary) if values]
     return dict(row, tabLabel=_join(label_parts),
                 tabPrimary=_join(primary, ' ↔ '), tabSecondary=_join(secondary, ' ↔ '),
-                tabTooltip=_join(details, '\n\n'), tabPatient=_join(patients, ' ↔ '),
+                tabExportTarget=_join(targets, "\n"), tabTooltip=_join(details, '\n\n'), tabPatient=_join(patients, ' ↔ '),
                 tabDescription=_join(primary, ' ↔ '))
 
 

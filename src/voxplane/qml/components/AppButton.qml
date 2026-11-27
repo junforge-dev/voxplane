@@ -51,8 +51,10 @@ Basic.Button {
     property color disabledTextColor: Theme.textDisabled
     property color focusBorderColor: Theme.focusBorder
     property color activeBorderColor: Theme.selectionBorder
-    property color baseBorderColor: Theme.borderDefault
-    property real baseBorderWidth: 0
+    readonly property bool needsOutline: enabled && actionRole === "neutral"
+        && Qt.colorEqual(normalColor, Theme.controlBackground) && Theme.neutralButtonOutline.a > 0
+    property color baseBorderColor: needsOutline ? Theme.neutralButtonOutline : Theme.borderDefault
+    property real baseBorderWidth: needsOutline ? 1 : 0
     property real hoverBorderWidth: 1
     property real pressedBorderWidth: 1
 

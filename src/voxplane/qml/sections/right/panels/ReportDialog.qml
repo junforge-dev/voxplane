@@ -14,6 +14,7 @@ Components.AppDialog {
     property bool qa: false
     property var options: ({})
     property var content: ({})
+    property int initialScope: 0
     property bool allTabs: false
     property bool currentStudy: false
     property var choices: []
@@ -34,8 +35,8 @@ Components.AppDialog {
         options = Object.assign({}, settingsController.values.report)
         content = ({})
         useSelection = false
-        allTabs = false
-        currentStudy = false
+        allTabs = !qa && initialScope > 0
+        currentStudy = !qa && initialScope === 1
         preview?.clear()
         if (!qa) refreshChoices()
     }

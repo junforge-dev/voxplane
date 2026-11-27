@@ -31,6 +31,17 @@ def save(app, path):
     return read_document(path)
 
 
+def test_full_display_reset_keeps_cpr_path_without_confirmation(cpr_app):
+    _, tab, _ = cpr_app
+    path = tab.current_path
+    view = tab.activeViewport
+    prompts = []
+    tab.toolController.fullResetConfirmationRequested.connect(lambda *args: prompts.append(args))
+    view.setZoom(2)
+    tab.toolController.activateTool("reset")
+    assert view.zoom == 1 and tab.current_path == path and not prompts
+
+
 def test_v2_roundtrip_and_closed_path_retention_after_history_reset(cpr_app, tmp_path):
     app, tab, record = cpr_app
     path = tmp_path/'cpr.voxworkspace'

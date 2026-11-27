@@ -150,7 +150,22 @@ def test_display_sync_options_reset_and_measurement_isolation(comparison):
     rows, _, _ = capture_results(app.workspaceController, app._series_catalog, anonymous=False)
     assert len(rows) == 2
     assert {row['series'] for row in rows} == {r.series_description for r in records[:2]}
-    left.reset_all_view_state()
+    tab.activateViewport(left.viewportId)
+    prompts = []
+    tools = tab.toolController
+    tools.fullResetConfirmationRequested.connect(lambda scope, losses: prompts.append((scope, losses)))
+    tools.activateTool("reset")
+    assert prompts == [("reset.current", ["reset.measurements"])]
+    tab.activateViewport(right.viewportId)
+    tools.confirmFullReset()
+    assert mid in left._measure_controller._measurements and other_mid in right._measure_controller._measurements
+    tab.activateViewport(left.viewportId)
+    tools.activateTool("reset")
+    tools.confirmFullReset()
+    assert not left._measure_controller._measurements
+    left.setZoom(3)
+    tools.activateTool("reset")
+    assert len(prompts) == 2
     assert right.zoom == 1 and right.rotationDegrees == 0
     assert other_mid in right._measure_controller._measurements
 

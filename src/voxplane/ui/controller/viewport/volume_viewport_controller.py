@@ -590,6 +590,9 @@ class VolumeViewportController(ViewportController):
         elif tool == ToolType.VOLUME_CROP:
             self.resetCrop()
 
+    def full_reset_losses(self):
+        return ["reset.crop"] if self.hasCrop or self._edit_kind == "crop" else []
+
     def reset_all_view_state(self):
         if self._disposed:
             return

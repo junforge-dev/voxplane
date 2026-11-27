@@ -368,6 +368,14 @@ def test_fusion_roi_stats_recomputed_after_registration(qt_app, paired_series):
     assert moved["secondaryMetrics"] == item["secondaryMetrics"]
     mip = next(v for v in tab.viewports_by_id.values() if v.viewportRole == "mip")
     assert mip._measurement_context(0, 0) is None
+    tab.activateViewport(mip.viewportId)
+    prompts = []
+    tab.toolController.fullResetConfirmationRequested.connect(lambda scope, losses: prompts.append((scope, losses)))
+    tab.toolController.activateTool("reset")
+    assert prompts == [("reset.petLayout", ["reset.measurements"])]
+    assert viewport.measurementController.measurementItems
+    tab.toolController.confirmFullReset()
+    assert not viewport.measurementController.measurementItems
     workspace.shutdown()
 
 

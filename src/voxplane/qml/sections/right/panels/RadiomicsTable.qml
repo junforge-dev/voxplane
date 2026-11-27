@@ -99,8 +99,18 @@ Rectangle {
                     Rectangle { width: 3; height: parent.height; color: Theme.primaryColor }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
+                        id: groupHeading
                         x: 10
+                        width: Math.max(0, parent.width - x - table.gutter)
                         text: qsTrId("ctAi.table." + row.group)
+                        elide: Text.ElideRight
+                        activeFocusOnTab: truncated
+                        Accessible.name: text
+                        HoverHandler { id: groupHover }
+                        Components.AppToolTip {
+                            requested: groupHeading.truncated && (groupHover.hovered || groupHeading.activeFocus)
+                            text: groupHeading.text
+                        }
                         font.pixelSize: 12
                         font.weight: Font.DemiBold
                         color: Theme.textPrimary
@@ -113,7 +123,8 @@ Rectangle {
                     readonly property string help: qsTrId("ctAi.help." + row.modelData.name.split("_").pop())
                     height: Math.max(28, dataCells.implicitHeight + 6)
                     activeFocusOnTab: true
-                    onActiveFocusChanged: if (activeFocus) list.positionViewAtIndex(row.index, ListView.Contain)
+                    onActiveFocusChanged: if (activeFocus)
+                        list.positionViewAtIndex(row.index, row.height > list.height ? ListView.End : ListView.Contain)
                     Accessible.role: Accessible.Row
                     Accessible.name: [dataCells.feature, dataCells.valueText, dataCells.unitText].join(" · ")
                     Accessible.description: help
@@ -121,7 +132,8 @@ Rectangle {
                     Components.AppToolTip {
                         objectName: "radiomicsHelp_" + row.modelData.name
                         requested: hover.hovered || featureRow.activeFocus
-                        text: dataCells.feature + "\n" + featureRow.help
+                        text: dataCells.feature + "\n" + String(row.modelData.value)
+                            + (row.modelData.unit === "1" ? "" : " " + row.modelData.unit) + "\n" + featureRow.help
                     }
                     Cells {
                         id: dataCells

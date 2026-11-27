@@ -88,6 +88,10 @@ Item {
         return petWorkspace && (text === "--" || text === "—") ? "" : text
     }
     function label(key, title, unit = "") { const text = value(key); return text ? title + text + unit : "" }
+    function windowLabels(ct) {
+        return [label(ct ? "ctWindowWidth" : "windowWidth", ct ? "CT WW: " : "WW: "),
+                label(ct ? "ctWindowCenter" : "windowCenter", "WL: ")].filter(Boolean)
+    }
     function planePosition() {
         return value("viewPosition")
             .replace(/^(Axial|Coronal|Sagittal|Oblique)/, name => name.toUpperCase())
@@ -142,10 +146,10 @@ Item {
                     lines.push(label("petUnits", petWorkspace ? "DICOM units: " : "Source Units: "),
                                label("suvType", petWorkspace ? "SUV type: " : "SUV Type: "))
                 if (value("viewRole") === "fusion")
-                    lines.push([label("ctWindowWidth", "CT WW: "), label("ctWindowCenter", "WL: ")].filter(Boolean).join("  "))
+                    lines.push(windowLabels(true).join("   "))
                 return lines.filter(Boolean).join("\n")
             }
-            return [label("windowWidth", "WW: "), label("windowCenter", "WL: ")].filter(Boolean).join("   ")
+            return windowLabels(false).join("   ")
         }
         case "cursor": if (overlay.registrationPreview) return "Preview MIP · Release to refine"
             if (cprWorkspace) return cursorInfo.inside
@@ -183,7 +187,22 @@ Item {
         readonly property real rowHeight: pixelSize * (root.options.lineHeight ?? 1.2)
         readonly property int rowLimit: Math.max(0, Math.min(root.overlay.compactOverlay ? 4 : 12,
             Math.floor((root.height / 2 - 12 - reservedHeight) / rowHeight)))
-        readonly property var rows: text.split("\n").filter(Boolean).slice(0, rowLimit)
+        readonly property var windowFields: root.windowLabels(root.value("viewRole") === "fusion")
+        readonly property string windowLine: windowFields.join("   ")
+        readonly property var rows: {
+            const lines = text.split("\n").filter(Boolean)
+            const index = lines.indexOf(windowLine)
+            if (index < 0 || rowLimit === 0) return lines.slice(0, rowLimit)
+            const split = rowLimit >= windowFields.length && windowSize.advanceWidth > width
+            const values = split ? windowFields : [windowLine]
+            const before = lines.slice(0, Math.min(index, rowLimit - values.length))
+            return before.concat(values, lines.slice(index + 1)).slice(0, rowLimit)
+        }
+        TextMetrics {
+            id: windowSize
+            text: corner.windowLine
+            font: inkSizing.font
+        }
         width: Math.max(0, (root.width - root.centerLabelGap) / 2)
         height: rows.length * rowHeight
         clip: true
@@ -208,6 +227,10 @@ Item {
                     width: corner.width
                     height: corner.rowHeight
                     text: corner.rows[index] ?? ""
+                    // Preserve a long fractional readout after splitting the pair.
+                    fontSizeMode: text === corner.windowLine || corner.windowFields.includes(text)
+                        ? Text.HorizontalFit : Text.FixedSize
+                    minimumPixelSize: 7
                     color: root.textColor
                     font.pixelSize: corner.pixelSize
                     font.features: root.cprWorkspace ? ({ "tnum": 1 }) : ({})

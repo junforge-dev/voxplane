@@ -89,6 +89,14 @@ def test_global_reset_and_local_reset_have_separate_scope(sidebar_scene):
     QTest.keyClick(window, Qt.Key_R)
     assert view.zoom == 1 and view.panX != 0 and view.measurementController.measurementItems
     QTest.keyClick(window, Qt.Key_Q)
+    dialog = window.findChild(QObject, 'fullResetDialog')
+    assert dialog is not None and dialog.property('visible')
+    cancel = find(window, 'cancelFullReset')
+    assert cancel.hasActiveFocus() and view.measurementController.measurementItems
+    QTest.keyClick(window, Qt.Key_Return)
+    assert not dialog.property('visible') and view.panX != 0
+    click(window, find(window, 'primaryTool-reset'))
+    click(window, find(window, 'confirmFullReset'))
     assert (view.zoom, view.panX, view.panY) == (1, 0, 0)
     assert not view.measurementController.measurementItems
     assert original.zoom == 4 and original.measurementController.measurementItems
@@ -158,6 +166,10 @@ def test_annotation_keys_create_arrow_and_text_then_reset_clears_current_view(si
     texts = view.textAnnotationController.annotationItems
     assert len(texts) == 1 and texts[0]['text'] and not texts[0]['draft']
     QTest.keyClick(window, Qt.Key_Q)
+    dialog = window.findChild(QObject, "fullResetDialog")
+    assert dialog.property("visible")
+    assert dialog.property("losses") == ["reset.measurements", "reset.annotations"]
+    click(window, find(window, "confirmFullReset"))
     assert not view.measurementController.measurementItems
     assert not view.textAnnotationController.annotationItems
     assert not sidebar_scene[3], sidebar_scene[3]

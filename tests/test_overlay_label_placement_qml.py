@@ -148,3 +148,29 @@ def test_reserved_metadata_measures_literal_text(viewport):
              if i.objectName() == 'cornerInformationLine' and i.isVisible()]
     assert corner.property('inkWidth') == pytest.approx(min(line.width(), line.implicitWidth()))
     assert not warnings, warnings
+
+
+def test_narrow_view_keeps_complete_window_values_and_avoids_scale(viewport, tmp_path):
+    from voxplane.model import WindowLevel, WindowLevelChange
+    view, controller, _, warnings = viewport
+    controller.apply_window_level(WindowLevelChange(WindowLevel(-1234567, 87654321), False))
+    controller.setViewportSetting('scale-bar', True)
+    controller.settingsController.setValue('corners', 'bottomLeft',
+        ['slice', 'sliceThickness', 'spacing', 'transform', 'window'])
+    view.resize(216, 170)
+    QTest.qWait(80)
+    corner, = visible(view, 'overlay-bottomLeft')
+    rows = [line for line in visible(view, 'cornerInformationLine')
+            if line.parentItem().parentItem() is corner]
+    window_rows = [line for line in rows if line.property('text').startswith(('WW:', 'WL:'))]
+    assert [line.property('text') for line in window_rows] == ['WW: 87654321', 'WL: -1234567']
+    assert all(not line.property('truncated') for line in window_rows)
+    assert len(rows) <= corner.property('rowLimit')
+    scale = next(item for item in _visual_children(view.rootObject()) if item.objectName() == 'imageScaleBar')
+    assert scale.property('overlapsLabels') and not scale.isVisible(), (
+        scale.property('inkRect'), scale.property('reservedRegions').toVariant(), scale.y())
+    assert view.grabWindow().save(str(tmp_path / 'narrow-window.png'))
+    view.resize(1000, 720)
+    QTest.qWait(60)
+    assert scale.isVisible() and not scale.property('overlapsLabels')
+    assert not warnings, warnings

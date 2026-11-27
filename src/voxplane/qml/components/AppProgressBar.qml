@@ -9,7 +9,7 @@ Basic.ProgressBar {
     implicitHeight: 6
     padding: 0
     background: Rectangle {
-        color: Theme.controlBackground
+        color: Theme.progressTrack
         radius: height / 2
     }
     contentItem: Item {
@@ -22,7 +22,7 @@ Basic.ProgressBar {
             width: track.width * control.position
             height: track.height
             radius: height / 2
-            color: Theme.primaryColor
+            color: Theme.progressFill
         }
         Rectangle {
             id: pulse
@@ -30,7 +30,7 @@ Basic.ProgressBar {
             width: track.width * 0.28
             height: track.height
             radius: height / 2
-            color: Theme.primaryColor
+            color: Theme.progressFill
             XAnimator on x {
                 running: control.visible && control.indeterminate
                 from: -pulse.width

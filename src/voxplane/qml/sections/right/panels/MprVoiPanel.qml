@@ -375,7 +375,7 @@ ColumnLayout {
                 minimumButtonWidth: 28
                 iconName: entry.modelData.visible ? "visible" : "hidden"
                 iconSize: 16
-                textColor: entry.modelData.color
+                textColor: Theme.iconDefault
                 Accessible.name: hintText
                 onClicked: panel.controller.toggleVisible(entry.modelData.id)
             }
@@ -389,10 +389,10 @@ ColumnLayout {
                     compact: true
                     checked: panel.controller.selectedId === entry.modelData.id
                     text: entry.modelData.name
-                    textColor: entry.modelData.color
+                    textColor: Theme.textPrimary
                     contentItem: Text {
                         text: entry.modelData.name
-                        color: entry.modelData.color
+                        color: Theme.textPrimary
                         elide: Text.ElideRight
                         font.pixelSize: 12
                         verticalAlignment: Text.AlignVCenter

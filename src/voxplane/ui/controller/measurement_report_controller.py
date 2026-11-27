@@ -344,13 +344,15 @@ class MeasurementReportController(QObject):
         return False
 
     @Slot(str, bool, bool, bool)
-    def exportReport(self, format, all_tabs=False, anonymous=True, include_images=False):
+    @Slot(str, bool, bool, bool, bool)
+    def exportReport(self, format, all_tabs=False, anonymous=True, include_images=False, current_study=False):
         if self._busy: return
         suffix = "pdf" if format == "pdf" else "csv"
         path, _ = QFileDialog.getSaveFileName(None, _msg('text.0395'), _msg('text.0396', value1=suffix), f"{suffix.upper()} (*.{suffix})")
         if path:
             if not path.lower().endswith("."+suffix): path += "."+suffix
-            self.export_to(path, format=suffix, all_tabs=all_tabs, anonymous=anonymous, include_images=include_images)
+            self.export_to(path, format=suffix, all_tabs=all_tabs, anonymous=anonymous, include_images=include_images,
+                           current_study=current_study)
 
     def export_to(self, path, *, format="csv", all_tabs=False, anonymous=True, include_images=False, options=None, content=None, selected_ids=None, current_study=False):
         if self._busy or self._closed: return False

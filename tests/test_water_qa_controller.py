@@ -162,6 +162,7 @@ def test_display_changes_reuse_result_and_resets_are_scoped(qa_view, qt_app):
     deliver_frame(view, replace(frame, image=255-frame.image,
         frame_meta=replace(frame.frame_meta, window=WindowLevel(100, 500), inverted=True)))
     assert qa.currentResult == original and qa._token == token
+    assert view.full_reset_losses() == ["reset.qa"]
     view.reset_tool_state(ToolType.MEASURE)
     assert qa.currentResult == original
     tools.activateTool("service")

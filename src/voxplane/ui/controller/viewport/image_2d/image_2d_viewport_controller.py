@@ -1556,6 +1556,19 @@ class Image2DViewportController(ViewportController):
             case _:
                 return
 
+    def full_reset_losses(self):
+        losses = []
+        if self._measure_controller.committed_measurements:
+            losses.append("reset.measurements")
+        if self._text_annotation_controller.hasAnnotations:
+            losses.append("reset.annotations")
+        for key, controller in (("reset.mtf", self._mtf_controller),
+                                ("reset.fwhm", self._fwhm_controller),
+                                ("reset.qa", self._qa_controller)):
+            if controller is not None and controller.has_reset_work:
+                losses.append(key)
+        return losses
+
     def reset_all_view_state(self, *, reset_slice: bool = True) -> None:
         """重置当前视口的全部局部显示状态。"""
         from voxplane.model.display_mapping import DisplayMappingIntent

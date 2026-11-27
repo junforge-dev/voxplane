@@ -121,6 +121,8 @@ class _PixelCheckJob(QRunnable):
 
 class ExportController(QObject):
     _i18n_message = Signal()
+    _i18n_targetDescription = Signal()
+    targetChanged = Signal()
     changed = Signal()
 
     def __init__(self, workspace, catalog, parent=None):
@@ -158,7 +160,26 @@ class ExportController(QObject):
         signal = getattr(workspace, "loadingStatesChanged", None)
         if signal is not None:
             signal.connect(self.changed)
+        self._reading_registry = getattr(workspace, "registry", workspace)
+        presentation = getattr(self._reading_registry, "tabPresentationChanged", None)
+        if presentation is not None:
+            presentation.connect(self.targetChanged)
+        for name in ("activeTabChanged", "activeViewportChanged"):
+            signal = getattr(workspace, name, None)
+            if signal is not None:
+                signal.connect(self.targetChanged)
         self._watch_active_view()
+
+    @_TextProperty(str, notify=_i18n_targetDescription, notify_name='_i18n_targetDescription', source_notify='targetChanged')
+    def targetDescription(self):
+        tab = self.workspace.activeTab
+        if tab is None or not hasattr(self._reading_registry, "tab_presentation"):
+            return ""
+        settings = getattr(self._reading_registry.parent(), "_settings_controller", None)
+        if settings and settings.section("privacy")["hideIdentity"]:
+            return _msg("reading.hiddenIdentity")
+        presentation = self._reading_registry.tab_presentation(tab)
+        return presentation.get("tabExportTarget", presentation["tabLabel"])
 
     @Slot()
     def _watch_active_view(self):

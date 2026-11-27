@@ -1032,7 +1032,8 @@ def test_scoped_3d_reset_preserves_crosshair_rotation_but_full_reset_does_not() 
     assert tab._target_mpr_state.frame != initial_frame
 
     tab.toolController.activateTool("reset")
-
+    assert tab._target_mpr_state.frame != initial_frame
+    tab.toolController.confirmFullReset()
     assert tab._target_mpr_state == tab._initial_mpr_state
 
 

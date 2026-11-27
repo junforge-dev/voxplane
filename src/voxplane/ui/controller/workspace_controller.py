@@ -331,6 +331,11 @@ class WorkspaceController(QObject):
             self.tabPresentationChanged.emit()
 
 
+    @Property(str, notify=activeViewportChanged)
+    def readingSeriesUid(self):
+        config = getattr(self.activeViewport, "viewport_config", None)
+        return getattr(config, "series_uid", "") or ""
+
     @Property(str, notify=activeTabChanged)
     def activeTabId(self) -> str | None:
         return self._active_tab_id

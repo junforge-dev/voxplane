@@ -299,7 +299,11 @@ def test_compact_reset_restores_all_view_state(sidebar_scene, tmp_path, theme):
     assert reset.isEnabled()
     assert not rail.isAncestorOf(reset)
     click(window, reset)
-    QTest.qWait(80)
+    dialog = window.findChild(QObject, "fullResetDialog")
+    assert dialog.property("visible") and dialog.property("scopeLabel") == "reset.current"
+    assert dialog.property("losses") == ["reset.measurements"]
+    assert find(window, "cancelFullReset").hasActiveFocus() and view._measure_controller._measurements
+    click(window, find(window, "confirmFullReset"))
     state = view.viewport_state
     assert (state.pan_x, state.pan_y, state.zoom, state.rotation_degrees) == (0, 0, 1, 0)
     assert state.display_style == initial_style

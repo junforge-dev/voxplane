@@ -5,6 +5,7 @@ from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtTest import QTest
 from test_dicom_tags import qt_app
 from test_pacs_qml import scene
+from test_series_sidebar import sidebar_scene
 from voxplane.core.measurement_report import pdf_bytes
 
 
@@ -68,3 +69,90 @@ def test_image_columns_only_visible_for_measurement_report(scene,qa):
     assert control.isVisible() is (not qa)
     QMetaObject.invokeMethod(dialog,'close');dialog.deleteLater();QTest.qWait(20)
     assert not warnings,warnings
+
+
+def test_panel_scope_reaches_pdf_preview_and_saved_pages(sidebar_scene, tmp_path, monkeypatch):
+    from PySide6.QtCore import QObject
+    from PySide6.QtPdf import QPdfDocument
+    from test_dicom_tags import wait_until
+    from test_series_sidebar import phantom_series
+    from test_tag_qml import find
+    from test_workspace_persistence import draw_length
+    from voxplane.i18n.widgets import QFileDialog
+    from voxplane.model import DicomFolderScanSnapshot
+
+    window, app, original, warnings = sidebar_scene
+    # The third tab shares the first tab's study. The second is a separate study.
+    third = phantom_series(tmp_path, 3, "DEMO-A", original[0].study_instance_uid, "20260903")
+    records = [*original[:2], third]
+    snapshot = DicomFolderScanSnapshot(tmp_path, 9, 9, 0, records)
+    app.panelController.update_series_session(snapshot)
+    app.panelController._update_series_record(snapshot)
+    workspace = app.workspaceController
+    for record in records:
+        workspace.createTab(record.series_instance_uid, record.series_description, "2d")
+        wait_until(lambda: workspace.activeLoadState.status == "ready")
+        draw_length(workspace.activeViewport)
+    workspace.activeTab.toolController.activateTool("export")
+    find(window, "viewportExportAnonymous").setProperty("checked", False)
+    report = app.exportController.measurementReport
+    for scope, expected in enumerate(({"M001"}, {"M001", "M003"}, {"M001", "M002", "M003"})):
+        selector = find(window, "measurementReportScope")
+        selector.setProperty("currentIndex", scope)
+        QMetaObject.invokeMethod(find(window, "exportMeasurementPdf"), "clicked")
+        dialog = window.findChild(QObject, "measurementReportDialog")
+        wait_until(lambda: dialog.property("visible"))
+        assert dialog.property("options").toVariant()["anonymous"]
+        assert {r["id"] for r in dialog.property("choices")} == expected
+        QMetaObject.invokeMethod(find(window, "reportGeneratePreview"), "clicked")
+        wait_until(lambda: report.previewController.ready or report.isError)
+        assert report.previewController.ready, report.message
+        path = tmp_path / f"scope-{scope}.pdf"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(path), ""))
+        QMetaObject.invokeMethod(find(window, "reportSavePdf"), "clicked")
+        wait_until(lambda: path.exists() and not dialog.property("visible"))
+        pdf = QPdfDocument()
+        assert pdf.load(str(path)) == QPdfDocument.Error.None_
+        text = "".join(pdf.getAllText(i).text() for i in range(pdf.pageCount()))
+        pdf.close()
+        assert {s for s in ("M001", "M002", "M003") if s in text} == expected
+        assert "DEMO-A" not in text
+    # Change the catalog to a second patient and reopen with all three tabs.
+    snapshot = DicomFolderScanSnapshot(tmp_path, 9, 9, 0, original)
+    app.panelController.update_series_session(snapshot)
+    app.panelController._update_series_record(snapshot)
+    QMetaObject.invokeMethod(find(window, "exportMeasurementPdf"), "clicked")
+    wait_until(lambda: dialog.property("visible"))
+    QMetaObject.invokeMethod(find(window, "reportGeneratePreview"), "clicked")
+    wait_until(lambda: report.isError)
+    assert not report.previewController.ready
+    assert not find(window, "reportSavePdf").isEnabled()
+    QMetaObject.invokeMethod(dialog, "close")
+    assert not warnings, warnings
+
+
+def test_reading_badge_and_export_target_follow_view_with_other_patient_selected(sidebar_scene):
+    from test_dicom_tags import wait_until
+    from test_tag_qml import find
+
+    window, app, records, warnings = sidebar_scene
+    current, other = records[0], records[-1]
+    workspace = app.workspaceController
+    workspace.createTab(current.series_instance_uid, "Reading", "2d")
+    wait_until(lambda: workspace.activeLoadState.status == "ready")
+    app.panelController.selectSeries(other.series_instance_uid)
+    assert app.panelController.activeSeriesUid == other.series_instance_uid
+    window.resize(1500, 900)
+    from test_tag_qml import descendants
+    assert workspace.readingSeriesUid == current.series_instance_uid
+    mark = find(window, "readingSeries-" + current.series_instance_uid)
+    assert mark.isVisible() and mark.property("text")
+    assert not any(i.objectName() == "readingSeries-" + other.series_instance_uid and i.isVisible() for i in descendants(window.contentItem()))
+    workspace.activeTab.toolController.activateTool("export")
+    identity = find(window, "exportTargetIdentity")
+    assert current.patient_id in identity.property("text")
+    assert current.series_description in identity.property("text")
+    assert other.patient_id not in identity.property("text")
+    app.settingsController.setValue("privacy", "hideIdentity", True)
+    wait_until(lambda: current.patient_id not in identity.property("text"))
+    assert not warnings, warnings

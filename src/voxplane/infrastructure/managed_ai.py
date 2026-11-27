@@ -20,6 +20,8 @@ from urllib import error, request
 import uuid
 import zipfile
 
+from voxplane.i18n import message
+
 from .existing_totalseg import ExistingRuntime, find_runtime, registered_runtime, verified_weights
 from .local_segmentation_environment import normalize_weights, weight_locations
 from .local_inference_process import external_dll_directory, external_environment, terminate_tree
@@ -228,7 +230,7 @@ def _download_locked(url, digest, cache, pending, cancel, report):
                     length = getattr(src, "headers", {}).get("Content-Length", "")
                     _copy(src, dst, cancel, actual, report, int(length) if str(length).isdigit() else 0)
                 if actual.hexdigest() != digest:
-                    raise ValueError(f'Checksum mismatch for {url.split("/")[-1]}')
+                    raise ValueError(message('ai.checksumFailed', name=url.split('/')[-1]))
                 os.replace(pending, cached)
                 return cached
             except InterruptedError:
@@ -277,7 +279,7 @@ def _run(command, env, work, cancel):
                 log.seek(max(0, log.tell() - 8192))
                 output = log.read().decode('utf-8', errors='replace').strip()
                 if proc.returncode:
-                    raise RuntimeError(output or f'Installer exited with code {proc.returncode}')
+                    raise RuntimeError(output or message('ai.installerExit', code=proc.returncode))
                 return output
             finally:
                 if proc.poll() is None:
@@ -333,7 +335,7 @@ def _install_models(tool, result, cache, cancel, report, *, local_weights=()):
                 with (source / name).open('rb') as src, dest.open('wb') as dst:
                     _copy(src, dst, cancel)
             if not verified_weights(result.models, cancel):
-                raise ValueError('The existing CT model changed during installation')
+                raise ValueError(message('ai.modelChanged'))
             return
         report('Downloading CT fast model 297')
         data = _download(TOTAL_ARCHIVE, TOTAL_DIGEST, cache, cancel, report)
@@ -413,7 +415,7 @@ def install(tool, cancel, on_event, *, root=None, segmentation_config=('', '')):
                 (folder / 'existing.json').unlink(missing_ok=True)
             return installed
         if not target:
-            raise RuntimeError('This AI tool has no compatible runtime for this platform')
+            raise RuntimeError(message('ai.noRuntime'))
         # Only a transaction which never published its completion record carries
         # this marker. Keep old completed environments for already-running jobs.
         for marker in folder.glob('*/.incomplete'):
@@ -428,7 +430,7 @@ def install(tool, cancel, on_event, *, root=None, segmentation_config=('', '')):
                 shutil.rmtree(marker.parent)
         minimum = requirements(tool)['min_free_gib']
         if shutil.disk_usage(folder).free < minimum * 1024**3:
-            raise OSError(f'Installation requires {minimum} GiB of free space')
+            raise OSError(message('ai.freeSpace', amount=minimum))
         generation = uuid.uuid4().hex
         result = ToolPaths(folder / generation)
         result.root.mkdir()
@@ -487,7 +489,7 @@ def install(tool, cancel, on_event, *, root=None, segmentation_config=('', '')):
                 else:
                     wheel = ASSETS / url
                     if hashlib.sha256(wheel.read_bytes()).hexdigest() != digest:
-                        raise ValueError('Bundled PyRadiomics checksum mismatch')
+                        raise ValueError(message('ai.checksumFailed', name='PyRadiomics'))
                 _run([*pip, '--no-deps', wheel], env, result.root, cancel)
             local_weights = []
             if tool == 'totalseg':

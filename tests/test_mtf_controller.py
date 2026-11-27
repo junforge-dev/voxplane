@@ -714,6 +714,7 @@ def test_mtf_and_fwhm_keep_independent_methods_rois_results_and_reset(mtf_viewpo
     finish(view, fwhm_jobs[-1])
     fwhm_result = fwhm.currentResult
     fwhm_roi = fwhm.roiController.measurementItems
+    assert view.full_reset_losses() == ["reset.mtf", "reset.fwhm"]
     assert fwhm.actualAnalysisMethod == 'half_height'
     assert mtf.analysisMethod == 'tukey_fft' and mtf.currentResult == mtf_result
     assert mtf.roiController.measurementItems == mtf_roi

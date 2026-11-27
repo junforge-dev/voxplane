@@ -7,6 +7,8 @@ import math
 from pathlib import Path
 from uuid import uuid4
 
+from voxplane.i18n import message
+
 import numpy as np
 
 from voxplane.core.local_segmentation import same_grid
@@ -30,13 +32,13 @@ def mask_digest(mask):
 def mask_on_ct_grid(volume, record, *, modality, phase):
     """Validate source identity and geometry before sampling a selected mask."""
     if modality != "CT" or volume.pixel_value_meta.unit.upper() != "HU":
-        raise ValueError("Radiomics requires CT with calibrated HU values")
+        raise ValueError(message("analysis.huRequired"))
     if (record.get("kind") != "segmentation" or not record.get("id")
             or record.get("series") != volume.series_uid or record.get("phase") != phase):
-        raise ValueError("Select a saved segmentation from the active series and phase")
+        raise ValueError(message("analysis.selectSavedMask"))
     auto_source = record.get("automatic_segmentation", {}).get("source_fingerprint")
     if auto_source and auto_source != volume.fingerprint:
-        raise ValueError("The selected segmentation refers to a different CT source")
+        raise ValueError(message("analysis.differentSource"))
 
     pixels = volume.modality_pixels
     affine = volume.geometry.voxel_to_patient
@@ -51,7 +53,7 @@ def mask_on_ct_grid(volume, record, *, modality, phase):
             or math.prod(n + 2 for n in mask.shape) > MAX_MASK_VOXELS
             or offset.shape != (3,) or offset.dtype.kind not in "iu"
             or any(a < 0 or int(a) + b > n for a, b, n in zip(offset, mask.shape, pixels.shape))):
-        raise ValueError("The segmentation must match the native orthogonal CT grid")
+        raise ValueError(message("analysis.maskGrid"))
     crop = pixels[tuple(slice(int(a), int(a) + n) for a, n in zip(offset, mask.shape))]
     return crop, mask, offset, spacing
 
@@ -60,17 +62,17 @@ def validate_foreground(crop, mask):
     for axis in range(3):
         occupied = mask.any(axis=tuple(i for i in range(3) if i != axis))
         if np.count_nonzero(occupied) < 2:
-            raise ValueError("Radiomics requires a foreground extent of at least two voxels along each axis")
+            raise ValueError(message("analysis.maskExtent"))
     # Reduction over the selected voxels avoids a full copy in the GUI.
     bounds = np.iinfo(crop.dtype) if np.issubdtype(crop.dtype, np.integer) else np.finfo(crop.dtype)
     lower = np.min(crop, where=mask, initial=bounds.max)
     upper = np.max(crop, where=mask, initial=bounds.min)
     if not np.isfinite([lower, upper]).all():
-        raise ValueError("The selected segmentation contains DICOM padding or invalid HU samples")
+        raise ValueError(message("analysis.invalidSamples"))
     # PyRadiomics allocates a dense square GLCM indexed by the full bin range.
     bin_width = SETTINGS["binWidth"]
     if math.floor(float(upper) / bin_width) - math.floor(float(lower) / bin_width) >= 512:
-        raise ValueError("The selected HU range exceeds the native preset limit of 512 texture bins")
+        raise ValueError(message("analysis.binLimit"))
 
 
 def prepare_inputs(folder, volume, record, *, modality, phase=None, cancelled=lambda: False):
@@ -115,7 +117,7 @@ def read_result(folder, provenance):
             or any(type(value) not in (int, float) or not math.isfinite(value) for value in values.values())
             or not all(isinstance(data.get(k), str) and data[k]
                        for k in ("version", "simpleitk_version", "numpy_version", "completed_at"))):
-        raise ValueError("Incomplete or mismatched PyRadiomics result")
+        raise ValueError(message("analysis.invalidFeatures"))
     return {
         **data, "source": provenance, "settings": {**SETTINGS, "imageType": "Original"},
         "limitations": LIMITATIONS,

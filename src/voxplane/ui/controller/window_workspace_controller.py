@@ -34,6 +34,11 @@ class WindowWorkspaceController(QObject):
     def _viewport_changed(self):
         self.activeViewportChanged.emit()
 
+    @Property(str, notify=activeViewportChanged)
+    def readingSeriesUid(self):
+        config = getattr(self.activeViewport, "viewport_config", None)
+        return getattr(config, "series_uid", "") or ""
+
     @Property(str, constant=True)
     def windowId(self):
         return self._window_id

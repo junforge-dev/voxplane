@@ -152,13 +152,21 @@ def _segment_description(result, number):
         if record["kind"] == "segmentation" and "mask" not in record
         else None
     )
+    algorithm_type = "SEMIAUTOMATIC" if algorithm else "MANUAL"
+    provenance = record.get("automatic_segmentation")
+    if provenance and record.get("mask_origin") != "manual" and not record.get("segment_description"):
+        algorithm = hd.AlgorithmIdentificationSequence(
+            name=provenance["engine"], version=provenance["version"],
+            family=_code("AUTOMATIC", "Automatic segmentation"),
+        )
+        algorithm_type = "AUTOMATIC"
     color = record.get("color", "#ed55ed").lstrip("#")
     description = hd.seg.SegmentDescription(
         number,
         str(record["name"])[:64],
         _code("REGION", "User-defined region"),
         _code("REGION", "User-defined region"),
-        "SEMIAUTOMATIC" if algorithm else "MANUAL",
+        algorithm_type,
         algorithm_identification=algorithm,
         tracking_uid=record.get("tracking_uid") or tracking_uid(record["id"]),
         tracking_id=str(record["id"]),

@@ -494,6 +494,9 @@ class WorkspaceController(QObject):
             self.closeTab(tab.tab_config.tab_id)
 
     def connect_signal(self, tab: TabController):
+        analysis = getattr(self.parent(), "ctAnalysisController", None)
+        if analysis is not None:
+            analysis.observe_tab(tab)
         self._watch_identity_views(tab)
         layout = getattr(tab, "twoDLayout", None)
         if layout is not None:

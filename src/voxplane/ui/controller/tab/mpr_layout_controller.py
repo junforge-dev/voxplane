@@ -20,7 +20,7 @@ class ReferenceToolController(ToolController):
     """Reuse 3D navigation/display tools; the reference volume remains read-only."""
     _i18n_referenceTools = Signal()
     ALLOWED = frozenset(("window", "pan", "zoom", "volume-rotate", "volume-preset",
-                         "volume-direction", "mpr-layout", "viewport-settings", "export", "reset"))
+                         "volume-direction", "mpr-layout", "viewport-settings", "import", "export", "reset"))
 
     @property
     def temporal_playback(self):
@@ -42,7 +42,7 @@ class ReferenceToolController(ToolController):
         items = [item for item in build_tool_items(TabType.THREE_D, self._modality)
                  if item["toolType"] in self.ALLOWED]
         items += [item for item in build_tool_items(TabType.MPR, self._modality)
-                  if item["toolType"] in ("mpr-layout", "viewport-settings")]
+                 if item["toolType"] in ("mpr-layout", "viewport-settings", "import")]
         if self.temporal_playback:
             items += [item for item in build_tool_items(TabType.FOUR_D, self._modality)
                       if item["toolType"] == "play"]
@@ -56,12 +56,18 @@ class ReferenceToolController(ToolController):
             self._set_active_tool(ToolType.PLAY)
             self._set_active_interaction(InteractionType.NONE)
             self._set_active_panel(ToolType.PLAY)
-        elif value in ("mpr-layout", "viewport-settings"):
+        elif value in ("mpr-layout", "viewport-settings", "import"):
             self._set_active_tool(ToolType(value))
             self._set_active_interaction(InteractionType.NONE)
             self._set_active_panel(ToolType(value))
         elif value in self.ALLOWED:
             super().activateTool(value)
+
+    @Slot()
+    def manageImportedSegments(self):
+        layout = self.parent()
+        layout.deactivate()
+        layout.tab.toolController.activateTool("segmentation")
 
 
 class ReferenceVolumeMixin:

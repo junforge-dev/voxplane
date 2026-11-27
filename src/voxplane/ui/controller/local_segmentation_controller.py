@@ -20,6 +20,8 @@ from voxplane.core.nrrd_exchange import write_nrrd
 from voxplane.core.workspace_state import dumps, MAX_MASK_VOXELS
 from voxplane.infrastructure.local_inference_process import run_process
 from voxplane.infrastructure.local_segmentation_environment import discover_python, discover_weights, normalize_weights
+from .tab.analysis_source import analysis_source, same_source
+from .tab.disposal import disconnect_disposal, watch_disposal
 
 
 def _string_list(value, *, nonempty=False):
@@ -60,7 +62,7 @@ class LocalSegmentationController(QObject):
     _i18n_targetTitle = Signal()
     changed = Signal()
     completed = Signal(object)
-    stageChanged = Signal(str)
+    stageChanged = Signal(int, str)
 
     def __init__(self, settings, catalog, parent=None, *, cache=None):
         super().__init__(parent)
@@ -76,6 +78,8 @@ class LocalSegmentationController(QObject):
         self._environment_state='idle';self._environment_message=''
         self._discovered_python=None
         self._target=None;self._pending=None;self._closed=False;self._title=''
+        self._target_connections = []
+        self._job_mode = ''
         self._cancel=Event();self._executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='local-segmentation')
         self._future=None;self._epoch=0
         self.completed.connect(self._receive)
@@ -102,6 +106,8 @@ class LocalSegmentationController(QObject):
     def logs(self): return self._logs
     @translated_property(str,notify=_i18n_targetTitle,notify_name='_i18n_targetTitle',source_notify='changed')
     def targetTitle(self): return self._title
+    @Property(bool, notify=changed)
+    def runningSegmentation(self): return self._job_mode == 'run' and self.busy
     @Property('QVariantMap',notify=changed)
     def environment(self): return self._environment
     @Property(bool,notify=changed)
@@ -213,18 +219,17 @@ class LocalSegmentationController(QObject):
     def prepare(self,tab):
         if self.busy:return self._target is not None
         try:
-            view=getattr(tab,'activeViewport',None)
-            voi=getattr(tab,'_voi_controller',None)
-            volume=getattr(view,'_voi_volume',None)
-            if (tab is None or str(tab.tab_config.tab_type) not in ('mpr','4d') or voi is None or volume is None
-                    or not voi._phase_ready or voi._closed or getattr(view,'render_pending',False)):
+            source = analysis_source(tab)
+            if source is None:
                 raise ValueError(_msg('autoSeg.noTarget'))
+            voi, volume = source
             series=self.catalog.get_series(volume.series_uid)
             if series is None or series.modality!='CT' or volume.pixel_value_meta.unit.upper()!='HU':
                 raise ValueError(_msg('autoSeg.unsupported'))
             tab_ref = weakref.ref(tab)
             if self._target is None or self._target[0] != tab_ref:
-                tab.destroyed.connect(lambda: self._target_destroyed(tab_ref))
+                disconnect_disposal(self._target_connections)
+                self._target_connections = watch_disposal(tab, lambda: self._target_destroyed(tab_ref))
             self._target=(tab_ref,weakref.ref(voi),volume,voi._phase,series)
             self._title=series.series_description or 'CT'
             if voi._phase is not None:self._title+=' · '+_msg('autoSeg.phase',phase=voi._phase+1)
@@ -232,14 +237,16 @@ class LocalSegmentationController(QObject):
             self.changed.emit()
             return True
         except (ValueError,RuntimeError) as error:
+            disconnect_disposal(self._target_connections)
             self._target=None;self._fail(error);return False
 
     def _target_destroyed(self, tab_ref):
         if self._closed or self._target is None or self._target[0] != tab_ref:
             return
+        disconnect_disposal(self._target_connections)
         self._target = None
         self._pending = None
-        if self.busy:
+        if self.runningSegmentation:
             self.cancel()
         self.changed.emit()
 
@@ -277,13 +284,17 @@ class LocalSegmentationController(QObject):
         organs=self.settings.values['services']['segmentationOrgans']
         if not organs:self._fail(_msg('autoSeg.selection'));return
         if not set(organs)<=set(self._environment['organs']):self._fail(_msg('autoSeg.selection'));return
-        if self._target_status()!='ready':self._fail(_msg('autoSeg.changed'));return
+        source = analysis_source(self._target[0]())
+        if self._target_status() != 'ready' or source is None or not same_source(source[1], self._target[2]):
+            self._fail(_msg('autoSeg.changed'))
+            return
         python,weights=self._configuration()
         request=dict(weights=weights,organs=organs,device=self.settings.values['services']['segmentationDevice'])
         self._start('prepare','run',request,python)
 
     def _start(self,state,mode,request,python):
         self._cancel=Event();self._epoch+=1;epoch=self._epoch
+        self._job_mode = mode
         self._state=state;self._message='';self._logs='';self._pending=None
         target=self._target;cancel=self._cancel
         self.changed.emit()
@@ -294,6 +305,8 @@ class LocalSegmentationController(QObject):
             log=root/'worker.log'
             result=None;error=None;bridge_errors=[]
             try:
+                if cancel.is_set():
+                    raise InterruptedError()
                 if mode=='run':
                     volume=target[2];series=target[4]
                     write_nrrd(root / 'source.nrrd', prepare_ct_inference_pixels(volume, series.modality),
@@ -309,7 +322,7 @@ class LocalSegmentationController(QObject):
                     if kind == 'error':
                         bridge_errors.append(event['reason'][:500])
                     if mode == 'run' and kind == 'stage':
-                        self.stageChanged.emit(event['stage'])
+                        self.stageChanged.emit(epoch, event['stage'])
                 run_process([python,str(bridge),mode,str(root)],log,cancel,receive,timeout=120 if mode=='probe' else None)
                 if cancel.is_set():raise InterruptedError()
                 if bridge_errors:raise RuntimeError(bridge_errors[-1])
@@ -339,9 +352,9 @@ class LocalSegmentationController(QObject):
             if not self._closed:self.completed.emit(payload)
         self._future.add_done_callback(done)
 
-    @Slot(str)
-    def _stage(self,stage):
-        if self.busy and not self._cancel.is_set() and stage in ('running','validating'):
+    @Slot(int, str)
+    def _stage(self,epoch,stage):
+        if epoch == self._epoch and self.busy and not self._cancel.is_set() and stage in ('running','validating'):
             self._state=stage;self.changed.emit()
 
     @Slot(object)
@@ -381,8 +394,7 @@ class LocalSegmentationController(QObject):
         if self.catalog.get_series(volume.series_uid) is not series:return 'invalid'
         if voi._phase!=phase or not voi._phase_ready:return 'pending'
         current=voi.sources.get(volume.series_uid)
-        if (current is None or current.fingerprint!=volume.fingerprint or current.geometry!=volume.geometry
-                or (not volume.fingerprint and current.modality_pixels is not volume.modality_pixels)):
+        if not same_source(current, volume):
             return 'invalid'
         if voi._draft or voi.busy:return 'pending'
         return 'ready'
@@ -435,6 +447,7 @@ class LocalSegmentationController(QObject):
 
     def shutdown(self):
         if self._closed:return
+        disconnect_disposal(self._target_connections)
         self._closed=True;self._cancel.set();self._timer.stop();self._pending=None
         self._executor.shutdown(wait=True,cancel_futures=True)
         self._target=None

@@ -18,23 +18,25 @@ from voxplane.i18n import error_message, localize, message
 from voxplane.i18n.qt import translated_property
 from voxplane.i18n.widgets import QFileDialog
 from voxplane.infrastructure.local_inference_process import run_process
+from .tab.analysis_source import analysis_source, same_source
+from .tab.disposal import disconnect_disposal, watch_disposal
 
 
 def _context(tab, *, starting=False):
-    voi = getattr(tab, '_voi_controller', None)
-    view = getattr(tab, 'activeViewport', None)
-    volume = getattr(view, '_voi_volume', None)
-    if (voi is None or volume is None or voi._closed or not voi._phase_ready
-            or getattr(view, '_voi_phase', voi.phaseIndex) != voi.phaseIndex
-            or (starting and (voi._draft or getattr(view, 'render_pending', False)))
-            or str(tab.tab_config.tab_type) not in ('mpr', '4d')):
-        return None
-    return voi, volume
+    return analysis_source(tab, require_ready=starting)
+
+
+def _source_title(series, phase):
+    title = (series.series_description if series else '') or 'CT'
+    if phase is not None:
+        title += ' · ' + message('autoSeg.phase', phase=phase + 1)
+    return title
 
 
 def _mask_record(voi, volume):
     record = voi._record()
-    if not record or record['kind'] != 'segmentation' or record['series'] != volume.series_uid:
+    if (not record or record['kind'] != 'segmentation' or record['series'] != volume.series_uid
+            or not voi.in_displayed_run(record, volume)):
         return None
     if 'mask' in record:
         return dict(record)
@@ -98,6 +100,7 @@ class Batch:
     id: str
     remaining: list
     states: dict
+    cancelled: bool = False
 
 
 class CtAnalysisController(QObject):
@@ -122,7 +125,11 @@ class CtAnalysisController(QObject):
         self._source_series = None
         self._cancel = Event()
         self._target = None
+        self._owner_connections = []
+        self._source_title = ''
         self._revision = 0
+        self._observed_tabs = weakref.WeakSet()
+        self._foreground_cache = None
         self._batch = None
         self._task_states = weakref.WeakKeyDictionary()
         self._settings = segmentation.settings if segmentation is not None else None
@@ -135,6 +142,10 @@ class CtAnalysisController(QObject):
     @Property(str, notify=changed)
     def activeTool(self):
         return self._tool
+
+    @Property(str, notify=changed)
+    def activeSourceTitle(self):
+        return localize(self._source_title)
 
     @translated_property(str, notify=_statusTranslated, notify_name="_statusTranslated", source_notify="changed")
     def statusMessage(self):
@@ -188,8 +199,15 @@ class CtAnalysisController(QObject):
     def taskCatalog(self):
         return list(TASKS)
 
+    def observe_tab(self, tab):
+        voi = getattr(tab, "_voi_controller", None)
+        if voi is not None and tab not in self._observed_tabs:
+            voi.analysisChanged.connect(self._notify_analysis)
+            self._observed_tabs.add(tab)
+
     @Slot(QObject, result=bool)
     def supportsAnalysis(self, tab):
+        self.observe_tab(tab)
         context = _context(tab)
         if not context:
             return False
@@ -234,6 +252,10 @@ class CtAnalysisController(QObject):
 
     def _next_task(self):
         batch = self._batch
+        if batch.cancelled or not self._valid_source(batch.target, batch.series):
+            for task in batch.remaining:
+                batch.states[task] = dict(state='cancelled', message=message('ctAi.cancelled'))
+            batch.remaining.clear()
         if not batch.remaining:
             self._batch = None
             self.changed.emit()
@@ -252,23 +274,14 @@ class CtAnalysisController(QObject):
     @Slot(QObject, str, str)
     def selectRun(self, tab, task, run_id):
         group = self._group(tab)
-        if any(r.get('runId', 'legacy') == run_id for r in task_runs(group, task)):
-            group.setdefault('selectedRuns', {})[task] = run_id
-            if task == 'nodules':
-                group.pop('selectedCandidate', None)
-            else:
-                tab.voiController.itemsChanged.emit()
-                tab.voiController.masksChanged.emit()
-            self._updated(tab)
+        voi = getattr(tab, "voiController", None)
+        if voi is not None:
+            voi.select_analysis_run(group, task, run_id)
 
     @Slot(str, result=str)
     def installationState(self, tool):
         from voxplane.infrastructure import managed_ai
-        state = managed_ai.status(tool, root=self.root)
-        if state == 'unsupported' and tool == 'totalseg' and self._ai_enabled():
-            if getattr(self.segmentation, 'pythonPath', ''):
-                return 'available'
-        return state
+        return managed_ai.status(tool, root=self.root)
 
     @Slot(QObject, str, result=bool)
     def ownsMessage(self, tab, tool):
@@ -292,9 +305,27 @@ class CtAnalysisController(QObject):
     def hasVolumetricMask(self, tab):
         context = _context(tab)
         record = _mask_record(*context) if context else None
-        # Stored masks are cropped to their occupied bounds. The worker also
-        # validates foreground extent and geometry against the original CT.
-        return record is not None and min(record['mask'].shape) >= 2
+        if record is None or not self.supportsAnalysis(tab):
+            return False
+        from voxplane.core.ct_radiomics import mask_on_ct_grid, validate_foreground
+        voi, volume = context
+        try:
+            crop, mask, offset, _ = mask_on_ct_grid(volume, record, modality="CT", phase=voi._phase)
+        except ValueError:
+            return False
+        # Editing or recomputing a threshold replaces the mask. Rebinding QML
+        # can recheck this same foreground many times without rescanning pixels.
+        cache = self._foreground_cache
+        position = tuple(offset)
+        if cache and cache[0]() is mask and cache[1]() is volume.modality_pixels and cache[2] == position:
+            return cache[3]
+        try:
+            validate_foreground(crop, mask)
+            valid = True
+        except ValueError:
+            valid = False
+        self._foreground_cache = weakref.ref(mask), weakref.ref(volume.modality_pixels), position, valid
+        return valid
 
     @Slot(QObject, result=str)
     def sourceTitle(self, tab):
@@ -303,10 +334,7 @@ class CtAnalysisController(QObject):
             return ''
         voi, volume = context
         series = self.catalog.get_series(volume.series_uid)
-        title = (series.series_description if series else '') or 'CT'
-        if voi._phase is not None:
-            title += ' · ' + message('autoSeg.phase', phase=voi._phase + 1)
-        return localize(title)
+        return localize(_source_title(series, voi._phase))
 
     @Slot(str)
     def install(self, tool):
@@ -341,6 +369,9 @@ class CtAnalysisController(QObject):
         if record is None:
             self._set_message(message('ctAi.selectMask'))
             return
+        if not self.hasVolumetricMask(tab):
+            self._set_message(message('ctAi.selectMask'))
+            return
         self._source_series = self.catalog.get_series(volume.series_uid)
         self._start(tool, (weakref.ref(tab), volume, voi._phase, record))
 
@@ -354,6 +385,15 @@ class CtAnalysisController(QObject):
             self._message_scope = None
         self._tool, self._target = tool, target
         self._cancel = cancel = Event()
+        if target is not None:
+            tab = target[0]()
+            self._source_title = _source_title(self._source_series, target[2])
+            if target[3] is not None:
+                self._source_title += ' · ' + target[3]['name']
+            self._owner_connections = watch_disposal(
+                tab, lambda: self.cancel() if self._cancel is cancel else None)
+        else:
+            self._source_title = ''
         package = next((t['tool'] for t in self.taskCatalog if t['id'] == tool), tool)
         self._preparing_package = package
         self._download_percent = -1
@@ -408,13 +448,14 @@ class CtAnalysisController(QObject):
             except Exception as exc:
                 return None, None, error_message(exc)
         future = self.executor.submit(work)
-        future.add_done_callback(lambda f: self._finished.emit(f.result()) if not self._closed else None)
+        future.add_done_callback(lambda f: self._finished.emit((cancel, *f.result())) if not self._closed else None)
 
     @Slot(object)
     def _receive(self, payload):
-        if self._closed:
+        owner, paths, result, error = payload
+        if self._closed or owner is not self._cancel or not self._tool:
             return
-        paths, result, error = payload
+        disconnect_disposal(self._owner_connections)
         tool, target = self._tool, self._target
         source_series, self._source_series = self._source_series, None
         self._tool, self._target = '', None
@@ -442,10 +483,6 @@ class CtAnalysisController(QObject):
         if batch:
             state = 'cancelled' if cancelled else 'failed' if error else 'completed'
             batch.states[tool] = dict(state=state, message=text)
-            if cancelled or not self._valid_source(target, source_series):
-                for queued in batch.remaining:
-                    batch.states[queued] = dict(state='cancelled', message=message('ctAi.cancelled'))
-                batch.remaining.clear()
         self._set_message(text)
         if batch:
             self._next_task()
@@ -459,9 +496,9 @@ class CtAnalysisController(QObject):
         voi = getattr(tab, '_voi_controller', None)
         if voi is None or voi._closed:
             return False
-        current = voi.sources.get(volume.series_uid) if voi._phase == phase and voi._phase_ready else None
-        return current is None or (current.fingerprint == volume.fingerprint and current.geometry == volume.geometry
-                                   and (bool(volume.fingerprint) or current.modality_pixels is volume.modality_pixels))
+        if voi._phase != phase or not voi._phase_ready:
+            return True
+        return same_source(voi.sources.get(volume.series_uid), volume)
 
     def _publish(self, tool, result, target, series):
         if not self._valid_source(target, series):
@@ -501,7 +538,6 @@ class CtAnalysisController(QObject):
                 for record in records:
                     record['analysis_run_id'] = run_id
                 dumps({'voi': [*voi.records, *records]})
-                voi.add_masks(records, evaluations, select_first=False)
             group.setdefault('runs', {}).setdefault(tool, []).append(result)
             group.setdefault('selectedRuns', {})[tool] = run_id
             if tool == 'nodules':
@@ -509,18 +545,29 @@ class CtAnalysisController(QObject):
         groups[key] = group
         tab._ct_analysis = groups
         if tool == 'renalCysts':
-            tab.voiController.itemsChanged.emit()
-            tab.voiController.masksChanged.emit()
+            voi = tab.voiController
+            if records:
+                voi.add_masks(records, evaluations, select_first=False)
+            else:
+                voi.reconcile_run_selection()
+                voi.itemsChanged.emit()
+                voi.changed.emit()
         self._updated(tab)
 
     def _updated(self, tab):
         tab._voi_controller._overlay_cache.clear()
         tab._voi_controller.overlaysChanged.emit()
+        self._notify_analysis(True)
+
+    @Slot(bool)
+    def _notify_analysis(self, modified):
         self._revision += 1
-        self.resultsChanged.emit()
+        if modified:
+            self.resultsChanged.emit()
         self.changed.emit()
 
     def _group(self, tab):
+        self.observe_tab(tab)
         context = _context(tab)
         if context:
             voi, volume = context
@@ -683,11 +730,14 @@ class CtAnalysisController(QObject):
 
     @Slot()
     def cancel(self):
-        if self._tool:
+        if self._batch:
+            self._batch.cancelled = True
+        if self._tool or self._batch:
             self._cancel.set()
             self._set_message(message('autoSeg.cancelling'))
 
     def shutdown(self):
         self._closed = True
+        disconnect_disposal(self._owner_connections)
         self._cancel.set()
         self.executor.shutdown(wait=True)

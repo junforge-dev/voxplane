@@ -10,7 +10,7 @@ import numpy as np
 from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer
 from PySide6.QtGui import QColor
 
-from voxplane.core.ct_analysis_state import group_key, selected_run
+from voxplane.core.ct_analysis_state import group_key, selected_run, task_runs
 from voxplane.core.segmentation_masks import evaluate_mask
 from voxplane.core.measurement_format import format_measurement
 from voxplane.core.mpr_voi import (automatic_depth, box_from_drag, circle_from_drag,
@@ -24,6 +24,7 @@ class MprVoiController(QObject):
     _i18n_selected = Signal()
 
     changed = Signal()
+    analysisChanged = Signal(bool)  # True for persistent changes, False for restoration.
     editsChanged = Signal()  # Committed data only, not display/selection/results.
     selectionChanged = Signal()
     overlaysChanged = Signal()
@@ -197,6 +198,7 @@ class MprVoiController(QObject):
         selected = state.get("selected")
         if selected == "" or any(r["id"] == selected for r in self.current_records):
             self._selected = selected
+        self.reconcile_run_selection()
         self._overlay_cache.clear()
         self.changed.emit()
 
@@ -236,7 +238,8 @@ class MprVoiController(QObject):
         from voxplane.core.segmentation_masks import mask_record
         record, result = mask_record(volume, np.zeros((1, 1, 1), bool), (0, 0, 0),
             name=name or f'{_msg("seg.segmentName")} {len(self.records)+1}',
-            color=self._next_color(), phase=self._phase, allow_empty=True, mask_origin="manual", **metadata)
+            color=self._next_color(), phase=self._phase, allow_empty=True,
+            mask_origin="candidate_draft" if metadata.get("nodule_candidate") else "manual", **metadata)
         self.records.append(record)
         self.evaluations[record["id"]] = result
         self._selected = record["id"]
@@ -253,7 +256,7 @@ class MprVoiController(QObject):
         record = self._record()
         if record is not None and (record["kind"] != "segmentation" or record["series"] != volume.series_uid):
             return
-        if record is not None and (not record["visible"] or not self._in_displayed_run(record, volume)):
+        if record is not None and (not record["visible"] or not self.in_displayed_run(record, volume)):
             self._error = _msg("seg.editHidden")
             self.changed.emit()
             return
@@ -321,7 +324,8 @@ class MprVoiController(QObject):
                 self.parent().setRegistrationActive(False)
             kind = self.tools.activeInteraction.split(":")[1]
             if self._record() is None or self._record()["kind"] != kind:
-                self._selected = next((r["id"] for r in self.current_records if r["kind"] == kind), "")
+                self._selected = next((r["id"] for r in self.current_records if r["kind"] == kind
+                                       and self.in_displayed_run(r, self.sources.get(r["series"]))), "")
                 self._overlay_cache.clear()
                 self.changed.emit()
 
@@ -370,7 +374,7 @@ class MprVoiController(QObject):
     @_TextProperty('QVariantList', notify=_i18n_items, notify_name='_i18n_items', source_notify='itemsChanged')
     def items(self):
         return [dict({key: r[key] for key in ("id", "kind", "name", "color")},
-                     visible=r["visible"] and self._in_displayed_run(r, self.sources.get(r["series"])),
+                     visible=r["visible"] and self.in_displayed_run(r, self.sources.get(r["series"])),
                      fixedMask="mask" in r) for r in self.current_records]
 
     @_TextProperty('QVariantMap', notify=_i18n_selected, notify_name='_i18n_selected', source_notify='changed')
@@ -411,6 +415,7 @@ class MprVoiController(QObject):
             return
         old = self.sources.get(volume.series_uid)
         self.sources[volume.series_uid] = volume
+        self.reconcile_run_selection()
         if old is not None and old.modality_pixels is volume.modality_pixels and old.geometry == volume.geometry:
             return
         changed = [r["id"] for r in self.current_records if r["series"] == volume.series_uid]
@@ -624,10 +629,7 @@ class MprVoiController(QObject):
         record = next((r for r in self.current_records if r["id"] == key), None)
         if record is None:
             return
-        if self._show_record_run(record):
-            self.editsChanged.emit()
-            self.itemsChanged.emit()
-            self.changed.emit()
+        self._show_record_run(record)
         if key == self._selected and self._record() and self.tools.activePanel == self._record()["kind"]:
             return
         self.cancel()
@@ -650,6 +652,7 @@ class MprVoiController(QObject):
         self.records.extend(records)
         if self._phase_ready and records[0].get("phase") == self._phase:
             self.evaluations.update(evaluations)
+            self.reconcile_run_selection()
         self.itemsChanged.emit()
         self._commit()
 
@@ -743,13 +746,22 @@ class MprVoiController(QObject):
 
     @Slot(str)
     def toggleVisible(self, key):
-        for r in self.current_records:
-            if r["id"] == key:
-                r["visible"] = self._show_record_run(r) or not r["visible"]
-        self.itemsChanged.emit()
-        self._overlay_cache.clear()
-        self.changed.emit()
-        self.editsChanged.emit()
+        record = next((r for r in self.current_records if r["id"] == key), None)
+        if record is None:
+            return
+        visible = record["visible"]
+        if not self.in_displayed_run(record, self.sources.get(record["series"])):
+            record["visible"] = True
+            if not self._show_record_run(record):
+                record["visible"] = visible
+                return
+        else:
+            record["visible"] = not visible
+            self.itemsChanged.emit()
+            self._overlay_cache.clear()
+            self.changed.emit()
+        if record["visible"] != visible:
+            self.editsChanged.emit()
 
     @Slot(str)
     def remove(self, key):
@@ -761,6 +773,7 @@ class MprVoiController(QObject):
         self.evaluations.pop(key, None)
         if self._selected == key:
             self._selected = self.current_records[-1]["id"] if self.current_records else ""
+            self.reconcile_run_selection()
         self._commit()
 
     @Slot(str)
@@ -886,21 +899,44 @@ class MprVoiController(QObject):
             return {}
         return getattr(self.parent(), "_ct_analysis", {}).get(group_key(volume, self._phase), {})
 
-    def _in_displayed_run(self, record, volume):
+    def in_displayed_run(self, record, volume):
         run_id = record.get("analysis_run_id")
         return not run_id or run_id == selected_run(self._analysis_group(volume), "renalCysts").get("runId")
+
+    def reconcile_run_selection(self):
+        selected = self._record()
+        if selected is None or not selected.get("analysis_run_id"):
+            return
+        volume = self.sources.get(selected["series"])
+        if volume is not None and not self.in_displayed_run(selected, volume):
+            self._selected = next((r["id"] for r in self.current_records
+                                   if r["series"] == selected["series"] and r.get("analysis_run_id")
+                                   and self.in_displayed_run(r, volume)), "")
+
+    def select_analysis_run(self, group, task, run_id, *, selected_id=None):
+        if not any(r.get("runId", "legacy") == run_id for r in task_runs(group, task)):
+            return False
+        if selected_run(group, task).get("runId", "legacy") == run_id:
+            return False
+        group.setdefault("selectedRuns", {})[task] = run_id
+        if task == "nodules":
+            group.pop("selectedCandidate", None)
+        else:
+            if selected_id is not None:
+                self._selected = selected_id
+            self.reconcile_run_selection()
+        self._overlay_cache.clear()
+        self.itemsChanged.emit()
+        self.changed.emit()
+        self.analysisChanged.emit(True)
+        return True
 
     def _show_record_run(self, record):
         """Selecting or showing a historical mask in the editor reopens its run."""
         run_id = record.get("analysis_run_id")
         volume = self.sources.get(record["series"])
-        if not run_id or self._in_displayed_run(record, volume):
-            return False
-        group = self._analysis_group(volume)
-        if any(r["runId"] == run_id for r in group.get("runs", {}).get("renalCysts", [])):
-            group.setdefault("selectedRuns", {})["renalCysts"] = run_id
-            return True
-        return False
+        return bool(run_id and self.select_analysis_run(
+            self._analysis_group(volume), "renalCysts", run_id, selected_id=record["id"]))
 
     def masks(self, viewport):
         """Raster masks update on results/slice changes, never on pointer moves."""
@@ -924,7 +960,7 @@ class MprVoiController(QObject):
             if preview is not None and record["id"] == self._draft["id"]:
                 result = preview
             if (not record["visible"] or record["kind"] != "segmentation" or result is None
-                    or not self._in_displayed_run(record, getattr(viewport, "_voi_volume", None))
+                    or not self.in_displayed_run(record, getattr(viewport, "_voi_volume", None))
                     or (self._draft and self._draft["mode"] != "brush" and self._draft["record"] is record)):
                 continue
             source = self._mask_renderer.source(viewport.viewportId, record["id"], result, g,

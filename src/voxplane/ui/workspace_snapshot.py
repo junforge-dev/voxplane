@@ -3,6 +3,7 @@ from voxplane.i18n import message as _msg
 from dataclasses import replace
 
 import numpy as np
+from PySide6.QtCore import QSignalBlocker
 
 from voxplane.model import TabType
 from voxplane.model.measure import RoiMeasurement
@@ -124,6 +125,7 @@ def apply_edits(tab, state, *, restore_qa=True, previous_signature=None):
                     # never display a historical mask on an incompatible grid.
                     pass
         voi.evaluations = restored_evaluations
+        voi.reconcile_run_selection()
         voi.itemsChanged.emit()
         voi._schedule()
     if "registration" in state and hasattr(tab, "matrix"):
@@ -217,7 +219,18 @@ def tab_snapshot(tab):
 
 
 def apply_tab_snapshot(tab, record):
-    """Apply after initial loading, then render through the existing scheduler."""
+    """Publish restored runs, masks and their selection as one coherent VOI state."""
+    voi = getattr(tab, "_voi_controller", None)
+    if voi is None or "views" not in record:
+        return _apply_tab_snapshot(tab, record)
+    with QSignalBlocker(voi):
+        _apply_tab_snapshot(tab, record)
+    voi.itemsChanged.emit()
+    voi.changed.emit()
+    voi.analysisChanged.emit(False)
+
+
+def _apply_tab_snapshot(tab, record):
     if tab.tab_config.tab_type == TabType.TAG:
         if "tag" in record:
             state = record["tag"]
@@ -319,6 +332,9 @@ def apply_tab_snapshot(tab, record):
             tab.focusSingleViewport(view.viewportId)
     # Restore geometry before submitting new renders; frame-bound metrics will
     # refresh only after their matching plane has been accepted.
+    voi = getattr(tab, "_voi_controller", None)
+    if voi is not None:
+        tab._ct_analysis = record.get("ctAnalysis", {})
     apply_edits(tab, record["edits"], restore_qa=False)
     if tab.tab_config.tab_type == TabType.CPR:
         tab.restore_measurement_planes(record["views"])
@@ -337,9 +353,8 @@ def apply_tab_snapshot(tab, record):
         tab.restore_sync(record.get("compareSync", {}))
         tab.setScrollMode(record.get("compareScrollMode", "relative"))
     tab.toolController.restore_selection(record.get("toolSelection"), record.get("tool"))
-    if getattr(tab, "_voi_controller", None) is not None:
-        tab._ct_analysis = record.get("ctAnalysis", {})
-        tab.voiController.restore_selection(record.get("segmentationTool"))
+    if voi is not None:
+        voi.restore_selection(record.get("segmentationTool"))
     if tab.mprLayout is not None:
         tab.mprLayout.sync_state()
         if record.get("activeView") == view_key(tab.mprLayout.volumeViewport):

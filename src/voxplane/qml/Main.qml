@@ -360,28 +360,66 @@ ApplicationWindow {
         height: visible ? implicitHeight : 0
     }
     footer: Rectangle {
-        visible: (window.editHistory?.error ?? "") !== ""
-        implicitHeight: visible ? historyErrorRow.implicitHeight + 20 : 0
+        id: jobFooter
+        readonly property var analysis: appController.ctAnalysisController ?? null
+        readonly property var organ: appController.localSegmentationController ?? null
+        readonly property bool ctJob: !!analysis?.activeTool && !analysis.installationTool
+        readonly property bool organJob: organ?.runningSegmentation ?? false
+        readonly property bool historyError: (window.editHistory?.error ?? "") !== ""
+        visible: ctJob || organJob || historyError
+        implicitHeight: visible ? footerLayout.implicitHeight + 12 : 0
         color: Theme.panelBackground
-        border.color: Theme.dangerColor
-        RowLayout {
-            id: historyErrorRow
+        border.color: historyError ? Theme.dangerColor : Theme.panelBorder
+        ColumnLayout {
+            id: footerLayout
             anchors.fill: parent
-            anchors.margins: 10
-            spacing: 12
-            Text {
-                objectName: "historyErrorMessage"
+            anchors.margins: 6
+            RowLayout {
+                id: jobRow
+                visible: jobFooter.ctJob || jobFooter.organJob
                 Layout.fillWidth: true
-                text: window.editHistory?.error ?? ""
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                color: Theme.dangerColor
-                font.pixelSize: 12
+                Text {
+                    objectName: "globalAnalysisJob"
+                    Layout.fillWidth: true
+                    text: {
+                        if (jobFooter.organJob)
+                            return qsTrId("autoSeg.title") + " · " + jobFooter.organ.targetTitle
+                        if (!jobFooter.ctJob) return ""
+                        const tool = jobFooter.analysis.activeTool
+                        return qsTrId(tool === "radiomics" ? "ctAi.radiomics" : "ai.task." + tool)
+                            + " · " + jobFooter.analysis.activeSourceTitle
+                    }
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: Theme.textPrimary
+                    font.pixelSize: 12
+                }
+                Components.AppButton {
+                    objectName: "cancelGlobalAnalysis"
+                    text: qsTrId("autoSeg.cancel")
+                    compact: true
+                    onClicked: jobFooter.organJob ? jobFooter.organ.cancel() : jobFooter.analysis?.cancel()
+                }
             }
-            Components.AppButton {
-                objectName: "retryHistoryCapture"
-                text: qsTrId("history.retry")
-                onClicked: window.editHistory?.capture()
+            RowLayout {
+                id: historyErrorRow
+                visible: jobFooter.historyError
+                Layout.fillWidth: true
+                spacing: 12
+                Text {
+                    objectName: "historyErrorMessage"
+                    Layout.fillWidth: true
+                    text: window.editHistory?.error ?? ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Theme.dangerColor
+                    font.pixelSize: 12
+                }
+                Components.AppButton {
+                    objectName: "retryHistoryCapture"
+                    text: qsTrId("history.retry")
+                    onClicked: window.editHistory?.capture()
+                }
             }
         }
     }

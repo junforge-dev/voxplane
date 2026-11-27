@@ -22,12 +22,12 @@ Rectangle {
     readonly property bool workspaceOpen: workspacePage !== ""
     readonly property var analysis: typeof appController !== "undefined" ? appController.ctAnalysisController ?? null : null
     readonly property bool ctSupported: {
-        const dependencies = [tabController?.voiController?.phaseIndex, viewportController?.imageSource,
-                              viewportController?.loadState, tabController?.loadState?.status, enabled]
+        const dependencies = [tabController?.analysisSourceRevision, tabController?.loadState?.status]
         return !!tabController && !!analysis && analysis.supportsAnalysis(tabController)
     }
     onTabControllerChanged: workspacePage = ""
     function openPage(page) {
+        if (page === "radiomics" && !ctSupported) return
         compactPanel.close()
         workspacePage = page
     }

@@ -2092,6 +2092,7 @@
         "results.invalidSource": "原始 DICOM 引用缺失或 UID 无效，无法导出。",
         "results.changedSource": "原始影像已改变或对应时相不可用，请重新加载后导出。",
         "results.geometryMismatch": "分割网格与原始 DICOM 不一致。请使用未变换的原始影像重新计算分割后导出。",
+        "results.invalidSegment": "分割“{name}”尚未就绪或几何信息无效。",
         "results.emptySegment": "分割“{name}”为空，请调整范围或阈值后导出。",
         "results.missingPlane": "测量缺少有效的患者坐标或空间参考，无法生成 DICOM SR。",
         "results.mixedStudy": "一个结果包含不同检查的原始影像，无法确定关联关系。",

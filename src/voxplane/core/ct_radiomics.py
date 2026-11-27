@@ -27,11 +27,8 @@ def mask_digest(mask):
     return sha256(np.packbits(mask)).hexdigest()
 
 
-def prepare_inputs(folder, volume, record, *, modality, phase=None, cancelled=lambda: False):
-    """Write one explicitly selected segmentation and its matching CT HU samples."""
-    folder = Path(folder)
-    if cancelled():
-        raise InterruptedError()
+def mask_on_ct_grid(volume, record, *, modality, phase):
+    """Validate source identity and geometry before sampling a selected mask."""
     if modality != "CT" or volume.pixel_value_meta.unit.upper() != "HU":
         raise ValueError("Radiomics requires CT with calibrated HU values")
     if (record.get("kind") != "segmentation" or not record.get("id")
@@ -55,23 +52,39 @@ def prepare_inputs(folder, volume, record, *, modality, phase=None, cancelled=la
             or offset.shape != (3,) or offset.dtype.kind not in "iu"
             or any(a < 0 or int(a) + b > n for a, b, n in zip(offset, mask.shape, pixels.shape))):
         raise ValueError("The segmentation must match the native orthogonal CT grid")
+    crop = pixels[tuple(slice(int(a), int(a) + n) for a, n in zip(offset, mask.shape))]
+    return crop, mask, offset, spacing
+
+
+def validate_foreground(crop, mask):
     for axis in range(3):
         occupied = mask.any(axis=tuple(i for i in range(3) if i != axis))
         if np.count_nonzero(occupied) < 2:
             raise ValueError("Radiomics requires a foreground extent of at least two voxels along each axis")
-
-    crop = pixels[tuple(slice(int(a), int(a) + n) for a, n in zip(offset, mask.shape))]
-    samples = crop[mask]
-    if not np.isfinite(samples).all():
+    # Reduction over the selected voxels avoids a full copy in the GUI.
+    bounds = np.iinfo(crop.dtype) if np.issubdtype(crop.dtype, np.integer) else np.finfo(crop.dtype)
+    lower = np.min(crop, where=mask, initial=bounds.max)
+    upper = np.max(crop, where=mask, initial=bounds.min)
+    if not np.isfinite([lower, upper]).all():
         raise ValueError("The selected segmentation contains DICOM padding or invalid HU samples")
     # PyRadiomics allocates a dense square GLCM indexed by the full bin range.
     bin_width = SETTINGS["binWidth"]
-    if math.floor(float(samples.max()) / bin_width) - math.floor(float(samples.min()) / bin_width) >= 512:
+    if math.floor(float(upper) / bin_width) - math.floor(float(lower) / bin_width) >= 512:
         raise ValueError("The selected HU range exceeds the native preset limit of 512 texture bins")
+
+
+def prepare_inputs(folder, volume, record, *, modality, phase=None, cancelled=lambda: False):
+    """Write one explicitly selected segmentation and its matching CT HU samples."""
+    folder = Path(folder)
+    if cancelled():
+        raise InterruptedError()
+    crop, mask, offset, spacing = mask_on_ct_grid(volume, record, modality=modality, phase=phase)
+    validate_foreground(crop, mask)
+    affine = volume.geometry.voxel_to_patient
     # Always include background, even for a filled cuboid touching the source edge.
     # Only foreground HU contribute to Original-image segment features.
     image = np.zeros(tuple(n + 2 for n in mask.shape), dtype=crop.dtype)
-    image[1:-1, 1:-1, 1:-1][mask] = samples
+    np.copyto(image[1:-1, 1:-1, 1:-1], crop, where=mask)
     binary = np.pad(mask.astype(np.uint8), 1)
     cropped_affine = affine.copy()
     cropped_affine[:3, 3] = (affine @ [*(offset.astype(int) - 1), 1])[:3]
@@ -80,7 +93,7 @@ def prepare_inputs(folder, volume, record, *, modality, phase=None, cancelled=la
     source = {
         "run_id": uuid4().hex, "series_uid": volume.series_uid, "phase": phase,
         "source_fingerprint": volume.fingerprint, "segmentation_id": str(record["id"]),
-        "segmentation_name": str(record.get("name", "")), "voxel_count": int(samples.size),
+        "segmentation_name": str(record.get("name", "")), "voxel_count": int(np.count_nonzero(mask)),
         "mask_offset_kji": offset.tolist(), "mask_shape_kji": list(mask.shape),
         "mask_sha256": mask_digest(mask),
         "spacing_kji_mm": spacing.tolist(), "voxel_to_lps_mm": affine.tolist(),

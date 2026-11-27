@@ -9,6 +9,7 @@ import pytest
 from PySide6.QtCore import QObject, QPointF, QRect
 
 from test_dicom_tags import qt_app, wait_until
+from test_pet_fusion import paired_series
 from test_series_sidebar import sidebar_scene
 from test_tag_qml import click, descendants, find
 from voxplane.core.segmentation_masks import mask_record
@@ -76,6 +77,89 @@ def test_confirm_selected_mask_resets_after_switch_or_reopen(mpr_scene):
     open_analysis(window)
     assert not find(window, "ctAiConfirmMask").property("checked") and not find(window, "ctAiAnalyze").isEnabled()
     assert not app.ctAnalysisController.resultFor(tab, "radiomics")
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("modality", ["MR", "PT"])
+def test_non_ct_single_series_mpr_has_no_radiomics_entry(sidebar_scene, paired_series, modality, tmp_path):
+    from voxplane.model import DicomFolderScanSnapshot
+    from test_mr import write_mr_series
+
+    window, app, _, warnings = sidebar_scene
+    series = paired_series[2] if modality == "PT" else write_mr_series(tmp_path, count=3)
+    count = len(series.instances)
+    snapshot = DicomFolderScanSnapshot(tmp_path, count, count, 0, [series])
+    app.panelController.update_series_session(snapshot)
+    app.panelController._update_series_record(snapshot)
+    window.resize(1280, 800)
+    ws = app.workspaceController
+    ws.createTab(series.series_instance_uid, modality, "mpr")
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    click(window, find(window, "primaryTool-segmentation"))
+    tab = ws.activeTab
+    volume = tab.activeViewport._voi_volume
+    record, evaluation = mask_record(volume, np.ones((2, 2, 2), bool), (0, 0, 0), name="Visible mask")
+    tab.voiController.add_masks([record], {record["id"]: evaluation})
+    editor = find(window, "mprVoiPanel")
+    assert tab.voiController.selectedId == record["id"]
+    assert not app.ctAnalysisController.supportsAnalysis(tab)
+    assert not any(i.isVisible() and i.objectName() == "ctAiOpen_radiomics" for i in descendants(editor))
+    assert not warnings, warnings
+
+
+def test_restored_renal_runs_notify_with_consistent_masks_and_stay_clean(mpr_scene, tmp_path):
+    from voxplane.core.ct_analysis_state import group_key
+
+    _, app, tab, warnings = mpr_scene
+    voi = tab.voiController
+    volume = tab.activeViewport._voi_volume
+    reports = []
+    records, evaluations = [], {}
+    for run in ("older", "newer"):
+        record, result = mask_record(volume, np.ones((2, 2, 2), bool), (0, 45, 40),
+                                     name=run, analysis_run_id=run)
+        records.append(record)
+        evaluations[record["id"]] = result
+        reports.append(dict(runId=run, batchId=run, model="total", version="2.18.0",
+                            series=volume.series_uid, phase=None, fingerprint=volume.fingerprint,
+                            completed=run, lesions=[]))
+    tab._ct_analysis = {group_key(volume, None): dict(runs={"renalCysts": reports})}
+    voi.add_masks(records, evaluations, select_first=False)
+    voi.select(records[0]["id"])
+    ctrl = app.ctAnalysisController
+    manager = app.workspaceDocumentController
+    path = tmp_path / "renal.voxworkspace"
+    tab.historyController.capture()
+    assert manager.save_to(path)
+    wait_until(lambda: not manager.busy)
+    assert not manager.dirty and not manager.isError, manager.message
+    tab.historyController.capture()
+    undo_depth = len(tab.historyController._undo)
+    voi.toggleVisible(records[1]["id"])
+    assert manager.dirty and voi.selectedId == records[1]["id"]
+    tab.historyController.capture()
+    assert len(tab.historyController._undo) == undo_depth
+
+    observed = []
+    workspace = app.workspaceController
+    def watch_restored():
+        restored = workspace.activeTab
+        if restored is not None and restored is not tab and restored.voiController is not None:
+            target = restored.voiController
+            def observe():
+                if target.items:
+                    observed.append([r["id"] for r in target.items if r["visible"]])
+            target.itemsChanged.connect(observe)
+    workspace.activeTabChanged.connect(watch_restored)
+    revision = ctrl.revision
+    assert manager.restore_from(path)
+    wait_until(lambda: not manager.busy and not manager.restoring, timeout=15000)
+    assert not manager.isError and not manager.dirty, manager.message
+    assert observed and all(ids == [records[0]["id"]] for ids in observed)
+    restored = workspace.activeTab
+    assert ctrl.revision > revision and ctrl.resultFor(restored, "renalCysts")["runId"] == "older"
+    assert restored.voiController.selectedId == records[0]["id"]
+    assert ctrl.hasVolumetricMask(restored)
     assert not warnings, warnings
 
 

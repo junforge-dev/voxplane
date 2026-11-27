@@ -52,7 +52,11 @@ ColumnLayout {
         Layout.fillWidth: true
         text: qsTrId("seg.manage")
         visible: (panel.regionController?.items.length ?? 0) > 0
-        onClicked: panel.toolController.activateTool("segmentation")
+        onClicked: {
+            if (panel.toolController?.manageImportedSegments)
+                panel.toolController.manageImportedSegments()
+            else panel.toolController?.activateTool("segmentation")
+        }
     }
 
 }

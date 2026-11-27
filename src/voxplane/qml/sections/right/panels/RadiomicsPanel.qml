@@ -12,15 +12,16 @@ ColumnLayout {
     readonly property var voi: tab?.voiController ?? null
     readonly property var selection: voi?.selected ?? ({})
     readonly property bool volumetricMask: {
-        const dependencies = [selection, voi?.phaseIndex, tab?.activeViewport?.imageSource]
-        return selection.kind === "segmentation" && !!analysis && !!tab && analysis.hasVolumetricMask(tab)
+        const dependencies = [selection, tab?.analysisSourceRevision, analysis?.revision]
+        return selection.kind === "segmentation" && !!analysis && !!tab && analysis.canAnalyzeNow(tab)
+            && analysis.hasVolumetricMask(tab)
     }
     readonly property var report: {
-        const dependencies = [analysis?.revision, selection, voi?.phaseIndex, tab?.activeViewport?.imageSource]
+        const dependencies = [analysis?.revision, selection, voi?.phaseIndex, tab?.analysisSourceRevision]
         return analysis && tab ? analysis.resultFor(tab, "radiomics") : ({})
     }
     readonly property bool ownsJob: {
-        const dependencies = [analysis?.revision, analysis?.messageTool, analysis?.activeTool, voi?.phaseIndex, selection, tab?.activeViewport?.imageSource]
+        const dependencies = [analysis?.revision, analysis?.messageTool, analysis?.activeTool, voi?.phaseIndex, selection, tab?.analysisSourceRevision]
         return !!analysis && !!tab && analysis.ownsMessage(tab, "radiomics")
     }
     readonly property string installation: {

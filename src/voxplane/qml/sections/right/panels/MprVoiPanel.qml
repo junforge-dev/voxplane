@@ -75,7 +75,10 @@ ColumnLayout {
         Layout.fillWidth: true
         columns: 2
         Components.AppButton {
-            visible: !!panel.ctAnalysis
+            visible: {
+                const source = panel.tabController?.analysisSourceRevision
+                return !!panel.tabController && !!panel.ctAnalysis?.supportsAnalysis(panel.tabController)
+            }
             Layout.fillWidth: true
             Layout.columnSpan: 2
             compact: true

@@ -72,6 +72,7 @@ def test_organ_worker_writes_only_stored_padding_as_air(integrated, monkeypatch,
     source[0, 0, 1:4] = source[1, 0, 1] = np.nan
     expected = np.where(np.isnan(source), -1024, source)
     tab.activeViewport._voi_volume = volume
+    voi.sources.clear()
     voi.set_source(volume)
     settings.setValue('services', 'segmentationOrgans', ['liver'])
     controller._checked_config = controller._configuration()

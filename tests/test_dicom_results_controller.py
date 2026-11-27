@@ -62,6 +62,8 @@ def phase_workspace(series, phase_index):
     view._voi_volume = volume
     view._tool_controller = SimpleNamespace(mpr_projection_settings=SimpleNamespace(enabled=False))
     tab.activeViewport = view
+    tab.toolController = view._tool_controller
+    voi.sources = {volume.series_uid: volume}
     return workspace, catalog, result
 
 

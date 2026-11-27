@@ -56,6 +56,8 @@ class TabController(QObject):
     imageUpdateRequested = Signal(str, object)
     scalarDisplayUpdateRequested = Signal(str, object)
     closeRequested = Signal()
+    disposing = Signal()
+    analysisSourceChanged = Signal()
     renderRequested = Signal(object)
     activeToolChanged = Signal(object)
     activeViewportChanged = Signal()
@@ -77,6 +79,7 @@ class TabController(QObject):
         if tag_controller is not None:
             tag_controller.setParent(self)
         self._viewport_dict: dict[str, ViewportController] = {}
+        self._analysis_source_revision = 0
         self._create_tool_controller()
         from .mpr_voi_controller import MprVoiController
         self._voi_controller = MprVoiController(self._tool_controller, self) if tab_config.tab_type in (TabType.MPR, TabType.FOUR_D, TabType.PETCT_FUSION) else None
@@ -140,6 +143,18 @@ class TabController(QObject):
         self._create_viewport_dict()
         from .mpr_layout_controller import MprLayoutController
         self._mpr_layout = MprLayoutController(self) if enable_mpr_layout and tab_config.tab_type in (TabType.MPR, TabType.FOUR_D) else None
+        if tab_config.tab_type in (TabType.MPR, TabType.FOUR_D):
+            self.renderRequested.connect(self._analysis_source_changed)
+            self.playbackAvailabilityChanged.connect(self._analysis_source_changed)
+
+    @Slot()
+    def _analysis_source_changed(self):
+        self._analysis_source_revision += 1
+        self.analysisSourceChanged.emit()
+
+    @Property(int, notify=analysisSourceChanged)
+    def analysisSourceRevision(self):
+        return self._analysis_source_revision
 
     @Property(QObject, constant=True)
     def measurementResults(self):
@@ -1076,6 +1091,7 @@ class TabController(QObject):
         return viewport_id in self._viewport_dict
 
     def dispose(self) -> None:
+        self.disposing.emit()
         if self._mpr_layout is not None:
             self._mpr_layout.dispose()
         if getattr(self, "_edit_history", None) is not None:

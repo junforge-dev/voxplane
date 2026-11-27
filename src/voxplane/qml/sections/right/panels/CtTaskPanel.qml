@@ -16,7 +16,7 @@ ColumnLayout {
     readonly property bool aiEnabled: settings?.values.services.aiEnabled ?? false
     readonly property var catalog: analysis?.taskCatalog ?? []
     // Results are scoped to the source and phase currently displayed.
-    readonly property var context: [analysis?.revision, tab?.voiController?.phaseIndex, tab?.voiController?.selectedId,
+    readonly property var context: [analysis?.revision, tab?.analysisSourceRevision, tab?.voiController?.phaseIndex, tab?.voiController?.selectedId,
                                     tab?.activeViewport?.imageSource]
     readonly property var states: {
         const dep = [context, analysis?.activeTool, analysis?.statusMessage]

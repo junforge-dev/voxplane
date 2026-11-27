@@ -11,6 +11,7 @@ from voxplane.i18n.messages import error_message
 from voxplane.i18n.qt import translated_property as _TextProperty
 from voxplane.i18n.widgets import QFileDialog
 from voxplane.ui.file_location import reveal_path
+from .tab.analysis_source import analysis_source, same_source
 
 
 def _instances(catalog, uid, phase=None, sop=None):
@@ -41,6 +42,35 @@ def _source_phase_identifier(tab, phase_index):
     if not isinstance(phase_index, int) or not 0 <= phase_index < len(identifiers):
         raise ValueError(_msg("results.changedSource"))
     return identifiers[phase_index]
+
+
+def export_segment_records(voi, *, include_voi=False, series_uid=None):
+    """Snapshot exportable records from the current phase and selected analysis run."""
+    if voi._draft:
+        raise ValueError(_msg("text.0390"))
+    for record in voi.current_records:
+        if not include_voi and record["kind"] != "segmentation":
+            continue
+        if series_uid is not None and record["series"] != series_uid:
+            continue
+        if record.get("analysis_run_id") and not voi.in_displayed_run(record, voi.sources.get(record["series"])):
+            continue
+        evaluation = voi.evaluations.get(record["id"])
+        invalid = _msg("results.invalidSegment", name=record["name"])
+        if evaluation is None:
+            raise ValueError(invalid)
+        mask, offset, geometry = evaluation.mask, evaluation.offset, evaluation.geometry
+        bounds = (geometry.slice_count, geometry.rows, geometry.columns)
+        if (mask.dtype != bool or mask.ndim != 3 or not mask.size or offset.shape != (3,)
+                or offset.dtype.kind not in "iu" or np.any(offset < 0) or np.any(offset > bounds)
+                or np.any(np.asarray(bounds) - offset < mask.shape)):
+            raise ValueError(invalid)
+        if not mask.any():
+            if record.get("mask_origin") == "candidate_draft" and record.get("nodule_candidate"):
+                continue
+            raise ValueError(_msg("results.emptySegment", name=record["name"]))
+        yield dict(record), replace(evaluation, mask=mask.copy(), offset=offset.copy(),
+                                    metrics=dict(evaluation.metrics))
 
 
 def capture_dicom_results(workspace, catalog, *, report=True):
@@ -102,23 +132,7 @@ def capture_dicom_results(workspace, catalog, *, report=True):
                 )
     voi = getattr(tab, "_voi_controller", None)
     if voi is not None:
-        records = [
-            r for r in voi.current_records if report or r["kind"] == "segmentation"
-        ]
-        if records and (voi.busy or voi._draft):
-            raise ValueError(_msg("text.0390"))
-        for record in records:
-            evaluation = voi.evaluations.get(record["id"])
-            if evaluation is None:
-                raise ValueError(_msg("text.0391"))
-            # Background export owns its mask snapshot, independent of edits,
-            # phase changes, closure and deletion in the live workspace.
-            frozen = replace(
-                evaluation,
-                mask=evaluation.mask.copy(),
-                offset=evaluation.offset.copy(),
-                metrics=dict(evaluation.metrics),
-            )
+        for record, frozen in export_segment_records(voi, include_voi=report):
             segments.append(
                 SegmentResult(
                     dict(record),
@@ -255,21 +269,15 @@ class DicomResultsController(QObject):
 
     def _mask_target(self):
         tab = self.workspace.activeTab
-        view = getattr(tab, "activeViewport", None)
-        voi = getattr(tab, "_voi_controller", None)
-        volume = getattr(view, "_voi_volume", None)
-        if (
-            tab is None
-            or str(tab.tab_config.tab_type) not in ("mpr", "4d")
-            or voi is None
-            or volume is None
-            or not voi._phase_ready
-            or getattr(view, "render_pending", False)
-        ):
-            raise ValueError(_msg("seg.openMpr"))
-        if voi.busy or voi._draft:
+        voi = getattr(tab, '_voi_controller', None)
+        if voi is not None and (voi.busy or voi._draft):
             raise ValueError(_msg("text.0390"))
-        if view._tool_controller.mpr_projection_settings.enabled:
+        source = analysis_source(tab)
+        if source is None:
+            raise ValueError(_msg("seg.openMpr"))
+        voi, volume = source
+        view = tab.activeViewport
+        if tab.toolController.mpr_projection_settings.enabled:
             raise ValueError(_msg("results.projectedMeasurement"))
         instances = _instances(
             self.catalog, volume.series_uid, _source_phase_identifier(tab, voi._phase)
@@ -340,8 +348,9 @@ class DicomResultsController(QObject):
         self._operation = "export"
         try:
             _, voi, _, volume, _ = self._mask_target()
-            records = [dict(r) for r in voi.current_records if r["kind"] == "segmentation" and r["series"] == volume.series_uid]
-            evaluations = {r["id"]: replace(voi.evaluations[r["id"]], mask=voi.evaluations[r["id"]].mask.copy()) for r in records}
+            selected = list(export_segment_records(voi, series_uid=volume.series_uid))
+            records = [record for record, _ in selected]
+            evaluations = {record["id"]: result for record, result in selected}
             # Scalar pixels and evaluations are immutable during rendering;
             # keep the volume reference alive until the worker completes.
         except (KeyError, ValueError) as error:
@@ -396,6 +405,8 @@ class DicomResultsController(QObject):
         self._operation = "convert"
         try:
             tab, voi, view, volume, instances = self._mask_target()
+            if not same_source(getattr(view, '_voi_volume', None), volume):
+                raise ValueError(_msg("seg.roiRequired"))
             measure = view._measure_controller
             item = measure.selected_committed_measurement
             if (
@@ -462,8 +473,7 @@ class DicomResultsController(QObject):
                 or voi._phase != phase
                 or not voi._phase_ready
                 or voi._draft
-                or voi.sources.get(volume.series_uid) is None
-                or voi.sources[volume.series_uid].geometry != volume.geometry
+                or not same_source(voi.sources.get(volume.series_uid), volume)
             ):
                 raise ValueError(_msg("seg.targetChanged"))
             # Reject a result that could not survive undo/save before mutating

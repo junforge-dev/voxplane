@@ -2050,6 +2050,7 @@
         "results.invalidSource": "As referências DICOM de origem estão ausentes ou têm UIDs inválidos.",
         "results.changedSource": "As imagens de origem mudaram ou a sua fase está indisponível. Recarregue antes de exportar.",
         "results.geometryMismatch": "A grade do segmento não corresponde ao DICOM original. Recalcule nas imagens de origem não transformadas antes de exportar.",
+        "results.invalidSegment": "O segmento “{name}” está indisponível ou tem geometria inválida.",
         "results.emptySegment": "O segmento \"{name}\" está vazio. Ajuste sua região ou limite de intensidade antes de exportar.",
         "results.missingPlane": "A medição não possui coordenadas válidas do paciente ou um quadro de referência para o SR DICOM.",
         "results.mixedStudy": "Um resultado faz referência a vários estudos; sua associação de origem é ambígua.",

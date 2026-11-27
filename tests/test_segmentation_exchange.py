@@ -537,3 +537,82 @@ def test_four_d_roi_conversion_binds_nonzero_source_phase(exchange, tmp_path):
     assert record['source_measurement_id'] == identifier
     assert record['mask'].any()
     assert identifier in measure._measurements
+
+
+@pytest.mark.parametrize("kind", ["seg", "sr", "nrrd"])
+def test_export_skips_only_pristine_candidate_and_keeps_hidden_mask(exchange, tmp_path, kind):
+    from pydicom import dcmread
+    from voxplane.core.nrrd_exchange import read_nrrd
+    from voxplane.core.segmentation_masks import mask_record
+
+    _, tab, controller = exchange
+    voi = tab.voiController
+    volume, = voi.sources.values()
+    record, evaluation = mask_record(volume, np.ones((1, 2, 2), bool), (0, 0, 0),
+                                     name="Hidden liver", phase=voi._phase,
+                                     automatic_segmentation={"engine": "TotalSegmentator", "version": "2.18.0"})
+    voi.add_masks([record], {record["id"]: evaluation})
+    voi.toggleVisible(record["id"])
+    assert not record["visible"]
+    assert voi.create_empty_segment("Untouched candidate", nodule_candidate={"runId": "scan", "index": 0})
+
+    def export(folder):
+        folder.mkdir()
+        if kind == "nrrd":
+            controller.export_nrrd_to(folder)
+        else:
+            controller.export_to(folder, kind=kind)
+        wait_until(lambda: not controller.busy)
+
+    export(tmp_path / "valid")
+    assert not controller.isError, controller.message
+    output = Path(controller.resultPath)
+    if kind == "nrrd":
+        masks, _, header = read_nrrd(output / "segmentation.seg.nrrd")
+        assert header["Segment0_Name"] == "Hidden liver"
+        assert masks.shape[-1] == 1 and masks.sum() == 4
+    else:
+        datasets = [dcmread(file) for file in output.glob("*.dcm")]
+        seg, = [ds for ds in datasets if ds.Modality == "SEG"]
+        description, = seg.SegmentSequence
+        assert description.SegmentLabel == "Hidden liver"
+        assert description.SegmentAlgorithmType == "AUTOMATIC"
+        assert description.SegmentAlgorithmName == "TotalSegmentator"
+        assert description.SegmentationAlgorithmIdentificationSequence[0].AlgorithmVersion == "2.18.0"
+        assert len(datasets) == (2 if kind == "sr" else 1)
+
+    assert voi.create_empty_segment("Needs correction")
+    export(tmp_path / "invalid")
+    assert controller.isError and "Needs correction" in controller.message
+    assert not list((tmp_path / "invalid").iterdir())
+
+
+@pytest.mark.parametrize("kind", ["seg", "sr", "nrrd"])
+def test_export_rejects_erased_candidate_and_invalid_offset_by_name(exchange, tmp_path, kind):
+    from dataclasses import replace
+
+    _, tab, controller = exchange
+    voi, view = tab.voiController, tab.activeViewport
+    tab.toolController.activateTool("segmentation")
+    key = voi.create_empty_segment("Candidate 7", nodule_candidate={"runId": "example", "index": 6})
+    assert key
+    x, y = (view._plane_geometry.columns - 1) / 2, (view._plane_geometry.rows - 1) / 2
+    voi.setBrushDiameter(10)
+    for mode in ("paint", "erase"):
+        voi.setEditMode(mode)
+        voi.begin(view, x, y, .1)
+        voi.finish(view, x, y)
+        assert voi.evaluations[key].mask.any() == (mode == "paint")
+    for scenario in ("erased", "invalid geometry"):
+        if scenario == "invalid geometry":
+            voi.evaluations[key] = replace(voi.evaluations[key], mask=np.ones((1, 1, 1), bool),
+                                           offset=np.array([-1, 0, 0]))
+        folder = tmp_path / scenario
+        folder.mkdir()
+        if kind == "nrrd":
+            controller.export_nrrd_to(folder)
+        else:
+            controller.export_to(folder, kind=kind)
+        wait_until(lambda: not controller.busy)
+        assert controller.isError and "Candidate 7" in controller.message
+        assert list(folder.iterdir()) == []

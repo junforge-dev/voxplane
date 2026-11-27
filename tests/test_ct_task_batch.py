@@ -122,6 +122,50 @@ def test_radiomics_completion_belongs_to_selected_mask(temporal, monkeypatch):
         ctrl.shutdown()
 
 
+def test_threshold_box_requires_volumetric_foreground_before_install(temporal, monkeypatch):
+    from dataclasses import replace
+    from test_four_d_tools import draw
+    from voxplane.core import ct_radiomics
+    import numpy as np
+
+    tab, _, (_, ws) = temporal
+    voi = tab.voiController
+    controller = module.CtAnalysisController(ws._series_catalog, None)
+    calls = []
+    monkeypatch.setattr(controller, "_start", lambda *args: calls.append(args))
+    try:
+        key = draw(tab, "segmentation")
+        evaluation = voi.evaluations[key]
+        checks = []
+        validate = ct_radiomics.validate_foreground
+        def track(crop, mask):
+            checks.append(True)
+            return validate(crop, mask)
+        monkeypatch.setattr(ct_radiomics, "validate_foreground", track)
+        for layers in (0, 1, 2):
+            mask = np.zeros((2, 2, 2), dtype=bool)
+            mask[:layers] = True
+            voi.evaluations[key] = replace(evaluation, mask=mask, offset=np.zeros(3, dtype=int))
+            assert controller.hasVolumetricMask(tab) == (layers == 2)
+            controller.analyze("radiomics", tab)
+            assert len(calls) == (1 if layers == 2 else 0)
+            assert len(checks) == layers + 1
+    finally:
+        controller.shutdown()
+
+
+def test_unverified_totalseg_path_cannot_override_unsupported(temporal, monkeypatch):
+    tab, _, (_, ws) = temporal
+    prefs = tab.toolController.settingsController
+    prefs.setValue("services", "aiEnabled", True)
+    ctrl = module.CtAnalysisController(ws._series_catalog, SimpleNamespace(settings=prefs, pythonPath="unverified"))
+    monkeypatch.setattr(managed_ai, "status", lambda *a, **kw: "unsupported")
+    try:
+        assert ctrl.installationState("totalseg") == "unsupported"
+    finally:
+        ctrl.shutdown()
+
+
 def test_overlapping_renal_runs_show_only_selected_run_and_restore(temporal, monkeypatch):
     import numpy as np
     from voxplane.core.segmentation_masks import mask_record
@@ -168,10 +212,19 @@ def test_overlapping_renal_runs_show_only_selected_run_and_restore(temporal, mon
         voi.setEnabled(False)
         ctrl.setLesionVisible(tab, "renalCysts", 0, True)
         assert visible() == [new]
+        previous_revision = ctrl.revision
         voi.select(old)
+        assert ctrl.revision > previous_revision
         assert visible() == [old] and ctrl.resultFor(tab, "renalCysts")['runId'] == old_run
+        ctrl.selectRun(tab, "renalCysts", new_run)
+        assert voi.selectedId != old
+        observed = []
+        voi.itemsChanged.connect(lambda: observed.append([r["id"] for r in voi.items if r["visible"]]))
+        previous_revision = ctrl.revision
         apply_tab_snapshot(tab, saved)
         wait_until(lambda: visible() == [old])
+        assert all(ids == [old] for ids in observed if ids)
+        assert ctrl.revision > previous_revision
         ctrl.selectRun(tab, "renalCysts", new_run)
         assert not visible()
         assert not any(r["visible"] for r in voi.items)

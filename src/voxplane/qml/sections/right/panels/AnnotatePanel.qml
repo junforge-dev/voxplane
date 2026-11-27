@@ -10,7 +10,7 @@ ColumnLayout {
     id: annotatePanel
     objectName: "annotatePanel"
     required property var viewportController
-    readonly property var controller: annotatePanel.viewportController ? annotatePanel.viewportController.textAnnotationController : null
+    readonly property var controller: viewportController?.textAnnotationController ?? null
     readonly property var settingsController: viewportController?.settingsController ?? null
     readonly property var styleSettings: settingsController?.values.measurement ?? ({})
     readonly property bool textMode: viewportController?.activeInteraction === "annotate:text"

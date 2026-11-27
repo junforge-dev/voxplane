@@ -27,6 +27,7 @@ Rectangle {
     readonly property bool customized: toolController?.toolbarGroups?.customized ?? false
     readonly property var extraTools: customized ? moreTools : moreTools.filter(t => !["import", "export", "reset"].includes(t.toolType))
     readonly property var documentTools: customized ? [] : moreTools.filter(t => ["import", "export", "reset"].includes(t.toolType))
+    readonly property var activeMoreTool: moreTools.find(t => t.toolType === toolController?.activeTool)
     property bool moreExpanded: false
     property string feedbackTool: ""
     signal toolTriggered(var toolDefinition)
@@ -122,12 +123,25 @@ Rectangle {
                 Layout.preferredWidth: 1
                 Layout.preferredHeight: toolBar.toolHeight
                 showLabel: toolBar.showToolLabels
-                shortLabel: qsTrId("tools.short.more")
+                shortLabel: toolBar.activeMoreTool
+                    ? ToolLabels.label(toolBar.activeMoreTool, toolBar.viewportController?.displayMappingEditor, true)
+                    : qsTrId("tools.short.more")
                 buttonObjectName: "primaryToolsMore"
-                iconName: "more"
+                iconName: toolBar.activeMoreTool?.iconName ?? "more"
                 iconSize: Theme.toolbarIconSize
-                label: qsTrId("tools.group.more")
-                checked: toolBar.moreExpanded || [...toolBar.extraTools, ...toolBar.documentTools].some(t => t.toolType === toolBar.toolController?.activeTool)
+                label: toolBar.activeMoreTool ? qsTrId("tools.group.more") + " · "
+                    + ToolLabels.label(toolBar.activeMoreTool, toolBar.viewportController?.displayMappingEditor, false)
+                    : qsTrId("tools.group.more")
+                Components.AppIcon {
+                    anchors.top: parent.top
+                    anchors.right: parent.right
+                    anchors.margins: 3
+                    visible: !!toolBar.activeMoreTool
+                    iconName: toolBar.moreExpanded ? "chevron-up" : "chevron-down"
+                    iconSize: 10
+                    iconColor: Theme.textSecondary
+                }
+                checked: toolBar.moreExpanded || !!toolBar.activeMoreTool
                 onTriggered: toolBar.moreExpanded = !toolBar.moreExpanded
             }
         }

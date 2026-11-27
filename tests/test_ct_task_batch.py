@@ -101,6 +101,15 @@ def test_legacy_run_review_and_history_validation():
         with pytest.raises(ValueError):
             validate_state({"test/None/source": broken})
 
+    broken = deepcopy(group)
+    broken["runs"]["renalCysts"][0]["lesionIndex"] = 4
+    with pytest.raises(ValueError, match="review position"):
+        validate_state({"test/None/source": broken})
+    broken = deepcopy(group)
+    broken["reviewTarget"] = dict(task="renalCysts", runId="deleted", lesionIndex=2, maskId="oldmask")
+    with pytest.raises(ValueError, match="review target"):
+        validate_state({"test/None/source": broken})
+
 
 def test_radiomics_completion_belongs_to_selected_mask(temporal, monkeypatch):
     from test_four_d_tools import draw

@@ -334,7 +334,13 @@ def _apply_tab_snapshot(tab, record):
     # refresh only after their matching plane has been accepted.
     voi = getattr(tab, "_voi_controller", None)
     if voi is not None:
+        from voxplane.core.ct_analysis_state import selected_run
+
         tab._ct_analysis = record.get("ctAnalysis", {})
+        for group in tab._ct_analysis.values():
+            # Older workspaces stored only the visible nodule box.
+            if "selectedCandidate" in group:
+                selected_run(group, "nodules").setdefault("lesionIndex", group["selectedCandidate"])
     apply_edits(tab, record["edits"], restore_qa=False)
     if tab.tab_config.tab_type == TabType.CPR:
         tab.restore_measurement_planes(record["views"])

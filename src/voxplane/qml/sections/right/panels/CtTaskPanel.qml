@@ -30,17 +30,18 @@ ColumnLayout {
     onResultTasksChanged: {
         if (!resultTasks.some(t => t.id === task)) task = resultTasks[0]?.id ?? ""
     }
+    property string returnTask: ""
+    onReturnTaskChanged: if (returnTask) task = returnTask
     property var selected: []
-    property string task: resultTasks[0]?.id ?? ""
+    property string task: returnTask || resultTasks[0]?.id || ""
     readonly property var runs: { const dep = context; return task && tab ? analysis.runsFor(tab, task) : [] }
     readonly property var report: { const dep = context; return task && tab ? analysis.resultFor(tab, task) : ({}) }
     readonly property var rows: report.lesions ?? report.candidates ?? []
     function chooseLesion(index) {
         if (index < 0 || index >= rows.length) return
-        lesionIndex = index
         analysis.locateLesion(tab, task, index)
     }
-    property int lesionIndex: 0
+    readonly property int lesionIndex: report.lesionIndex ?? 0
     readonly property var lesion: rows[lesionIndex] ?? ({})
     readonly property var renalMask: task === "renalCysts" && lesion.id
         ? (tab?.voiController?.items ?? []).find(r => r.id === lesion.id) : null
@@ -67,9 +68,8 @@ ColumnLayout {
     signal backRequested()
     signal editRequested()
     signal radiomicsRequested()
-    onTaskChanged: { lesionIndex = 0; notice = "" }
+    onTaskChanged: notice = ""
     onLesionIndexChanged: notice = ""
-    onRowsChanged: if (lesionIndex >= rows.length) lesionIndex = 0
     spacing: 6
 
     component Note: Text {
@@ -234,7 +234,6 @@ ColumnLayout {
                 model: panel.runs.map(r => panel.runCaption(r))
                 currentIndex: Math.max(0, panel.runs.findIndex(r => r.id === (panel.report.runId ?? "legacy")))
                 onActivated: i => {
-                    panel.lesionIndex = 0
                     panel.notice = ""
                     panel.analysis.selectRun(panel.tab, panel.task, panel.runs[i].id)
                 }

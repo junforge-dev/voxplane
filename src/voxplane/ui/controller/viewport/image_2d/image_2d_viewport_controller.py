@@ -2066,8 +2066,11 @@ class Image2DViewportController(ViewportController):
     def finishMeasurement(self, exit_incomplete=False):
         return self._measure_controller.finish_path(exit_incomplete=exit_incomplete)
 
-    @Slot()
-    def cancelMeasurement(self) -> None:
+    @Slot(result=bool)
+    def cancelMeasurement(self) -> bool:
+        active = bool(self.activeAnnotationController.has_active_transaction or self._annotation_drag_active
+                      or self._text_annotation_controller._draft_id
+                      or (self._qa_controller and self._qa_controller.dragging))
         self.discardPointClick()
         self._annotation_drag_active = False
         self._text_annotation_controller.cancelDraft()
@@ -2083,6 +2086,8 @@ class Image2DViewportController(ViewportController):
             self._active_drag_operation = None
             self._active_drag_start_position = None
             self.roiPasteStateChanged.emit()
+
+        return active
 
     @Slot()
     def deleteSelectedMeasurement(self) -> None:

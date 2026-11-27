@@ -383,7 +383,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     text: {
                         if (jobFooter.organJob)
-                            return qsTrId("autoSeg.title") + " · " + jobFooter.organ.targetTitle
+                            return qsTrId("autoSeg.title") + " · " + jobFooter.organ.activeSourceTitle
                         if (!jobFooter.ctJob) return ""
                         const tool = jobFooter.analysis.activeTool
                         return qsTrId(tool === "radiomics" ? "ctAi.radiomics" : "ai.task." + tool)
@@ -434,6 +434,21 @@ ApplicationWindow {
     }
     RowLayout {
         id: workspaceRow
+        Keys.priority: Keys.AfterItem
+        Keys.onEscapePressed: event => {
+            event.accepted = false
+            if (!readingKeys.foreground || !window.shortcuts.pointerIdle() || event.isAutoRepeat
+                    || window.workspaceController.activeTab?.playing || readingKeys.cpr?.canCancelPath)
+                return
+            const tool = window.toolController?.activeTool
+            const brush = tool === "segmentation" && ["paint", "erase"].includes(window.viewportController?.voiController?.editMode)
+            if (!brush && tool !== "measure" && tool !== "annotate") return
+            if (!window.viewportController?.cancelMeasurement?.()) {
+                const next = window.shortcuts.primaryToolFor("window", window.toolController) || "pan"
+                rightPanel.selectPrimaryTool(next)
+            }
+            event.accepted = true
+        }
         enabled: !window.documentController?.restoring
         anchors.fill: parent
         anchors.margins: 10

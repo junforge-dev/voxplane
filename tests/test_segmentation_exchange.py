@@ -172,6 +172,136 @@ def test_selected_freehand_conversion_keeps_measurement_and_can_undo(
     QTest.qWait(50)
 
 
+def test_2d_import_opens_ready_mpr_once_and_imports_matching_masks(scene, source, external_seg, tmp_path):
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit
+    window, app, warnings = scene
+    series = source[0]
+    snap = DicomFolderScanSnapshot(tmp_path, len(series.instances), len(series.instances), 0, [series])
+    app.panelController.update_series_session(snap)
+    app.panelController._update_series_record(snap)
+    workspace = app.workspaceController
+    workspace.createTab(series.series_instance_uid, "Reading", "2d")
+    wait_until(lambda: workspace.activeLoadState.status == "ready")
+    calls = []
+    def choose():
+        dialog = QApplication.activeModalWidget()
+        if isinstance(dialog, QFileDialog) and dialog.isVisible():
+            if calls:
+                dialog.reject()
+                return
+            tab = workspace.activeTab
+            calls.append((workspace.activeTabType, workspace.activeLoadState.status, tab.tab_config.series_metas[0].series_uid))
+            name = dialog.findChild(QLineEdit, "fileNameEdit")
+            if name is None:
+                dialog.reject()
+                return
+            name.setText(str(external_seg[0]))
+            QTest.keyClick(name, Qt.Key_Return)
+    click(window, find(window, "primaryTool-import"))
+    action = find(window, "importSegmentation")
+    assert action.isEnabled() and "MPR" in action.property("text")
+    # Use the actual Qt picker on every platform. Time its selection after it is visible.
+    previous = QApplication.testAttribute(Qt.AA_DontUseNativeDialogs)
+    QApplication.setAttribute(Qt.AA_DontUseNativeDialogs)
+    picker = QTimer()
+    picker.timeout.connect(choose)
+    picker.start(20)
+    try:
+        click(window, action)
+        wait_until(lambda: workspace.activeTabType == "mpr" and len(workspace.activeTab.voiController.records) == 2)
+    finally:
+        picker.stop()
+        QApplication.setAttribute(Qt.AA_DontUseNativeDialogs, previous)
+    assert calls == [("mpr", "ready", series.series_instance_uid)]
+    expected = external_seg[1]
+    for i, record in enumerate(workspace.activeTab.voiController.records):
+        np.testing.assert_array_equal(full_mask(record, expected.shape[:3]), expected[..., i])
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("issue", ["single", "scout", "color", "frame", "spacing", "irregular"])
+def test_2d_import_is_unavailable_for_unreconstructable_source(exchange, monkeypatch, issue):
+    from dataclasses import replace
+    app, mpr, controller = exchange
+    uid = mpr.tab_config.series_metas[0].series_uid
+    workspace = app.workspaceController
+    workspace.createTab(uid, "2D", "2d")
+    wait_until(lambda: workspace.activeLoadState.status == "ready")
+    series = controller.catalog.get_series(uid)
+    assert controller.importMode == "mpr"
+    items = list(series.instances)
+    if issue == "single":
+        items = items[:1]
+    elif issue == "scout":
+        items[-1] = replace(items[-1], ct_hu_supported=False)
+    elif issue == "color":
+        items[-1] = replace(items[-1], samples_per_pixel=3)
+    elif issue == "frame":
+        items[-1] = replace(items[-1], frame_of_reference_uid="2.25.123")
+    elif issue == "spacing":
+        items[-1] = replace(items[-1], pixel_spacing=replace(items[-1].pixel_spacing, row=9))
+    else:
+        items[-1] = replace(items[-1], image_position_patient=items[0].image_position_patient)
+    invalid = replace(series, instances=tuple(items))
+    monkeypatch.setattr(controller.catalog, "get_series", lambda uid: invalid)
+    assert controller.importMode == "unavailable"
+    controller.importSegmentation()
+    assert workspace.activeTabType == "2d" and controller.isError
+
+
+@pytest.mark.parametrize("action", ["switch", "close", "failure", "cancel", "replace-source"])
+def test_directed_import_abandons_target_without_reopening_picker(exchange, monkeypatch, action):
+    app, mpr, controller = exchange
+    workspace = app.workspaceController
+    uid = mpr.tab_config.series_metas[0].series_uid
+    workspace.createTab(uid, "2D", "2d")
+    wait_until(lambda: workspace.activeLoadState.status == "ready")
+    original = workspace.activeTabId
+    monkeypatch.setattr("voxplane.ui.controller.dicom_results_controller.QFileDialog.getOpenFileName",
+                        lambda *args: pytest.fail("A cancelled request opened a picker"))
+    controller.importSegmentation()
+    assert workspace.activeTab is mpr
+    if action == "switch":
+        workspace.activateTabId(original)
+        workspace.activateTabId(mpr.tab_config.tab_id)
+    elif action == "close":
+        workspace.closeTab(mpr.tab_config.tab_id)
+    elif action == "failure":
+        workspace.activeLoadState._status = "error"
+        workspace.activeLoadState.changed.emit()
+    elif action == "replace-source":
+        from dataclasses import replace
+        changed = replace(controller.catalog.get_series(uid), series_description="Replacement")
+        monkeypatch.setattr(controller.catalog, "get_series", lambda *args: changed)
+    else:
+        controller.cancel()
+    QTest.qWait(50)
+    assert controller._pending_import is None
+
+
+def test_directed_import_reuses_matching_mpr_in_detached_window(scene, source, tmp_path, monkeypatch):
+    from test_tab_windows import detached
+    _, app, warnings = scene
+    series = source[0]
+    mpr = open_mpr(app, series, tmp_path)
+    main = app.windowManager.mainWorkspace
+    main.createTab(series.series_instance_uid, "2D", "2d")
+    wait_until(lambda: main.activeLoadState.status == "ready")
+    source_tab = main.activeTab
+    target, _ = detached(app, mpr)
+    app.windowManager.activate_tab(source_tab.tab_config.tab_id)
+    calls = []
+    def choose(*args):
+        calls.append((app.windowManager.focusedWindowId, target.activeTab, main.activeTab))
+        return "", ""
+    monkeypatch.setattr("voxplane.ui.controller.dicom_results_controller.QFileDialog.getOpenFileName", choose)
+    main.exportController.dicomResults.importSegmentation()
+    wait_until(lambda: bool(calls))
+    assert calls == [(target.windowId, mpr, source_tab)]
+    assert not warnings, warnings
+
+
 def test_import_button_and_mask_list_at_small_window(
     scene, source, external_seg, tmp_path, monkeypatch
 ):
@@ -215,6 +345,17 @@ def test_import_button_and_mask_list_at_small_window(
     click(window, reveal("voiDelete-" + first["id"]))
     assert len(tab.voiController.records) == 1
     assert not warnings, warnings
+
+
+def test_mpr_cancel_reports_when_it_consumed_a_brush_draft(exchange):
+    _, tab, _ = exchange
+    tab.toolController.activateTool("segmentation")
+    view, voi = tab.activeViewport, tab.voiController
+    voi.setEditMode("paint")
+    voi.begin(view, 3, 3, .1)
+    assert voi._draft and view.cancelMeasurement()
+    assert not voi._draft and not view.cancelMeasurement()
+    assert not voi.records and tab.toolController.activeTool == "segmentation"
 
 
 def test_refinement_history_workspace_and_nrrd_exchange(exchange, tmp_path):

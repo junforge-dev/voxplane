@@ -21,9 +21,9 @@ ColumnLayout {
     Components.AppButton {
         objectName: "importSegmentation"
         Layout.fillWidth: true
-        text: qsTrId("seg.import")
+        text: panel.controller?.importMode === "mpr" ? qsTrId("seg.importInMpr") : qsTrId("seg.import")
         actionRole: "primary"
-        enabled: !!panel.controller && !panel.controller.busy
+        enabled: !!panel.controller && !panel.controller.busy && panel.controller.importMode !== "unavailable"
         onClicked: panel.controller.importSegmentation()
     }
     Components.AppProgressBar {

@@ -36,6 +36,8 @@ def test_grouped_toolbar_more_and_width_stability(sidebar_scene, tmp_path):
             click(window, more)
             click(window, find(window, 'primaryTool-export'))
             assert ws.activeTab.toolController.activeTool == 'export'
+            assert more.parentItem().property("iconName") == "export"
+            assert more.parentItem().property("shortLabel") != more.parentItem().property("label")
             assert toolbar.height() <= 130 and panel.width() == start_width
             for name in ('primaryTool-window','primaryTool-measure','primaryToolsMore'):
                 item=find(window,name); pos=item.mapToScene(QPointF())

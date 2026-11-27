@@ -12,12 +12,13 @@ import weakref
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
 from voxplane.core.ai_tasks import TASKS
-from voxplane.core.ct_analysis_state import DECISIONS, group_key, selected_run, task_runs
+from voxplane.core.ct_analysis_state import DECISIONS, group_key, review_rows, selected_run, task_runs
 from voxplane.core.nrrd_exchange import write_nrrd
 from voxplane.i18n import error_message, localize, message
 from voxplane.i18n.qt import translated_property
 from voxplane.i18n.widgets import QFileDialog
 from voxplane.infrastructure.local_inference_process import run_process
+from voxplane.ui.reading_identity import job_source_label
 from .tab.analysis_source import analysis_source, same_source
 from .tab.disposal import disconnect_disposal, watch_disposal
 
@@ -106,6 +107,7 @@ class Batch:
 class CtAnalysisController(QObject):
     changed = Signal()
     resultsChanged = Signal()
+    lesionReviewRequested = Signal(QObject, str)
     _finished = Signal(object)
     _progress = Signal(object)
     _statusTranslated = Signal()
@@ -128,6 +130,7 @@ class CtAnalysisController(QObject):
         self._target = None
         self._owner_connections = []
         self._source_title = ''
+        self._footer_label = None
         self._revision = 0
         self._observed_tabs = weakref.WeakSet()
         self._foreground_cache = None
@@ -146,7 +149,7 @@ class CtAnalysisController(QObject):
 
     @Property(str, notify=changed)
     def activeSourceTitle(self):
-        return localize(self._source_title)
+        return localize(self._footer_label(self._source_title, self._settings)) if self._footer_label else ""
 
     @translated_property(str, notify=_statusTranslated, notify_name="_statusTranslated", source_notify="changed")
     def statusMessage(self):
@@ -180,7 +183,10 @@ class CtAnalysisController(QObject):
     def _ai_enabled(self):
         return bool(self._settings and self._settings.section('services').get('aiEnabled'))
 
+    @Slot(str)
     def _settings_changed(self, section):
+        if section == "privacy" and self._tool:
+            self.changed.emit()
         if section == 'services' and self._tool and self._tool != 'radiomics' and not self._ai_enabled():
             self.cancel()
 
@@ -391,9 +397,15 @@ class CtAnalysisController(QObject):
             self._source_title = _source_title(self._source_series, target[2])
             if target[3] is not None:
                 self._source_title += ' · ' + target[3]['name']
-            self._owner_connections = watch_disposal(
-                tab, lambda: self.cancel() if self._cancel is cancel else None)
+            def owner_closed():
+                if self._cancel is cancel:
+                    disconnect_disposal(self._owner_connections)
+                    self.cancel()
+            self._owner_connections = watch_disposal(tab, owner_closed)
+            self._footer_label = job_source_label(tab, target[1].series_uid, target[2],
+                                                  self._owner_connections, self.changed.emit)
         else:
+            self._footer_label = None
             self._source_title = ''
         package = next((t['tool'] for t in self.taskCatalog if t['id'] == tool), tool)
         self._preparing_package = package
@@ -460,6 +472,7 @@ class CtAnalysisController(QObject):
         tool, target = self._tool, self._target
         source_series, self._source_series = self._source_series, None
         self._tool, self._target = '', None
+        self._footer_label = None
         self._preparing_package = ''
         self._download_percent = -1
         batch = self._batch
@@ -604,6 +617,63 @@ class CtAnalysisController(QObject):
             self._digest_cache = cache
         return cache[1] == source['mask_sha256']
 
+    def _remember_review_target(self, tab, task, index):
+        group = self._group(tab)
+        run = selected_run(group, task)
+        target = dict(task=task, runId=run.get("runId", "legacy"), lesionIndex=index,
+                      maskId=tab.voiController.selectedId)
+        if group.get("reviewTarget") != target or run.get("lesionIndex", 0) != index:
+            group["reviewTarget"] = target
+            run["lesionIndex"] = index
+            self._updated(tab)
+
+    @Slot(QObject, result=bool)
+    def canReturnToLesion(self, tab):
+        group = self._group(tab)
+        target = group.get("reviewTarget")
+        if not target:
+            return False
+        record = tab.voiController._record()
+        if record is None or record["id"] != target["maskId"]:
+            return False
+        task = target["task"]
+        run = next((r for r in task_runs(group, task) if r.get("runId", "legacy") == target["runId"]), {})
+        rows, index = review_rows(run, task), target["lesionIndex"]
+        if not 0 <= index < len(rows):
+            return False
+        if task == "renalCysts":
+            return record["id"] == rows[index]["id"]
+        return record.get("nodule_candidate") == dict(fingerprint=run.get("fingerprint"),
+            checkpoint=run.get("checkpoint_sha256", ""), box=rows[index]["box_lps_mm"])
+
+    @Slot(QObject)
+    def returnToLesion(self, tab):
+        if not self.canReturnToLesion(tab):
+            return
+        target = self._group(tab)["reviewTarget"]
+        self.selectRun(tab, target["task"], target["runId"])
+        self.locateLesion(tab, target["task"], target["lesionIndex"])
+        self.lesionReviewRequested.emit(tab, target["task"])
+
+    @Slot(QObject, result="QVariantList")
+    def lesionMaskExtent(self, tab):
+        context = _context(tab)
+        if not context or not self.canReturnToLesion(tab):
+            return []
+        voi, volume = context
+        record = _mask_record(voi, volume)
+        if record is None:
+            return []
+        from voxplane.core.ct_radiomics import foreground_counts
+        mask = record["mask"]
+        draft = voi._draft
+        if draft and draft.get("mode") == "brush" and draft.get("id") == record["id"]:
+            mask = draft["mask"]
+        cache = getattr(self, "_extent_cache", None)
+        if cache is None or cache[0]() is not mask:
+            cache = self._extent_cache = weakref.ref(mask), foreground_counts(mask)
+        return cache[1]
+
     @Slot(QObject, int)
     def locate(self, tab, index):
         group = self._group(tab)
@@ -611,6 +681,7 @@ class CtAnalysisController(QObject):
         if 0 <= index < len(rows):
             if not tab.voiController.enabled:
                 tab.voiController.setEnabled(True)
+            selected_run(group, 'nodules')['lesionIndex'] = index
             group['selectedCandidate'] = index
             tab._handle_crosshair_center_change_requested(tuple(rows[index]['center_lps_mm']))
             self._updated(tab)
@@ -629,6 +700,7 @@ class CtAnalysisController(QObject):
             name = localize(message('ctAi.lesionNumber', number=index + 1))
             if not voi.create_empty_segment(name, nodule_candidate=source):
                 return False
+            self._remember_review_target(tab, "nodules", index)
         else:
             voi.setEditMode('paint')
         self.locate(tab, index)
@@ -646,7 +718,7 @@ class CtAnalysisController(QObject):
 
     def _lesion(self, tab, task, index):
         result = selected_run(self._group(tab), task)
-        rows = result.get('candidates' if task == 'nodules' else 'lesions', [])
+        rows = review_rows(result, task)
         return rows[index] if 0 <= index < len(rows) else None
 
     @Slot(QObject, str, int, str)
@@ -664,6 +736,10 @@ class CtAnalysisController(QObject):
         if task == 'nodules':
             self.locate(tab, index)
         else:
+            run = selected_run(self._group(tab), task)
+            if run.get("lesionIndex", 0) != index:
+                run["lesionIndex"] = index
+                self._updated(tab)
             self.hideBox(tab)
             self.setLesionVisible(tab, task, index, True)
             tab._handle_crosshair_center_change_requested(tuple(row['center_lps_mm']))
@@ -704,6 +780,7 @@ class CtAnalysisController(QObject):
             voi.toggleVisible(mask['id'])
         if not voi.enabled:
             voi.setEnabled(True)
+        self._remember_review_target(tab, task, index)
         return True
 
     @Slot(QObject, str, int, result=bool)

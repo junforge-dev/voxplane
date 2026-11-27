@@ -606,7 +606,7 @@ class MprVoiController(QObject):
             self.itemsChanged.emit()
         self._commit()
 
-    @Slot()
+    @Slot(result=bool)
     def cancel(self):
         self._preview_timer.stop()
         if self._draft:
@@ -615,6 +615,8 @@ class MprVoiController(QObject):
             self._draft = None
             self._overlay_cache.clear()
             self.changed.emit()
+            return True
+        return False
 
     @Slot(bool)
     def setEnabled(self, enabled):

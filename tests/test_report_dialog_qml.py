@@ -156,3 +156,32 @@ def test_reading_badge_and_export_target_follow_view_with_other_patient_selected
     app.settingsController.setValue("privacy", "hideIdentity", True)
     wait_until(lambda: current.patient_id not in identity.property("text"))
     assert not warnings, warnings
+
+
+def test_cpr_panel_opens_report_for_cross_section_measurement(sidebar_scene):
+    from PySide6.QtCore import QObject
+    from test_cpr_controller import draw
+    from test_dicom_tags import wait_until
+    from test_tag_qml import find
+    from test_workspace_persistence import draw_length
+
+    window, app, series, warnings = sidebar_scene
+    workspace = app.workspaceController
+    workspace.createTab(series[0].series_instance_uid, "CPR", "cpr")
+    tab = workspace.activeTab
+    wait_until(lambda: tab.referencesReady)
+    draw(tab, ((20, 35), (45, 40), (65, 55)))
+    cross = tab.viewForRole("cross")
+    tab.activateViewport(cross.viewportId)
+    draw_length(cross)
+    tab.toolController.activateTool("export")
+    QMetaObject.invokeMethod(find(window, "cprExportMeasurementPdf"), "clicked")
+    dialog = window.findChild(QObject, "cprMeasurementReportDialog")
+    wait_until(lambda: dialog.property("visible"))
+    assert [row["id"] for row in dialog.property("choices")] == ["M001"]
+    QMetaObject.invokeMethod(find(window, "reportGeneratePreview"), "clicked")
+    report = dialog.property("reportController")
+    wait_until(lambda: report.previewController.ready or report.isError)
+    assert report.previewController.ready, report.message
+    QMetaObject.invokeMethod(dialog, "close")
+    assert not warnings, warnings

@@ -25,10 +25,21 @@ Rectangle {
         const dependencies = [tabController?.analysisSourceRevision, tabController?.loadState?.status]
         return !!tabController && !!analysis && analysis.supportsAnalysis(tabController)
     }
-    onTabControllerChanged: workspacePage = ""
+    property string reviewTask: ""
+    onTabControllerChanged: { workspacePage = ""; reviewTask = "" }
+    Connections {
+        target: rightPanel.analysis
+        function onLesionReviewRequested(tab, task) {
+            if (tab === rightPanel.tabController) {
+                rightPanel.openPage("ai")
+                rightPanel.reviewTask = task
+            }
+        }
+    }
     function openPage(page) {
         if (page === "radiomics" && !ctSupported) return
         compactPanel.close()
+        reviewTask = ""
         workspacePage = page
     }
     function backToMask() {
@@ -118,8 +129,9 @@ Rectangle {
             compact: true
             text: rightPanel.collapsed ? "AI" : qsTrId("ctAi.workspace")
             Accessible.name: qsTrId("ctAi.workspace")
-            textColor: Theme.textSecondary
-            normalColor: "transparent"
+            textColor: Theme.primaryColor
+            baseBorderWidth: 1
+            baseBorderColor: Theme.selectionBorder
             onClicked: rightPanel.openPage("ai")
         }
         Right.CompactToolRail {
@@ -197,6 +209,7 @@ Rectangle {
             Layout.fillHeight: true
             Layout.margins: active ? 8 : 0
             sourceComponent: Panels.CtTaskPanel {
+                returnTask: rightPanel.reviewTask
                 tab: rightPanel.tabController
                 analysis: rightPanel.analysis
                 settings: appController.settingsController

@@ -82,6 +82,17 @@ ColumnLayout {
                     onClicked: panel.backRequested()
                 }
             }
+            Components.AppButton {
+                objectName: "ctAiReturnToLesion"
+                Layout.fillWidth: true
+                compact: true
+                visible: {
+                    const dep = [panel.selection, panel.tab?.analysisSourceRevision, panel.analysis?.revision]
+                    return !!panel.tab && !!panel.analysis?.canReturnToLesion(panel.tab)
+                }
+                text: qsTrId("ctAi.returnLesion")
+                onClicked: panel.analysis.returnToLesion(panel.tab)
+            }
             Note {
                 text: panel.selection.kind !== "segmentation" ? qsTrId("ctAi.selectMask")
                     : panel.voi.phaseIndex < 0 ? panel.selection.name

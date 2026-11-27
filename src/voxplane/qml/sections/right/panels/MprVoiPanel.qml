@@ -16,6 +16,24 @@ ColumnLayout {
     property var tabController: null
     property var automaticController: typeof appController !== "undefined" ? (appController.localSegmentationController ?? null) : null
     readonly property var ctAnalysis: typeof appController !== "undefined" ? appController.ctAnalysisController ?? null : null
+    readonly property bool hasReviewTarget: {
+        const dep = [selected, tabController?.analysisSourceRevision, ctAnalysis?.revision]
+        return !!tabController && !!ctAnalysis?.canReturnToLesion(tabController)
+    }
+    property var reviewExtent: []
+    function refreshReviewExtent() {
+        reviewExtent = hasReviewTarget ? ctAnalysis.lesionMaskExtent(tabController) : []
+    }
+    onHasReviewTargetChanged: refreshReviewExtent()
+    Connections {
+        target: panel.controller
+        function onMasksChanged() { panel.refreshReviewExtent() }
+    }
+    readonly property bool ctSupported: {
+        const revision = tabController?.analysisSourceRevision
+        return !!tabController && !!ctAnalysis?.supportsAnalysis(tabController)
+    }
+    readonly property bool aiEnabled: automaticController?.aiEnabled ?? false
     signal radiomicsRequested()
     signal manualRequested(string chapter)
     readonly property var selected: controller?.selected ?? ({})
@@ -75,16 +93,51 @@ ColumnLayout {
         Layout.fillWidth: true
         columns: 2
         Components.AppButton {
-            visible: {
-                const source = panel.tabController?.analysisSourceRevision
-                return !!panel.tabController && !!panel.ctAnalysis?.supportsAnalysis(panel.tabController)
-            }
+            visible: panel.ctSupported
             Layout.fillWidth: true
             Layout.columnSpan: 2
             compact: true
             objectName: "ctAiOpen_radiomics"
             text: qsTrId("ctAi.radiomics")
             onClicked: panel.radiomicsRequested()
+        }
+        Components.AppButton {
+            objectName: "ctAiReturnToLesion"
+            visible: panel.hasReviewTarget
+            Layout.fillWidth: true
+            Layout.columnSpan: 2
+            compact: true
+            text: qsTrId("ctAi.returnLesion")
+            onClicked: panel.ctAnalysis.returnToLesion(panel.tabController)
+        }
+        Text {
+            objectName: "ctAiLesionSpan"
+            visible: panel.hasReviewTarget && panel.reviewExtent.length === 3
+            Layout.fillWidth: true
+            Layout.columnSpan: 2
+            wrapMode: Text.Wrap
+            color: Theme.textSecondary
+            text: qsTrId("ctAi.occupiedAxes").replace("{counts}", panel.reviewExtent.join(" × "))
+        }
+        Components.AppButton {
+            objectName: "ctAiUseSphere"
+            visible: panel.hasReviewTarget && panel.brushTool && !panel.controller?.brushSphere
+                && panel.reviewExtent.some(count => count < 2)
+            Layout.fillWidth: true
+            Layout.columnSpan: 2
+            compact: true
+            text: qsTrId("ctAi.useSphere")
+            onClicked: panel.controller.setBrushSphere(true)
+        }
+        Components.AppButton {
+            objectName: "automaticSegmentationOptIn"
+            visible: panel.ctSupported && !!panel.automaticController && !panel.aiEnabled
+            Layout.fillWidth: true
+            Layout.columnSpan: 2
+            compact: true
+            text: qsTrId("autoSeg.optIn")
+            hintText: qsTrId("autoSeg.optInHelp")
+            onClicked: appController.settingsController.setValue("services", "aiEnabled", true)
         }
         GridLayout {
             id: selectors
@@ -152,7 +205,7 @@ ColumnLayout {
                 spacing: 6
                 Controls.ToolActionButton {
                     objectName: "automaticSegmentationButton"
-                    visible: !!panel.automaticController && (appController.settingsController?.values.services.aiEnabled ?? false)
+                    visible: panel.ctSupported && panel.aiEnabled
                     Layout.preferredWidth: 28
                     Layout.preferredHeight: 28
                     minimumButtonWidth: 28

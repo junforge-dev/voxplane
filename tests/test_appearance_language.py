@@ -23,7 +23,8 @@ from test_pet_fusion import paired_series
 
 def test_builtin_languages_are_complete_and_parameters_match():
     zh, en = builtin()['messages'], builtin('en-US')['messages']
-    assert zh.keys() == en.keys()
+    pt = builtin('pt-BR')['messages']
+    assert zh.keys() == en.keys() == pt.keys()
     assert len(zh) > 1500
     for key in zh:
         assert parameters(zh[key]) == parameters(en[key]), key
@@ -36,7 +37,7 @@ def test_builtin_languages_are_complete_and_parameters_match():
     from PySide6.QtCore import QTranslator
     from voxplane.i18n.qt_catalog import encode_catalog
     translator = QTranslator()
-    for catalog in (zh, en):
+    for catalog in (zh, en, pt):
         data = encode_catalog(catalog)
         assert translator.load(data)
         for key, value in catalog.items(): assert translator.translate('', key) == value, key

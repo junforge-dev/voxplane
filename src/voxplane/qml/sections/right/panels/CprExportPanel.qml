@@ -15,6 +15,13 @@ ColumnLayout {
     property var settingsController: null
     property var screenshotDraft: ({})
     Component.onCompleted: screenshotDraft = Object.assign({}, settingsController?.values?.screenshot ?? {})
+    ReportDialog {
+        id: measurementReport
+        objectName: "cprMeasurementReportDialog"
+        reportController: panel.exportController?.measurementReport ?? null
+        settingsController: panel.settingsController
+        captureItem: panel.exportItem
+    }
     ScreenshotPreviewDialog { preview: panel.exportController?.screenshotPreview ?? null }
     spacing: 10
     Components.DelayedActivity { id: feedback; active: panel.visible && (panel.exportController?.busy ?? false) }
@@ -47,6 +54,13 @@ ColumnLayout {
         text: qsTrId("screenshot.export")
         enabled: panel.exportController?.canExportPng ?? false
         onClicked: panel.exportController.previewScreenshot(panel.exportItem, panel.tabExportItem, panel.screenshotDraft)
+    }
+    Components.AppButton {
+        objectName: "cprExportMeasurementPdf"
+        Layout.fillWidth: true
+        text: qsTrId("text.1020")
+        enabled: !!panel.exportController?.measurementReport && !panel.exportController.measurementReport.busy
+        onClicked: measurementReport.open()
     }
     Components.AppProgressBar {
         objectName: "cprExportProgress"

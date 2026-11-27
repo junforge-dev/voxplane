@@ -164,6 +164,7 @@ def workspace_for(series, volume):
     roi = freehand(series, volume)
     voi = SimpleNamespace(
         current_records=[r.record],
+        sources={volume.series_uid: volume},
         evaluations={r.record["id"]: r.evaluation},
         busy=False,
         _draft=None,

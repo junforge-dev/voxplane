@@ -58,11 +58,14 @@ def mask_on_ct_grid(volume, record, *, modality, phase):
     return crop, mask, offset, spacing
 
 
+def foreground_counts(mask):
+    """Number of occupied source slices, rows and columns in native grid order."""
+    return [int(np.count_nonzero(mask.any(axis=axes))) for axes in ((1, 2), (0, 2), (0, 1))]
+
+
 def validate_foreground(crop, mask):
-    for axis in range(3):
-        occupied = mask.any(axis=tuple(i for i in range(3) if i != axis))
-        if np.count_nonzero(occupied) < 2:
-            raise ValueError(message("analysis.maskExtent"))
+    if min(foreground_counts(mask)) < 2:
+        raise ValueError(message("analysis.maskExtent"))
     # Reduction over the selected voxels avoids a full copy in the GUI.
     bounds = np.iinfo(crop.dtype) if np.issubdtype(crop.dtype, np.integer) else np.finfo(crop.dtype)
     lower = np.min(crop, where=mask, initial=bounds.max)

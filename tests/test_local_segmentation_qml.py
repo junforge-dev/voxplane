@@ -192,7 +192,11 @@ def test_one_click_reuses_existing_environment(scene, tmp_path, monkeypatch, mis
     monkeypatch.setattr("voxplane.infrastructure.existing_totalseg.installed_pythons", lambda: [python])
     monkeypatch.setattr("voxplane.infrastructure.existing_totalseg.weight_locations", lambda p: [weights])
     if not missing_weights:
-        monkeypatch.setattr(managed_ai, "_download", lambda *a, **kw: pytest.fail("Unexpected download"))
+        def forbid_download(*args, **kwargs):
+            # The installer runs on a worker; pytest.fail would bypass its error handler.
+            raise AssertionError(f"Unexpected download while reusing TotalSegmentator weights at {weights}")
+
+        monkeypatch.setattr(managed_ai, "_download", forbid_download)
     window.resize(1280, 720)
     app.languageController.selectLanguage("zh-CN")
     app.workspaceController.openSettings()

@@ -152,7 +152,11 @@ def test_run_review_locate_restore_and_hide(sidebar_scene, tmp_path, monkeypatch
     assert voi._draft is not None
     QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
     wait_until(lambda: voi.records[0]["mask"].any())
-    count = voi.records[0]["mask"].sum()
+    mask = voi.records[0]["mask"]
+    count = mask.sum()
+    expected_counts = [int(mask.any(axis=axes).sum()) for axes in ((1, 2), (0, 2), (0, 1))]
+    assert analysis.lesionMaskExtent(tab) == expected_counts
+    assert find(window, "ctAiLesionSpan").property("text").endswith(" × ".join(map(str, expected_counts)))
     mode = find(window, "segmentationEditMode")
     mode.forceActiveFocus()
     QTest.keyClick(window, Qt.Key_Down)
@@ -173,6 +177,7 @@ def test_run_review_locate_restore_and_hide(sidebar_scene, tmp_path, monkeypatch
     tab = workspace.activeTab
     wait_until(lambda: len(overlays(tab)) == 3)
     assert analysis.resultFor(tab, "nodules")["candidates"][0]["review"] == "accepted"
+    assert analysis.resultFor(tab, "nodules")["lesionIndex"] == 0 and analysis.canReturnToLesion(tab)
     np.testing.assert_allclose(tab._target_mpr_state.frame.center_patient, rows[0]["center_lps_mm"])
     app.settingsController.setValue("services", "aiEnabled", False)
     click(window, find(window, "ctAiOpen"))
@@ -299,4 +304,105 @@ def test_saved_renal_mask_visibility_and_deleted_mask_actions(sidebar_scene):
     assert not find(window, "ctAiEditCandidate").isEnabled() and not find(window, "ctAiLesionRadiomics").isEnabled()
     assert "removed" in find(window, "ctAiLesionNotice").property("text")
     assert find(window, "ctAiLocate").isEnabled() and find(window, "ctAiReview").isEnabled()
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_return_to_saved_run_and_candidate_after_edit_and_radiomics(sidebar_scene, tmp_path, compact, monkeypatch):
+    from PySide6.QtCore import QObject, QRect, QSize
+    from voxplane.core.ct_analysis_state import group_key
+    from voxplane.core.nodule_detection import validate_candidates
+
+    window, app, records, warnings = sidebar_scene
+    app.languageController.selectLanguage("en-US")
+    if compact:
+        geometry = app.windowManager._window_geometry["main"]
+        desktop = QRect(geometry.client_area())
+        desktop.setSize(QSize(800, 600))
+        monkeypatch.setattr(geometry, "client_area", lambda: desktop)
+        geometry.fit()
+    else:
+        window.resize(1280, 800)
+    workspace = app.workspaceController
+    workspace.createTab(records[0].series_instance_uid, "Follow-up review", "mpr")
+    wait_until(lambda: workspace.activeLoadState.status == "ready")
+    tab = workspace.activeTab
+    volume = tab.activeViewport._voi_volume
+    affine = volume.geometry.voxel_to_patient
+    shape = list(volume.modality_pixels.shape)
+    positions = [(affine @ [1, 45, col, 1])[:3] for col in (40, 58)]
+    reports = []
+    for run_id in ("old", "new"):
+        report = dict(model="lung_nodule_ct_detection", protocol=1, coordinate_system="LPS", units="mm",
+                      affine=affine.tolist(), shape=shape, candidates=[
+                          dict(score=score, center_lps_mm=center.tolist(),
+                               box_lps_mm=np.r_[center - .4, center + .4].tolist())
+                          for center, score in zip(positions, (.9, .8))],
+                      series=volume.series_uid, fingerprint=volume.fingerprint, phase=None,
+                      checkpoint_sha256="model", batchId="batch", version="test", runId=run_id, completed="today")
+        report["candidates"] = validate_candidates(report, affine, shape)
+        reports.append(report)
+    tab._ct_analysis = {group_key(volume, None): dict(runs={"nodules": reports})}
+    ctrl = app.ctAnalysisController
+    panel_click(window, "ctAiOpen")
+    wait_until(lambda: find(window, "ctAnalysisRows").property("count") == 2)
+    ctrl.selectRun(tab, "nodules", "old")
+    panel_click(window, "ctAiNext")
+    wait_until(lambda: ctrl.resultFor(tab, "nodules").get("lesionIndex") == 1)
+    ctrl.selectRun(tab, "nodules", "new")
+    assert find(window, "ctAnalysisRows").property("currentIndex") == 0
+    ctrl.selectRun(tab, "nodules", "old")
+    assert find(window, "ctAnalysisRows").property("currentIndex") == 1
+    panel_click(window, "ctAiEditCandidate")
+    voi = tab.voiController
+    record = voi._record()
+    assert not record["mask"].any() and not voi.brushSphere
+    target_window = window
+    if compact:
+        popup = window.findChild(QObject, "compactVolumePanel")
+        wait_until(lambda: popup.property("opened"))
+        wait_until(lambda: popup.findChild(QObject, "mprVoiPanel") is not None)
+        target_window = popup.findChild(QObject, "mprVoiPanel").window()
+    assert find(target_window, "ctAiLesionSpan").property("text").endswith("0 × 0 × 0")
+    panel_click(target_window, "ctAiUseSphere")
+    assert voi.brushSphere and not record["mask"].any()
+    panel_click(target_window, "ctAiReturnToLesion")
+    assert find(window, "ctAnalysisRows").property("currentIndex") == 1
+    assert ctrl.resultFor(tab, "nodules")["runId"] == "old"
+    panel_click(window, "ctAiLesionRadiomics")
+    assert not find(window, "ctAiConfirmMask").isEnabled()
+    panel_click(window, "ctAiReturnToLesion")
+    assert find(window, "ctAnalysisRows").property("currentIndex") == 1
+    doc = app.workspaceDocumentController
+    path = tmp_path / "selected-finding.voxworkspace"
+    tab.historyController.capture()
+    assert doc.save_to(path)
+    wait_until(lambda: not doc.busy)
+    assert not doc.isError, doc.message
+    ctrl.selectRun(tab, "nodules", "new")
+    assert doc.restore_from(path)
+    wait_until(lambda: not doc.busy and not doc.restoring, timeout=15000)
+    restored = workspace.activeTab
+    wait_until(lambda: ctrl.resultFor(restored, "nodules").get("lesionIndex") == 1)
+    assert ctrl.resultFor(restored, "nodules")["runId"] == "old"
+    assert ctrl.canReturnToLesion(restored) and restored.voiController.brushSphere
+    restored.voiController.remove(record["id"])
+    assert not ctrl.canReturnToLesion(restored)
+    if not compact:
+        # Older workspaces only recorded the candidate whose box was visible.
+        group = restored._ct_analysis[group_key(volume, None)]
+        group.pop("reviewTarget")
+        group["runs"]["nodules"][0].pop("lesionIndex")
+        legacy_path = tmp_path / "legacy-position.voxworkspace"
+        assert doc.save_to(legacy_path)
+        wait_until(lambda: not doc.busy)
+        assert not doc.isError, doc.message
+        assert doc.restore_from(legacy_path)
+        wait_until(lambda: not doc.busy and not doc.restoring, timeout=15000)
+        legacy = workspace.activeTab
+        wait_until(lambda: ctrl.resultFor(legacy, "nodules").get("runId") == "old")
+        assert ctrl.resultFor(legacy, "nodules").get("lesionIndex") == 1
+        ctrl.selectRun(legacy, "nodules", "new")
+        ctrl.selectRun(legacy, "nodules", "old")
+        assert ctrl.resultFor(legacy, "nodules")["lesionIndex"] == 1
     assert not warnings, warnings

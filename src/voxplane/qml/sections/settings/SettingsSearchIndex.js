@@ -278,6 +278,13 @@ var labels = {
         "ai.purpose.nodules",
         "ai.purpose.radiomics",
         "ai.oneClickInstall",
+        "autoSeg.title",
+        "autoSeg.advanced",
+        "autoSeg.python",
+        "autoSeg.weights",
+        "autoSeg.detect",
+        "ctAi.model.renalCysts",
+        "ctAi.model.nodules",
         "ctAi.radiomics"
     ]
 }

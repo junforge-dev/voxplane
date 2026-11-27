@@ -109,6 +109,23 @@ def test_global_reset_and_local_reset_have_separate_scope(sidebar_scene):
     assert not sidebar_scene[3], sidebar_scene[3]
 
 
+def test_escape_cancels_unfinished_measurement_before_leaving_idle_tool(sidebar_scene):
+    window, app, tab = reading_scene(sidebar_scene)
+    view = tab.activeViewport
+    QTest.keyClick(window, Qt.Key_M)
+    QTest.keyClick(window, Qt.Key_A)
+    pixels = find(window, "dicomPixelLayer")
+    QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, pixels.mapToScene(QPointF(24, 24)).toPoint())
+    assert view.measurementController.has_active_transaction
+    QTest.keyClick(window, Qt.Key_Escape)
+    assert not view.measurementController.has_active_transaction and tab.toolController.activeTool == "measure"
+    QTest.keyClick(window, Qt.Key_Escape)
+    assert tab.toolController.activeTool == "window"
+    click(window, find(window, "primaryTool-measure"))
+    QTest.keyClick(window, Qt.Key_Escape)
+    assert tab.toolController.activeTool == "window" and not sidebar_scene[3]
+
+
 def test_annotation_text_and_modal_keep_keys_local(sidebar_scene):
     window, app, tab = reading_scene(sidebar_scene)
     QTest.keyClick(window, Qt.Key_A)

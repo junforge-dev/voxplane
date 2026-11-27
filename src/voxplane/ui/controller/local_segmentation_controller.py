@@ -20,6 +20,7 @@ from voxplane.core.nrrd_exchange import write_nrrd
 from voxplane.core.workspace_state import dumps, MAX_MASK_VOXELS
 from voxplane.infrastructure.local_inference_process import run_process
 from voxplane.infrastructure.local_segmentation_environment import discover_python, discover_weights, normalize_weights
+from voxplane.ui.reading_identity import job_source_label
 from .tab.analysis_source import analysis_source, same_source
 from .tab.disposal import disconnect_disposal, watch_disposal
 
@@ -79,6 +80,7 @@ class LocalSegmentationController(QObject):
         self._discovered_python=None
         self._target=None;self._pending=None;self._closed=False;self._title=''
         self._target_connections = []
+        self._footer_label = None
         self._job_mode = ''
         self._cancel=Event();self._executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='local-segmentation')
         self._future=None;self._epoch=0
@@ -106,6 +108,10 @@ class LocalSegmentationController(QObject):
     def logs(self): return self._logs
     @translated_property(str,notify=_i18n_targetTitle,notify_name='_i18n_targetTitle',source_notify='changed')
     def targetTitle(self): return self._title
+    @Property(str, notify=changed)
+    def activeSourceTitle(self):
+        return localize(self._footer_label(self._title, self.settings)) if self._footer_label else ""
+
     @Property(bool, notify=changed)
     def runningSegmentation(self): return self._job_mode == 'run' and self.busy
     @Property('QVariantMap',notify=changed)
@@ -227,9 +233,10 @@ class LocalSegmentationController(QObject):
             if series is None or series.modality!='CT' or volume.pixel_value_meta.unit.upper()!='HU':
                 raise ValueError(_msg('autoSeg.unsupported'))
             tab_ref = weakref.ref(tab)
-            if self._target is None or self._target[0] != tab_ref:
-                disconnect_disposal(self._target_connections)
-                self._target_connections = watch_disposal(tab, lambda: self._target_destroyed(tab_ref))
+            disconnect_disposal(self._target_connections)
+            self._target_connections = watch_disposal(tab, lambda: self._target_destroyed(tab_ref))
+            self._footer_label = job_source_label(tab, volume.series_uid, voi._phase,
+                                                  self._target_connections, self.changed.emit)
             self._target=(tab_ref,weakref.ref(voi),volume,voi._phase,series)
             self._title=series.series_description or 'CT'
             if voi._phase is not None:self._title+=' · '+_msg('autoSeg.phase',phase=voi._phase+1)

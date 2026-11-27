@@ -92,6 +92,14 @@ def test_success_closes_selection_after_import_and_reveals_mask(automatic_scene,
     dialog = open_selection(window, app, locale)
     assert c.state == 'ready' and not tab.voiController.records
     start_job(window, c, job, dialog)
+    from voxplane.ui.reading_identity import source_code
+    label = window.findChild(QObject, "globalAnalysisJob")
+    code = source_code(tab.tab_config.series_metas[0].series_uid)
+    assert c.targetTitle in label.property("text")
+    tab.activeViewport.setViewportSetting("hide-sensitive-info", True)
+    assert code in label.property("text") and c.targetTitle not in label.property("text")
+    tab.activeViewport.setViewportSetting("hide-sensitive-info", False)
+    assert c.targetTitle in label.property("text")
     job.release.set()
     verify_result(window, tab, c, dialog, tmp_path / ('success-' + locale + '.png'))
     assert not warnings, warnings

@@ -109,6 +109,11 @@ def test_reference_import_and_ai_entry_are_visible_and_keep_focus(scene, source,
     assert tab.activeViewport is reference and find(window, 'manageImportedSegments').isVisible()
     click(window, find(window, 'manageImportedSegments'))
     assert tab.activeViewport is not reference and tab.activeToolController.activePanel == 'segmentation'
+    assert find(window, "automaticSegmentationOptIn").isVisible()
+    click(window, find(window, "automaticSegmentationOptIn"))
+    assert app.settingsController.values["services"]["aiEnabled"]
+    assert find(window, "automaticSegmentationButton").isVisible()
+    assert not app.localSegmentationController.busy and not app.ctAnalysisController.activeTool
     assert not warnings, warnings
 
 
@@ -147,7 +152,8 @@ def test_owner_disposal_cancels_running_job_and_remaining_batch(exchange, tmp_pa
         release.set()
 
 
-def test_global_cancel_names_job_and_source_across_tabs(sidebar_scene, monkeypatch):
+@pytest.mark.parametrize("task", ["nodules", "radiomics"])
+def test_global_cancel_names_job_and_source_across_tabs(sidebar_scene, monkeypatch, task):
     window, app, records, warnings = sidebar_scene
     workspace, analysis = app.workspaceController, app.ctAnalysisController
     app.languageController.selectLanguage('en-US')
@@ -166,15 +172,32 @@ def test_global_cancel_names_job_and_source_across_tabs(sidebar_scene, monkeypat
     monkeypatch.setattr(managed_ai, 'install', lambda *args, **kwargs: SimpleNamespace())
     monkeypatch.setattr(analysis_module, '_analyze', analyze)
     try:
-        analysis.runTasks(tab, ['nodules', 'renalCysts'])
+        mask_name = 'Synthetic free-text identifier'
+        if task == 'radiomics':
+            from test_ct_radiomics_qml import add_mask
+            add_mask(tab, (0, 42, 39), mask_name)
+            analysis.analyze(task, tab)
+        else:
+            analysis.runTasks(tab, ['nodules', 'renalCysts'])
         wait_until(entered.is_set)
         workspace.createTab(records[1].series_instance_uid, 'Other series', '2d')
         label = find(window, 'globalAnalysisJob')
-        assert label.isVisible() and 'Lung nodule candidates' in label.property('text')
+        assert label.isVisible() and (mask_name if task == 'radiomics' else 'Lung nodule candidates') in label.property('text')
         assert record.series_description in label.property('text')
+        from voxplane.ui.reading_identity import source_code
+        code = source_code(record.series_instance_uid)
+        for global_hide, local_hide in ((True, False), (False, False), (False, True)):
+            app.settingsController.setValue('privacy', 'hideIdentity', global_hide)
+            tab.activeViewport.setViewportSetting('hide-sensitive-info', local_hide)
+            text = label.property('text')
+            assert (code in text) == (global_hide or local_hide)
+            assert (record.series_description in text) != (global_hide or local_hide)
+            assert (mask_name in text) == (task == 'radiomics' and not (global_hide or local_hide))
         click(window, find(window, 'cancelGlobalAnalysis'))
         assert analysis._cancel.is_set()
         workspace.closeTab(tab.tab_config.tab_id)
+        assert code in label.property('text') and record.series_description not in label.property('text')
+        assert mask_name not in label.property('text')
         assert find(window, 'cancelGlobalAnalysis').isVisible()
         release.set()
         wait_until(lambda: not analysis.activeTool and not label.isVisible())

@@ -5,13 +5,28 @@ from dataclasses import replace
 from threading import Event
 import numpy as np
 
-from PySide6.QtCore import QObject, Property, Signal, Slot
+from PySide6.QtCore import QObject, Property, QTimer, Signal, Slot
 from voxplane.i18n import message as _msg
 from voxplane.i18n.messages import error_message
 from voxplane.i18n.qt import translated_property as _TextProperty
 from voxplane.i18n.widgets import QFileDialog
 from voxplane.ui.file_location import reveal_path
 from .tab.analysis_source import analysis_source, same_source
+
+
+def _can_import_in_mpr(series):
+    from voxplane.core.ct import ct_view_error
+    from voxplane.core.mr import mr_view_error
+    from voxplane.core.pet import validate_pet_2d_series
+    from voxplane.core.volume_manager import VolumeManager, VolumeBuildError
+    if not series or ct_view_error(series, "mpr") or mr_view_error(series, "mpr"):
+        return False
+    try:
+        validate_pet_2d_series(series)
+        VolumeManager.validate_reconstruction_grid(series)
+    except (ValueError, VolumeBuildError):
+        return False
+    return True
 
 
 def _instances(catalog, uid, phase=None, sop=None):
@@ -46,6 +61,8 @@ def _source_phase_identifier(tab, phase_index):
 
 def export_segment_records(voi, *, include_voi=False, series_uid=None):
     """Snapshot exportable records from the current phase and selected analysis run."""
+    from voxplane.core.mpr_voi import VoiEvaluation
+
     if voi._draft:
         raise ValueError(_msg("text.0390"))
     for record in voi.current_records:
@@ -53,15 +70,18 @@ def export_segment_records(voi, *, include_voi=False, series_uid=None):
             continue
         if series_uid is not None and record["series"] != series_uid:
             continue
-        if record.get("analysis_run_id") and not voi.in_displayed_run(record, voi.sources.get(record["series"])):
+        volume = voi.sources.get(record["series"])
+        if record.get("analysis_run_id") and not voi.in_displayed_run(record, volume):
             continue
         evaluation = voi.evaluations.get(record["id"])
         invalid = _msg("results.invalidSegment", name=record["name"])
-        if evaluation is None:
+        if (not isinstance(evaluation, VoiEvaluation) or volume is None
+                or evaluation.geometry != volume.geometry or not isinstance(evaluation.metrics, dict)):
             raise ValueError(invalid)
-        mask, offset, geometry = evaluation.mask, evaluation.offset, evaluation.geometry
-        bounds = (geometry.slice_count, geometry.rows, geometry.columns)
-        if (mask.dtype != bool or mask.ndim != 3 or not mask.size or offset.shape != (3,)
+        mask, offset = evaluation.mask, evaluation.offset
+        bounds = volume.modality_pixels.shape
+        if (not isinstance(mask, np.ndarray) or mask.dtype != bool or mask.ndim != 3 or not mask.size
+                or not isinstance(offset, np.ndarray) or offset.shape != (3,)
                 or offset.dtype.kind not in "iu" or np.any(offset < 0) or np.any(offset > bounds)
                 or np.any(np.asarray(bounds) - offset < mask.shape)):
             raise ValueError(invalid)
@@ -69,6 +89,8 @@ def export_segment_records(voi, *, include_voi=False, series_uid=None):
             if record.get("mask_origin") == "candidate_draft" and record.get("nodule_candidate"):
                 continue
             raise ValueError(_msg("results.emptySegment", name=record["name"]))
+        if include_voi and not {"volume", "mean", "sd", "minimum", "maximum", "count"} <= evaluation.metrics.keys():
+            raise ValueError(invalid)
         yield dict(record), replace(evaluation, mask=mask.copy(), offset=offset.copy(),
                                     metrics=dict(evaluation.metrics))
 
@@ -152,6 +174,7 @@ def capture_dicom_results(workspace, catalog, *, report=True):
 class DicomResultsController(QObject):
     changed = Signal()
     _i18n_message = Signal()
+    importTargetChanged = Signal()
     completed = Signal(object, bool, str)
     masksCompleted = Signal(object)
 
@@ -161,6 +184,18 @@ class DicomResultsController(QObject):
         self._busy = self._error = self._closed = False
         self._message = self._result_path = self._operation = ""
         self._cancel = Event()
+        self._pending_import = None
+        self._checked_import_series = None
+        self._import_in_mpr = False
+        self._check_import = QTimer(self)
+        self._check_import.setSingleShot(True)
+        self._check_import.timeout.connect(self._finish_mpr_jump)
+        if hasattr(workspace, "activeViewportChanged"):
+            workspace.activeViewportChanged.connect(self.importTargetChanged)
+            workspace.activeTabChanged.connect(self._import_tab_changed)
+            workspace.loadingStatesChanged.connect(self._queue_mpr_check)
+            if hasattr(workspace, "registry"):
+                workspace.registry.activeTabChanged.connect(self._import_tab_changed)
         self._executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="dicom-results"
         )
@@ -195,6 +230,7 @@ class DicomResultsController(QObject):
 
     @Slot()
     def cancel(self):
+        self._pending_import = None
         self._cancel.set()
 
     @Slot(str)
@@ -267,10 +303,10 @@ class DicomResultsController(QObject):
         self._executor.submit(write).add_done_callback(done)
         return True
 
-    def _mask_target(self):
+    def _mask_target(self, *, exporting=False):
         tab = self.workspace.activeTab
         voi = getattr(tab, '_voi_controller', None)
-        if voi is not None and (voi.busy or voi._draft):
+        if voi is not None and (voi._draft or (not exporting and voi.busy)):
             raise ValueError(_msg("text.0390"))
         source = analysis_source(tab)
         if source is None:
@@ -284,21 +320,87 @@ class DicomResultsController(QObject):
         )
         return tab, voi, view, volume, instances
 
+    @Property(str, notify=importTargetChanged)
+    def importMode(self):
+        if getattr(self.workspace, "activeTabType", "") != "2d":
+            return "direct"
+        view = self.workspace.activeViewport
+        series = self.catalog.get_series(view.viewport_config.series_uid) if view else None
+        # Catalog updates replace immutable records. Several QML bindings may ask
+        # about the same stack while the panel opens or selection changes.
+        if series is not self._checked_import_series:
+            self._checked_import_series = series
+            self._import_in_mpr = _can_import_in_mpr(series)
+        return "mpr" if self._import_in_mpr else "unavailable"
+
+    @Slot()
+    def _import_tab_changed(self):
+        registry = getattr(self.workspace, "registry", self.workspace)
+        if self._pending_import is not None:
+            tab, _ = self._pending_import
+            if tab is not registry.activeTab or tab is not self.workspace.activeTab:
+                self._pending_import = None
+        self.importTargetChanged.emit()
+
+    @Slot()
+    def _queue_mpr_check(self):
+        if self._pending_import is not None:
+            self._check_import.start(0)
+
+    @Slot()
+    def _finish_mpr_jump(self):
+        if self._closed or self._pending_import is None:
+            return
+        tab, series = self._pending_import
+        if self.workspace.activeTab is not tab or self.catalog.get_series(series.series_instance_uid) is not series:
+            self._pending_import = None
+            return
+        state = self.workspace.activeLoadState
+        if state is not None and state.loading:
+            return
+        self._pending_import = None
+        if state is not None and state.status == "ready":
+            self.importSegmentation()
+
     @Slot()
     def importSegmentation(self):
         if self._busy or self._closed:
             return
         self._operation = "import"
+        if getattr(self.workspace, "activeTabType", "") == "2d":
+            if self.importMode != "mpr":
+                self._finish(_msg("seg.openMpr"), True, "")
+                return
+            series = self._checked_import_series
+            uid = series.series_instance_uid
+            self.workspace.activeWorkspace(uid, "mpr")
+            registry = getattr(self.workspace, "registry", self.workspace)
+            tab = registry.activeTab
+            if (tab and tab.tab_config.tab_type.value == "mpr"
+                    and tab.tab_config.series_metas[0].series_uid == uid):
+                owner = self.workspace
+                if hasattr(owner, "manager"):
+                    owner = owner.manager.owner(tab.tab_config.tab_id)
+                destination = self if owner is self.workspace else owner.exportController.dicomResults
+                if not destination.busy:
+                    destination._pending_import = (tab, series)
+                    tab.activeToolController.activateTool("import")
+                    destination._queue_mpr_check()
+            return
+        self._pending_import = None
         try:
-            self._mask_target()
+            target, voi, _, volume, _ = self._mask_target()
+            phase = voi._phase
         except ValueError as error:
             self._finish(error_message(error), True, "")
             return
         path, _ = QFileDialog.getOpenFileName(
             None, _msg("seg.chooseFile"), "", "Segmentation (*.dcm *.DCM *.nrrd *.nhdr);;All files (*)"
         )
-        if path:
-            self.import_from(path)
+        if path and self.workspace.activeTab is target and voi._phase == phase:
+            current = analysis_source(target)
+            if current and same_source(volume, current[1]):
+                self.import_from(path)
 
     def import_from(self, path):
         if self._busy or self._closed:
@@ -329,25 +431,15 @@ class DicomResultsController(QObject):
 
     @Slot()
     def exportNrrd(self):
-        if self._busy or self._closed:
-            return
-        self._operation = "export"
-        try:
-            self._mask_target()
-        except ValueError as error:
-            self._finish(error_message(error), True, "")
-            return
-        path = QFileDialog.getExistingDirectory(None, _msg("results.chooseDirectory"))
-        if path:
-            self.export_nrrd_to(path)
+        self.export_nrrd_to()
 
-    def export_nrrd_to(self, path):
-        """Export the current phase's source plus all its segmentation masks."""
+    def export_nrrd_to(self, path=None):
+        """Export the current phase's source and selected-run segments."""
         if self._busy or self._closed:
             return False
         self._operation = "export"
         try:
-            _, voi, _, volume, _ = self._mask_target()
+            _, voi, _, volume, _ = self._mask_target(exporting=True)
             selected = list(export_segment_records(voi, series_uid=volume.series_uid))
             records = [record for record, _ in selected]
             evaluations = {record["id"]: result for record, result in selected}
@@ -356,6 +448,10 @@ class DicomResultsController(QObject):
         except (KeyError, ValueError) as error:
             self._finish(error_message(error), True, "")
             return False
+        if path is None:
+            path = QFileDialog.getExistingDirectory(None, _msg("results.chooseDirectory"))
+            if not path or self._closed or self._busy:
+                return False
         self._cancel.clear()
         self._busy, self._error, self._message, self._result_path = True, False, _msg("results.writing"), ""
         self.changed.emit()
@@ -503,5 +599,7 @@ class DicomResultsController(QObject):
 
     def shutdown(self):
         self._closed = True
+        self._pending_import = None
+        self._check_import.stop()
         self._cancel.set()
         self._executor.shutdown(wait=True, cancel_futures=True)

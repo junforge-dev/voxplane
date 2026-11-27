@@ -270,12 +270,13 @@ class MprViewportController(Image2DViewportController):
             return
         super().endInteraction(x, y, image_valid, column, row)
 
-    @Slot()
+    @Slot(result=bool)
     def cancelMeasurement(self):
+        active = getattr(self, "_voi_drag_active", False)
         self._voi_drag_active = False
         if getattr(self, "_voi_controller", None) is not None:
-            self._voi_controller.cancel()
-        super().cancelMeasurement()
+            active = self._voi_controller.cancel() or active
+        return super().cancelMeasurement() or active
 
     @Slot()
     def deleteSelectedMeasurement(self):

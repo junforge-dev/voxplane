@@ -27,6 +27,10 @@ def selected_run(group, task):
     return next((r for r in runs if r.get('runId', 'legacy') == selected), {})
 
 
+def review_rows(run, task):
+    return run.get("candidates" if task == "nodules" else "lesions", [])
+
+
 def validate_detection(detection):
     if not isinstance(detection, dict) or 'affine' not in detection or 'shape' not in detection:
         raise ValueError('Invalid nodule detection record')
@@ -62,7 +66,7 @@ def validate_state(groups):
     if not isinstance(groups, dict) or len(groups) > 4096:
         raise ValueError('Invalid CT analysis workspace')
     for key, group in groups.items():
-        if not isinstance(group, dict) or not set(group) <= {'nodules', 'radiomics', 'selectedCandidate', 'runs', 'selectedRuns'}:
+        if not isinstance(group, dict) or not set(group) <= {'nodules', 'radiomics', 'selectedCandidate', 'runs', 'selectedRuns', 'reviewTarget'}:
             raise ValueError('Invalid CT analysis group')
         reports = group.get('radiomics', {})
         if not isinstance(reports, dict) or len(reports) > 4096:
@@ -116,6 +120,21 @@ def validate_state(groups):
                 results.append(report)
             if task in selection and (not isinstance(selection[task], str) or selection[task] not in ids):
                 raise ValueError('Unknown selected run')
+        for task in TASK_IDS:
+            for run in task_runs(group, task):
+                index = run.get("lesionIndex", 0)
+                if type(index) is not int or not 0 <= index < max(1, len(review_rows(run, task))):
+                    raise ValueError("Invalid CT review position")
+        if "reviewTarget" in group:
+            target = group["reviewTarget"]
+            if not isinstance(target, dict) or target.get("task") not in TASK_IDS:
+                raise ValueError("Invalid CT review target")
+            task = target["task"]
+            run = next((r for r in task_runs(group, task) if r.get("runId", "legacy") == target.get("runId")), {})
+            index = target.get("lesionIndex")
+            if (type(index) is not int or not 0 <= index < len(review_rows(run, task))
+                    or not isinstance(target.get("maskId"), str) or not target["maskId"]):
+                raise ValueError("Invalid CT review target")
         if 'selectedCandidate' in group:
             index = group['selectedCandidate']
             if type(index) is not int or not 0 <= index < len(selected_run(group, 'nodules').get('candidates', [])):

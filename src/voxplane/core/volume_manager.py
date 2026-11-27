@@ -145,6 +145,21 @@ class VolumeManager:
             )
 
 
+    @classmethod
+    def validate_reconstruction_grid(cls, series: DicomSeriesRecord) -> None:
+        """Check the native grid without opening pixel files or reserving a volume."""
+        from voxplane.core.volume_view import validate_volume_series
+        cls._validate_instances(series.instances)
+        validate_volume_series(series)
+        if len({item.frame_of_reference_uid for item in series.instances}) != 1:
+            raise VolumeBuildError(_msg("text.0151"))
+        first = series.instances[0]
+        orientation = np.asarray(first.image_orientation_patient)
+        for item in series.instances:
+            check_render_cancelled()
+            cls._validate_instance_geometry(item, first.rows, first.columns,
+                                           first.pixel_spacing.row, first.pixel_spacing.column, orientation)
+
     def _build_volume(
         self,
         series: DicomSeriesRecord,
@@ -159,13 +174,9 @@ class VolumeManager:
             raise VolumeBuildError(error)
         if any(i.samples_per_pixel > 1 or i.photometric_interpretation == "PALETTE COLOR" for i in instances):
             raise VolumeBuildError(_msg("viewer.colorVolumeUnsupported"))
-        self._validate_instances(instances=instances)
-        from voxplane.core.volume_view import validate_volume_series
         from voxplane.core.pet import validate_pet_2d_series
-        validate_volume_series(replace(series, instances=instances))
+        self.validate_reconstruction_grid(replace(series, instances=instances))
         validate_pet_2d_series(series)
-        if len({i.frame_of_reference_uid for i in instances}) != 1:
-            raise VolumeBuildError(_msg('text.0151'))
         first = instances[0]
 
 
@@ -188,15 +199,6 @@ class VolumeManager:
 
         for instance in instances:
             check_render_cancelled()
-            self._validate_instance_geometry(
-                instance=instance,
-                rows=first.rows,
-                columns=first.columns,
-                row_spacing=first.pixel_spacing.row,
-                column_spacing=first.pixel_spacing.column,
-                orientation=orientation,
-            )
-
             position = np.asarray(
                 instance.image_position_patient,
                 dtype=np.float64,

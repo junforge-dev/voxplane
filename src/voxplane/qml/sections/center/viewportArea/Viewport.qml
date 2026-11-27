@@ -48,11 +48,13 @@ Item {
             event.accepted = true
             return
         }
-        if (viewportRoot.viewportController && viewportRoot.viewportController.reconstructionController)
-            viewportRoot.viewportController.reconstructionController.setRegistrationActive(false)
-        if (viewportRoot.viewportController)
-            viewportRoot.viewportController.cancelMeasurement()
-        event.accepted = true
+        const reconstruction = viewportRoot.viewportController?.reconstructionController
+        if (reconstruction?.registrationActive) {
+            reconstruction.setRegistrationActive(false)
+            event.accepted = true
+            return
+        }
+        event.accepted = !!viewportRoot.viewportController?.cancelMeasurement?.()
     }
     function deleteSelection(event) {
         if (cprKeysActive && viewportController?.cprPathInput) {

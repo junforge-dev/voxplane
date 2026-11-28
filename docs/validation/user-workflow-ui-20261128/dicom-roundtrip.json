@@ -1,0 +1,32 @@
+{
+  "slices": 48,
+  "full_grid_match": true,
+  "foreground": 1350,
+  "sr_tracking_matches_seg": true,
+  "sr": {
+    "Volume": {
+      "value": 2.195480346679687,
+      "unit": "cm3"
+    },
+    "Mean": {
+      "value": -273.60148148148147,
+      "unit": "[hnsf'U]"
+    },
+    "Standard deviation": {
+      "value": 298.65269014549085,
+      "unit": "[hnsf'U]"
+    },
+    "Minimum": {
+      "value": -936.0,
+      "unit": "[hnsf'U]"
+    },
+    "Maximum": {
+      "value": 106.0,
+      "unit": "[hnsf'U]"
+    },
+    "Voxel count": {
+      "value": 1350.0,
+      "unit": "{voxels}"
+    }
+  }
+}

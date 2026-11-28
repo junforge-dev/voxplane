@@ -1,0 +1,34 @@
+[
+  {
+    "elapsed_s": 2129.47,
+    "platform": "offscreen",
+    "initial_tool_directory_absent": true,
+    "isolated_import_exit": 0,
+    "tool": "nodules",
+    "button": {
+      "text": "已安装",
+      "enabled": false,
+      "visible": true,
+      "install": "ready"
+    },
+    "model_sha256": "b5e79231466adae93a6fe8e8594029e9add142914e223b879aa0343bb2402d01",
+    "model_bytes": 83709381,
+    "model_download_start_s": 1051.19
+  },
+  {
+    "elapsed_s": 2333.28,
+    "platform": "offscreen",
+    "initial_tool_directory_absent": true,
+    "isolated_import_exit": 0,
+    "tool": "totalseg",
+    "button": {
+      "text": "已安装",
+      "enabled": false,
+      "visible": true,
+      "install": "ready"
+    },
+    "model_sha256": "0baa2c8de2975600eb31801dd5c1825cd2b356f794498659cf3348714c073394",
+    "model_bytes": 135386075,
+    "model_download_start_s": 1253.36
+  }
+]

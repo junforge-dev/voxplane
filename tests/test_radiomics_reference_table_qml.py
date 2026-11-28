@@ -5,11 +5,12 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import pydicom
 from PySide6.QtCore import QLocale, QObject, QPointF
 
 from qt_pointer import move_pointer
 
-from test_dicom_tags import make_dicom, qt_app, wait_until
+from test_dicom_tags import qt_app, wait_until
 from test_pacs_qml import scene
 from test_tag_qml import click, descendants, find
 from voxplane.core.nrrd_exchange import read_nrrd
@@ -22,14 +23,26 @@ def write_reference_series(folder, image, affine, case):
     folder.mkdir()
     spacing = np.linalg.norm(affine[:3, :3], axis=0)
     orientation = (affine[:3, :3] / spacing)[:, [2, 1]].T.flatten().tolist()
+    study_uid, series_uid, frame_uid = (pydicom.uid.generate_uid() for _ in range(3))
     for k, plane in enumerate(image):
         path = folder / f"{k+1:03d}.dcm"
-        ds = make_dicom(path, k + 1)
-        del ds.NumberOfFrames
+        meta = pydicom.dataset.FileMetaDataset()
+        meta.TransferSyntaxUID = pydicom.uid.ExplicitVRLittleEndian
+        meta.MediaStorageSOPClassUID = pydicom.uid.CTImageStorage
+        meta.MediaStorageSOPInstanceUID = pydicom.uid.generate_uid()
+        ds = pydicom.dataset.FileDataset(path, {}, file_meta=meta, preamble=b"\0" * 128)
+        ds.SOPClassUID, ds.SOPInstanceUID = meta.MediaStorageSOPClassUID, meta.MediaStorageSOPInstanceUID
+        ds.StudyInstanceUID, ds.SeriesInstanceUID, ds.FrameOfReferenceUID = study_uid, series_uid, frame_uid
+        ds.PatientBirthDate = ds.PatientSex = ds.AccessionNumber = ""
+        ds.StudyDate = ds.StudyTime = ds.StudyID = ds.ReferringPhysicianName = ""
+        ds.PositionReferenceIndicator = ds.Manufacturer = ds.KVP = ds.AcquisitionNumber = ""
+        ds.InstanceNumber, ds.SeriesNumber = k + 1, 1
+        ds.Modality, ds.ImageType = "CT", ["DERIVED", "SECONDARY", "AXIAL"]
+        ds.SpecificCharacterSet = "ISO_IR 192"
+        ds.SamplesPerPixel, ds.PhotometricInterpretation, ds.BitsAllocated = 1, "MONOCHROME2", 16
         ds.PatientName, ds.PatientID = "PyRadiomics", case
         ds.StudyDescription = "PyRadiomics reference CT"
         ds.SeriesDescription = f"PyRadiomics · {case}"
-        ds.SeriesInstanceUID += "." + case[-1]
         ds.Rows, ds.Columns = plane.shape
         ds.BitsStored, ds.HighBit, ds.PixelRepresentation = 16, 15, 1
         ds.ImagePositionPatient = (affine[:3, 3] + k * affine[:3, 0]).tolist()
@@ -40,6 +53,23 @@ def write_reference_series(folder, image, affine, case):
         ds.WindowCenter, ds.WindowWidth = -500, 1500
         ds.PixelData = plane.astype("<i2", copy=False).tobytes()
         ds.save_as(path, enforce_file_format=True)
+
+
+def test_reference_series_preserves_exportable_source_identity(tmp_path):
+    image = np.zeros((2, 4, 4), dtype=np.int16)
+    for case in ("lung1", "lung2"):
+        write_reference_series(tmp_path / case, image, np.eye(4), case)
+    instances = [pydicom.dcmread(path, stop_before_pixels=True)
+                 for path in sorted(tmp_path.glob("*/*.dcm"))]
+    for first, second in (instances[:2], instances[2:]):
+        assert first.FrameOfReferenceUID.is_valid
+        assert first.FrameOfReferenceUID == second.FrameOfReferenceUID
+        assert first.SeriesInstanceUID == second.SeriesInstanceUID
+        assert all(field in first for field in (
+            "PatientBirthDate", "PatientSex", "StudyID", "StudyDate", "StudyTime", "SeriesNumber"))
+    assert instances[0].FrameOfReferenceUID != instances[2].FrameOfReferenceUID
+    assert len({ds.SOPInstanceUID for ds in instances}) == len(instances)
+    assert all(ds.SOPInstanceUID == ds.file_meta.MediaStorageSOPInstanceUID for ds in instances)
 
 
 @pytest.mark.parametrize("case", ["lung1", "lung2"])

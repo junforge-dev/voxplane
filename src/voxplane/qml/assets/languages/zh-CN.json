@@ -2103,6 +2103,8 @@
         "results.chooseDirectory": "选择 DICOM 结果导出目录",
         "results.invalidSource": "原始 DICOM 引用缺失或 UID 无效，无法导出。",
         "results.changedSource": "原始影像已改变或对应时相不可用，请重新加载后导出。",
+        "results.invalidReferenceUID": "源 DICOM 影像缺少有效的参考坐标系 UID（FrameOfReferenceUID）。请使用包含此标识的原始序列。分割掩膜也可导出为 NRRD。",
+        "results.mixedReferenceUID": "源 DICOM 影像的参考坐标系 UID（FrameOfReferenceUID）不一致。请选择同一参考坐标系内的原始序列。分割掩膜也可导出为 NRRD。",
         "results.geometryMismatch": "分割网格与原始 DICOM 不一致。请使用未变换的原始影像重新计算分割后导出。",
         "results.invalidSegment": "分割“{name}”尚未就绪或几何信息无效。",
         "ai.downloadFailed": "无法从 {host} 下载所需组件。请查看下方原因后重试。\n{reason}",

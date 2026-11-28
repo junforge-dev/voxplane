@@ -317,6 +317,33 @@ def test_enhanced_mr_segment_uses_actual_frame_numbers(tmp_path):
         )
 
 
+@pytest.mark.parametrize("kind", ["seg", "sr"])
+@pytest.mark.parametrize("frames, reason", [
+    ("absent", "results.invalidReferenceUID"),
+    ("partial", "results.invalidReferenceUID"),
+    ("invalid", "results.invalidReferenceUID"),
+    ("mixed", "results.mixedReferenceUID"),
+])
+def test_export_reports_source_frame_identity_failure(source, tmp_path, kind, frames, reason):
+    series, volume = source
+    for index, instance in enumerate(series.instances):
+        path = instance.path
+        ds = pydicom.dcmread(path)
+        if frames == "absent" or (frames == "partial" and index == 0):
+            del ds.FrameOfReferenceUID
+        elif frames == "mixed" and index == 0:
+            ds.FrameOfReferenceUID = generate_uid()
+        elif frames == "invalid":
+            ds.FrameOfReferenceUID = "1.02.3"
+        ds.save_as(path, enforce_file_format=True)
+    kwargs = (dict(segments=[segmentation(series, volume)], report=False)
+              if kind == "seg" else dict(planar=[freehand(series, volume)]))
+    with pytest.raises(ValueError) as error:
+        write_results(tmp_path, **kwargs)
+    assert error.value.args[0].key == reason
+    assert not list(tmp_path.glob("voxplane-results-*"))
+
+
 def test_mpr_sr_uses_patient_coordinates_and_native_mismatch_is_rejected(
     source, tmp_path
 ):

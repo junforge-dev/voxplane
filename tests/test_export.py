@@ -1,6 +1,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 from threading import Event
+from unittest.mock import Mock
 
 import pytest
 from PySide6.QtGui import QImage
@@ -97,7 +98,9 @@ def test_real_export_buttons_save_viewport_png_and_original_dicom(sidebar_scene,
     wait_until(lambda: not app.exportController.busy)
     assert not app.exportController.isError, app.exportController.message
     wait_until(lambda: app.exportController.screenshotPreview.ready)
-    click(window, find(window, 'saveScreenshotPreview'))
+    # Encoded bytes are ready before the preview Image finishes decoding.
+    save = find(window, 'saveScreenshotPreview')
+    click(window, save, ready=save.isEnabled)
     assert app.exportController.resultPath == str(png)
     revealed = []
     monkeypatch.setattr('voxplane.ui.controller.export_controller.reveal_path', lambda path: revealed.append(path) or True)
@@ -134,11 +137,14 @@ def test_real_export_buttons_save_viewport_png_and_original_dicom(sidebar_scene,
         assert [p.read_bytes() for p in exported] == [i.path.read_bytes() for i in records[0].instances]
     assert find(window, 'exportMessage').property('text')
     assert window.grabWindow().save(str(tmp_path / f'export-{width}.png'))
-    monkeypatch.setattr('voxplane.ui.controller.export_controller.QFileDialog.getSaveFileName', lambda *args: ('', ''))
+    cancel_save = Mock(return_value=('', ''))
+    monkeypatch.setattr('voxplane.ui.controller.export_controller.QFileDialog.getSaveFileName', cancel_save)
     wait_until(lambda: find(window, 'exportPng').isEnabled())
     click(window, find(window, 'exportPng'))
     wait_until(lambda: app.exportController.screenshotPreview.ready)
-    click(window, find(window, 'saveScreenshotPreview'))
+    save = find(window, 'saveScreenshotPreview')
+    click(window, save, ready=save.isEnabled)
+    cancel_save.assert_called_once()
     assert app.exportController.screenshotPreview.ready  # cancelling Save keeps preview available
     QTest.keyClick(window, Qt.Key_Escape)
     assert not app.exportController.screenshotPreview.ready and not app.exportController.busy

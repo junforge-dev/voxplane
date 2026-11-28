@@ -191,7 +191,7 @@ def test_cpr_panel_opens_report_for_cross_section_measurement(sidebar_scene):
     ("exportMeasurementPdf", "measurementReportDialog"),
     ("exportPng", "screenshotPreviewDialog"),
 ])
-def test_compact_export_preview_uses_reading_window(sidebar_scene, button_name, dialog_name):
+def test_compact_export_preview_uses_reading_window(sidebar_scene, button_name, dialog_name, monkeypatch, tmp_path):
     from PySide6.QtCore import QObject
     from test_dicom_tags import wait_until
     from test_mpr_volume_tools_qml import item_window
@@ -228,5 +228,17 @@ def test_compact_export_preview_uses_reading_window(sidebar_scene, button_name, 
     assert item_window(dialog.property("contentItem")) == window
     assert dialog.property("width") >= min(980, window.width() - 32)
     assert not tools.property("visible")
-    QMetaObject.invokeMethod(dialog, "close")
+    if button_name == "exportPng":
+        path = tmp_path / "compact.png"
+        choices = iter(["", str(path)])
+        monkeypatch.setattr("voxplane.ui.controller.export_controller.QFileDialog.getSaveFileName",
+                            lambda *args: (next(choices), "PNG"))
+        save = find(window, "saveScreenshotPreview")
+        click(window, save, ready=save.isEnabled)
+        assert dialog.property("opened") and not path.exists()
+        click(window, save, ready=save.isEnabled)
+        assert app.exportController.resultPath == str(path) and path.is_file()
+        wait_until(lambda: not dialog.property("visible"))
+    else:
+        QMetaObject.invokeMethod(dialog, "close")
     assert not warnings, warnings

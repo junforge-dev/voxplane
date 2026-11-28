@@ -2061,6 +2061,8 @@
         "results.chooseDirectory": "Escolher diretório de resultados DICOM",
         "results.invalidSource": "As referências DICOM de origem estão ausentes ou têm UIDs inválidos.",
         "results.changedSource": "As imagens de origem mudaram ou a sua fase está indisponível. Recarregue antes de exportar.",
+        "results.invalidReferenceUID": "Uma imagem DICOM de origem não tem um UID de sistema de referência válido (FrameOfReferenceUID). Use a série original com esse identificador. Máscaras de segmentação também podem ser exportadas em NRRD.",
+        "results.mixedReferenceUID": "As imagens DICOM de origem têm UIDs de sistema de referência diferentes (FrameOfReferenceUID). Selecione uma série original com um único sistema de referência. Máscaras de segmentação também podem ser exportadas em NRRD.",
         "results.geometryMismatch": "A grade do segmento não corresponde ao DICOM original. Recalcule nas imagens de origem não transformadas antes de exportar.",
         "results.invalidSegment": "O segmento “{name}” está indisponível ou tem geometria inválida.",
         "ai.downloadFailed": "Não foi possível baixar o componente necessário de {host}. Confira o erro abaixo e tente novamente.\n{reason}",

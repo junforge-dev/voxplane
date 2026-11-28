@@ -202,8 +202,18 @@ def _segment_description(result, number):
     return description
 
 
+def _source_frame_uid(sources):
+    frame_uids = [source.get("FrameOfReferenceUID") for source in sources]
+    if any(not isinstance(uid, UID) or not uid.is_valid for uid in frame_uids):
+        raise ValueError(_msg("results.invalidReferenceUID"))
+    if len(set(frame_uids)) != 1:
+        raise ValueError(_msg("results.mixedReferenceUID"))
+    return frame_uids[0]
+
+
 def build_segmentation(result, cache, number=1, *, additional=()):
     sources = source_headers(result.instances, cache)
+    _source_frame_uid(sources)
     evaluation, record = result.evaluation, result.record
     geometry = evaluation.geometry
     frames = {}
@@ -237,9 +247,6 @@ def build_segmentation(result, cache, number=1, *, additional=()):
             raise ValueError(_msg("results.geometryMismatch"))
         frames[k] = instance
     if len(frames) != geometry.slice_count:
-        raise ValueError(_msg("results.geometryMismatch"))
-    references = {str(s.get("FrameOfReferenceUID", "")) for s in sources}
-    if len(references) != 1 or not UID(next(iter(references))).is_valid:
         raise ValueError(_msg("results.geometryMismatch"))
     results = (result, *additional)
     selections = []
@@ -411,9 +418,7 @@ def planar_group(result, cache):
     axes = pose[5:11].reshape(2, 3)
     if not np.allclose(axes @ axes.T, np.eye(2), atol=1e-5):
         raise ValueError(_msg("results.missingPlane"))
-    references = {str(s.get("FrameOfReferenceUID", "")) for s in sources}
-    if len(references) != 1 or not UID(next(iter(references))).is_valid:
-        raise ValueError(_msg("results.missingPlane"))
+    frame_uid = _source_frame_uid(sources)
     points = item.points
     kind = "angle" if isinstance(item, AngleMeasurement) else str(item.kind)
     metrics = []
@@ -509,7 +514,7 @@ def planar_group(result, cache):
     else:
         if not result.is_mpr:
             raise ValueError(_msg("results.geometryMismatch"))
-        region = hd.sr.ImageRegion3D(graphic, patient_points, next(iter(references)))
+        region = hd.sr.ImageRegion3D(graphic, patient_points, frame_uid)
     group = hd.sr.PlanarROIMeasurementsAndQualitativeEvaluations(
         tracking_identifier=hd.sr.TrackingIdentifier(
             tracking_uid(item.measurement_id), item.measurement_id

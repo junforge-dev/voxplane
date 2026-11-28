@@ -57,6 +57,10 @@ BUNDLE_FILES = {
 TOTAL_ARCHIVE = ('https://github.com/wasserth/TotalSegmentator/releases/download/v2.0.0-weights/'
                  + MODEL + '.zip')
 TOTAL_DIGEST = '0baa2c8de2975600eb31801dd5c1825cd2b356f794498659cf3348714c073394'
+PINNED_MODEL_SIZES = {
+    (TOTAL_ARCHIVE, TOTAL_DIGEST): 135386075,
+    (BUNDLE + 'models/model.pt?download=true', BUNDLE_FILES['models/model.pt']): 83709381,
+}
 TOTAL_FILES = tuple(f'{MODEL}/{TRAINER}/{name}' for name in
                     ('plans.json', 'dataset.json', 'fold_0/checkpoint_final.pth'))
 MODEL_FILES = {'totalseg': TOTAL_FILES, 'nodules': tuple(BUNDLE_FILES), 'radiomics': ()}
@@ -221,6 +225,18 @@ def _download_locked(url, digest, cache, pending, cancel, report):
             return cached
     try:
         source = url
+        model_size = PINNED_MODEL_SIZES.get((url, digest))
+        last_report = -1
+        next_update = 0
+
+        def model_progress(count):
+            nonlocal last_report, next_update
+            now = monotonic()
+            if report and count > last_report and (now >= next_update or count == model_size):
+                report(DownloadProgress(count, model_size))
+                last_report = count
+                next_update = now + .4
+
         for attempt in range(3):
             _check(cancel)
             try:
@@ -230,9 +246,15 @@ def _download_locked(url, digest, cache, pending, cancel, report):
                 # Windows loads ROOT from the system store in create_default_context.
                 if sys.platform == 'darwin' and Path('/etc/ssl/cert.pem').is_file():
                     context.load_verify_locations('/etc/ssl/cert.pem')
-                with request.urlopen(source, timeout=20, context=context) as src, pending.open('wb') as dst:
-                    length = getattr(src, "headers", {}).get("Content-Length", "")
-                    _copy(src, dst, cancel, actual, report, int(length) if str(length).isdigit() else 0)
+                if model_size:
+                    from .model_download import fetch
+                    fetch(source, pending, model_size, context, cancel, model_progress)
+                    with pending.open('rb') as src:
+                        _copy(src, None, cancel, actual)
+                else:
+                    with request.urlopen(source, timeout=20, context=context) as src, pending.open('wb') as dst:
+                        length = getattr(src, "headers", {}).get("Content-Length", "")
+                        _copy(src, dst, cancel, actual, report, int(length) if str(length).isdigit() else 0)
                 if actual.hexdigest() != digest:
                     raise ValueError(message('ai.checksumFailed', name=url.split('/')[-1]))
                 os.replace(pending, cached)

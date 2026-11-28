@@ -17,6 +17,7 @@ def origin(mode, payload):
     active = peak = 0
     lock = threading.Lock()
     broken = False
+    release = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -34,10 +35,12 @@ def origin(mode, payload):
                 log.append((start, end) if bounds else None)
                 truncate = mode == 'disconnect' and start == 1 and not broken
                 broken |= truncate
+                if mode in ('twice', 'persistent'):
+                    truncate = start in (1, 8193) or mode == 'persistent' and start == 16385
             try:
                 ranged = bounds and mode != 'ignore'
-                if mode == 'unavailable' and bounds:
-                    self.send_error(503)
+                if mode == 'unavailable' and bounds or mode == 'reject' and bounds and start > 0:
+                    self.send_error(416 if mode == 'reject' else 503)
                     return
                 if not ranged:
                     start, end = 0, len(payload) - 1
@@ -53,6 +56,8 @@ def origin(mode, payload):
                 for offset in range(start, end + 1, 4096):
                     time.sleep(.005)
                     self.wfile.write(payload[offset:min(offset + 4096, end + 1)])
+                    if mode == 'stalled' and start > 0 and offset == start:
+                        release.wait(6)
             except (ConnectionError, OSError):
                 pass
             finally:
@@ -65,12 +70,13 @@ def origin(mode, payload):
     try:
         yield f'http://127.0.0.1:{server.server_port}/model', log, lambda: peak
     finally:
+        release.set()
         server.shutdown()
         server.server_close()
         thread.join()
 
 
-@pytest.mark.parametrize('mode', ['ranges', 'ignore', 'malformed', 'wrong-length', 'unavailable', 'disconnect', 'cancel', 'bad-digest'])
+@pytest.mark.parametrize('mode', ['ranges', 'wrapped', 'ignore', 'malformed', 'wrong-length', 'unavailable', 'reject', 'persistent', 'disconnect', 'twice', 'cancel', 'stalled', 'bad-digest'])
 def test_pinned_model_streams(tmp_path, monkeypatch, mode):
     from voxplane.infrastructure import model_download
     payload = bytes(range(251)) * 6400
@@ -83,31 +89,63 @@ def test_pinned_model_streams(tmp_path, monkeypatch, mode):
         assert threading.get_ident() == owner
         assert update.total == len(payload)
         events.append(update.received)
-        if mode == 'cancel' and update.received > 1:
+        if mode in ('cancel', 'stalled') and update.received > 1:
             cancel.set()
 
     with origin(mode, payload) as (url, log, peak):
+        timeouts = []
+        urlopen = model_download.request.urlopen
+
+        def observe(req, **options):
+            timeouts.append((req.get_header('Range'), options['timeout']))
+            response = urlopen(req, **options)
+            if mode == 'wrapped':
+                class Wrapped:
+                    fp = None
+
+                    def __getattr__(self, key):
+                        return getattr(response, key)
+
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *_):
+                        response.close()
+                return Wrapped()
+            return response
+
+        monkeypatch.setattr(model_download.request, 'urlopen', observe)
         monkeypatch.setattr(ai, 'PINNED_MODEL_SIZES', {(url, digest): len(payload)})
         monkeypatch.setattr(model_download, 'PART_SIZE', 128 * 1024)
-        if mode in ('cancel', 'bad-digest'):
-            with pytest.raises(InterruptedError if mode == 'cancel' else ValueError):
+        if mode in ('cancel', 'stalled', 'bad-digest'):
+            started = time.monotonic()
+            with pytest.raises(ValueError if mode == 'bad-digest' else InterruptedError):
                 ai._download(url, digest, tmp_path, cancel, report)
             assert not (tmp_path / digest).exists()
+            if mode == 'stalled':
+                assert time.monotonic() - started < 3
         else:
             assert ai._download(url, digest, tmp_path, cancel, report).read_bytes() == payload
             assert events[-1] == len(payload)
         assert all(0 <= n <= len(payload) for n in events) and events == sorted(events)
         assert not list(tmp_path.rglob('partial'))
         if mode == 'ranges':
+            assert timeouts[0] == ('bytes=0-0', 8)
+            assert all(seconds == 20 for _, seconds in timeouts[1:])
             assert 2 <= peak() <= 4 and None not in log
             spans = sorted(log)
             assert spans[0] == (0, 0) and spans[-1][1] == len(payload) - 1
             assert all(previous[1] + 1 == current[0] for previous, current in zip(spans, spans[1:]))
         if mode == 'ignore':
             assert len(log) == 1  # The probe's 200 body is the complete download.
-        if mode in ('malformed', 'wrong-length', 'unavailable'):
+        if mode in ('malformed', 'wrong-length', 'unavailable', 'reject', 'persistent'):
             assert log.count(None) == 1
         if mode == 'disconnect':
             assert None not in log and (8193, 128 * 1024) in log
-        if mode == 'cancel':
+        if mode == 'twice':
+            assert None not in log and log[-1] == (16385, 128 * 1024)
+            assert len(log) == len(set(log))
+            assert all(log.count((n, min(n + 128 * 1024, len(payload)) - 1)) == 1
+                       for n in range(1, len(payload), 128 * 1024))
+        if mode in ('cancel', 'stalled'):
             assert None not in log

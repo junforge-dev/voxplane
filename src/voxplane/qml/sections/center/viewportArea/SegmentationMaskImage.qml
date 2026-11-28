@@ -4,29 +4,35 @@ import QtQuick
 // swap the two layers when the requested image is ready; never fade masks.
 Item {
     id: root
-    property url source
+    property var mask: null
+    property var stagedMask: null
     property int front: 0
     property bool initialized: false
     readonly property bool maskReady: (front === 0 ? first.status : second.status) === Image.Ready
 
     function stage() {
         if (!initialized) return
-        if (!source.toString()) {
+        const source = mask?.source ?? ""
+        const current = front === 0 ? first : second
+        const alreadyShown = current.source.toString() === source && current.status === Image.Ready
+        const sameTarget = stagedMask?.frame === mask?.frame && stagedMask?.id === mask?.id
+        if (!alreadyShown && (!sameTarget || !source)) {
+            // A delegate can be reused for another slice, phase or segment.
+            // Never carry its previous contour onto the new anatomy.
             first.source = ""
             second.source = ""
-            return
         }
-        const current = front === 0 ? first : second
-        if (current.source.toString() === source.toString() && current.status === Image.Ready) return
+        stagedMask = mask
+        if (!source || alreadyShown) return
         const next = front === 0 ? second : first
         next.source = source
         swapIfReady(next)
     }
     function swapIfReady(next) {
-        if (next.status === Image.Ready && next.source.toString() === source.toString())
+        if (next.status === Image.Ready && next.source.toString() === mask?.source)
             front = next === first ? 0 : 1
     }
-    onSourceChanged: stage()
+    onMaskChanged: stage()
     Component.onCompleted: { initialized = true; stage() }
     Image {
         id: first

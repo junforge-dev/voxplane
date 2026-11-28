@@ -17,6 +17,7 @@ import sys
 import tempfile
 from time import monotonic
 from urllib import error, request
+from urllib.parse import urlsplit
 import uuid
 import zipfile
 
@@ -178,9 +179,12 @@ class DownloadProgress:
 def _copy(src, dst, cancel, digest=None, report=None, total=0):
     received = 0
     next_update = 0
+    # On a slow HTTP transfer, read(size) can wait for a whole MiB. Process
+    # available bytes so progress and cancellation follow incoming data.
+    read = getattr(src, 'read1', src.read) if report else src.read
     while True:
         _check(cancel)
-        block = src.read(1024 * 1024)
+        block = read(1024 * 1024)
         if not block:
             if report:
                 report(DownloadProgress(received, total))
@@ -236,12 +240,13 @@ def _download_locked(url, digest, cache, pending, cancel, report):
             except InterruptedError:
                 raise
             except (error.URLError, TimeoutError, ConnectionError, IncompleteRead) as exc:
-                if isinstance(exc, error.HTTPError) and exc.code not in (403, 408, 429) and exc.code < 500:
-                    raise
-                if isinstance(getattr(exc, 'reason', None), ssl.SSLCertVerificationError):
-                    raise
-                if attempt == 2:
-                    raise
+                permanent_http_error = (isinstance(exc, error.HTTPError) and exc.code < 500
+                                        and exc.code not in (403, 408, 429))
+                certificate_error = isinstance(getattr(exc, 'reason', None), ssl.SSLCertVerificationError)
+                if attempt == 2 or permanent_http_error or certificate_error:
+                    detail = str(exc) if isinstance(exc, error.HTTPError) else str(getattr(exc, 'reason', exc))
+                    raise RuntimeError(message('ai.downloadFailed', host=urlsplit(source).hostname,
+                                               reason=detail)) from exc
                 if source == url and url.startswith(PYPI):
                     source = TUNA_PYPI + 'packages/' + url.removeprefix(PYPI)
                     if report:

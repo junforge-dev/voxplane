@@ -967,7 +967,7 @@ class MprVoiController(QObject):
                 continue
             source = self._mask_renderer.source(viewport.viewportId, record["id"], result, g,
                                                 record["color"], self._display_mode, self._fill_opacity)
-            items.append(dict(id=record["id"], source=source))
+            items.append(dict(id=record["id"], frame=getattr(viewport, "_voi_frame_id", ""), source=source))
         return items
 
     def dispose(self):

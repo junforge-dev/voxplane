@@ -88,6 +88,7 @@ class MprViewportController(Image2DViewportController):
         self.linked_window = False
         self._voi_controller = getattr(parent, "_voi_controller", None)
         self._voi_volume = None
+        self._voi_frame_id = ""
         self._voi_drag_active = False
         if self._voi_controller is not None:
             self._voi_controller.overlaysChanged.connect(self.voiChanged.emit)
@@ -197,6 +198,7 @@ class MprViewportController(Image2DViewportController):
                 and geometry != self._plane_geometry):
             self._voi_controller.cancel()
         self._plane_geometry = geometry
+        self._voi_frame_id = mpr_result.response_id
         self._crosshair_image_position = None
 
         if geometry is not None:

@@ -15,14 +15,7 @@ ColumnLayout {
     property var settingsController: null
     property var screenshotDraft: ({})
     Component.onCompleted: screenshotDraft = Object.assign({}, settingsController?.values?.screenshot ?? {})
-    ReportDialog {
-        id: measurementReport
-        objectName: "cprMeasurementReportDialog"
-        reportController: panel.exportController?.measurementReport ?? null
-        settingsController: panel.settingsController
-        captureItem: panel.exportItem
-    }
-    ScreenshotPreviewDialog { preview: panel.exportController?.screenshotPreview ?? null }
+    signal reportRequested(int scope)
     spacing: 10
     Components.DelayedActivity { id: feedback; active: panel.visible && (panel.exportController?.busy ?? false) }
     Components.PanelHeading { title: qsTrId("cpr.exportTitle"); explanation: qsTrId("cpr.exportHint") }
@@ -60,7 +53,7 @@ ColumnLayout {
         Layout.fillWidth: true
         text: qsTrId("text.1020")
         enabled: !!panel.exportController?.measurementReport && !panel.exportController.measurementReport.busy
-        onClicked: measurementReport.open()
+        onClicked: panel.reportRequested(0)
     }
     Components.AppProgressBar {
         objectName: "cprExportProgress"

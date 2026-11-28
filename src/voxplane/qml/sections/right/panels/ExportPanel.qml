@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Controls.Basic as Basic
 import "../../../components" as Components
 import "../../../theme"
 import "../../settings" as Settings
@@ -18,17 +17,8 @@ ColumnLayout {
     Component.onCompleted: screenshotDraft = Object.assign({}, settingsController?.values?.screenshot ?? {})
     readonly property var report: exportController?.measurementReport ?? null
     readonly property var dicomResults: exportController?.dicomResults ?? null
-    ReportDialog {
-        id: reportDialog
-        objectName: "measurementReportDialog"
-        initialScope: reportScope.currentIndex
-        parent: Basic.Overlay.overlay
-        reportController: root.report
-        settingsController: root.settingsController
-        captureItem: root.exportItem
-    }
+    signal reportRequested(int scope)
     signal manualRequested()
-    ScreenshotPreviewDialog { preview: root.exportController?.screenshotPreview ?? null }
     spacing: 10
     Text {
         objectName: "exportTargetIdentity"
@@ -215,7 +205,7 @@ ColumnLayout {
             baseBorderWidth: 1
             baseBorderColor: Theme.primaryButtonBorder
             enabled: !!root.report && !root.report.busy
-            onClicked: reportDialog.open()
+            onClicked: root.reportRequested(reportScope.currentIndex)
         }
     }
     Components.AppProgressBar { Layout.fillWidth: true; visible: reportFeedback.showing; value: root.report?.progress ?? 0; indeterminate: value === 0 }

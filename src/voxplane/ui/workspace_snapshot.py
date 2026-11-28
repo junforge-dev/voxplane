@@ -255,6 +255,7 @@ def _apply_tab_snapshot(tab, record):
         tab.toolController.restore_selection(record.get("toolSelection"), record.get("tool"))
         return
     from voxplane.ui.controller.viewport.image_2d.montage_viewport_controller import MontageViewportController
+    from voxplane.ui.controller.viewport.image_2d.mpr_viewport_controller import MprViewportController
     if hasattr(tab, "twoDLayout"):
         tab.twoDLayout.restore(record.get("twoDLayout", {}))
         loading = getattr(tab.parent(), "_load_states", {}).get(tab.tab_config.tab_id)
@@ -292,6 +293,8 @@ def _apply_tab_snapshot(tab, record):
         view._independent_measurement_source = state.get("independentSource")
         if view._independent_measurement_source:
             view._mpr_state = view._independent_measurement_source.get("navigation", tab._target_mpr_state)
+        elif isinstance(view, MprViewportController) and tab._target_mpr_state is not None:
+            view.apply_mpr_state(tab._target_mpr_state)
         for name, analysis in state.get("analyses", {}).items():
             controller = getattr(view, "_" + name + "_controller", None)
             if controller is not None:

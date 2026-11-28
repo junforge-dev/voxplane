@@ -275,3 +275,44 @@ def test_dependency_retry_uses_same_lock_and_require_hashes(runtime, monkeypatch
     ai.install('radiomics', threading.Event(), events.append, root=runtime)
     assert calls == [(calls[0][0], 'https://pypi.org/simple'), (calls[0][0], ai.TUNA_PYPI + 'simple')]
     assert 'Retrying via TUNA' in events
+
+
+def test_failed_download_identifies_host_in_ui_language(tmp_path, monkeypatch):
+    from voxplane.i18n import error_message, localize
+    from voxplane.i18n.messages import builtin
+
+    url = ai.PYPI + 'runtime.whl'
+
+    def unavailable(url, **kwargs):
+        raise ai.error.HTTPError(url, 404, 'Not Found', None, None)
+
+    monkeypatch.setattr(ai.request, 'urlopen', unavailable)
+    with pytest.raises(RuntimeError) as failure:
+        ai._download(url, '0' * 64, tmp_path, threading.Event())
+
+    value = error_message(failure.value)
+    assert value.key == 'ai.downloadFailed'
+    for locale, expected in [('zh-CN', '下载'), ('en-US', 'download'), ('pt-BR', 'baixar')]:
+        text = localize(value, builtin(locale)['messages'])
+        assert expected in text and 'files.pythonhosted.org' in text and '404' in text
+    assert not list(tmp_path.rglob('partial'))
+
+
+def test_downloading_reports_first_available_bytes_and_honors_cancel():
+    # A buffered HTTP response can receive many packets before read(1 MiB)
+    # returns. Expose one received packet per read1, as HTTPResponse does.
+    class Response(io.BytesIO):
+        def read1(self, limit):
+            return self.read(min(limit, 8192))
+
+    cancel = threading.Event()
+    received = []
+
+    def report(update):
+        received.append(update.received)
+        cancel.set()
+
+    destination = io.BytesIO()
+    with pytest.raises(InterruptedError):
+        ai._copy(Response(b'x' * 2**20), destination, cancel, report=report, total=2**20)
+    assert received == [8192] and destination.tell() == 8192

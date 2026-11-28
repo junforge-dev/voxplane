@@ -179,6 +179,11 @@ def test_run_review_locate_restore_and_hide(sidebar_scene, tmp_path, monkeypatch
     assert analysis.resultFor(tab, "nodules")["candidates"][0]["review"] == "accepted"
     assert analysis.resultFor(tab, "nodules")["lesionIndex"] == 0 and analysis.canReturnToLesion(tab)
     np.testing.assert_allclose(tab._target_mpr_state.frame.center_patient, rows[0]["center_lps_mm"])
+    for view in tab.viewports_by_id.values():
+        if view.viewportType in ("axial", "coronal", "sagittal"):
+            position = view.crosshairImagePosition
+            patient = view._plane_geometry.image_point_to_patient(column=position.x(), row=position.y())
+            np.testing.assert_allclose(patient, center, atol=1e-5)
     app.settingsController.setValue("services", "aiEnabled", False)
     click(window, find(window, "ctAiOpen"))
     assert find(window, "ctAiEnable").isVisible()

@@ -483,7 +483,7 @@ class DicomResultsController(QObject):
         def done(future):
             try:
                 target, count = future.result()
-                payload = (_msg("results.written", count=count), False, target)
+                payload = (_msg("nrrd.written", count=count), False, target)
             except InterruptedError:
                 payload = (_msg("results.cancelled"), False, "")
             except Exception as error:

@@ -324,10 +324,9 @@ Rectangle {
                     model: masks.length
                     delegate: SegmentationMaskImage {
                         required property int index
-                        readonly property var modelData: maskLayers.masks[index]
                         objectName: "mprSegmentationMask"
                         anchors.fill: parent
-                        source: modelData?.source ?? ""
+                        mask: maskLayers.masks[index]
                     }
                 }
 

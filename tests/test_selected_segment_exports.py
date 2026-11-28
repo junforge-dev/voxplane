@@ -82,6 +82,7 @@ def test_export_uses_user_selected_renal_run(exchange, tmp_path, kind):
         assert not controller.isError, controller.message
         output = Path(controller.resultPath)
         if kind == "nrrd":
+            assert "NRRD" in controller.message and "2" in controller.message
             masks, _, header = read_nrrd(output / "segmentation.seg.nrrd")
             assert header["Segment0_Name"] == selected
             assert "Segment1_Name" not in header
@@ -105,6 +106,7 @@ def test_source_only_nrrd_and_planar_only_sr(exchange, tmp_path):
     assert controller.export_nrrd_to(tmp_path), controller.message
     wait_until(lambda: not controller.busy)
     assert not controller.isError, controller.message
+    assert "NRRD" in controller.message and "1" in controller.message
     source_file, = Path(controller.resultPath).iterdir()
     assert source_file.name == "source.nrrd"
     pixels, affine, _ = read_nrrd(source_file)

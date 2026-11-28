@@ -185,3 +185,48 @@ def test_cpr_panel_opens_report_for_cross_section_measurement(sidebar_scene):
     assert report.previewController.ready, report.message
     QMetaObject.invokeMethod(dialog, "close")
     assert not warnings, warnings
+
+
+@pytest.mark.parametrize("button_name,dialog_name", [
+    ("exportMeasurementPdf", "measurementReportDialog"),
+    ("exportPng", "screenshotPreviewDialog"),
+])
+def test_compact_export_preview_uses_reading_window(sidebar_scene, button_name, dialog_name):
+    from PySide6.QtCore import QObject
+    from test_dicom_tags import wait_until
+    from test_mpr_volume_tools_qml import item_window
+    from test_tag_qml import click, descendants, find
+    from test_workspace_persistence import draw_length
+
+    from test_input_settings_qml import reading_scene
+    from PySide6.QtCore import Qt
+
+    window, app, tab = reading_scene(sidebar_scene)
+    warnings = sidebar_scene[3]
+    draw_length(tab.activeViewport)
+    click(window, find(window, "toggleRightPanel"))
+    QTest.keyClick(window, Qt.Key_E)
+    tools = window.findChild(QObject, "compactVolumePanel")
+    wait_until(lambda: tools.property("opened"))
+    def active_button():
+        return next((item for item in descendants(tools.property("contentItem"))
+                     if item.objectName() == button_name and item.isVisible()), None)
+    wait_until(lambda: active_button() is not None)
+    button = active_button()
+    scroll = button.parentItem()
+    while scroll and scroll.property("contentY") is None:
+        scroll = scroll.parentItem()
+    if scroll:
+        excess = button.mapToItem(scroll, QPointF(0, button.height())).y() - scroll.height()
+        if excess > 0:
+            scroll.setProperty("contentY", scroll.property("contentY") + excess + 3)
+    click(item_window(button), button)
+    def opened():
+        return next((d for d in window.findChildren(QObject, dialog_name) if d.property("opened")), None)
+    wait_until(lambda: opened() is not None)
+    dialog = opened()
+    assert item_window(dialog.property("contentItem")) == window
+    assert dialog.property("width") >= min(980, window.width() - 32)
+    assert not tools.property("visible")
+    QMetaObject.invokeMethod(dialog, "close")
+    assert not warnings, warnings

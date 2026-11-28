@@ -17,6 +17,7 @@ Rectangle {
     property Item tabExportItem: null
     property Item paletteHeadingHost: null
     property real availableHeight: Infinity
+    signal reportRequested(int scope, bool cpr)
     signal radiomicsRequested()
     signal manualRequested(string chapter)
     readonly property Item loadedPanel: contentLoader.item as Item
@@ -127,6 +128,7 @@ Rectangle {
     Component {
         id: cprExportComponent
         Panels.CprExportPanel {
+            onReportRequested: scope => detailPanel.reportRequested(scope, true)
             controller: detailPanel.tabController.cprController
             exportController: detailPanel.exportController
             exportItem: detailPanel.exportItem
@@ -137,6 +139,7 @@ Rectangle {
     Component {
         id: exportComponent
         Panels.ExportPanel {
+            onReportRequested: scope => detailPanel.reportRequested(scope, false)
             exportController: detailPanel.exportController
             exportItem: detailPanel.exportItem
             tabExportItem: detailPanel.tabExportItem

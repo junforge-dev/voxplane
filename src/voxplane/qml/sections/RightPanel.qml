@@ -42,6 +42,22 @@ Rectangle {
         reviewTask = ""
         workspacePage = page
     }
+    function openMeasurementReport(scope, cpr) {
+        compactPanel.close()
+        measurementReport.initialScope = scope
+        measurementReport.objectName = cpr ? "cprMeasurementReportDialog" : "measurementReportDialog"
+        measurementReport.open()
+    }
+    Panels.ReportDialog {
+        id: measurementReport
+        reportController: rightPanel.exportController?.measurementReport ?? null
+        settingsController: rightPanel.toolController?.settingsController ?? null
+        captureItem: rightPanel.exportItem
+    }
+    Panels.ScreenshotPreviewDialog {
+        preview: rightPanel.exportController?.screenshotPreview ?? null
+        onAboutToShow: compactPanel.close()
+    }
     function backToMask() {
         workspacePage = ""
         if (toolController?.activeTool !== "segmentation")
@@ -259,6 +275,7 @@ Rectangle {
                 exportController: rightPanel.exportController
                 exportItem: rightPanel.exportItem
                 tabExportItem: rightPanel.tabExportItem
+                onReportRequested: (scope, cpr) => rightPanel.openMeasurementReport(scope, cpr)
                 onManualRequested: chapter => rightPanel.manualRequested(chapter)
             }
 
@@ -371,6 +388,7 @@ Rectangle {
                 width: parent.width - (compactPanel.panelTool === "measure" ? 0 : 8)
                 height: implicitHeight
                 activePanel: compactPanel.detailsLoaded ? compactPanel.panelTool : ""
+                onReportRequested: (scope, cpr) => rightPanel.openMeasurementReport(scope, cpr)
                 onManualRequested: chapter => rightPanel.manualRequested(chapter)
                 viewportController: rightPanel.viewportController
                 toolController: rightPanel.toolController

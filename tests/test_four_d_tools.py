@@ -208,6 +208,11 @@ def test_regions_are_isolated_per_phase_and_restore_with_workspace(temporal):
     c = tab.voiController
     zero = draw(tab, 'segmentation')
     assert c.evaluations[zero].metrics['mean'] == pytest.approx(10)
+    view = tab.activeViewport
+    original_frame = view.voiMasks[0]['frame']
+    assert original_frame
+    view.setSliceIndex((view.sliceIndex + 1) % view.sliceCount)
+    assert view.voiMasks[0]['id'] == zero and view.voiMasks[0]['frame'] != original_frame
     tab.setPhaseIndex(1)
     assert not c.items and not tab.activeViewport.voiMasks
     one = draw(tab, 'voi')

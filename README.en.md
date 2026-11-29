@@ -8,7 +8,7 @@
 
 [Product website](https://junforge-dev.github.io/voxplane/en-us/) · [Online manual](https://junforge-dev.github.io/voxplane/en/)
 
-A cross-platform DICOM workspace for CT, MR, and PET viewing, reconstruction, fusion, measurement, and segmentation. Includes **local AI auto-segmentation with TotalSegmentator**, with results ready to review, refine, and save.
+A cross-platform DICOM workspace for CT, MR, and PET viewing, reconstruction, fusion, measurement, and segmentation. Includes **local AI multi-organ and renal cyst segmentation (TotalSegmentator), lung nodule detection (MONAI), and 14-feature CT lesion radiomics (PyRadiomics)**, with results ready to review, refine, export, and save.
 
 [macOS · Apple Silicon](https://github.com/junforge-dev/voxplane/releases/download/v2.8.0/VoxPlane-2.8.0-macos-arm64.dmg) · [Windows · Installer](https://github.com/junforge-dev/voxplane/releases/download/v2.8.0/VoxPlane-2.8.0-windows-x64-setup.exe) · [Windows · Portable](https://github.com/junforge-dev/voxplane/releases/download/v2.8.0/VoxPlane-2.8.0-windows-x64-portable.exe) · [Releases](https://github.com/junforge-dev/voxplane/releases)
 
@@ -40,16 +40,16 @@ Thank you to everyone who contributes to and supports VoxPlane.
 
 | Area | Capabilities |
 | --- | --- |
-| Local images | Mixed file, folder, and ZIP / RAR / 7z / TAR archive selection, drag-and-drop, background import, and DICOM tags. |
+| Local images | Mixed file, folder, and ZIP / RAR / 7z / TAR archive selection, drag-and-drop, background import, DICOM tags, and a sidebar "Viewing" series badge. |
 | PACS | DICOMweb query and download; supports traditional DICOM (DIMSE) connection tests, queries, and retrieval. |
 | 2D and comparison | Windowing, inversion, color maps, playback, montage, custom viewports, and 2–4 series comparison with patient-space or relative-progress linking. |
-| Reconstruction and 3D | Three-plane and oblique MPR, manual CPR, thick slabs, dual-series MPR comparison, volume rendering, presets, cropping, CT bed removal, and multi-phase CT 4D. |
+| Reconstruction and 3D | Three-plane and oblique MPR, manual CPR (with path editing and CSV/PDF measurement reports), thick slabs, dual-series MPR comparison, volume rendering, presets, cropping, CT bed removal, and multi-phase CT 4D. |
 | PET/CT fusion | Linked CT, PET, fused, and MIP views; SUV/source units, manual rigid registration, blending, and fused 3D. |
-| Measurement and annotation | Length, angle, curve, rectangle, ellipse, and free-shape ROIs; text and arrows, list management, copy/paste, undo and redo. |
-| Segmentation and VOI | CT/PET thresholding and spherical/ellipsoidal VOIs; CT/MR/PET mask management, paint/erase, connected-region editing, and statistics. |
-| Local AI | TotalSegmentator fast CT multi-organ segmentation: search and select structures, review overlays, refine, undo, and save. |
-| Analysis and export | CT water phantom QA/circular ROIs, point-source MTF, ramp FWHM and slice thickness; PNG, DICOM, CSV/PDF, SEG/SR, and NRRD. |
-| Workspaces and preferences | Tabs, detached windows, create/save/recover, retained results from closed tabs, themes, languages, input/display settings, and an offline manual. Supports toolbar ordering, preset favorites, and reading-area maximization. |
+| Measurement and annotation | Length, angle, curve, rectangle, ellipse, and free-shape ROIs; text and arrows, list management, copy/paste, undo/redo, `Esc` to exit idle drawing tools, and confirmation before `Q` full reset. |
+| Segmentation and VOI | CT/PET thresholding and spherical/ellipsoidal VOIs; CT/MR/PET mask management, directed 2D→MPR segment import, paint/erase, 1-pixel contrast outline backing in Fill + outline mode, connected-region editing, and statistics. |
+| Local AI | TotalSegmentator CT multi-organ and renal cyst segmentation (3 mm fast model), MONAI lung nodule candidate detection, and PyRadiomics 14-feature CT lesion radiomics (standalone opt-out toggle); resumable byte-range downloads with PyPI mirror fallback, bottom status bar cancel, and offline local inference. |
+| Analysis and export | CT water phantom QA/circular ROIs, point-source MTF, ramp FWHM and slice thickness; PNG, DICOM (preserving `StackID`/`ConvolutionKernel` when anonymized), unified-scope CSV/PDF, SEG/SR, and NRRD. |
+| Workspaces and preferences | Tabs, detached windows, create/save/recover, retained results from closed tabs, themes, full zh-CN / en-US / pt-BR localization, input/display settings, and an offline manual. Supports toolbar ordering, active indicators inside "More", preset favorites, and reading-area maximization. |
 
 ## Display and export presets
 
@@ -70,24 +70,43 @@ Native UI demonstration using a real local DIMSE service and synthetic DICOM dat
 
 ## Local AI segmentation · TotalSegmentator
 
-Go from CT viewing to editable organ segmentation in the same workspace:
+Go from CT viewing to editable organ segmentation in the same workspace (applies only to regular orthogonal, HU-calibrated CT volumes—not MR, PET, 2D, non-HU, or invalid-padding images):
 
 - **Choose structures**: Search and select supported organs in CT MPR / 4D, with liver, spleen, and both kidneys selected by default.
-- **Run locally**: Connect an existing TotalSegmentator environment and process the full CT volume of the current phase using available CUDA, Apple MPS, or CPU devices.
-- **Keep editing**: Review overlays in three planes, refine with paint/erase, toggle visibility, undo, and save a workspace or export SEG / NRRD.
+- **Offline inference with global cancel**: Connect an existing or app-managed TotalSegmentator environment to process the current phase locally offline while images stay on your machine. Managed installs run on CPU / Apple MPS (Windows x64, macOS 14+ Apple Silicon; 10 GiB free space; CUDA also supported via custom external environments in Advanced). Package setup retries via the Tsinghua PyPI mirror when needed, large weights support SHA-256 verification and byte-range resumption on slow networks, and running tasks can be stopped from **Cancel task** in the bottom global status bar.
+- **Keep editing**: Review overlays in three planes, refine with paint/erase and 1-pixel inner contrast outline backing in **Fill + outline** mode, toggle visibility, undo, and save a workspace or export SEG / NRRD (automatic results are for research and review and require user verification).
+
+| Settings → AI Environment & Models | Live CT Multi-Organ Segmentation (TotalSegmentator Reference CT) |
+| --- | --- |
+| [![Settings → AI environment and models](docs/screenshots/local-ai/en-US/ai-settings.png)](docs/screenshots/local-ai/en-US/ai-settings.png) | [![CT multi-organ segmentation demo](docs/screenshots/local-ai/en-US/organ-segmentation.gif)](docs/screenshots/local-ai/en-US/organ-segmentation.png) |
+
+In **Settings → AI**, enable local AI and click **Install** next to **CT organ and lesion segmentation**. Organ segmentation and kidney cyst analysis share one TotalSegmentator (3 mm fast) installation: compatible environments are reused, missing models are added on demand, and fresh installs isolate dependencies in an app-specific environment. Multi-organ demo imagery uses Jakob Wasserthal et al., [TotalSegmentator reference CT](https://github.com/wasserth/TotalSegmentator/blob/master/tests/reference_files/example_ct.nii.gz) ([TotalSegmentator license](https://github.com/wasserth/TotalSegmentator#license)).
+
+<details>
+<summary>Synthetic phantom workflow demo (selection, failure retry, and import)</summary>
 
 [![VoxPlane automatic segmentation workflow: synthetic phantom selection, failure, retry and successful import](docs/screenshots/en/49-ai-workflow-voxplane-2.6.0.gif)](docs/screenshots/en/48-ai-complete-voxplane-2.6.0.png)
 
-Recorded in the current application using a synthetic phantom and simulated inference output to demonstrate selection, failure, retry and successful import; this does not indicate model accuracy or runtime. In **Settings → AI**, enable local AI and click **Install** next to **CT organ and lesion segmentation**. Both functions share one TotalSegmentator installation. Setup reuses a compatible environment and downloads just the model if needed. New installations keep their dependencies in an app-specific environment. To select an environment manually, open a CT and go to **MPR / 4D → Segmentation → Automatic segmentation → Advanced**. Review and refine automatic results.
+Recorded in the current application using a synthetic phantom and simulated inference output to demonstrate selection, failure, retry and successful import; this does not indicate model accuracy or runtime. To select an environment manually, open a CT and go to **MPR / 4D → Segmentation → Automatic segmentation → Advanced**.
+
+</details>
 
 [Setup and workflow guide](https://junforge-dev.github.io/voxplane/en/segmentation.html) · [TotalSegmentator project](https://github.com/wasserth/TotalSegmentator)
 
 ## CT lesion analysis and radiomics
 
-1. Open **CT AI analysis** in the CT sidebar and enable local AI. Select the tasks and choose **Install and analyze**. AI starts switched off. Enabling it alone downloads nothing. **Settings → AI** lists compatible platforms, devices and disk requirements and lets you install each model ahead of time.
-2. Open a calibrated CT in MPR or 4D. In the lesion analysis panel, select lung nodules, renal cysts or both and start the analysis. Review the results for the current series and phase. MONAI returns nodule boxes and scores. TotalSegmentator provides editable kidney cyst masks.
-3. Locate a lesion in the three planes, review its status and edit its mask as needed. Select a previous run in the sidebar to revisit its results. Saving the workspace preserves runs, masks and review decisions.
-4. In **Lesion radiomics**, confirm the 3D lesion mask to calculate 14 shape, intensity and texture features. Hover over a row for its meaning or export the table to CSV. You can also use a manually drawn or imported mask with AI switched off. Editing a mask marks its previous report as out of date. Rerun the analysis to update the report before exporting.
+1. **Setup, platforms, and opt-in gate**: In the CT sidebar **CT AI analysis** or **Settings → AI → CT automatic analysis**, enable local AI and install **CT organ and lesion segmentation** (TotalSegmentator, 10 GiB, CPU / Apple MPS) or **CT lesion candidate detection** (MONAI `lung_nodule_ct_detection`, 4 GiB, CPU—CUDA supported where available, does not use Apple MPS; both require Windows x64 or macOS 14+ Apple Silicon). AI starts off and enabling it alone downloads nothing. Network access is used only during initial setup (package downloads fall back to the Tsinghua PyPI mirror; weights use SHA-256 checks and byte-range resumption on slow connections); all inference runs offline locally and images never leave your machine. **Lesion radiomics** (PyRadiomics, 2 GiB, CPU) lives in its own section in **Settings → AI**, also supports **macOS 11+ Intel Macs**, and works even when local AI is switched off.
+2. **Lung nodules vs. renal cysts (distinct outputs)**: Open a regular orthogonal, HU-calibrated CT in MPR or 4D without conflicting grayscale padding (ineligible volumes show clear notices; MR, PET, and plain 2D are excluded). Run lung nodules, renal cysts, or both sequentially:
+   - **Lung nodule candidates (MONAI)**: Outputs **3D candidate bounding boxes and confidence scores** (no automatic segmentation mask), with locate, hide-box, and `Pending / Accepted / Dismissed` review states. To run radiomics on a nodule, click **Edit lesion** (including a 3D spherical brush) or import a 3D mask first.
+   - **Renal cyst candidates (TotalSegmentator)**: Directly outputs **editable 3D candidate masks** with per-lesion review states.
+3. **Review across planes & cancel**: Click a candidate to jump across all three planes, review status, and edit masks; use **Cancel task** in the bottom global status bar to stop slow downloads or inference, or use **Fill + outline** display mode for high-contrast 1-pixel inner boundaries. Switch between saved runs in the sidebar; saving the workspace preserves runs, masks, and review decisions (automatic outputs require human review and verification).
+4. **Lesion radiomics (PyRadiomics `CT-native-25HU-v1`)**: In **Lesion radiomics**, confirm an orthogonal native-grid 3D mask spanning **at least 2 voxels along every axis (slice × row × column)** (single-slice 2D ROIs are excluded). Using fixed preset `CT-native-25HU-v1` (native voxels without resampling, **25 HU** bin width, max 512 bins, GLCM distance **1 voxel**), VoxPlane extracts **14 features** offline: 4 Shape (`VoxelVolume`, `MeshVolume`, `SurfaceArea`, `Sphericity`), 8 First-order (`Minimum`, `10Percentile`, `Mean`, `Median`, `90Percentile`, `Maximum`, `Variance`, `Entropy`), and 2 GLCM texture (`Contrast`, `JointEnergy`). Exported CSV includes engine versions, preset parameters, spacing, and limitations; manual, imported, or 2D→MPR directed masks work even with local AI switched off, and editing a mask flags previous reports stale until recalculated.
+
+| Lung Nodule Detection (MONAI) | Lesion Radiomics (PyRadiomics 14 Features) |
+| --- | --- |
+| [![MONAI lung nodule detection demo](docs/screenshots/local-ai/en-US/lung-nodule.gif)](docs/screenshots/local-ai/en-US/lung-nodule.png) | [![PyRadiomics lesion radiomics demo](docs/screenshots/local-ai/en-US/lung-radiomics.gif)](docs/screenshots/local-ai/en-US/lung-radiomics.png) |
+
+Lung nodule and radiomics demo imagery uses public datasets Armato SG III et al., [LIDC-IDRI](https://doi.org/10.7937/K9/TCIA.2015.LO9QL9SX) (TCIA, 2015) and Fedorov A et al., [DICOM-LIDC-IDRI-Nodules](https://doi.org/10.7937/TCIA.2018.H7UMFURQ) (TCIA, 2018) ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)).
 
 [MONAI lung nodule detector](https://huggingface.co/MONAI/lung_nodule_ct_detection) · [PyRadiomics](https://pyradiomics.readthedocs.io/)
 
@@ -97,7 +116,7 @@ Switch each viewport between original slices and axial/coronal/sagittal reconstr
 
 **Overlays and canvas:** corner information follows the global visibility setting until a viewport overrides it; restore inheritance in Viewport settings. This also controls the 2D plane selector. **Square viewport** resizes the application window for the current 2D canvas and turns off when manual window or sidebar resizing changes its shape.
 
-**Pinch zoom** works across image views without changing tools, anchored at the finger midpoint on touchscreens or the pointer on trackpads. With a series selected, **D / X / T / Y** open 2D / MPR / 3D / CPR; context menus show available shortcuts. **A** opens annotations and **E** export. Active tool menus, text fields, and dialogs take priority. **Q** resets the current view and clears its corresponding measurements and annotations; save results first.
+**Pinch zoom** works across image views without changing tools, anchored at the finger midpoint on touchscreens or the pointer on trackpads. The sidebar tree and thumbnails mark the active series with a **Viewing** badge, and active tools tucked inside **More** stay highlighted. With a series selected, **D / X / T / Y** open 2D / MPR / 3D / CPR; context menus show available shortcuts. **A** opens annotations and **E** export. Active tool menus, text fields, and dialogs take priority. Pressing **Esc** exits idle drawing tools back to browsing, and pressing **Q** opens a confirmation dialog before clearing the current view and its corresponding measurements and annotations; save results first.
 
 [![Series context menu and view shortcuts](docs/screenshots/en/65-view-shortcuts-voxplane-2.6.0.png)](https://junforge-dev.github.io/voxplane/en/workspace.html#step-6)
 
@@ -123,7 +142,7 @@ Click **Maximize image area** at the end of the tab bar, or press **F12** (Fn+F1
 ## MPR, CPR, 3D, and 4D
 
 - **MPR:** linked axial, coronal, and sagittal planes, oblique reconstruction, seven layouts, and MIP / MinIP / Mean / Sum thick slabs; four-up layouts add 3D spatial references and linked rotation.
-- **CPR** opens from a CT or MR series context menu or MPR **More → CPR**. Draw multiple 3D paths, edit control points, and undo edits. Finishing a path keeps the reference planes visible. Press `V` to switch to the curved image and cross-section, `J` / `K` to step along the centerline, or `S` / `E` to mark an interval. Choose thin, maximum, or mean projection and display the sampling width and slab thickness. Measure on the reference planes or cross-section and select a saved measurement to revisit its original plane. Save paths and measurements in a workspace or export the curved image, cross-section, or layout as an anonymous PNG.
+- **CPR** opens from a CT or MR series context menu or MPR **More → CPR**. Draw multiple 3D paths, edit control points, and undo edits. Finishing a path keeps the reference planes visible. Press `V` to switch to the curved image and cross-section, `J` / `K` to step along the centerline, or `S` / `E` to mark an interval. Choose thin, maximum, or mean projection and display the sampling width and slab thickness. Measure on the reference planes or cross-section, select a saved measurement to revisit its original plane, and export CPR **CSV/PDF measurement reports**. Save paths and measurements in a workspace or export the curved image, cross-section, or layout as an anonymous PNG.
 - **3D:** CT, MR, and PET volume rendering with presets, windowing, orientation, rotation, and region cropping; 20 CT presets and CT bed removal.
 - **4D:** synchronized multi-phase CT playback, with segmentation and VOI stored by phase; separate slice playback within the current phase. The image and exported PNG identify the displayed phase.
 
@@ -165,9 +184,9 @@ View CT, PET, fused planes, and whole-volume MIP together. Adjust orientation, c
 
 ## Measurement, segmentation, and reporting
 
-- **Measurements and annotations:** length, angle, curve, rectangle, ellipse, and free-shape ROIs, with area, perimeter, and intensity statistics; text/arrows, list navigation, renaming, visibility, locking, copy/paste, undo and redo.
-- **Segmentation and VOI:** CT/PET thresholding and spherical/ellipsoidal VOIs; CT/MR/PET masks support paint/erase and keep/remove connected regions. Convert free-shape ROIs to single-slice segments, adjust outline/fill and opacity, manage regions, undo and redo.
-- **Results:** export measurements as CSV/PDF or DICOM SR, with matching reference images in PDFs; exchange segments through DICOM SEG or NRRD / Slicer, preserving overlap, names, and colors.
+- **Measurements and annotations:** length, angle, curve, rectangle, ellipse, and free-shape ROIs, with area, perimeter, and intensity statistics; text/arrows, list navigation, renaming, visibility, locking, copy/paste, undo/redo, and `Esc` to exit idle drawing tools.
+- **Segmentation and VOI:** CT/PET thresholding and spherical/ellipsoidal VOIs; CT/MR/PET masks support paint/erase and keep/remove connected regions. Support directed 2D→MPR segment import, converting free-shape ROIs to single-slice segments, adjusting outline/fill (including 1-pixel inner contrast boundary backing in **Fill + outline** mode) and opacity, managing regions, undo and redo.
+- **Results:** export unified-scope measurements as CSV/PDF or DICOM SR, with matching reference images in PDFs; exchange segments through DICOM SEG (recording `AUTOMATIC` algorithm metadata and guiding users when `FrameOfReferenceUID` is missing) or NRRD / Slicer, preserving overlap, names, and colors.
 
 **Free-shape measurement.** Click to place at least three control points, then press Enter or double-click to close the contour and view its statistics. Double-clicking finishes at the last point placed.
 
@@ -210,7 +229,7 @@ Unselected ROIs use compact labels and expand their statistics when selected. Me
 
 ## Data and workspaces
 
-Import source DICOM images on the left and associated SEG / NRRD masks through **Import segmentation** on the right (named “Import” in v2.1.3). Export source series as PNG or DICOM, or save the current view as a PNG screenshot. Series export and viewport screenshots have different content scopes; see [export details](docs/export.md). Before exporting, review the frames for burned-in text and compare the selected frame count with the actual output count.
+Import source DICOM images on the left and associated SEG / NRRD masks through **Import segmentation** on the right (named “Import” in v2.1.3; provides clear guidance if `FrameOfReferenceUID` is missing). Export source series as PNG or DICOM (anonymized DICOM preserves `StackID` and `ConvolutionKernel` to retain stack structure and kernel metadata), or save the current view as a PNG screenshot. Report dialogs use a unified export scope, while series export and viewport screenshots have different content scopes; see [export details](docs/export.md). Before exporting, review the frames for burned-in text and compare the selected frame count with the actual output count.
 
 Drag tabs into detached windows or move them between windows. Workspaces preserve image references, layouts, measurements, segmentation masks, analysis results, selected tools, and refinement settings, with automatic recovery. Opening a series activates an existing tab of the same view type and preserves its reading state, or creates a tab if none matches. If you close a tab accidentally, choose **Reopen closed tab** from the tab-bar context menu, or press Ctrl+Shift+T / ⇧⌘T. The session remembers the last 20 closed, fully loaded reading tabs without edits. Workspace files retain completed editing results from closed tabs. Exiting prompts to save workspace changes. Keep source files available: workspaces store references and results, not source pixels, unfinished drafts, or undo history. Choose a fixed theme or follow the system appearance. Use local JSON language packs and window presets, an offline manual with playable, pausable, and zoomable workflow demos, feedback, and optional startup update checks.
 
@@ -263,8 +282,9 @@ Published packages support verified downloads and in-app updates. Update prompts
 
 ## Supported formats and limits
 
-- Supports conventional CT/MR, classic static/whole-body PET, Enhanced CT/MR, and RLE, JPEG, JPEG-LS, and JPEG 2000 pixel decoding. MPR/3D require regular spatial sampling; PET quantification depends on metadata. Enhanced CT phases are browsed as groups and are not currently connected to 4D playback.
+- Supports conventional CT/MR, classic static/whole-body PET, Enhanced CT/MR, and RLE, JPEG, JPEG-LS, and JPEG 2000 pixel decoding. MPR/3D require regular spatial sampling; PET quantification depends on metadata. Enhanced CT phases are browsed as groups and are not currently connected to 4D playback. CT volumes without HU calibration or with conflicting grayscale padding display eligibility notices and prevent invalid radiomics or lesion calculations.
 - Common RGB, YBR, and PALETTE COLOR DICOM support 2D viewing, montage, multi-frame playback, and PNG export. Physical measurements require valid pixel spacing; color MPR / 3D and HU analysis are unavailable.
+- Full UI localization for Simplified Chinese (`zh-CN`), English (`en-US`), and Brazilian Portuguese (`pt-BR`).
 - NRRD supports current-phase volume export and segmentation import/export on the matching source grid. Standalone NRRD image viewing and automatic resampling are unavailable.
 - NIfTI, dynamic/gated/Enhanced PET, MR 4D, fMRI/DTI analysis, and SR/RTSTRUCT import are not currently supported.
 - SEG/SR keep source identity and image references; PNG/plain DICOM anonymization options do not apply to them. Anonymized exports do not erase text burned into pixels.

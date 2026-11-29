@@ -8,7 +8,7 @@
 
 [产品主页](https://junforge-dev.github.io/voxplane/) · [在线操作手册](https://junforge-dev.github.io/voxplane/zh/)
 
-面向 CT、MR 与 PET 的跨平台 DICOM 工作台，集阅片、三维重建、影像融合与测量分割于一体。支持 **基于 TotalSegmentator 的本地 AI 自动分割**，结果可直接查看、精修和保存。
+面向 CT、MR 与 PET 的跨平台 DICOM 工作台，集阅片、三维重建、影像融合与测量分割于一体。支持 **本地 AI 多器官与肾囊肿分割（TotalSegmentator）、肺结节检测（MONAI）与 14 项病灶影像组学（PyRadiomics）**，结果可直接核查、精修、导出和保存。
 
 [macOS · Apple Silicon](https://github.com/junforge-dev/voxplane/releases/download/v2.8.0/VoxPlane-2.8.0-macos-arm64.dmg) · [Windows · 安装版](https://github.com/junforge-dev/voxplane/releases/download/v2.8.0/VoxPlane-2.8.0-windows-x64-setup.exe) · [Windows · 便携版](https://github.com/junforge-dev/voxplane/releases/download/v2.8.0/VoxPlane-2.8.0-windows-x64-portable.exe) · [版本记录](https://github.com/junforge-dev/voxplane/releases)
 
@@ -40,16 +40,16 @@ VoxPlane 是 Voxenra 的新名称，Logo 保持不变。2.5.0 及更早版本需
 
 | 模块 | 功能 |
 | --- | --- |
-| 本地影像 | 文件、文件夹与 ZIP / RAR / 7z / TAR 等压缩包混选、拖入、后台导入；DICOM 标签查看。 |
+| 本地影像 | 文件、文件夹与 ZIP / RAR / 7z / TAR 等压缩包混选、拖入、后台导入；DICOM 标签查看与序列“当前阅片”指示。 |
 | PACS | DICOMweb 查询下载；支持传统 DICOM（DIMSE）的连接测试、查询与回传导入。 |
 | 二维与对比 | 调窗、反白、伪彩、播放、平铺、自定义多视口；2–4 序列对比、患者空间／相对进度联动。 |
-| 重建与三维 | 三平面与斜面 MPR、手动 CPR、厚层投影、双序列 MPR 对比；体绘制、模板、裁剪、CT 去床板与 CT 多时相 4D。 |
+| 重建与三维 | 三平面与斜面 MPR、手动 CPR（含路径编辑与 CSV / PDF 测量报告）、厚层投影、双序列 MPR 对比；体绘制、模板、裁剪、CT 去床板与 CT 多时相 4D。 |
 | PET/CT 融合 | CT、PET、融合与 MIP 联动；SUV／源单位显示、手动刚性配准、融合比例与融合 3D。 |
-| 测量与标注 | 长度、角度、曲线、矩形／椭圆／自由形状 ROI；文字和箭头、列表管理、复制粘贴、撤销重做。 |
-| 分割与 VOI | CT/PET 阈值分割、球形／椭球 VOI；CT/MR/PET 掩膜管理、画笔／橡皮、连通区域编辑与统计。 |
-| 本地 AI | TotalSegmentator CT 多器官快速分割；器官搜索与选择、结果叠加、精修、撤销与保存。 |
-| 分析与导出 | CT 水模 QA／圆形 ROI、点源 MTF、斜坡线 FWHM 与层厚；PNG、DICOM、CSV / PDF、SEG / SR、NRRD。 |
-| 工作区与偏好 | 多页签、独立窗口、新建／保存／恢复、关闭页签结果保留；主题、语言、输入与显示设置、离线手册。支持工具栏排序、窗模板收藏与视图区最大化。 |
+| 测量与标注 | 长度、角度、曲线、矩形／椭圆／自由形状 ROI；文字和箭头、列表管理、复制粘贴、撤销重做；支持 `Esc` 退出空绘图工具与 `Q` 整体重置前二次确认。 |
+| 分割与 VOI | CT/PET 阈值分割、球形／椭球 VOI；CT/MR/PET 掩膜管理、2D→MPR 定向分割导入、画笔／橡皮、「填充＋轮廓」内侧对比边界显示、连通区域编辑与统计。 |
+| 本地 AI | TotalSegmentator CT 多器官与肾囊肿分割（3 mm 快速模型）、MONAI 肺结节候选检测与 PyRadiomics 14 项 CT 病灶组学；组学独立开关、慢网断点续传与清华镜像重试、底部全局状态栏取消、离线推理。 |
+| 分析与导出 | CT 水模 QA／圆形 ROI、点源 MTF、斜坡线 FWHM 与层厚；PNG、DICOM（匿名导出保留 `StackID`/`ConvolutionKernel`）、统一范围 CSV / PDF、SEG / SR、NRRD。 |
+| 工作区与偏好 | 多页签、独立窗口、新建／保存／恢复、关闭页签结果保留；主题、简中／英／巴西葡语三语切换、输入与显示设置、离线手册。支持工具栏排序、“更多”激活指示、窗模板收藏与视图区最大化。 |
 
 ## 显示与导出预设
 
@@ -70,24 +70,43 @@ VoxPlane 是 Voxenra 的新名称，Logo 保持不变。2.5.0 及更早版本需
 
 ## 本地 AI 自动分割 · TotalSegmentator
 
-从 CT 阅片到器官分割，在同一工作区中完成：
+从 CT 阅片到器官分割，在同一工作区中完成（仅适用于规则正交、具备有效 HU 标定的 CT；不支持 MR、PET、2D、非 HU 或含无效填充像素的影像）：
 
 - **按需选择器官**：在 CT 的 MPR / 4D 中搜索、勾选模型支持的结构，默认肝脏、脾脏和双肾。
-- **本机推理**：连接已有 TotalSegmentator 环境，计算当前时相的完整 CT；支持按环境选择 CUDA、Apple MPS 或 CPU。
-- **结果继续编辑**：三平面叠加查看，画笔／橡皮精修、显隐、撤销；随工作区保存，或导出 SEG / NRRD。
+- **离线推理与全局取消**：连接已有或应用隔离的 TotalSegmentator 环境，在本地离线计算当前时相的完整 CT，影像数据始终保留在本机；托管环境支持 CPU / Apple MPS（Windows x64、macOS 14+ Apple Silicon，需 10 GiB 空间；高级配置连接外部环境时还可选 CUDA）。安装依赖支持清华 PyPI 镜像自动重试，大权重带 SHA-256 校验与慢网字节范围断点续传，运行中可通过底部全局状态栏「取消任务」随时中止。
+- **结果继续编辑**：三平面叠加查看，画笔／橡皮精修、「填充＋轮廓」内侧对比边界显示、显隐、撤销；随工作区保存，或导出 SEG / NRRD（自动分割结果用于研究与辅助核查，需由使用者确认和精修）。
+
+| 设置 → AI 环境与模型管理 | CT 多器官分割实景演示（TotalSegmentator 示例 CT） |
+| --- | --- |
+| [![设置 → AI 环境与模型管理](docs/screenshots/local-ai/zh-CN/ai-settings.png)](docs/screenshots/local-ai/zh-CN/ai-settings.png) | [![CT 多器官分割演示](docs/screenshots/local-ai/zh-CN/organ-segmentation.gif)](docs/screenshots/local-ai/zh-CN/organ-segmentation.png) |
+
+在 **设置 → AI** 打开 **启用本地 AI**，在 **CT 器官与病灶分割** 旁点击 **一键安装**。器官分割和肾囊肿分析共用同一份 TotalSegmentator（3 mm 快速模型）；兼容已有环境或缺失模型自动补齐，新装依赖隔离于应用目录。多器官分割示例数据来自 Jakob Wasserthal et al., [TotalSegmentator reference CT](https://github.com/wasserth/TotalSegmentator/blob/master/tests/reference_files/example_ct.nii.gz)（[TotalSegmentator 许可](https://github.com/wasserth/TotalSegmentator#license)）。
+
+<details>
+<summary>合成模体流程演示（选择、失败重试与成功导入）</summary>
 
 [![VoxPlane 自动分割流程：合成模体中的选择、失败重试与成功导入](docs/screenshots/49-ai-workflow-voxplane-2.6.0.gif)](docs/screenshots/48-ai-complete-voxplane-2.6.0.png)
 
-当前应用的合成模体流程演示，模拟推理输出以展示选择、失败重试和成功导入；不代表模型精度或计算耗时。在 **设置 → AI** 打开 **启用本地 AI**，在 **CT 器官与病灶分割** 旁点击 **一键安装**。器官分割和肾囊肿分析共用同一份 TotalSegmentator。已有兼容环境时直接使用，缺少模型时只补模型。需要新装时，软件会在自己的目录安装依赖。需要手动指定环境时，可打开 CT 的 **MPR / 4D → 分割 → 自动分割 → 高级配置**。自动结果可核查和精修。
+合成模体流程演示模拟推理输出以展示选择、失败重试和成功导入，不代表模型精度或计算耗时。手动指定环境可在 CT 的 **MPR / 4D → 分割 → 自动分割 → 高级配置** 中设置。
+
+</details>
 
 [配置与使用教程](https://junforge-dev.github.io/voxplane/zh/segmentation.html) · [TotalSegmentator 项目](https://github.com/wasserth/TotalSegmentator)
 
 ## CT 病灶分析与影像组学
 
-1. 首次使用时，在 CT 的 **CT AI 分析** 侧栏点击 **启用本地 AI**，勾选任务后点击 **安装并分析**。开关默认关闭，单独启用不会下载模型。也可在 **设置 → AI** 中查看兼容平台、计算设备和磁盘空间，提前安装。
-2. 打开具有 HU 标定的 CT MPR 或 4D 页签，可单选肺结节或肾囊肿，也可同时勾选两项依次分析。结果按当前序列和时相显示。MONAI 输出肺结节候选框和评分，TotalSegmentator 输出可精修的肾囊肿掩膜。
-3. 定位病灶，在三个切面核查，记录复核状态并按需精修掩膜。再次分析可在侧栏切换新旧结果，保存工作区会保留各轮结果和复核记录。
-4. 在 **病灶组学** 中确认三维病灶掩膜，右侧表格按形状、灰度和纹理显示 14 项指标，可悬停查看含义或导出 CSV。关闭 AI 时也可分析手绘或导入的掩膜。修改掩膜会将旧报告标记为过期，重新计算即可更新并导出。
+1. **安装与运行条件**：在 CT 的 **CT AI 分析** 侧栏或 **设置 → AI → CT 自动分析** 打开 **启用本地 AI** 并按需安装 **CT 器官与病灶分割**（TotalSegmentator，10 GiB，CPU / Apple MPS）或 **CT 病灶候选检测**（MONAI `lung_nodule_ct_detection`，4 GiB，CPU，在可用硬件上支持 CUDA、不使用 Apple MPS；两者支持 Windows x64 与 macOS 14+ Apple Silicon）。开关默认关闭，单独启用不会下载；仅首次安装/补齐模型时联网（安装包支持清华 PyPI 镜像自动重试，模型权重带 SHA-256 校验与慢网字节范围断点续传），安装后全程离线本机推理，影像始终保留在本机。**病灶组学**（PyRadiomics，2 GiB，CPU）位于 **设置 → AI** 的独立区块，额外支持 **macOS 11+ Intel Mac**，且关闭本地 AI 开关时也可直接安装和使用。
+2. **检测肺结节与分割肾囊肿（区分输出形态）**：打开规则正交、具备 HU 标定且无灰度填充冲突的 CT MPR 或 4D 页签（不支持 MR、PET、普通 2D 或非 HU 影像）。可单选肺结节、肾囊肿或依次运行：
+   - **肺结节候选（MONAI）**：输出**三维候选框与置信度评分**（不自动生成分割掩膜），支持定位、隐藏候选框与 `待复核 / 已保留 / 已排除` 状态切换。如需提取结节组学，请先点击 **编辑病灶**（可用三维球形画笔）勾画或导入三维分割掩膜。
+   - **肾囊肿候选（TotalSegmentator）**：直接输出**可查看和精修的三维候选掩膜**，并记录各自复核状态。
+3. **跨切面复核与任务取消**：点击候选条跳转至三切面定位核查并按需精修掩膜；长耗时推理或下载可通过主窗口底部全局状态栏 **取消任务** 中止，并在分割显示中对比 [仅轮廓与「填充＋轮廓」内侧对比边界效果](docs/screenshots/local-ai/zh-CN/outline-modes.png)。再次分析可在侧栏切换新旧结果，保存工作区保留历次运行、掩膜和复核记录（自动结果仅供研究与辅助核查，需人工确认和精修）。
+4. **病灶影像组学（PyRadiomics `CT-native-25HU-v1`）**：在 **病灶组学** 中确认一个与源 CT 正交网格一致的三维病灶掩膜——前景在 **层 × 行 × 列三个轴向均须至少覆盖 2 个体素**（单层二维轮廓不能计算三维组学）。软件以固定预设 `CT-native-25HU-v1`（原始体素网格不做重采样、**25 HU** 灰度分箱、最多 512 个分箱上限、GLCM 纹理距离 **1 个体素**）离线提取 **14 项指标**：形状 4 项（体素体积、网格体积、表面积、球形度）、一阶灰度统计 8 项（最低/P10/平均/中位/P90/最高 CT 值、方差、灰度熵）、GLCM 纹理 2 项（对比度、联合能量）；导出 CSV 附带引擎版本、预设参数、体素间距与局限说明。关闭 AI 时也可分析手绘、导入或由 2D 定向导入至 MPR 的掩膜；修改掩膜会自动标记旧报告为过期，重新计算即可更新。
+
+| 肺结节检测（MONAI） | 病灶影像组学（PyRadiomics 14 项指标） |
+| --- | --- |
+| [![MONAI 肺结节检测演示](docs/screenshots/local-ai/zh-CN/lung-nodule.gif)](docs/screenshots/local-ai/zh-CN/lung-nodule.png) | [![PyRadiomics 病灶影像组学演示](docs/screenshots/local-ai/zh-CN/lung-radiomics.gif)](docs/screenshots/local-ai/zh-CN/lung-radiomics.png) |
+
+肺结节与影像组学演示数据基于公开数据集 Armato SG III et al., [LIDC-IDRI](https://doi.org/10.7937/K9/TCIA.2015.LO9QL9SX) (TCIA, 2015) 与 Fedorov A et al., [DICOM-LIDC-IDRI-Nodules](https://doi.org/10.7937/TCIA.2018.H7UMFURQ) (TCIA, 2018)（[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)）。
 
 [MONAI 肺结节检测模型](https://huggingface.co/MONAI/lung_nodule_ct_detection) · [PyRadiomics](https://pyradiomics.readthedocs.io/)
 
@@ -97,7 +116,7 @@ VoxPlane 是 Voxenra 的新名称，Logo 保持不变。2.5.0 及更早版本需
 
 **四角信息与画布**：设置中定义全局显隐默认，视口可独立覆盖或恢复跟随。2D 左上角切面选择器随四角信息显隐。开启 **正方形视口** 会调整应用窗口，使当前 2D 画布为正方形；手动调整窗口或侧栏使其变形后自动取消。
 
-**双指缩放**适用于各类影像视图：触屏围绕双指中心，触控板围绕鼠标位置缩放，无需切换工具。选中序列后，按 **D / X / T / Y** 快速打开 2D / MPR / 3D / CPR；右键菜单显示可用快捷键。**A** 打开标注、**E** 打开导出；当前工具菜单、文本输入和弹窗优先处理自己的按键。**Q** 整体重置会清除当前视图相应的测量与标注，保留结果前请先保存工作区。
+**双指缩放**适用于各类影像视图：触屏围绕双指中心，触控板围绕鼠标位置缩放，无需切换工具。左侧序列树与缩略图以 **当前阅片** 标签标出正在查看的序列；工具栏收纳在 **更多** 中的激活工具也会保持高亮指示。选中序列后，按 **D / X / T / Y** 快速打开 2D / MPR / 3D / CPR；右键菜单显示可用快捷键。**A** 打开标注、**E** 打开导出；当前工具菜单、文本输入和弹窗优先处理自己的按键。空闲绘图工具按 **Esc** 直接退出返回浏览，按 **Q** 执行整体重置前会弹出确认对话框提示将清除对应测量与标注，保留结果前请先保存工作区。
 
 [![序列右键菜单与视图快捷键](docs/screenshots/65-view-shortcuts-voxplane-2.6.0.png)](https://junforge-dev.github.io/voxplane/zh/workspace.html#step-6)
 
@@ -123,7 +142,7 @@ VoxPlane 是 Voxenra 的新名称，Logo 保持不变。2.5.0 及更早版本需
 ## MPR、CPR、3D 与 4D
 
 - **MPR**：轴位、冠状位、矢状位联动，支持斜面重建、七种布局及 MIP / MinIP / Mean / Sum 厚层投影；四宫格可显示 3D 空间参考并联动旋转。
-- **CPR**：从 CT / MR 序列右键菜单或 MPR 的 **更多 → CPR** 进入。可绘制多条三维路径，编辑并撤销控制点。完成后保留参考平面，按 `V` 在参考图和结果双视图间切换。按 `J` / `K` 沿中心线逐点浏览，按 `S` / `E` 标记区间两端。支持薄层、最大和平均投影，可显示采样宽度及投影厚度。普通定量测量在参考平面与垂直横截面完成，点击已有测量可返回原切面。工作区可恢复路径与测量，也可匿名导出曲面图、横截面或布局 PNG。
+- **CPR**：从 CT / MR 序列右键菜单或 MPR 的 **更多 → CPR** 进入。可绘制多条三维路径，编辑并撤销控制点。完成后保留参考平面，按 `V` 在参考图和结果双视图间切换。按 `J` / `K` 沿中心线逐点浏览，按 `S` / `E` 标记区间两端。支持薄层、最大和平均投影，可显示采样宽度及投影厚度。普通定量测量在参考平面与垂直横截面完成，点击已有测量可返回原切面，并支持导出 CPR **CSV / PDF 测量报告**。工作区可恢复路径与测量，也可匿名导出曲面图、横截面或布局 PNG。
 - **3D**：CT、MR、PET 体绘制，支持模板、调窗、方向、旋转和圈选裁剪；CT 提供 20 个模板及去床板。
 - **4D**：CT 多时相同步播放，分割和 VOI 按时相保存；可独立播放当前时相切片。影像及导出 PNG 标明实际显示的时相。
 
@@ -165,9 +184,9 @@ CT、PET、融合切面与全体积 MIP 联动显示；可切换三向切面、�
 
 ## 测量、分割与报告
 
-- **测量与标注**：长度、角度、曲线、矩形／椭圆／自由形状 ROI，提供面积、周长和强度统计；支持文字／箭头、列表定位、重命名、显隐、锁定、复制粘贴与撤销重做。
-- **分割与 VOI**：CT/PET 阈值分割和球形／椭球 VOI；CT/MR/PET 掩膜可用画笔／橡皮精修、连通区域保留或删除。支持自由形状 ROI 转单层分割、轮廓／填充、不透明度、区域管理和撤销重做。
-- **结果**：测量导出 CSV / PDF 或 DICOM SR，PDF 自动匹配测量所在平面的参考图；分割支持 DICOM SEG 和 NRRD / Slicer 往返交换，保留重叠区域、名称与颜色。
+- **测量与标注**：长度、角度、曲线、矩形／椭圆／自由形状 ROI，提供面积、周长和强度统计；支持文字／箭头、列表定位、重命名、显隐、锁定、复制粘贴、撤销重做与 `Esc` 退出空绘图工具。
+- **分割与 VOI**：CT/PET 阈值分割和球形／椭球 VOI；CT/MR/PET 掩膜可用画笔／橡皮精修、连通区域保留或删除。支持从 2D 视图定向导入分割至 MPR、自由形状 ROI 转单层分割、轮廓／填充（含 [「填充＋轮廓」一像素内侧对比边界](docs/screenshots/local-ai/zh-CN/outline-modes.png)）、不透明度、区域管理和撤销重做。
+- **结果**：测量导出统一范围的 CSV / PDF 或 DICOM SR，PDF 自动匹配测量所在平面的参考图；分割支持 DICOM SEG（附带 `AUTOMATIC` 自动算法元数据并在缺少 `FrameOfReferenceUID` 时给出清晰引导）和 NRRD / Slicer 往返交换，保留重叠区域、名称与颜色。
 
 **自由形状测量**：逐点单击至少三个控制点，按 Enter 或双击完成平滑闭合轮廓并查看统计。双击只提交已有点。
 
@@ -210,7 +229,7 @@ CT、PET、融合切面与全体积 MIP 联动显示；可切换三向切面、�
 
 ## 数据管理与工作区
 
-左侧导入原始 DICOM 影像，右侧 **导入分割** 导入关联 SEG / NRRD 掩膜（v2.1.3 中名为“导入”）。导出前可逐帧核对画面及烧录文字，分别查看所选帧数和实际输出数。源序列可导出 PNG 或 DICOM，当前视图可保存 PNG 截图；整序列导出与视口截图的内容范围不同，见 [导出说明](docs/export.md)。
+左侧导入原始 DICOM 影像，右侧 **导入分割** 导入关联 SEG / NRRD 掩膜（v2.1.3 中名为“导入”；缺少 `FrameOfReferenceUID` 时提供引导提示）。导出前可逐帧核对画面及烧录文字，分别查看所选帧数和实际输出数。源序列可导出 PNG 或 DICOM（匿名导出保留 `StackID` 与 `ConvolutionKernel` 以维持栈结构与重建核信息），当前视图可保存 PNG 截图；各报告弹窗已统一作用域范围，整序列导出与视口截图的差异见 [导出说明](docs/export.md)。
 
 多页签可拖出成为独立窗口；工作区保存影像引用、布局、测量、分割掩膜与分析结果，并恢复之前选择的工具和精修参数。从序列列表打开影像时，若同一序列已有同类页签则直接切换并保留阅片状态，否则新建页签。误关时可在页签栏右键菜单选择 **撤销关闭页签**，或按 Ctrl+Shift+T／⇧⌘T。会话保留最近关闭的 20 个已就绪且无编辑的阅片页签，已完成的编辑结果随工作区保存。工作区保存影像引用和结果，仍需保留原始文件；未完成草稿与撤销历史不保存。支持自动恢复、跟随系统或固定主题、本地 JSON 语言包与窗模板、离线手册、反馈和可关闭的启动更新检查。离线手册包含可播放、暂停和放大的操作动图。
 
@@ -263,8 +282,9 @@ CT、PET、融合切面与全体积 MIP 联动显示；可切换三向切面、�
 
 ## 支持范围
 
-- 支持常规 CT / MR、经典静态／全身 PET、Enhanced CT / MR，以及 RLE、JPEG、JPEG-LS、JPEG 2000 像素解码。MPR / 3D 需要规则空间采样，PET 定量取决于影像元数据；Enhanced CT 时相按组浏览，暂不接入 4D。
+- 支持常规 CT / MR、经典静态／全身 PET、Enhanced CT / MR，以及 RLE、JPEG、JPEG-LS、JPEG 2000 像素解码。MPR / 3D 需要规则空间采样，PET 定量取决于影像元数据；Enhanced CT 时相按组浏览，暂不接入 4D。未进行 HU 标定或包含异常灰度填充的 CT 会在组学与病灶分析中给出适用提示并避免误计算。
 - 常见 RGB、YBR 与 PALETTE COLOR DICOM 支持二维、平铺、多帧播放及 PNG 导出；物理尺寸测量需要有效像素间距，不开放彩色 MPR / 3D 或 HU 分析。
+- 界面完整支持简体中文、English 与 Português (Brasil) 三语切换。
 - NRRD 支持当前时相体数据导出，以及匹配原始网格的分割导入导出；暂不提供独立 NRRD 影像浏览或自动重采样。
 - 暂不支持 NIfTI、动态／门控／Enhanced PET、MR 4D、fMRI / DTI 分析，以及 SR / RTSTRUCT 导入。
 - SEG / SR 保留源身份与影像引用，不使用 PNG / 普通 DICOM 导出的匿名选项；匿名导出也不会擦除像素内烧录文字。

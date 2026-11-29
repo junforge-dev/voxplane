@@ -214,5 +214,59 @@
       "en": "Maximize the image area to hide both sidebars, then restore the layout."
     },
     "chinese_ui": false
+  },
+  {
+    "chapter": "ai-setup",
+    "section": "manual.ai-setup.section3",
+    "name": "organ-segmentation",
+    "sources": {
+      "zh": "tutorials/organ-segmentation-voxplane-2.8.0.gif",
+      "en": "en/tutorials/organ-segmentation-voxplane-2.8.0.gif"
+    },
+    "posters": {
+      "zh": "tutorials/organ-segmentation-voxplane-2.8.0.png",
+      "en": "en/tutorials/organ-segmentation-voxplane-2.8.0.png"
+    },
+    "captions": {
+      "zh": "选择器官并本机分割肝、脾和双肾，在三切面核查轮廓（数据来源：Jakob Wasserthal et al., TotalSegmentator reference CT `example_ct.nii.gz`）。",
+      "en": "Select organs to segment liver, spleen, and kidneys locally and inspect overlays in three planes (data: Jakob Wasserthal et al., TotalSegmentator reference CT `example_ct.nii.gz`)."
+    },
+    "chinese_ui": false
+  },
+  {
+    "chapter": "segmentation",
+    "section": "manual.segmentation.ctTasks",
+    "name": "lung-nodule",
+    "sources": {
+      "zh": "tutorials/lung-nodule-voxplane-2.8.0.gif",
+      "en": "en/tutorials/lung-nodule-voxplane-2.8.0.gif"
+    },
+    "posters": {
+      "zh": "tutorials/lung-nodule-voxplane-2.8.0.png",
+      "en": "en/tutorials/lung-nodule-voxplane-2.8.0.png"
+    },
+    "captions": {
+      "zh": "运行 MONAI 肺结节候选检测并定位评分最高的候选框（影像来源：Armato SG III et al., LIDC-IDRI, TCIA 2015, CC BY 3.0）。",
+      "en": "Run MONAI lung nodule candidate detection and jump to the top-scored candidate (image: Armato SG III et al., LIDC-IDRI, TCIA 2015, CC BY 3.0)."
+    },
+    "chinese_ui": false
+  },
+  {
+    "chapter": "segmentation",
+    "section": "manual.segmentation.ctTasks",
+    "name": "lung-radiomics",
+    "sources": {
+      "zh": "tutorials/lung-radiomics-voxplane-2.8.0.gif",
+      "en": "en/tutorials/lung-radiomics-voxplane-2.8.0.gif"
+    },
+    "posters": {
+      "zh": "tutorials/lung-radiomics-voxplane-2.8.0.png",
+      "en": "en/tutorials/lung-radiomics-voxplane-2.8.0.png"
+    },
+    "captions": {
+      "zh": "确认三维病灶掩膜并计算 14 项 PyRadiomics 形状、灰度与纹理指标（数据来源：LIDC-IDRI & Fedorov A et al., DICOM-LIDC-IDRI-Nodules, TCIA 2018, CC BY 3.0）。",
+      "en": "Confirm the 3D lesion mask and extract 14 PyRadiomics shape, intensity, and texture features (data: LIDC-IDRI & Fedorov A et al., DICOM-LIDC-IDRI-Nodules, TCIA 2018, CC BY 3.0)."
+    },
+    "chinese_ui": false
   }
 ]

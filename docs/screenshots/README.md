@@ -2,6 +2,25 @@
 
 VoxPlane 的实际应用界面：当前界面截图与操作动画。[中文首页](../../README.md) · [English README](../../README.en.md)
 
+## 本地 AI 与影像组学
+
+实景界面截图与操作动画（含 `zh-CN` / `en-US` 双语图集、LIDC-IDRI 与 TotalSegmentator 公开示例署名及说明见 [local-ai/README.md](local-ai/README.md)）：
+
+<table>
+<tr>
+<td width="50%"><b>设置 → AI 环境与模型管理</b><br><a href="local-ai/zh-CN/ai-settings.png"><img src="local-ai/zh-CN/ai-settings.png" alt="设置 → AI 环境与模型管理" width="100%"></a></td>
+<td width="50%"><b>CT 多器官分割（TotalSegmentator）</b><br><a href="local-ai/zh-CN/organ-segmentation.gif"><img src="local-ai/zh-CN/organ-segmentation.png" alt="CT 多器官分割" width="100%"></a></td>
+</tr>
+<tr>
+<td width="50%"><b>MONAI 肺结节检测</b><br><a href="local-ai/zh-CN/lung-nodule.gif"><img src="local-ai/zh-CN/lung-nodule.png" alt="MONAI 肺结节检测" width="100%"></a></td>
+<td width="50%"><b>PyRadiomics 14 项病灶影像组学</b><br><a href="local-ai/zh-CN/lung-radiomics.gif"><img src="local-ai/zh-CN/lung-radiomics.png" alt="PyRadiomics 14 项病灶影像组学" width="100%"></a></td>
+</tr>
+<tr>
+<td width="50%"><b>轮廓与「填充＋轮廓」内侧对比边界对照</b><br><a href="local-ai/zh-CN/outline-modes.png"><img src="local-ai/zh-CN/outline-modes.png" alt="仅轮廓与填充＋轮廓内侧对比边界对照" width="100%"></a></td>
+<td width="50%"><b>English Screenshots Index</b><br>详见 <a href="local-ai/README.md">local-ai/README.md</a>（包含 <code>en-US/</code> 完整截图与 GIF）</td>
+</tr>
+</table>
+
 ## 2.8.0 测量与导出
 
 - [在目标切片上查看原位粘贴后的 ROI 统计](roi-in-place-2.8.0.png) · [English](en/roi-in-place-2.8.0.png)
@@ -81,7 +100,7 @@ VoxPlane 的实际应用界面：当前界面截图与操作动画。[中文首�
 
 ### 本地 AI 自动分割 · TotalSegmentator
 
-支持连接独立安装的 TotalSegmentator 环境，对 CT 当前时相进行快速分割，再使用现有工具精修和保存。
+支持在 **设置 → AI** 一键安装或复用已有的 TotalSegmentator 环境，与肾囊肿分析共用本地安装，对 CT 当前时相进行分割并使用现有工具精修与保存。
 
 [![自动分割成功导入与 MPR 叠加（合成模体）](48-ai-complete-voxplane-2.6.0.png)](49-ai-workflow-voxplane-2.6.0.gif)
 

@@ -1407,64 +1407,6 @@ wheels = [
 ]
 
 [[package]]
-name = "voxplane"
-version = "2.8.0"
-source = { editable = "." }
-dependencies = [
-    { name = "highdicom" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "numpy", version = "2.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "py7zr" },
-    { name = "pydicom" },
-    { name = "pyjpegls" },
-    { name = "pylibjpeg" },
-    { name = "pylibjpeg-openjpeg" },
-    { name = "pynetdicom" },
-    { name = "pyside6" },
-    { name = "python-gdcm" },
-    { name = "unrar2-cffi" },
-    { name = "vtk" },
-]
-
-[package.dev-dependencies]
-build = [
-    { name = "dmgbuild", marker = "python_full_version == '3.13.*' and sys_platform == 'darwin'" },
-    { name = "pillow", marker = "python_full_version == '3.13.*'" },
-    { name = "pyinstaller", marker = "python_full_version == '3.13.*'" },
-]
-dev = [
-    { name = "pytest" },
-    { name = "watchfiles" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "highdicom", specifier = ">=0.28.1,<0.29" },
-    { name = "numpy", specifier = ">=2.4.6" },
-    { name = "py7zr", specifier = ">=1.1.3" },
-    { name = "pydicom", specifier = "==3.0.2" },
-    { name = "pyjpegls", specifier = "==1.5.1" },
-    { name = "pylibjpeg", specifier = "==2.1.0" },
-    { name = "pylibjpeg-openjpeg", specifier = "==2.5.0" },
-    { name = "pynetdicom", specifier = "==3.0.4" },
-    { name = "pyside6", specifier = ">=6.9.0" },
-    { name = "python-gdcm", specifier = "==3.2.1" },
-    { name = "unrar2-cffi", specifier = "==0.5.0" },
-    { name = "vtk", specifier = "==9.5.2" },
-]
-
-[package.metadata.requires-dev]
-build = [
-    { name = "dmgbuild", marker = "python_full_version == '3.13.*' and sys_platform == 'darwin'", specifier = "==1.6.7" },
-    { name = "pillow", marker = "python_full_version == '3.13.*'", specifier = "==12.3.0" },
-    { name = "pyinstaller", marker = "python_full_version == '3.13.*'", specifier = "==6.22.2" },
-]
-dev = [
-    { name = "pytest", specifier = ">=9.1.1" },
-    { name = "watchfiles", specifier = ">=1.1.0" },
-]
-
-[[package]]
 name = "setuptools"
 version = "84.0.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1546,6 +1488,64 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/89/8a/684d5abf19f518bc20359c13541cb2cc2a7fa97ab7755e4a55e7c59880bf/unrar2_cffi-0.5.0-cp314-cp314t-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:aa81bf8150a8c50292b9e456528241ed8f3e9c025da7dba42782f5b26665763e", size = 252075, upload-time = "2026-06-06T23:51:44.676Z" },
     { url = "https://files.pythonhosted.org/packages/43/ca/a34439c1f3202487b8829a5b941c6e611c97b6e6530f31b1a81bd9426226/unrar2_cffi-0.5.0-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:075ad64661a3232fc21f92bb3f90cbe67825a44e5f957c546060706fd5a53897", size = 1289028, upload-time = "2026-06-06T23:51:46.252Z" },
     { url = "https://files.pythonhosted.org/packages/72/49/9b94fc2594cf119830465187be60d858b30cdc622b0a769c3eeaaed52c5c/unrar2_cffi-0.5.0-cp314-cp314t-win_amd64.whl", hash = "sha256:b3dfb7f1dfdddbe26101b043f75a891f455a69542779160d3d74822d7da2fe4b", size = 438060, upload-time = "2026-06-06T23:51:47.783Z" },
+]
+
+[[package]]
+name = "voxplane"
+version = "2.9.0"
+source = { editable = "." }
+dependencies = [
+    { name = "highdicom" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "py7zr" },
+    { name = "pydicom" },
+    { name = "pyjpegls" },
+    { name = "pylibjpeg" },
+    { name = "pylibjpeg-openjpeg" },
+    { name = "pynetdicom" },
+    { name = "pyside6" },
+    { name = "python-gdcm" },
+    { name = "unrar2-cffi" },
+    { name = "vtk" },
+]
+
+[package.dev-dependencies]
+build = [
+    { name = "dmgbuild", marker = "python_full_version == '3.13.*' and sys_platform == 'darwin'" },
+    { name = "pillow", marker = "python_full_version == '3.13.*'" },
+    { name = "pyinstaller", marker = "python_full_version == '3.13.*'" },
+]
+dev = [
+    { name = "pytest" },
+    { name = "watchfiles" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "highdicom", specifier = ">=0.28.1,<0.29" },
+    { name = "numpy", specifier = ">=2.4.6" },
+    { name = "py7zr", specifier = ">=1.1.3" },
+    { name = "pydicom", specifier = "==3.0.2" },
+    { name = "pyjpegls", specifier = "==1.5.1" },
+    { name = "pylibjpeg", specifier = "==2.1.0" },
+    { name = "pylibjpeg-openjpeg", specifier = "==2.5.0" },
+    { name = "pynetdicom", specifier = "==3.0.4" },
+    { name = "pyside6", specifier = ">=6.9.0" },
+    { name = "python-gdcm", specifier = "==3.2.1" },
+    { name = "unrar2-cffi", specifier = "==0.5.0" },
+    { name = "vtk", specifier = "==9.5.2" },
+]
+
+[package.metadata.requires-dev]
+build = [
+    { name = "dmgbuild", marker = "python_full_version == '3.13.*' and sys_platform == 'darwin'", specifier = "==1.6.7" },
+    { name = "pillow", marker = "python_full_version == '3.13.*'", specifier = "==12.3.0" },
+    { name = "pyinstaller", marker = "python_full_version == '3.13.*'", specifier = "==6.22.2" },
+]
+dev = [
+    { name = "pytest", specifier = ">=9.1.1" },
+    { name = "watchfiles", specifier = ">=1.1.0" },
 ]
 
 [[package]]

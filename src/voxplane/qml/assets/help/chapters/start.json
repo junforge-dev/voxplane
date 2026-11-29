@@ -65,7 +65,7 @@
     "sections": [
       {
         "title": "CT：经典单帧与 Enhanced CT",
-        "body": "支持经典单帧及 Enhanced CT／Legacy Converted Enhanced CT。共享／逐帧参数决定几何、窗值和缩放；按时相等维度分组。规则 HU 灰度体可用 **2D、平铺、对比、MPR 和 3D**。非 HU／补充彩色派生图支持逐帧查看与数值测量，不开放 HU 分析或体重建。**4D** 当前仍由多个经典 CT 相位序列组成。",
+        "body": "支持经典单帧及 Enhanced CT／Legacy Converted Enhanced CT。共享／逐帧参数决定几何、窗值和缩放；按时相等维度分组。规则 HU 灰度体可用 **2D、平铺、对比、MPR 和 3D**。非 HU／补充彩色派生图或包含灰度填充值冲突（PixelPaddingValue）的 CT 会显示明确适用范围提示，不支持 HU 分析、水模 QA、病灶检测或影像组学计算。**4D** 当前仍由多个经典 CT 相位序列组成。",
         "messageId": "manual.supported-images.section0"
       },
       {

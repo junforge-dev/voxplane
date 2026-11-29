@@ -121,9 +121,35 @@ def test_product_home_is_bilingual_and_keeps_manual_urls(tmp_path):
         assert source.count('class="workflow-card"') == 3
         assert "feature-4d.gif" in source
         assert 'id="ai"' in source and 'href="#ai"' in source
+        assert 'id="lesion-ai"' in source
         assert "TotalSegmentator" in source
         assert "feature-ai-segmentation.gif?v=" in source
+        assert ("feature-organ-segmentation.png?v=" if page.parent == tmp_path else "en-feature-organ-segmentation.png?v=") in source
+        assert ("feature-lung-nodule.png?v=" if page.parent == tmp_path else "en-feature-lung-nodule.png?v=") in source
+        assert ("feature-lung-radiomics.png?v=" if page.parent == tmp_path else "en-feature-lung-radiomics.png?v=") in source
+        assert ("feature-ai-settings.png?v=" if page.parent == tmp_path else "en-feature-ai-settings.png?v=") in source
+        assert "https://doi.org/10.7937/K9/TCIA.2015.LO9QL9SX" in source
+        assert "https://doi.org/10.7937/TCIA.2018.H7UMFURQ" in source
+        assert "https://creativecommons.org/licenses/by/3.0/" in source
+        assert "Jakob Wasserthal" in source
+        assert "Armato SG III" in source
+        assert "Fedorov A" in source
         assert ("一键安装器官分割工具" if page.parent == tmp_path else "install the organ segmentation tool in Settings → AI") in source
+    for code in ("zh", "en"):
+        landing = (tmp_path / f"{code}/index.html").read_text()
+        assert ("影像组学" if code == "zh" else "radiomics") in landing
+        ai_setup_page = (tmp_path / f"{code}/ai-setup.html").read_text()
+        assert "ai-settings-voxplane-2.8.0.png" in ai_setup_page
+        assert f"../assets/tutorials/{code}-organ-segmentation.gif" in ai_setup_page
+        assert "https://creativecommons.org/licenses/by/3.0/" in ai_setup_page
+        seg_page = (tmp_path / f"{code}/segmentation.html").read_text()
+        assert f"../assets/tutorials/{code}-lung-nodule.gif" in seg_page
+        assert f"../assets/tutorials/{code}-lung-radiomics.gif" in seg_page
+        assert "https://doi.org/10.7937/K9/TCIA.2015.LO9QL9SX" in seg_page
+        assert "https://doi.org/10.7937/TCIA.2018.H7UMFURQ" in seg_page
+        cpr_page = (tmp_path / f"{code}/cpr.html").read_text()
+        assert "当前 CPR 导出格式为 PNG" not in cpr_page
+        assert "CSV / PDF" in cpr_page
         assert "feature-water-qa.png" in source
         assert "feature-mtf.png" in source
         assert 'feature-mtf.png?v=' in source

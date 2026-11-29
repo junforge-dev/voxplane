@@ -59,6 +59,14 @@ for media, source in {
 }.items():
     PRODUCT_SCREENSHOTS[media] = source
     PRODUCT_SCREENSHOTS['en-' + media] = 'en/' + source
+for media, rel_path in {
+    'feature-organ-segmentation.png': 'organ-segmentation.png',
+    'feature-lung-nodule.png': 'lung-nodule.png',
+    'feature-lung-radiomics.png': 'lung-radiomics.png',
+    'feature-ai-settings.png': 'ai-settings.png',
+}.items():
+    PRODUCT_SCREENSHOTS[media] = 'local-ai/zh-CN/' + rel_path
+    PRODUCT_SCREENSHOTS['en-' + media] = 'local-ai/en-US/' + rel_path
 # Localized screenshots match the language of each product page.
 for media, source in list(PRODUCT_SCREENSHOTS.items()):
     if not media.startswith('en-') and (ROOT / 'docs/screenshots/en' / source).is_file():
@@ -389,8 +397,8 @@ def render_page(chapter: dict, categories: list[dict], chapters: list[dict], mes
 def render_landing(categories: list[dict], chapters: list[dict], messages: dict[str, str], code: str) -> str:
     language = LANGUAGES[code]
     heading = "操作手册" if code == "zh" else "Manual"
-    description = ("从导入影像到测量、分割与导出，按任务查找操作步骤。" if code == "zh"
-                   else "Find practical steps for importing, viewing, measuring, segmenting, and exporting medical images.")
+    description = ("从导入影像到测量、分割、本地 AI 病灶与影像组学分析及导出，按任务查找操作步骤。" if code == "zh"
+                   else "Find practical steps for importing, viewing, measuring, segmenting, running local AI lesion analysis and radiomics, and exporting medical images.")
     header = site_header(code, "manual")
     routes = load_json(HELP / 'manual.json')['routes']
     cards = []
@@ -427,19 +435,27 @@ PRODUCT_COPY = {
         'pacs_captions': ('DIMSE 连接配置 · 合成数据演示', '本机 DIMSE 实际查询、选择与导入'),
         'pacs_link': '查看 PACS 配置与故障排查',
         'controls_title': '让常用工具更顺手',
-        'controls_body': '按六类视图选择配置，直接拖动图标调整顺序或移入“更多”，保存后在重启时保留；对比模式与图像类型保持独立配置。收藏窗模板可优先显示，列表单独滚动。点击页签栏的最大化按钮或按 F12，收起两侧工具，专注影像。',
+        'controls_body': '按六类视图选择配置，直接拖动图标调整顺序或移入“更多”，并在展开状态高亮显示当前激活工具；保存后在重启时保留，对比模式与图像类型保持独立配置。左侧序列列表以“当前阅片”标出正在查看的序列。收藏窗模板可优先显示，列表单独滚动。空闲绘图工具按 Esc 直接退出返回浏览，按 Q 整体重置前弹出二次确认；点击最大化按钮或按 F12，收起两侧工具专注影像。',
         'controls_captions': ('可视化拖拽工具栏 · 选择、拖动与保存', '最大化视图区 · 隐藏两侧并恢复原布局'),
         'controls_link': '查看工具栏设置教程',
         'favorites_link': '查看窗模板收藏示例',
         "lang": "zh-CN", "title": "VoxPlane · DICOM 医学影像工作台",
-        "description": "跨平台 DICOM 影像工作台：CT/MR/PET 阅片、MPR / CPR 与 3D、融合、测量分割和导出。支持基于 TotalSegmentator 的本地 AI 自动分割。",
+        "description": "跨平台 DICOM 影像工作台：CT/MR/PET 阅片、MPR / CPR 与 3D、融合、测量分割和导出。支持本地 AI 多器官与肾囊肿分割、肺结节检测及 14 项病灶影像组学。",
         "features": "功能", "manual": "操作手册", "language": "English",
         "heading": "让医学影像工作更连贯", "intro": "导入 CT、MR 与 PET 影像，在同一工作区中完成阅片、重建、融合与分析。",
         "download": "下载应用", "explore": "阅读操作手册",
-        "ai_highlight": "本地 AI 自动分割 · TotalSegmentator",
+        "ai_highlight": "本地 AI 分割与病灶分析 · TotalSegmentator · MONAI · PyRadiomics",
         "ai_caption": "合成模体流程演示：失败重试与成功导入；模拟推理输出，不表示模型精度或耗时。",
-        "ai_scope": "安装时优先复用本机已有的 TotalSegmentator 和 CT 快速模型。",
-        "topics": (("导入与工作区", "workflow"), ("PACS 连接", "pacs"), ("AI 自动分割", "ai"), ("阅片与重建", "viewing"), ("PET/CT 融合", "fusion"), ("测量与导出", "analysis"), ("阅片效率", "controls"), ("图像质量分析", "quality")),
+        "organ_caption": "CT 多器官分割实景（TotalSegmentator 示例 CT · Jakob Wasserthal et al.）",
+        "ai_settings_link": "查看设置 → AI 环境与模型管理",
+        "ai_scope": "仅安装/补齐模型时联网（支持清华镜像重试与慢网断点续传），安装后全程离线本机运行、影像不离机；器官与肾囊肿共用 TotalSegmentator（3 mm，Windows x64 / macOS 14+ Apple Silicon，10 GiB，CPU / MPS），MONAI 肺结节使用 CPU / CUDA（4 GiB），PyRadiomics 组学关闭 AI 时也可用（支持 macOS 11+ Intel，2 GiB）。运行中可通过底部全局状态栏「取消任务」随时中止。",
+        "lesion_title": "CT 病灶分析与 14 项影像组学",
+        "lesion_body": "在规则正交、HU 标定的 CT MPR / 4D 中运行 MONAI 肺结节检测（输出三维候选框与置信度评分；可定位、标记复核状态并点击「编辑病灶」手绘三维掩膜）与 TotalSegmentator 肾囊肿分割（直接输出可精修三维掩膜）。病灶组学以固定预设 CT-native-25HU-v1（25 HU 分箱、GLCM 距离 1 个体素、要求三维掩膜每轴至少 2 个体素）提取 4 项形状、8 项灰度与 2 项纹理共 14 项 PyRadiomics 指标并导出 CSV；关闭 AI 时也支持手绘、导入或 2D→MPR 掩膜，修改掩膜自动标记旧报告过期。",
+        "lesion_nodule_caption": "MONAI 肺结节检测候选框与评分",
+        "lesion_radiomics_caption": "PyRadiomics 14 项 CT 病灶影像组学分析",
+        "lesion_link": "查看病灶分析与组学教程",
+        "lesion_attribution": "肺结节与影像组学演示数据来源：Armato SG III et al., LIDC-IDRI (TCIA, 2015) 与 Fedorov A et al., DICOM-LIDC-IDRI-Nodules (TCIA, 2018)（CC BY 3.0）。",
+        "topics": (("导入与工作区", "workflow"), ("PACS 连接", "pacs"), ("AI 分割与组学", "ai"), ("阅片与重建", "viewing"), ("PET/CT 融合", "fusion"), ("测量与导出", "analysis"), ("阅片效率", "controls"), ("图像质量分析", "quality")),
         "workflow_title": "导入与工作区",
         "workflow_intro": "从获取影像到恢复工作状态，常用流程都在同一工作台中完成。",
         "workflow_cards": (
@@ -449,7 +465,7 @@ PRODUCT_COPY = {
         ),
         "workflow_images": (("拖拽 ZIP 压缩包导入", "feature-zip-drag.gif"), ("PACS 检索与序列选择", "feature-pacs.png"), ("保存与恢复工作区", "feature-workspace-overview.png")),
         "cpr_title": "沿路径查看曲面与横截面",
-        "cpr_body": "在 CT 或 MR 参考影像中逐点绘制路径，按毫米定位横截面。完成路径后按 V 在参考图和结果间切换。可标记沿线距离区间，查看采样范围，或返回已有测量的历史切面。路径支持编辑、撤销与工作区保存；物理测量在参考图和横截面完成。",
+        "cpr_body": "在 CT 或 MR 参考影像中逐点绘制路径，按毫米定位横截面。完成路径后按 V 在参考图和结果间切换。可标记沿线距离区间，查看采样范围，或返回已有测量的历史切面，并导出 CPR CSV / PDF 测量报告。路径支持编辑、撤销与工作区保存；物理测量在参考图和横截面完成。",
         "cpr_caption": "手动 CPR：参考平面、曲面图和横截面联动",
         "alt_cpr": "CPR 曲面重建与路径编辑界面",
         "viewing_title": "从二维切片到三维重建",
@@ -458,9 +474,9 @@ PRODUCT_COPY = {
         "fusion_body": "并排查看 CT、PET、融合与 MIP 视图，调整融合比例，并在需要时进行手动刚性配准。",
         "analysis_title": "测量、分割与结果交换",
         "ai_title": "本地 AI 自动分割 · TotalSegmentator",
-        "ai_body": "在设置的 AI 页启用本地 AI，一键安装器官分割工具。在 CT 的 MPR / 4D 中选择器官并分割当前时相。结果可继续精修、撤销并随工作区保存。",
+        "ai_body": "在设置的 AI 页启用本地 AI，一键安装器官分割工具（仅适用于规则正交、HU 标定的 CT；自动结果需人工核查精修）。器官分割与肾囊肿分析共用本地 TotalSegmentator；在 CT 的 MPR / 4D 中选择器官并在本机离线分割当前时相，支持大权重断点续传与底部全局状态栏「取消任务」中止。结果可用画笔／橡皮及「填充＋轮廓」自动对比边界继续精修、撤销并随工作区保存。",
         "ai_link": "配置与使用教程",
-        "analysis_body": "通过可见预览设置截图与报告预设，选择图像大小、叠加、匿名及报告版式；截图保存前核对实际输出。复制粘贴选中的测量与标注，在列表中管理和定位长度、角度、曲线与 ROI 测量，导出附对应参考图的 PDF；支持阈值分割、画笔／橡皮精修、连通区域处理、轮廓与不透明度调节及 VOI 分析，通过 DICOM SEG 或 NRRD 与 Slicer 交换分割，并可导出 DICOM SR。",
+        "analysis_body": "通过可见预览设置截图与统一范围的报告预设，选择图像大小、叠加、匿名及报告版式；匿名 DICOM 导出保留 StackID 与 ConvolutionKernel；截图保存前核对实际输出。复制粘贴选中的测量与标注，管理长度、角度、曲线与 ROI 测量并导出附参考图的 PDF；支持 2D→MPR 定向分割导入、阈值分割、画笔／橡皮精修、「填充＋轮廓」内侧对比边界显示、连通区域处理及 VOI 分析，通过带 AUTOMATIC 元数据的 DICOM SEG 或 NRRD 与 Slicer 交换分割，并可导出 DICOM SR。",
         "viewing_caption": "MR 原始切片阅片", "viewing_4d_caption": "CT 多时相 4D 播放",
         "fusion_caption": "PET/CT 联动融合", "analysis_caption": "画笔、橡皮与撤销重做",
         "quality_title": "CT 图像质量分析",
@@ -476,7 +492,7 @@ PRODUCT_COPY = {
         "alt_analysis": "VoxPlane 中的 MPR 分割与统计面板",
         "measurement_caption": "ROI 统计与测量结果列表",
         "appearance_title": "适合你的外观与操作习惯",
-        "appearance_body": "界面可跟随系统切换深浅色，也可固定为深色、中性深灰或浅色。可调整界面大小、鼠标操作和工具快捷键。四角信息支持全局默认与视口覆盖；正方形视口可自动调整应用窗口。",
+        "appearance_body": "界面可跟随系统切换深浅色，也可固定为深色、中性深灰或浅色；提供简体中文、English 与 Português (Brasil) 三语界面。可调整界面大小、鼠标操作和工具快捷键。四角信息支持全局默认与视口覆盖；正方形视口可自动调整应用窗口。",
         "appearance_captions": ("深色", "中性深灰", "浅色"),
     },
     "en": {
@@ -486,19 +502,27 @@ PRODUCT_COPY = {
         'pacs_captions': ('DIMSE connection settings · synthetic-data demonstration', 'Real query, selection and import with a local DIMSE peer'),
         'pacs_link': 'PACS setup and troubleshooting',
         'controls_title': 'Keep your reading tools within reach',
-        'controls_body': 'Choose one of six view categories, drag icons to reorder or move them into More, and save the arrangement for future sessions. Comparison modes and image types retain independent configurations. Favorite window presets appear first and their list scrolls independently. Use the tab-bar maximize button or F12 to hide both sidebars and focus on the images.',
+        'controls_body': 'Choose one of six view categories, drag icons to reorder or move them into More while keeping active tools highlighted inside More, and save the arrangement for future sessions. Comparison modes and image types retain independent configurations. The sidebar highlights active series with a Viewing badge. Favorite window presets appear first and scroll independently. Press Esc to exit idle drawing tools, or Q for confirmation before clearing measurements; use the maximize button or F12 to hide sidebars.',
         'controls_captions': ('Visual toolbar editing · choose, drag and save', 'Maximize the image area and restore the previous layout'),
         'controls_link': 'Toolbar settings guide',
         'favorites_link': 'View favorite window presets',
         "lang": "en-US", "title": "VoxPlane · DICOM imaging workspace",
-        "description": "A cross-platform DICOM workspace for CT/MR/PET, MPR, 3D, fusion, segmentation and export. Supports local AI auto-segmentation with TotalSegmentator.",
+        "description": "A cross-platform DICOM workspace for CT/MR/PET, MPR, 3D, fusion, segmentation and export. Supports local AI multi-organ & renal cyst segmentation, lung nodule detection, and 14-feature CT lesion radiomics.",
         "features": "Features", "manual": "Manual", "language": "简体中文",
         "heading": "A connected workspace for medical imaging", "intro": "Import CT, MR, and PET studies, then view, reconstruct, fuse, and analyze them in one workspace.",
         "download": "Download", "explore": "Read the manual",
-        "ai_highlight": "Local AI segmentation · TotalSegmentator",
+        "ai_highlight": "Local AI segmentation & lesion analysis · TotalSegmentator · MONAI · PyRadiomics",
         "ai_caption": "Synthetic phantom workflow demo: failure, retry and successful import. Simulated inference output; not model accuracy or runtime.",
-        "ai_scope": "Setup reuses a compatible local TotalSegmentator installation and CT fast model when available.",
-        "topics": (("Import & workspace", "workflow"), ("PACS connections", "pacs"), ("AI segmentation", "ai"), ("Viewing & reconstruction", "viewing"), ("PET/CT fusion", "fusion"), ("Measurement & export", "analysis"), ("Reading controls", "controls"), ("Image-quality analysis", "quality")),
+        "organ_caption": "Live CT multi-organ segmentation (TotalSegmentator reference CT · Jakob Wasserthal et al.)",
+        "ai_settings_link": "View Settings → AI environment and model manager",
+        "ai_scope": "Network access is only for setup (PyPI mirror fallback & byte-range resumption); inference runs locally offline so images stay on your machine. Organ/renal cyst analysis shares TotalSegmentator (3 mm, Windows x64 / macOS 14+ Apple Silicon, 10 GiB, CPU / MPS), MONAI lung nodules run on CPU / CUDA (4 GiB), and PyRadiomics radiomics (Windows x64 / macOS 11+ Intel or Apple Silicon, 2 GiB) works even with AI switched off. Stop tasks anytime via Cancel task in the bottom global status bar.",
+        "lesion_title": "CT lesion analysis and 14-feature radiomics",
+        "lesion_body": "On regular orthogonal HU-calibrated CT MPR / 4D views, run MONAI lung nodule detection (outputs 3D boxes and confidence scores; locate, record review status, and click Edit lesion to outline a 3D mask before radiomics) and TotalSegmentator renal cyst segmentation (outputs editable 3D masks). Using fixed preset CT-native-25HU-v1 (native voxels, 25 HU bins, 1-voxel GLCM distance; requires >= 2 voxels on every axis), PyRadiomics extracts 14 features (4 shape, 8 intensity, 2 GLCM) with CSV export—also supporting manual or 2D→MPR masks with AI off, flagging stale reports after edits.",
+        "lesion_nodule_caption": "MONAI lung nodule candidate detection and scores",
+        "lesion_radiomics_caption": "PyRadiomics 14-feature CT lesion radiomics",
+        "lesion_link": "CT lesion & radiomics tutorial",
+        "lesion_attribution": "Lung nodule and radiomics demo imagery: Armato SG III et al., LIDC-IDRI (TCIA, 2015) and Fedorov A et al., DICOM-LIDC-IDRI-Nodules (TCIA, 2018) (CC BY 3.0).",
+        "topics": (("Import & workspace", "workflow"), ("PACS connections", "pacs"), ("AI & radiomics", "ai"), ("Viewing & reconstruction", "viewing"), ("PET/CT fusion", "fusion"), ("Measurement & export", "analysis"), ("Reading controls", "controls"), ("Image-quality analysis", "quality")),
         "workflow_title": "Import and workspace",
         "workflow_intro": "Bring images in, then pick up your work where you left off.",
         "workflow_cards": (
@@ -508,7 +532,7 @@ PRODUCT_COPY = {
         ),
         "workflow_images": (("Drag a ZIP archive to import", "feature-zip-drag.gif"), ("PACS search and series selection", "feature-pacs.png"), ("Save and restore a workspace", "feature-workspace-overview.png")),
         "cpr_title": "Follow a path through curved and cross-sectional views",
-        "cpr_body": "Trace a path on CT or MR images and enter a distance in mm to locate a cross-section. Press V to switch between references and results, mark a centerline interval, or inspect sampling guides. Select a saved measurement to return to its original plane. Edit or undo path changes and save them in a workspace. Physical measurements use reference planes and cross-sections.",
+        "cpr_body": "Trace a path on CT or MR images and enter a distance in mm to locate a cross-section. Press V to switch between references and results, mark a centerline interval, or inspect sampling guides. Select a saved measurement to return to its original plane, and export CPR CSV/PDF measurement reports. Edit or undo path changes and save them in a workspace. Physical measurements use reference planes and cross-sections.",
         "cpr_caption": "Manual CPR with linked reference planes, curved image, and cross-section",
         "alt_cpr": "CPR reconstruction and path editing interface",
         "viewing_title": "From 2D slices to 3D reconstruction",
@@ -517,9 +541,9 @@ PRODUCT_COPY = {
         "fusion_body": "See linked CT, PET, fused, and MIP views, adjust blending, and perform manual rigid registration when needed.",
         "analysis_title": "Measurement, segmentation, and DICOM results",
         "ai_title": "Local AI segmentation · TotalSegmentator",
-        "ai_body": "Enable local AI and install the organ segmentation tool in Settings → AI. Select organs in CT MPR / 4D and segment the current phase in fast mode. Refine, undo, and save results in a workspace.",
+        "ai_body": "Enable local AI and install the organ segmentation tool in Settings → AI (for regular orthogonal, HU-calibrated CT only; automatic results require human verification). Organ segmentation and renal cyst analysis share one local TotalSegmentator setup with offline inference, byte-range resumable downloads, and Cancel task in the bottom global status bar. Select organs in CT MPR / 4D, segment the current phase, refine with paint/erase and Fill + outline contrast backing, undo, and save in a workspace.",
         "ai_link": "Setup and workflow guide",
-        "analysis_body": "Configure screenshot and report presets with visible previews for image size, overlays, privacy, and page layout; review actual screenshots before saving. Copy and paste selected measurements or annotations; manage and locate length, angle, curve, and ROI measurements in a list, then export PDF reports with matching reference images. Refine segments with paint, erase, and connected-region tools; adjust outlines and fill opacity. Use thresholding and VOI analysis, exchange segments with Slicer through NRRD or DICOM SEG, and export DICOM SR.",
+        "analysis_body": "Configure screenshot and unified-scope report presets with visible previews for image size, overlays, privacy, and page layout; anonymized DICOM export preserves StackID and ConvolutionKernel. Copy and paste selected measurements or annotations; manage length, angle, curve, and ROI measurements and export PDF reports with matching reference images. Support directed 2D→MPR segment import, thresholding, paint/erase, 1-pixel contrast outline backing in Fill + outline mode, connected-region tools, and VOI analysis; exchange segments via NRRD or DICOM SEG (with AUTOMATIC algorithm metadata), and export DICOM SR.",
         "viewing_caption": "MR original-slice viewing", "viewing_4d_caption": "Multi-phase CT 4D playback",
         "fusion_caption": "Linked PET/CT fusion", "analysis_caption": "Paint, erase, undo and redo",
         "quality_title": "CT image-quality analysis",
@@ -535,7 +559,7 @@ PRODUCT_COPY = {
         "alt_analysis": "MPR segmentation and statistics panel in VoxPlane",
         "measurement_caption": "ROI statistics and measurement list",
         "appearance_title": "Appearance and controls",
-        "appearance_body": "Follow the system appearance or choose a fixed dark, neutral gray, or light theme. Customize interface size, mouse bindings, and tool shortcuts. Corner overlays use a global default with viewport overrides; a square viewport can resize the application window. Preferences persist after restart.",
+        "appearance_body": "Follow the system appearance or choose a fixed dark, neutral gray, or light theme, with full Simplified Chinese, English, and Brazilian Portuguese UI localization. Customize interface size, mouse bindings, and tool shortcuts. Corner overlays use a global default with viewport overrides; a square viewport can resize the application window.",
         "appearance_captions": ("Dark", "Neutral gray", "Light"),
     },
 }
@@ -572,10 +596,28 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
                           if release["version"] == "2.1.3" else "")
     ai_image = localized_image_asset(prefix, "feature-ai-segmentation.gif")
     ai_still = ", ".join(f"{url} {width}w" for width, url in localized_image_sources(prefix, "feature-ai-segmentation.png"))
-    feature_rows = [f'''<section class="product-feature product-feature-wide" id="ai">
+    organ_image = localized_image_asset(prefix, "feature-organ-segmentation.png")
+    ai_settings_url = localized_image_asset(prefix, "feature-ai-settings.png")
+    nodule_image = localized_image_asset(prefix, "feature-lung-nodule.png")
+    radiomics_image = localized_image_asset(prefix, "feature-lung-radiomics.png")
+    ts_ref_label = "示例 CT · Jakob Wasserthal et al., TotalSegmentator" if code == "zh" else "Reference CT · Jakob Wasserthal et al., TotalSegmentator"
+    ts_license_label = "许可说明" if code == "zh" else "License"
+    lesion_links = (
+        f'<a href="{prefix}{code}/segmentation.html#step-14">{escape(copy["lesion_link"])}</a> · '
+        '<a href="https://doi.org/10.7937/K9/TCIA.2015.LO9QL9SX" target="_blank" rel="noopener">Armato SG III et al., LIDC-IDRI (TCIA, 2015)</a> · '
+        '<a href="https://doi.org/10.7937/TCIA.2018.H7UMFURQ" target="_blank" rel="noopener">Fedorov A et al., DICOM-LIDC-IDRI-Nodules (TCIA, 2018)</a> · '
+        '<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>'
+    )
+    feature_rows = [
+        f'''<section class="product-feature product-feature-wide" id="ai">
 <div class="product-feature-copy"><h2>{escape(copy["ai_title"])}</h2><p>{escape(copy["ai_body"])}</p></div>
-<figure><a href="{ai_image}" target="_blank" rel="noopener"><picture><source media="(prefers-reduced-motion: reduce)" srcset="{ai_still}" sizes="{PRODUCT_IMAGE_SIZES["wide"]}"><img {localized_image_attributes(prefix, "feature-ai-segmentation.gif", "wide")} {localized_image_size("feature-ai-segmentation.gif")} alt="{escape(copy["ai_caption"])}" loading="lazy"></picture></a><figcaption>{escape(copy["ai_caption"])}</figcaption></figure>
-<div class="ai-details"><p>{escape(copy["ai_scope"])}</p><a href="{prefix}{code}/ai-setup.html">{escape(copy["ai_link"])}</a></div></section>''']
+<div class="feature-media-grid"><figure><a href="{ai_image}" target="_blank" rel="noopener"><picture><source media="(prefers-reduced-motion: reduce)" srcset="{ai_still}" sizes="{PRODUCT_IMAGE_SIZES["half"]}"><img {localized_image_attributes(prefix, "feature-ai-segmentation.gif")} {localized_image_size("feature-ai-segmentation.gif")} alt="{escape(copy["ai_caption"])}" loading="lazy"></picture></a><figcaption>{escape(copy["ai_caption"])}</figcaption></figure><figure><a href="{organ_image}" target="_blank" rel="noopener"><img {localized_image_attributes(prefix, "feature-organ-segmentation.png")} {localized_image_size("feature-organ-segmentation.png")} alt="{escape(copy["organ_caption"])}" loading="lazy"></a><figcaption>{escape(copy["organ_caption"])}</figcaption></figure></div>
+<div class="ai-details"><p>{escape(copy["ai_scope"])}</p><a href="{ai_settings_url}" target="_blank" rel="noopener">{escape(copy["ai_settings_link"])}</a> · <a href="{prefix}{code}/ai-setup.html">{escape(copy["ai_link"])}</a> · <a href="https://github.com/wasserth/TotalSegmentator/blob/master/tests/reference_files/example_ct.nii.gz" target="_blank" rel="noopener">{ts_ref_label}</a> (<a href="https://github.com/wasserth/TotalSegmentator#license" target="_blank" rel="noopener">{ts_license_label}</a>)</div></section>''',
+        f'''<section class="product-feature product-feature-wide" id="lesion-ai">
+<div class="product-feature-copy"><h2>{escape(copy["lesion_title"])}</h2><p>{escape(copy["lesion_body"])}</p></div>
+<div class="feature-media-grid"><figure><a href="{nodule_image}" target="_blank" rel="noopener"><img {localized_image_attributes(prefix, "feature-lung-nodule.png")} {localized_image_size("feature-lung-nodule.png")} alt="{escape(copy["lesion_nodule_caption"])}" loading="lazy"></a><figcaption>{escape(copy["lesion_nodule_caption"])}</figcaption></figure><figure><a href="{radiomics_image}" target="_blank" rel="noopener"><img {localized_image_attributes(prefix, "feature-lung-radiomics.png")} {localized_image_size("feature-lung-radiomics.png")} alt="{escape(copy["lesion_radiomics_caption"])}" loading="lazy"></a><figcaption>{escape(copy["lesion_radiomics_caption"])}</figcaption></figure></div>
+<div class="ai-details"><p>{escape(copy["lesion_attribution"])}</p>{lesion_links}</div></section>''',
+    ]
     # New workflow captures have real, separately recorded English interfaces.
     media_prefix = 'en-' if code == 'en' else ''
     workflow_features = {}

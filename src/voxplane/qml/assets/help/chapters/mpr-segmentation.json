@@ -26,12 +26,12 @@
       },
       {
         "title": "导出 SEG",
-        "body": "完成分割并等待统计后，选择 **导出 → 导出 SEG**。导出当前标签页、当前时相的所有分割。同一源网格的区域合并为多区域二值 SEG，重叠部分分别保留；大数据按内存预算分批。空分割需先调整阈值或范围。",
+        "body": "完成分割并等待统计后，选择 **导出 → 导出 SEG**。导出当前标签页、当前时相的所有分割。同一源网格的区域合并为多区域二值 SEG，重叠部分分别保留，AI 自动生成的分割会记录 `AUTOMATIC` 算法元数据；大数据按内存预算分批。空分割需先调整阈值或范围。若源 DICOM 缺少或存在不一致的 `FrameOfReferenceUID`，软件会明确说明原因并提示改用 NRRD 或完整原始序列。",
         "messageId": "manual.segmentation.section4"
       },
       {
         "title": "导入与管理 SEG",
-        "body": "左侧导入原始 DICOM，打开对应 MPR / 4D 和时相，再通过右侧导入分割。支持原网格匹配的二值、多区域和重叠 SEG。可改名、换色、显隐、精修或删除，支持撤销与工作区保存。",
+        "body": "左侧导入原始 DICOM 后，既可手动打开对应 MPR / 4D 和时相，也可直接在 2D 分割入口点击 **在 MPR 中打开并导入** 自动定位目标切面并进入 **导入分割**。支持原网格匹配的二值、多区域和重叠 SEG，缺少 `FrameOfReferenceUID` 时提供清晰引导。可改名、换色、显隐、精修或删除，支持撤销与工作区保存。",
         "messageId": "manual.segmentation.section5"
       },
       {
@@ -46,7 +46,7 @@
       },
       {
         "title": "轮廓与填充显示",
-        "body": "展开分割面板的 **显示**，选择 **填充 / 轮廓 / 填充＋轮廓**。默认填充＋轮廓、填充不透明度 30%；滑块 0–100%，数值越高遮挡越强。仅轮廓模式下滑块禁用，原值保留。轮廓显示当前切面实际掩膜的内侧像素边界，包括孔洞和独立区域；不做平滑。设置作用于当前页签所有分割（4D 各时相共用），不影响其他页签或 VOI。显示设置随工作区保存，不改变掩膜、统计和 SEG / NRRD 导出；隐藏仍由各分割的显隐按钮控制。",
+        "body": "展开分割面板的 **显示**，选择 **填充 / 轮廓 / 填充＋轮廓**。默认填充＋轮廓、填充不透明度 30%；滑块 0–100%，数值越高遮挡越强，仅轮廓模式下滑块禁用并保留原值。轮廓显示当前切面实际掩膜的内侧像素边界（含孔洞与独立区域，不做平滑）；在 **填充＋轮廓** 模式下，软件还会在分割边界内侧自动绘制一像素高对比度内衬线以增强辨识度（单像素孤岛与极细结构保留原色）。设置作用于当前页签所有分割（4D 各时相共用）并随工作区保存，不改变掩膜、统计或 SEG / NRRD 导出。",
         "messageId": "manual.segmentation.section9"
       },
       {
@@ -56,7 +56,7 @@
       },
       {
         "title": "本地自动分割：环境",
-        "body": "在 **设置 → AI** 中打开 **启用本地 AI**，点击 **CT 器官与病灶分割** 旁的 **一键安装**。软件优先复用本机可用的环境和模型，缺少的部分会自动下载。\n\n如需手动指定 Python、模型目录或计算设备，在 CT 的 **MPR / 4D → 分割 → 自动分割 → 高级配置** 中选择，再点击 **检测环境**。\n\n模型目录应包含 Dataset297_TotalSegmentator_total_3mm_1559subj，也可选择该模型、训练器或 fold_0 目录，软件会识别其上级目录。检测检查依赖、调用接口、设备、模型文件及 JSON 配置；不会运行分割，不保证显存充足或权重文件无损，不安装依赖或下载模型。**自动** 依次选择 CUDA、Apple MPS、CPU。保存的设备若不可用会明确标注，需改选，不会静默替换。\n\n已实测组合为 TotalSegmentator 2.18.0、macOS / MPS。其他版本或平台即使接口检查通过，也显示尚未实测；接口或 CT 快速模型变化时拒绝使用。升级环境后请重新检测，并用样例复核分割和空间位置。Windows 环境发现有自动化覆盖，尚未完成 Windows 实机验收。",
+        "body": "在 **设置 → AI** 中打开 **启用本地 AI**，点击 **CT 器官与病灶分割** 旁的 **一键安装**。软件优先复用本机可用的环境和模型，缺少的部分按字节分段校验下载并支持慢网断点续传。\n\n如需手动指定 Python、模型目录或计算设备，在 CT 的 **MPR / 4D → 分割 → 自动分割 → 高级配置** 中选择，再点击 **检测环境**。\n\n模型目录应包含 Dataset297_TotalSegmentator_total_3mm_1559subj，也可选择该模型、训练器或 fold_0 目录，软件会识别其上级目录。检测检查依赖、调用接口、设备、模型文件及 JSON 配置；不会运行分割，不保证显存充足或权重文件无损，不安装依赖或下载模型。**自动** 依次选择 CUDA、Apple MPS、CPU。保存的设备若不可用会明确标注，需改选，不会静默替换。\n\n已实测组合为 TotalSegmentator 2.18.0、macOS / MPS。其他版本或平台即使接口检查通过，也显示尚未实测；接口或 CT 快速模型变化时拒绝使用。升级环境后请重新检测，并用样例复核分割和空间位置。Windows 环境发现有自动化覆盖，尚未完成 Windows 实机验收。",
         "messageId": "manual.segmentation.auto0"
       },
       {
@@ -66,12 +66,12 @@
       },
       {
         "title": "本地自动分割：结果与取消",
-        "body": "运行时可继续浏览；切换时相或正在编辑时，结果暂存，返回目标时相并结束编辑后导入。关闭目标或替换数据会丢弃结果。可取消，失败和取消均不导入半成品；详细原因与日志位于 **详情**。不会因 GPU 失败自动改用 CPU。\n\n全部校验通过后，结果一次性追加；重复运行不会覆盖原分割，整批支持撤销重做。未检出的器官跳过提示。可继续改名、换色、显隐、调整轮廓/透明度和画笔精修，保存工作区或导出 SEG / NRRD。工作区恢复无需 TotalSegmentator，也不会重新计算。自动结果需由使用者核查和精修。\n\n成功导入后，部位选择和详情弹窗自动关闭，显示分割结果；面板保留完成数量及未检出部位提示。失败时，部位选择弹窗保持打开并显示具体原因，保留已选部位，可查看详细日志并重试。",
+        "body": "运行时可继续浏览；切换时相或正在编辑时，结果暂存，返回目标时相并结束编辑后导入。关闭目标或替换数据会丢弃结果。可随时在弹窗或主窗口 **底部全局状态栏的「取消任务」** 中止，失败和取消均不导入半成品；详细原因与日志位于 **详情**。不会因 GPU 失败自动改用 CPU。\n\n全部校验通过后，结果一次性追加；重复运行不会覆盖原分割，整批支持撤销重做。未检出的器官跳过提示。可继续改名、换色、显隐、调整轮廓/透明度和画笔精修，保存工作区或导出 SEG / NRRD。工作区恢复无需 TotalSegmentator，也不会重新计算。自动结果需由使用者核查和精修。\n\n成功导入后，部位选择和详情弹窗自动关闭，显示分割结果；面板保留完成数量及未检出部位提示。失败时，部位选择弹窗保持打开并显示具体原因，保留已选部位，可查看详细日志并重试。",
         "messageId": "manual.segmentation.auto2"
       },
       {
-        "title": "分析与复核 CT 病灶",
-        "body": "在**设置 → AI** 中启用本地 AI，找到要做的任务，安装该任务所需的工具。使用同一工具的任务可共用一次安装。仅启用开关不会下载。打开具有 HU 定标的 CT MPR 或 4D 视图，在病灶分析中选择任务。查看肺结节候选框与评分，或精修肾囊肿候选掩膜。确认掩膜后即可计算组学；关闭 AI 时也可分析手绘或导入的掩膜。保存工作区可在下次打开时继续复核。",
+        "title": "分析 CT 病灶与 14 项影像组学",
+        "body": "在 **设置 → AI** 启用本地 AI 并安装 **CT 器官与病灶分割**（TotalSegmentator，10 GiB，CPU / Apple MPS）或 **CT 病灶候选检测**（MONAI，4 GiB，CPU／可用 CUDA），也可在 CT 的 **CT AI 分析** 侧栏点击 **安装并分析**；**病灶组学**（PyRadiomics，2 GiB，CPU，支持 macOS 11+ Intel）可在关闭 AI 时独立安装和使用。仅安装时联网（支持清华镜像与慢网字节范围断点续传），分析全程离线本机运行、影像不离机，耗时任务可通过 **底部全局状态栏的「取消任务」** 随时中止。\n\n仅适用于规则正交、具备 HU 标定且无灰度填充冲突的 CT MPR 或 4D 页签（不支持 MR、PET、2D 及非 HU 影像）。两项任务的输出形态不同：**肺结节候选（MONAI）** 输出**三维候选框与置信度评分**（不自动生成掩膜），支持定位、隐藏候选框与 `待复核 / 已保留 / 已排除` 复核记录，如需提取组学请先点击 **编辑病灶**（可用三维球形画笔）勾画或导入三维分割；**肾囊肿候选（TotalSegmentator）** 直接输出**可精修的三维候选掩膜**。可在侧栏切换历次运行，保存工作区保留结果与复核状态。\n\n在 **病灶组学** 中确认与源 CT 对齐的三维掩膜——前景须在 **层 × 行 × 列三个方向各覆盖至少 2 个体素**（单层二维 ROI 无法计算三维组学）。软件以固定预设 `CT-native-25HU-v1`（原始体素网格、**25 HU** 分箱、512 分箱上限、GLCM 距离 **1 个体素**）计算 **14 项指标**：形状 4 项（体素体积、网格体积、表面积、球形度）、一阶灰度统计 8 项（最低／P10／平均／中位／P90／最高 CT 值、方差、灰度熵）、GLCM 纹理 2 项（对比度、联合能量）；导出 CSV 附带版本、预设、间距与局限说明（关闭 AI 时同样支持手绘、导入或 2D→MPR 掩膜），修改掩膜后旧报告自动标为过期。",
         "messageId": "manual.segmentation.ctTasks"
       }
     ],
@@ -85,6 +85,28 @@
     "caption": "合成模体流程演示：失败保留选择供重试，成功导入后关闭弹窗并显示结果；不代表模型精度或耗时。",
     "icon": "segmentation",
     "example": "ai-workflow-voxplane-2.6.0.gif",
+    "references": [
+      {
+        "title": "MONAI · Lung Nodule CT Detection",
+        "url": "https://huggingface.co/MONAI/lung_nodule_ct_detection"
+      },
+      {
+        "title": "PyRadiomics Documentation",
+        "url": "https://pyradiomics.readthedocs.io/"
+      },
+      {
+        "title": "Armato SG III et al., LIDC-IDRI (TCIA, 2015)",
+        "url": "https://doi.org/10.7937/K9/TCIA.2015.LO9QL9SX"
+      },
+      {
+        "title": "Fedorov A et al., DICOM-LIDC-IDRI-Nodules (TCIA, 2018)",
+        "url": "https://doi.org/10.7937/TCIA.2018.H7UMFURQ"
+      },
+      {
+        "title": "Creative Commons Attribution 3.0 (CC BY 3.0)",
+        "url": "https://creativecommons.org/licenses/by/3.0/"
+      }
+    ],
     "prerequisites": "打开支持的 MPR/4D；确认源影像和当前时相。",
     "outcome": "创建并检查分割，精修后保存或交换结果。"
   },
@@ -201,18 +223,18 @@
   {
     "id": "ai-setup",
     "category": "mpr-segmentation",
-    "title": "准备并运行本地自动分割",
-    "summary": "准备独立环境与模型，运行一次 CT 分割并核对结果。",
+    "title": "准备并运行本地 AI 分割与病灶分析",
+    "summary": "在设置中一键安装或复用本地环境，运行器官分割、肺结节检测、肾囊肿分析与影像组学，并核对结果。",
     "icon": "segmentation",
     "sections": [
       {
         "title": "1. 启用并安装",
-        "body": "在 **设置 → AI** 中打开 **启用本地 AI**，点击 **CT 器官与病灶分割** 旁的 **一键安装**。软件优先复用本机可用的环境和模型，缺少的部分会自动下载。",
+        "body": "在 **设置 → AI → CT 自动分析** 打开 **启用本地 AI**，可按需一键安装 **CT 器官与病灶分割**（TotalSegmentator 3 mm 快速模型，器官分割与肾囊肿分析共用；需 **10 GiB** 空间，托管环境支持 **CPU / Apple MPS**）或 **CT 病灶候选检测**（MONAI `lung_nodule_ct_detection`；需 **4 GiB** 空间，使用 **CPU**，可用硬件支持 CUDA，不使用 Apple MPS）。这两项支持 **Windows x64 与 macOS 14+ Apple Silicon**。\n\n**病灶组学**（PyRadiomics；需 **2 GiB** 空间，使用 **CPU**）位于 **设置 → AI** 的独立区块，额外支持 **macOS 11+ Intel Mac**，且关闭本地 AI 开关时也可直接安装和使用。仅首次安装／补齐模型时联网（安装包支持清华 PyPI 镜像自动重试，模型权重带 SHA-256 校验并支持慢网字节范围断点续传）；单独打开开关不会下载任何文件。",
         "messageId": "manual.ai-setup.section0"
       },
       {
         "title": "2. 确认安装状态",
-        "body": "当按钮显示 **已安装**，即可打开 CT 运行分割。器官分割和肾囊肿分析共用这一套工具。",
+        "body": "当对应条目显示 **已安装**，即可在本地**全程离线**运行推理或组学提取，所有影像数据始终保留在本机。功能仅适用于规则正交、具备有效 HU 标定且无灰度填充冲突的 CT（MPR / 4D 当前时相），不支持 MR、PET、普通 2D、非 HU 或含无效填充像素的影像；器官分割与肾囊肿分析共用同一套 TotalSegmentator 安装。",
         "messageId": "manual.ai-setup.section1"
       },
       {
@@ -222,7 +244,7 @@
       },
       {
         "title": "4. 运行一次分割",
-        "body": "在 CT **MPR / 4D → 分割** 顶部点击 **自动分割**，核对序列及时相，选择器官并开始。输入为当前时相完整原始 HU 体数据，不是屏幕上裁剪或调窗后的画面。",
+        "body": "在 CT 的 **MPR / 4D → 分割** 顶部点击 **自动分割** 选择器官并开始，或在左侧／工具栏打开 **CT AI 分析**（选择肺结节候选检测、肾囊肿分割或两项依次运行）与 **病灶组学**（使用固定预设 `CT-native-25HU-v1` 提取 14 项指标）。输入均为当前时相完整原始 HU 体数据，不受屏幕裁剪或调窗影响；自动结果供研究与辅助核查，使用前需人工确认与精修。",
         "messageId": "manual.ai-setup.section3"
       },
       {
@@ -232,7 +254,7 @@
       },
       {
         "title": "失败或完成后没看到结果",
-        "body": "失败时保留部位选择，查看 **详情** 中的具体错误。检查环境、模型、设备与内存，处理后重试；GPU 失败不会自动切 CPU。\n\n切换过页签或时相时，返回运行目标并结束当前编辑，等待导入。取消不会导入半成品。恢复已保存工作区不需要重新运行 AI。",
+        "body": "失败时保留部位或任务选择，查看 **详情** 中的具体错误。检查环境、模型、设备与内存，处理后重试；GPU 失败不会自动切 CPU。下载权重或长耗时推理期间，可通过主窗口 **底部全局状态栏的「取消任务」** 随时中止，失败与取消均不会导入半成品。\n\n切换过页签或时相时，返回运行目标并结束当前编辑，等待导入。恢复已保存工作区不需要重新运行 AI。",
         "messageId": "manual.ai-setup.section5"
       }
     ],
@@ -241,12 +263,41 @@
       "faq",
       "export"
     ],
+    "example": "ai-settings-voxplane-2.8.0.png",
     "prerequisites": "需要支持重建且具有 HU 标定的 CT。首次安装缺少的组件时需要联网。",
-    "outcome": "准备独立环境与模型，运行一次 CT 分割并核对结果。",
+    "outcome": "完成本地 AI 环境准备，运行 CT 器官或病灶分析与 14 项组学计算，并核对与保存结果。",
     "references": [
       {
         "title": "TotalSegmentator · Installation / Model weights",
         "url": "https://github.com/wasserth/TotalSegmentator#installation"
+      },
+      {
+        "title": "Jakob Wasserthal et al., TotalSegmentator Reference CT (example_ct.nii.gz)",
+        "url": "https://github.com/wasserth/TotalSegmentator/blob/master/tests/reference_files/example_ct.nii.gz"
+      },
+      {
+        "title": "TotalSegmentator · License",
+        "url": "https://github.com/wasserth/TotalSegmentator#license"
+      },
+      {
+        "title": "MONAI · Lung Nodule CT Detection",
+        "url": "https://huggingface.co/MONAI/lung_nodule_ct_detection"
+      },
+      {
+        "title": "PyRadiomics Documentation",
+        "url": "https://pyradiomics.readthedocs.io/"
+      },
+      {
+        "title": "Armato SG III et al., LIDC-IDRI (TCIA, 2015)",
+        "url": "https://doi.org/10.7937/K9/TCIA.2015.LO9QL9SX"
+      },
+      {
+        "title": "Fedorov A et al., DICOM-LIDC-IDRI-Nodules (TCIA, 2018)",
+        "url": "https://doi.org/10.7937/TCIA.2018.H7UMFURQ"
+      },
+      {
+        "title": "Creative Commons Attribution 3.0 (CC BY 3.0)",
+        "url": "https://creativecommons.org/licenses/by/3.0/"
       }
     ]
   }

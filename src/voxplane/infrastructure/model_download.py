@@ -2,7 +2,8 @@
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from http.client import IncompleteRead
-from socket import SHUT_RDWR
+import os
+from socket import SHUT_RDWR, socket as _Socket
 from threading import Event, Lock
 from urllib import error, request
 
@@ -175,10 +176,13 @@ def fetch(url, path, size, context, cancel, progress):
                             # Best effort for closed sockets and transport wrappers.
                             # Preserve the exception that triggered cancellation.
                             pass
-                        try:
-                            sock.close()
-                        except Exception:
-                            pass
+                        if os.name == 'nt' and isinstance(sock, _Socket):
+                            try:
+                                # Winsock shutdown() does not wake a peer-stalled recv(),
+                                # and sock.close() defers _real_close() while SocketIO holds _io_refs.
+                                _Socket._real_close(sock)
+                            except Exception:
+                                pass
 
     try:
         parallel()

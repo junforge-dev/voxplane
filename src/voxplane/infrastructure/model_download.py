@@ -123,6 +123,9 @@ def fetch(url, path, size, context, cancel, progress):
                 except _NETWORK_FAILURE:
                     if repair:
                         raise
+                except OSError:
+                    check()
+                    raise
                 check()
                 if output.tell() > end:
                     # The expected body arrived. The complete file hash still
@@ -171,6 +174,10 @@ def fetch(url, path, size, context, cancel, progress):
                         except Exception:
                             # Best effort for closed sockets and transport wrappers.
                             # Preserve the exception that triggered cancellation.
+                            pass
+                        try:
+                            sock.close()
+                        except Exception:
                             pass
 
     try:

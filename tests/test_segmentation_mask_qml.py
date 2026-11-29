@@ -90,11 +90,18 @@ def test_mask_from_another_frame_or_segment_is_hidden_during_load(mask_view, key
         item.setProperty('mask', {**record, key: 'B', 'source': address})
         wait_until(server.hasPendingConnections)
         client = server.nextPendingConnection()
+        request_data = bytearray()
+        def got_request():
+            request_data.extend(bytes(client.readAll()))
+            return b'\r\n\r\n' in request_data
+        wait_until(got_request)
         assert mask_view.grabWindow().pixelColor(4, 4) == QColor('black')
         mask.fill(QColor('cyan'))
         png = bytes(_png(mask))
-        client.write(b'HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: '
+        client.write(b'HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nConnection: close\r\nContent-Length: '
                      + str(len(png)).encode() + b'\r\n\r\n' + png)
+        client.flush()
+        wait_until(lambda: client.bytesToWrite() == 0)
         client.disconnectFromHost()
         wait_until(lambda: mask_view.grabWindow().pixelColor(4, 4) == QColor('cyan'))
     finally:

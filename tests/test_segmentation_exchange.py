@@ -504,6 +504,7 @@ def test_brush_keeps_qml_layers_alive_during_paint_and_erase(scene, source, tmp_
     assert c.displayMode == 'fill-outline' and opacity_slider.isEnabled()
     click(window, opacity_slider)
     assert 40 <= c.fillOpacity <= 60
+    app.settingsController.setValue('services', 'aiEnabled', True)
     for theme, locale in [('dark','zh-CN'), ('graphite','en-US'), ('light','en-US')]:
         app.settingsController.setValue('appearance', 'theme', theme)
         app.languageController.selectLanguage(locale)

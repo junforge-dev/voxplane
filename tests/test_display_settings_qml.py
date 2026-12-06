@@ -141,7 +141,7 @@ def test_real_image_color_map_window_templates_and_mpr(scene, tmp_path):
     screenshot = window.grabWindow()
     padding = QPointF(8, canvas.height()/4) if canvas.width() > canvas.height() else QPointF(canvas.width()/4, 8)
     corner = canvas.mapToScene(padding)
-    ratio = screenshot.devicePixelRatio()
+    ratio = screenshot.width() / window.width()
     assert screenshot.pixelColor(round(corner.x()*ratio), round(corner.y()*ratio)).name() == '#000000'
     previous_revision = viewport._image_revision
     app.workspaceController.openSettings()

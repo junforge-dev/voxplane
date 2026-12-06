@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from .local_inference_process import run_process
 from .local_segmentation_environment import installed_pythons, normalize_weights, weight_locations
-from .totalsegmentator_bridge import MODEL, TRAINER
+from .totalsegmentator_bridge import MODEL, TRAINER, model_io_path
 
 # Files from the same pinned Dataset297 archive as the managed installer.
 _FILES = {
@@ -25,14 +25,14 @@ class ExistingRuntime:
 
     @property
     def env(self):
-        return {'PYTHONDONTWRITEBYTECODE': '1', 'TOTALSEG_WEIGHTS_PATH': str(self.models),
+        return {'PYTHONDONTWRITEBYTECODE': '1', 'TOTALSEG_WEIGHTS_PATH': str(model_io_path(self.models)),
                 'HF_HUB_OFFLINE': '1', 'TRANSFORMERS_OFFLINE': '1'}
 
     def signature(self):
         files = [self.python, *(self.models / MODEL / TRAINER / n for n in _FILES)]
         if self.package_file:
             files.append(self.package_file)
-        stats = [f.stat() for f in files]
+        stats = [model_io_path(f).stat() for f in files]
         return [[s.st_size, s.st_mtime_ns] for s in stats]
 
 
@@ -51,7 +51,7 @@ def registered_runtime(folder):
 def verified_weights(models, cancel):
     for name, expected in _FILES.items():
         try:
-            with (models / MODEL / TRAINER / name).open('rb') as stream:
+            with (model_io_path(models) / MODEL / TRAINER / name).open('rb') as stream:
                 digest = hashlib.sha256()
                 for block in iter(lambda: stream.read(1024 * 1024), b''):
                     if cancel.is_set():

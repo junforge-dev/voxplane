@@ -6,6 +6,7 @@ layout(std140, binding = 0) uniform buf {
     float qt_Opacity;
     vec4 dataRange; // source min, source span, window center, window width
     vec2 imageSize;
+    vec2 displaySize;
     float inverted;
     int windowFunction; // 0: LINEAR_EXACT, 1: LINEAR, 2: SIGMOID
 };
@@ -17,7 +18,15 @@ vec2 sampleScalar(vec2 p) {
     return vec2(dataRange.x+normalized*dataRange.y,texel.a);
 }
 void main() {
-    vec2 pixel = clamp(qt_TexCoord0*imageSize-0.5,vec2(0.0),imageSize-1.0);
+    // Rasterized UVs can miss exact destination pixel centers by a few ulps.
+    // Recover the center on aligned axes, preserving genuinely fractional
+    // positions during rotation and subpixel panning.
+    vec2 physical = qt_TexCoord0 * displaySize;
+    vec2 center = floor(physical) + 0.5;
+    vec2 tolerance = min(vec2(0.002), displaySize * 0.0000005);
+    vec2 uv = mix(center / displaySize, qt_TexCoord0,
+                  step(tolerance, abs(physical - center)));
+    vec2 pixel = clamp(uv*imageSize-0.5,vec2(0.0),imageSize-1.0);
     vec2 p = floor(pixel), f = fract(pixel);
     vec2 a=sampleScalar(p), b=sampleScalar(p+vec2(1.0,0.0));
     vec2 c=sampleScalar(p+vec2(0.0,1.0)), d=sampleScalar(p+vec2(1.0,1.0));

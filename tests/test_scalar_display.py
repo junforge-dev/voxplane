@@ -64,7 +64,8 @@ def test_provider_uses_scalar_sampling_and_cleans_up():
     assert not p._scalar_frames and not p._images
 
 
-def test_rendered_scalar_image_matches_reference(qt_app, tmp_path):
+@pytest.mark.parametrize("zoom", [32, 48])
+def test_rendered_scalar_image_matches_reference(qt_app, tmp_path, zoom):
     """Exercise the real QML component on either RHI or software, including padding/LUT."""
     from pathlib import Path
     from PySide6.QtCore import QUrl, QObject, Qt
@@ -78,11 +79,11 @@ def test_rendered_scalar_image_matches_reference(qt_app, tmp_path):
     qml.write_text('''import QtQuick
 import "'''+component+'''"
 Item {
-    id: root; width: 96; height: 64
+    id: root; required property int zoom; width: 3 * zoom; height: 2 * zoom
     property var descriptor: ({})
     QtObject { id: data; property var scalarDisplay: root.descriptor; property string imageSource: "" }
-    ScalarImage { id: image; objectName: "scalarImage"; width: 3; height: 2; scale: 32;
-        transformOrigin: Item.TopLeft; controller: data; screenScaleX: 32; screenScaleY: 32 }
+    ScalarImage { id: image; objectName: "scalarImage"; width: 3; height: 2; scale: root.zoom;
+        transformOrigin: Item.TopLeft; controller: data; screenScaleX: root.zoom; screenScaleY: root.zoom }
 }''')
     requested_sizes = []
     class RecordingProvider(DicomImageProvider):
@@ -96,6 +97,7 @@ Item {
     # Keep this pixel comparison at the component's exact 96x64 canvas size.
     view.setFlags(Qt.Window | Qt.FramelessWindowHint)
     view.engine().addImageProvider('dicom', provider)
+    view.setInitialProperties({"zoom": zoom})
     view.setSource(QUrl.fromLocalFile(str(qml)))
     assert view.status() == QQuickView.Ready, view.errors()
     view.show()
@@ -118,7 +120,7 @@ Item {
             QTest.qWait(100)
             image=view.grabWindow().convertToFormat(QImage.Format_RGB888)
             assert not image.isNull()
-            assert (image.width(), image.height()) == (round(96*view.devicePixelRatio()), round(64*view.devicePixelRatio()))
+            assert (image.width(), image.height()) == (round(3*zoom*view.devicePixelRatio()), round(2*zoom*view.devicePixelRatio()))
             array=np.frombuffer(image.constBits(),np.uint8).reshape(image.height(),image.bytesPerLine())[:,:image.width()*3].reshape(image.height(),image.width(),3)
             expected=resample_display(frame,image.width(),image.height())
             if expected.ndim == 2: expected=np.repeat(expected[:,:,None],3,axis=2)

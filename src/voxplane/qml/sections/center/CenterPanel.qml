@@ -127,7 +127,8 @@ Rectangle {
                 onStatusChanged: {
                     const nativePresentation = centerPanel.workspaceController.activeTabType === "3d"
                         && centerPanel.viewportController?.loadState === "ready"
-                    if (loadedTab && (status === Loader.Error || (status === Loader.Ready && !nativePresentation)))
+                    if (loadedTab && loadedTab === centerPanel.workspaceController.activeTab
+                            && (status === Loader.Error || (status === Loader.Ready && !nativePresentation)))
                         centerPanel.windowManager?.pageReady(centerPanel.workspaceController.windowId,
                             centerPanel.workspaceController.activeTabId, status === Loader.Ready)
                 }
@@ -146,12 +147,12 @@ Rectangle {
                         return
                     loadedTab = centerPanel.workspaceController.activeTab
                     const type = centerPanel.workspaceController.activeTabType
-                    // Tag controls, settings dialogs, the six-cell MPR grid, and
+                    // Image grids, tag controls, settings dialogs, and
                     // the manual's text selection menus cannot safely abandon
                     // partially constructed popup scopes during incubation. Build
                     // their shells atomically; DICOM reading and reslicing still
                     // run asynchronously in the existing workers.
-                    asynchronous = !["tag", "settings", "comparempr", "manual"].includes(type)
+                    asynchronous = !["2d", "mpr", "tag", "settings", "comparempr", "manual"].includes(type)
                     // URL sources defer compilation of utility pages and their
                     // dependencies until that page is actually opened.
                     if (type === "settings") {

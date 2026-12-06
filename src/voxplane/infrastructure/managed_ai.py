@@ -26,7 +26,7 @@ from voxplane.i18n import message
 from .existing_totalseg import ExistingRuntime, find_runtime, registered_runtime, verified_weights
 from .local_segmentation_environment import normalize_weights, weight_locations
 from .local_inference_process import external_dll_directory, external_environment, terminate_tree
-from .totalsegmentator_bridge import MODEL, TRAINER
+from .totalsegmentator_bridge import MODEL, TRAINER, model_io_path
 
 ASSETS = Path(__file__).with_name('managed_ai_assets')
 TOOLS = ('totalseg', 'nodules', 'radiomics')
@@ -92,7 +92,7 @@ class ToolPaths:
     @property
     def env(self):
         return {'HF_HUB_OFFLINE': '1', 'TRANSFORMERS_OFFLINE': '1', 'PYTHONNOUSERSITE': '1',
-                'TOTALSEG_WEIGHTS_PATH': str(self.models)}
+                'TOTALSEG_WEIGHTS_PATH': str(model_io_path(self.models))}
 
 
 def default_root():
@@ -156,7 +156,7 @@ def _managed_paths(tool, folder):
         if set(record['files']) != set(MODEL_FILES[tool]):
             return None
         for filename, size in record['files'].items():
-            if not isinstance(size, int) or size < 1 or (result.models / filename).stat().st_size != size:
+            if not isinstance(size, int) or size < 1 or (model_io_path(result.models) / filename).stat().st_size != size:
                 return None
         return result
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -343,12 +343,13 @@ def _lock(folder, cancel):
 
 
 def _install_models(tool, result, cache, cancel, report, *, local_weights=()):
-    result.models.mkdir()
+    models = model_io_path(result.models)
+    models.mkdir()
     if tool == 'nodules':
         for name, digest in BUNDLE_FILES.items():
             report('Downloading ' + name)
             data = _download(BUNDLE + name + '?download=true', digest, cache, cancel, report)
-            dest = result.models / name
+            dest = models / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(data, dest)
     elif tool == 'totalseg':
@@ -357,9 +358,9 @@ def _install_models(tool, result, cache, cancel, report, *, local_weights=()):
                 continue
             report('Using existing CT fast model')
             for name in TOTAL_FILES:
-                dest = result.models / name
+                dest = models / name
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                with (source / name).open('rb') as src, dest.open('wb') as dst:
+                with (model_io_path(source) / name).open('rb') as src, dest.open('wb') as dst:
                     _copy(src, dst, cancel)
             if not verified_weights(result.models, cancel):
                 raise ValueError(message('ai.modelChanged'))
@@ -369,7 +370,7 @@ def _install_models(tool, result, cache, cancel, report, *, local_weights=()):
         report('Unpacking model')
         with zipfile.ZipFile(data) as archive:
             for member in TOTAL_FILES:
-                dest = result.models / member
+                dest = models / member
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 with archive.open(member) as src, dest.open('wb') as dst:
                     _copy(src, dst, cancel)
@@ -401,7 +402,7 @@ def _prepare_existing_totalseg(folder, config, cancel, report):
         models = folder / 'shared-models'
         if not verified_weights(models, cancel):
             # Extraction never touches the user's model directory. Publish only complete output.
-            with tempfile.TemporaryDirectory(dir=folder) as stage:
+            with tempfile.TemporaryDirectory(dir=model_io_path(folder)) as stage:
                 staged = ExistingRuntime(runtime.python, Path(stage) / 'models')
                 _install_models('totalseg', staged, folder.parent / 'downloads', cancel, report)
                 _check(cancel)
@@ -454,7 +455,7 @@ def install(tool, cancel, on_event, *, root=None, segmentation_config=('', '')):
                             fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
                         except BlockingIOError:
                             continue
-                shutil.rmtree(marker.parent)
+                shutil.rmtree(model_io_path(marker.parent))
         minimum = requirements(tool)['min_free_gib']
         if shutil.disk_usage(folder).free < minimum * 1024**3:
             raise OSError(message('ai.freeSpace', amount=minimum))
@@ -502,7 +503,7 @@ def install(tool, cancel, on_event, *, root=None, segmentation_config=('', '')):
                 # uv includes the underlying transport error in its diagnostic.
                 reason = str(exc).lower()
                 if not any(term in reason for term in ('connection refused', 'connection reset', 'dns error',
-                                                        'timed out', 'error sending request',
+                                                        'timed out', 'network timeout', 'error sending request',
                                                         'temporary failure in name resolution')):
                     raise
                 _check(cancel)
@@ -526,8 +527,9 @@ def install(tool, cancel, on_event, *, root=None, segmentation_config=('', '')):
             on_event('Checking installed runtime')
             _run([result.python, '-I', '-c', CHECK[tool]], env | result.env, result.root, cancel)
             _check(cancel)
-            files = {p.relative_to(result.models).as_posix(): p.stat().st_size
-                     for p in result.models.rglob('*') if p.is_file()}
+            models = model_io_path(result.models)
+            files = {p.relative_to(models).as_posix(): p.stat().st_size
+                     for p in models.rglob('*') if p.is_file()}
             marker = result.root / 'complete.json'
             record = dict(version=1, target=target, id=generation, files=files)
             if base_python:
@@ -541,5 +543,5 @@ def install(tool, cancel, on_event, *, root=None, segmentation_config=('', '')):
                 (folder / 'existing.json').unlink(missing_ok=True)
             return result
         except BaseException:
-            shutil.rmtree(result.root, ignore_errors=True)
+            shutil.rmtree(model_io_path(result.root), ignore_errors=True)
             raise

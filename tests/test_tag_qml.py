@@ -211,12 +211,15 @@ def test_real_tag_click_search_paging_expand_and_layout(scene, tmp_path):
     for width, height, name in [(1400, 760, "default"), (1000, 600, "minimum")]:
         window.resize(width, height)
         QTest.qWait(80)
+        # Native Windows clamps resize() to the declared minimum client size.
+        assert window.width() in (width, max(width, window.minimumWidth()))
+        assert window.height() in (height, max(height, window.minimumHeight()))
         for object_name in ["tagSearch", "tagJump", "tagNext", "tagList"]:
             item = find(window, object_name)
             top_left = item.mapToScene(QPointF(0, 0))
             bottom_right = item.mapToScene(QPointF(item.width(), item.height()))
-            assert 0 <= top_left.x() < bottom_right.x() <= width
-            assert 0 <= top_left.y() < bottom_right.y() <= height
+            assert 0 <= top_left.x() < bottom_right.x() <= window.width()
+            assert 0 <= top_left.y() < bottom_right.y() <= window.height()
         if width == 1400:
             navigation = find(window, "tagNavigationPanel")
             search_panel = find(window, "tagSearchPanel")

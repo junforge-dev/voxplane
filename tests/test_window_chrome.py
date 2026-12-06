@@ -198,14 +198,19 @@ def test_windows_native_caption_has_matching_controls_and_drag_hit_target(scene,
         result = dwm.DwmGetWindowAttribute(hwnd, 19, ctypes.byref(value), 4)
     assert result == 0 and value.value == (1 if theme == 'dark' else 0)
     if sys.getwindowsversion().build >= 22000:
-        assert dwm.DwmGetWindowAttribute(hwnd, 35, ctypes.byref(value), 4) == 0
-        assert value.value == (0x00171310 if theme == 'dark' else 0x00f5f0e9)
+        # Some DWM builds accept DWMWA_CAPTION_COLOR but reject readback.
+        # Inspect the composed non-client title bar at the verified drag point.
+        from PIL import ImageGrab
+        pixel = ImageGrab.grab(bbox=(x, y, x + 1, y + 1), all_screens=True)
+        assert pixel.convert('RGB').getpixel((0, 0)) == ((16, 19, 23) if theme == 'dark' else (233, 240, 245))
     # Send real pointer input from a helper process: Windows' modal move loop
     # must continue receiving input while the Qt test thread pumps OS messages.
     import subprocess
     helper = subprocess.Popen([sys.executable, "-c", """
 import ctypes, sys, time
 u = ctypes.WinDLL('user32')
+# The parent passes physical screen coordinates on per-monitor-DPI desktops.
+u.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
 u.SetForegroundWindow.argtypes = [ctypes.c_void_p]
 u.SetForegroundWindow(int(sys.argv[1]))
 x, y = int(sys.argv[2]), int(sys.argv[3])

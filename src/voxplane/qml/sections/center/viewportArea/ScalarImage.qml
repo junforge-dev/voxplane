@@ -37,6 +37,8 @@ Item {
         property vector4d dataRange: Qt.vector4d(root.scalar.minimum ?? 0,root.scalar.span ?? 1,
                                                root.scalar.center ?? 0,root.scalar.width ?? 1)
         property vector2d imageSize: Qt.vector2d(root.width,root.height)
+        property vector2d displaySize: Qt.vector2d(Math.max(1, root.width * root.screenScaleX * Screen.devicePixelRatio),
+                                                   Math.max(1, root.height * root.screenScaleY * Screen.devicePixelRatio))
         property real inverted: root.scalar.inverted ? 1 : 0
         property int windowFunction: root.scalar.voiFunction === "LINEAR" ? 1
                                    : root.scalar.voiFunction === "SIGMOID" ? 2 : 0

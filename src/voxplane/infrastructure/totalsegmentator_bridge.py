@@ -11,6 +11,18 @@ MODEL = 'Dataset297_TotalSegmentator_total_3mm_1559subj'
 TRAINER = 'nnUNetTrainer_4000epochs_NoMirroring__nnUNetPlans__3d_fullres'
 
 
+def model_io_path(path):
+    """Let Windows open deeply nested nnU-Net files even with MAX_PATH enabled."""
+    if os.name != 'nt':
+        return path
+    absolute = os.path.abspath(path)
+    if absolute.startswith(('\\\\?\\', '\\\\.\\')):
+        return Path(absolute)
+    if absolute.startswith('\\\\'):
+        return Path('\\\\?\\UNC\\' + absolute[2:])
+    return Path('\\\\?\\' + absolute)
+
+
 def event(kind, **values):
     print('VOXPLANE_EVENT ' + json.dumps(dict(event=kind, **values)), flush=True)
 
@@ -25,7 +37,7 @@ def configure(root, weights):
 
 
 def model_status(weights):
-    folder = weights / MODEL / TRAINER
+    folder = model_io_path(weights) / MODEL / TRAINER
     issues = []
     for name in ('plans.json', 'dataset.json', 'fold_0/checkpoint_final.pth'):
         path = folder / name
@@ -106,7 +118,7 @@ def main():
         sitk.WriteImage(sitk.ReadImage(str(root/'source.nii.gz')), str(root/'roundtrip.nrrd'))
         return
     request=json.loads((root / 'request.json').read_text(encoding='utf-8'))
-    weights=Path(request['weights'])
+    weights=model_io_path(Path(request['weights']))
     configure(root,weights)
     info=capabilities(weights)
     if mode == 'probe':

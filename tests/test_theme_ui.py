@@ -208,7 +208,7 @@ def test_manual_figure_repaints_on_live_theme_switch(sidebar_scene, tmp_path):
         QTest.qWait(120)
         image = window.grabWindow()
         point = figure.mapToScene(QPointF(4, 4))
-        scale = image.devicePixelRatio()
+        scale = image.width() / window.width()
         assert image.pixelColor(round(point.x()*scale), round(point.y()*scale)).name() == palette_for(theme)['diagramBackground']
         capture(window, theme + '-manual', tmp_path)
     assert not warnings, warnings

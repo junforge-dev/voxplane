@@ -197,6 +197,9 @@ def test_incompatible_totalseg_falls_back_without_replacing_its_python_or_downlo
     with zipfile.ZipFile(archive) as zipped:
         zipped.extractall(models)
     monkeypatch.setattr(external, 'probe_runtime', lambda candidate, cancel: None)
+    # Exercise a model file beyond MAX_PATH even on a CI runner with short temp paths.
+    if sys.platform == 'win32':
+        runtime = runtime / ('deep-' + 'x' * max(1, 90 - len(str(runtime))))
     original_download = ai._download
     def download(url, *args):
         assert url != ai.TOTAL_ARCHIVE
@@ -261,14 +264,15 @@ def test_network_error_retries_pypi_file_on_mirror_with_verified_progress(tmp_pa
     assert events[-1] == ai.DownloadProgress(len(payload), len(payload) if known_size else 0)
 
 
-def test_dependency_retry_uses_same_lock_and_require_hashes(runtime, monkeypatch):
+@pytest.mark.parametrize("reason", ["error sending request", "Failed to download distribution due to network timeout"])
+def test_dependency_retry_uses_same_lock_and_require_hashes(runtime, monkeypatch, reason):
     calls = []
     run = ai._run
     def fail_official(command, env, work, cancel):
         if '--require-hashes' in command:
             calls.append((list(command), env['UV_INDEX_URL']))
             if len(calls) == 1:
-                raise RuntimeError("error sending request")
+                raise RuntimeError(reason)
         return run(command, env, work, cancel)
     monkeypatch.setattr(ai, '_run', fail_official)
     events = []

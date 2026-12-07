@@ -228,35 +228,38 @@ def _sample_nearest(
     return out
 
 
-def _aggregate_slabs(
-    samples: list[np.ndarray],
+def _aggregate_step(
+    accumulator: np.ndarray | None,
+    sample: np.ndarray,
     mode: Literal["thin", "maximum", "minimum", "average", "sum"],
-    boundary_cval: float,
-) -> np.ndarray:
-    if len(samples) == 1:
-        result = samples[0].astype(np.float32, copy=True)
-    else:
-        acc = samples[0].astype(np.float64, copy=True)
-        valid_count = np.isfinite(acc).astype(np.int32)
-        if mode in ("average", "sum"):
+    valid_count: np.ndarray | None,
+    ignore_invalid: bool,
+) -> tuple[np.ndarray, np.ndarray | None]:
+    if accumulator is None:
+        acc = sample.astype(np.float64, copy=True)
+        counts = np.isfinite(acc).astype(np.int32) if ignore_invalid else None
+        if ignore_invalid and mode in ("average", "sum"):
             acc = np.where(np.isfinite(acc), acc, 0.0)
-        for sample in samples[1:]:
-            valid = np.isfinite(sample)
-            valid_count += valid
-            if mode == "minimum":
-                np.fmin(acc, sample, out=acc)
-            elif mode in ("average", "sum"):
-                acc += np.where(valid, sample, 0.0)
-            else:
-                np.fmax(acc, sample, out=acc)
-        if mode == "average":
-            np.divide(acc, valid_count, out=acc, where=valid_count > 0)
-        acc[valid_count == 0] = np.nan
-        result = acc.astype(np.float32, copy=False)
+        return acc, counts
 
-    if np.isfinite(boundary_cval):
-        result = np.where(np.isfinite(result), result, np.float32(boundary_cval))
-    return result
+    if ignore_invalid and valid_count is not None:
+        valid = np.isfinite(sample)
+        valid_count += valid
+        if mode == "minimum":
+            np.fmin(accumulator, sample, out=accumulator)
+        elif mode in ("average", "sum"):
+            accumulator += np.where(valid, sample, 0.0)
+        else:
+            np.fmax(accumulator, sample, out=accumulator)
+        return accumulator, valid_count
+
+    if mode == "minimum":
+        np.minimum(accumulator, sample, out=accumulator)
+    elif mode in ("average", "sum"):
+        accumulator += sample
+    else:
+        np.maximum(accumulator, sample, out=accumulator)
+    return accumulator, valid_count
 
 
 def reslice_plane(
@@ -266,7 +269,9 @@ def reslice_plane(
     mip: MipConfig | None = None,
     *,
     interpolation_order: int = 1,
+    boundary_mode: Literal["constant", "nearest"] = "constant",
     boundary_cval: float = np.nan,
+    ignore_invalid: bool = False,
     frame_of_reference_uid: str | None = None,
     unit: str | None = None,
 ) -> SampledPlane:
@@ -287,6 +292,8 @@ def reslice_plane(
         raise RadForgeValueError("sampling.invalid_spacing", row=row_spacing, column=col_spacing)
     if interpolation_order not in (0, 1):
         raise RadForgeValueError("sampling.invalid_interpolation_order", order=interpolation_order)
+    if boundary_mode not in ("constant", "nearest"):
+        raise RadForgeValueError("sampling.invalid_boundary_mode", boundary_mode=boundary_mode)
 
     center = np.asarray(pose.center_patient, dtype=np.float64)
     if center.shape != (3,) or not np.isfinite(center).all():
@@ -323,19 +330,47 @@ def reslice_plane(
     normal_kji_per_mm = lin @ normal_dir
 
     slab_offsets = _slab_offsets_mm(patient_to_kji, normal_dir, mip)
-    slab_samples: list[np.ndarray] = []
     sampler = sample_volume if interpolation_order == 1 else _sample_nearest
-    for offset_mm in slab_offsets.tolist():
+    limits_kji = np.asarray(volume.shape, dtype=np.float64)[:, None, None] - 1.0
+    mode: Literal["thin", "maximum", "minimum", "average", "sum"] = "thin" if mip is None else mip.mode
+
+    def sample_offset(offset_mm: float) -> np.ndarray:
         kji = (
             center_kji[:, None, None]
             + col_kji_per_mm[:, None, None] * col_grid_mm[None, :, :]
             + row_kji_per_mm[:, None, None] * row_grid_mm[None, :, :]
             + normal_kji_per_mm[:, None, None] * float(offset_mm)
         )
-        slab_samples.append(sampler(volume, kji[0], kji[1], kji[2]))
+        if boundary_mode == "nearest":
+            kji = np.clip(kji, 0.0, limits_kji)
+        return sampler(volume, kji[0], kji[1], kji[2])
 
-    mode = "thin" if mip is None else mip.mode
-    pixels = _aggregate_slabs(slab_samples, mode, boundary_cval)
+    if slab_offsets.size == 1:
+        pixels = sample_offset(float(slab_offsets[0])).astype(np.float32, copy=False)
+    else:
+        accumulator: np.ndarray | None = None
+        valid_count: np.ndarray | None = None
+        for offset_mm in slab_offsets.tolist():
+            accumulator, valid_count = _aggregate_step(
+                accumulator,
+                sample_offset(float(offset_mm)),
+                mode,
+                valid_count,
+                ignore_invalid,
+            )
+        assert accumulator is not None
+        if mode == "average":
+            if ignore_invalid and valid_count is not None:
+                np.divide(accumulator, valid_count, out=accumulator, where=valid_count > 0)
+            else:
+                accumulator /= float(slab_offsets.size)
+        if ignore_invalid and valid_count is not None:
+            accumulator[valid_count == 0] = np.nan
+        pixels = accumulator.astype(np.float32, copy=False)
+
+    if boundary_mode == "constant" and np.isfinite(boundary_cval):
+        pixels = np.where(np.isfinite(pixels), pixels, np.float32(boundary_cval))
+
     geometry = PlanarGeometry(
         width=pose.width,
         height=pose.height,
@@ -345,6 +380,35 @@ def reslice_plane(
         frame_of_reference_uid=frame_of_reference_uid,
     )
     return SampledPlane(pixels=readonly_array(pixels), geometry=geometry, unit=unit)
+
+
+def build_cpr_grid(
+    control_points_lps: tuple[Vector3, ...] | np.ndarray,
+    *,
+    path_id: str = "cpr-path",
+    path_revision: int = 1,
+    step_mm: float = 0.5,
+    width_mm: float = 40.0,
+    angle_radians: float = 0.0,
+):
+    """Sample a parallel-transported CPR grid along a 3D patient LPS path."""
+    points_arr = np.asarray(control_points_lps, dtype=np.float64)
+    if (
+        points_arr.ndim != 2
+        or points_arr.shape[1] != 3
+        or not 2 <= len(points_arr) <= 4096
+        or not np.isfinite(points_arr).all()
+    ):
+        raise RadForgeValueError("cpr.invalid_path")
+    diffs = np.linalg.norm(np.diff(points_arr, axis=0), axis=1)
+    if np.any(diffs < 1e-4):
+        raise RadForgeValueError("cpr.degenerate_path")
+    points_tuple = tuple(tuple(float(v) for v in p) for p in points_arr)
+    path = CprPath(path_id=path_id, name=path_id, control_points=points_tuple, revision=path_revision)
+    settings = CprSettings(step_mm=step_mm, width_mm=width_mm, angle_radians=angle_radians)
+    line = sample_centerline(path, settings)
+    offsets = _centered_offsets(settings.width_mm, settings.step_mm)
+    return line, offsets
 
 
 def reslice_cpr(

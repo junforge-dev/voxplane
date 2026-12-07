@@ -5,12 +5,15 @@ attached or single-file detached raw/gzip payloads. Unsupported encodings and
 non-spatial axes are rejected explicitly. No image interpolation is implicit.
 """
 from dataclasses import dataclass
+from itertools import product
 from pathlib import Path
 import gzip
 import math
 import os
 import re
 import tempfile
+from typing import BinaryIO
+import zlib
 
 import numpy as np
 
@@ -18,6 +21,27 @@ from radforge_core.errors import RadForgeValueError
 from radforge_core.segmentation_masks import mask_record
 from radforge_core.utils import MAX_MASK_VOXELS
 from radforge_core.messages import message as _msg
+
+_MAX_SCALAR_VOXELS = 256_000_000
+_MAX_SCALAR_BYTES = 4 * 1024**3
+_MAX_SCALAR_HEADER = 1024**2
+_SCALAR_CHUNK = 64 * 1024
+_SCALAR_TYPE_NAMES = {
+    "i1": ("int8", "int8_t", "signed char", "char"),
+    "u1": ("uint8", "uint8_t", "unsigned char", "uchar"),
+    "i2": ("int16", "int16_t", "short", "short int", "signed short", "signed short int"),
+    "u2": ("uint16", "uint16_t", "ushort", "unsigned short", "unsigned short int"),
+    "i4": ("int32", "int32_t", "int", "signed int"),
+    "u4": ("uint32", "uint32_t", "uint", "unsigned int"),
+    "i8": ("int64", "int64_t", "longlong", "long long", "long long int", "signed long long", "signed long long int"),
+    "u8": ("uint64", "uint64_t", "ulonglong", "unsigned long long", "unsigned long long int"),
+    "f4": ("float",), "f8": ("double",),
+}
+_SCALAR_DTYPES = {name: np.dtype(dtype) for dtype, names in _SCALAR_TYPE_NAMES.items() for name in names}
+_SCALAR_FIELDS = {
+    "type", "dimension", "space", "space dimension", "sizes", "space directions",
+    "space origin", "space units", "kinds", "endian", "encoding", "content", "sample units",
+}
 
 _TYPES = {name: code for names, code in [
     (("uchar", "unsigned char", "uint8", "uint8_t"), "u1"),
@@ -28,6 +52,15 @@ _TYPES = {name: code for names, code in [
     (("uint", "unsigned int", "uint32", "uint32_t"), "u4"),
     (("float",), "f4"), (("double",), "f8")
 ] for name in names}
+
+
+@dataclass(frozen=True, slots=True)
+class ScalarNrrdVolume:
+    """Attached 3D scalar volume paired with an (I, J, K) -> LPS affine."""
+
+    data: np.ndarray
+    ijk_to_lps: np.ndarray
+    fields: dict[str, str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,3 +366,331 @@ def read_segmentation(path, volume, *, phase=None, cancelled=lambda: False):
         records.append(record)
         evaluations[record["id"]] = evaluation
     return records, evaluations
+
+
+def _scalar_error(detail: str) -> RadForgeValueError:
+    return RadForgeValueError("nrrd.invalid", detail=detail)
+
+
+def _scalar_byte_count(
+    shape: tuple[int, ...], dtype: np.dtype, limits: ExchangeLimits, *, max_total_bytes: int = _MAX_SCALAR_BYTES
+) -> int:
+    if len(shape) != 3 or any(n <= 0 for n in shape):
+        raise _scalar_error("Scalar NRRD requires three positive sizes.")
+    count = math.prod(shape)
+    size = count * dtype.itemsize
+    if count > min(limits.max_voxels, _MAX_SCALAR_VOXELS):
+        raise _scalar_error("NRRD voxel limit exceeded before allocation.")
+    if size > min(limits.max_uncompressed_bytes, max_total_bytes):
+        raise _scalar_error("NRRD uncompressed byte limit exceeded before allocation.")
+    return size
+
+
+def _scalar_corners(shape: tuple[int, ...], affine: np.ndarray) -> np.ndarray:
+    indices = np.array([(*ijk, 1) for ijk in product(*((0, n - 1) for n in shape[::-1]))], dtype=np.float64)
+    with np.errstate(over="ignore", invalid="ignore"):
+        corners = (indices @ affine.T)[:, :3]
+    if not np.all(np.isfinite(corners)):
+        raise _scalar_error("NRRD grid corners must be finite.")
+    return corners
+
+
+def _scalar_affine(value: np.ndarray, shape: tuple[int, ...]) -> np.ndarray:
+    affine = np.asarray(value, dtype=np.float64)
+    if affine.shape != (4, 4) or not np.all(np.isfinite(affine)) or not np.array_equal(affine[3], [0, 0, 0, 1]):
+        raise _scalar_error("NRRD requires a finite homogeneous 4x4 affine.")
+    axes = affine[:3, :3]
+    lengths = np.hypot.reduce(axes, axis=0)
+    if np.any(lengths == 0) or not np.all(np.isfinite(lengths)):
+        raise _scalar_error("NRRD grid axes must be finite and nonzero.")
+    unit = axes / lengths
+    if not np.allclose(unit.T @ unit, np.eye(3), rtol=0, atol=1e-6):
+        raise _scalar_error("NRRD grid must be orthogonal; shear is unsupported.")
+    _scalar_corners(shape, affine)
+    return affine
+
+
+def _scalar_space_sign(space: str) -> np.ndarray:
+    space = space.lower()
+    if space in ("lps", "left-posterior-superior"):
+        return np.array([1, 1, 1])
+    if space in ("ras", "right-anterior-superior"):
+        return np.array([-1, -1, 1])
+    raise _scalar_error("NRRD space must explicitly be LPS or RAS.")
+
+
+def _scalar_vectors(text: str, count: int) -> np.ndarray:
+    parts = re.findall(r"\([^()]*\)", text)
+    if len(parts) != count or re.sub(r"\([^()]*\)", "", text).strip():
+        raise _scalar_error("NRRD requires explicit three-component spatial vectors.")
+    try:
+        values = np.array([[float(v) for v in part[1:-1].split(",")] for part in parts], dtype=np.float64)
+    except ValueError as exc:
+        raise _scalar_error("Invalid NRRD spatial vector.") from exc
+    if values.shape != (count, 3) or not np.all(np.isfinite(values)):
+        raise _scalar_error("NRRD spatial vectors must have three finite components.")
+    return values
+
+
+def _scalar_parse_header(header: bytes) -> dict[str, str]:
+    try:
+        text = header.decode("ascii").replace("\r\n", "\n")
+    except UnicodeError as exc:
+        raise _scalar_error("NRRD header must be ASCII.") from exc
+    if re.search(r"[\x00-\x08\x0b-\x1f\x7f]", text):
+        raise _scalar_error("NRRD header contains an unsupported control character.")
+    lines = text.split("\n")
+    if not lines or lines[0] not in ("NRRD0004", "NRRD0005"):
+        raise _scalar_error("Only spatial NRRD versions 4 and 5 are supported.")
+    fields: dict[str, str] = {}
+    for line in lines[1:]:
+        if not line or line.startswith("#"):
+            continue
+        if ":=" in line and line.index(":=") == line.index(":"):
+            key, value = line.split(":=", 1)
+            key += ":="
+            if key == ":=":
+                raise _scalar_error("Empty NRRD custom key.")
+        else:
+            key, separator, value = line.partition(":")
+            key = key.lower()
+            value = value.strip()
+            if not separator or key not in _SCALAR_FIELDS:
+                raise _scalar_error("Unsupported NRRD field (detached data, skips and nonspatial axes are prohibited).")
+        if key in fields:
+            raise _scalar_error("Duplicate NRRD field.")
+        fields[key] = value
+    return fields
+
+
+def _scalar_layout(
+    fields: dict[str, str], limits: ExchangeLimits, *, max_total_bytes: int = _MAX_SCALAR_BYTES
+) -> tuple[tuple[int, ...], np.dtype, np.ndarray, int]:
+    required = {"type", "dimension", "sizes", "encoding", "space", "space directions", "space origin"}
+    if not required <= fields.keys():
+        raise _scalar_error("Missing required NRRD scalar or geometry field.")
+    if fields["dimension"] != "3" or fields.get("space dimension", "3") != "3":
+        raise _scalar_error("Only scalar three-dimensional NRRD is supported.")
+    sizes = fields["sizes"].split()
+    if len(sizes) != 3 or any(not re.fullmatch(r"[0-9]{1,10}", size) for size in sizes):
+        raise _scalar_error("NRRD sizes must be three bounded positive integers.")
+    shape = tuple(int(size) for size in sizes[::-1])
+    dtype = _SCALAR_DTYPES.get(fields["type"].lower())
+    if dtype is None:
+        raise _scalar_error("Unsupported NRRD scalar type.")
+    endian = fields.get("endian", "")
+    if (dtype.itemsize > 1 and endian not in ("little", "big")) or (endian and endian not in ("little", "big")):
+        raise _scalar_error("NRRD multi-byte scalars require explicit little or big endian.")
+    dtype = dtype.newbyteorder(">" if endian == "big" else "<")
+    size = _scalar_byte_count(shape, dtype, limits, max_total_bytes=max_total_bytes)
+    if fields["encoding"].lower() not in ("raw", "gzip", "gz"):
+        raise _scalar_error("Only attached raw/gzip NRRD is supported.")
+    if "kinds" in fields:
+        kinds = fields["kinds"].lower().split()
+        if len(kinds) != 3 or any(kind not in ("domain", "space") for kind in kinds):
+            raise _scalar_error("NRRD list/vector/nonspatial axes are unsupported.")
+    if "space units" in fields and fields["space units"].split() != ['"mm"'] * 3:
+        raise _scalar_error("NRRD exchange space units must be mm.")
+    affine = np.eye(4, dtype=np.float64)
+    sign = _scalar_space_sign(fields["space"])
+    affine[:3, :3] = sign[:, None] * _scalar_vectors(fields["space directions"], 3).T
+    affine[:3, 3] = sign * _scalar_vectors(fields["space origin"], 1)[0]
+    return shape, dtype, _scalar_affine(affine, shape), size
+
+
+def _scalar_read_header(stream: BinaryIO, limits: ExchangeLimits) -> bytes:
+    cap = min(limits.max_header_bytes, _MAX_SCALAR_HEADER)
+    header = bytearray()
+    while True:
+        line = stream.readline(cap - len(header) + 1)
+        if not line or len(header) + len(line) > cap:
+            raise _scalar_error("NRRD header is truncated or exceeds its byte limit.")
+        header.extend(line)
+        if line in (b"\n", b"\r\n"):
+            return bytes(header)
+
+
+def _scalar_encoded_cap(size: int, header_size: int, *, max_total_bytes: int = _MAX_SCALAR_BYTES) -> int:
+    return min(max_total_bytes - header_size, size + max(_SCALAR_CHUNK, size // 1000))
+
+
+def _scalar_read_payload(stream: BinaryIO, size: int, encoding: str, cap: int) -> bytearray:
+    output = bytearray()
+    decoder = zlib.decompressobj(16 + zlib.MAX_WBITS) if encoding != "raw" else None
+    consumed = 0
+    while True:
+        chunk = stream.read(min(_SCALAR_CHUNK, cap - consumed + 1))
+        consumed += len(chunk)
+        if consumed > cap:
+            raise _scalar_error("NRRD compressed payload exceeds its byte limit.")
+        if not chunk:
+            break
+        if decoder is None:
+            if len(output) + len(chunk) > size:
+                raise _scalar_error("NRRD payload exceeds declared size.")
+            output.extend(chunk)
+        else:
+            if decoder.eof:
+                raise _scalar_error("Trailing data or concatenated gzip members are unsupported.")
+            while chunk:
+                try:
+                    decoded = decoder.decompress(chunk, min(_SCALAR_CHUNK, size - len(output) + 1))
+                except zlib.error as exc:
+                    raise _scalar_error("Invalid gzip payload or checksum.") from exc
+                if len(output) + len(decoded) > size:
+                    raise _scalar_error("NRRD decompressed payload exceeds declared size.")
+                output.extend(decoded)
+                if decoder.unused_data:
+                    raise _scalar_error("Trailing data or concatenated gzip members are unsupported.")
+                chunk = decoder.unconsumed_tail
+    if len(output) != size or (decoder is not None and not decoder.eof):
+        raise _scalar_error("Truncated NRRD payload.")
+    return output
+
+
+def read_scalar_nrrd(
+    path: Path | str,
+    *,
+    limits: ExchangeLimits | None = None,
+    max_total_bytes: int = _MAX_SCALAR_BYTES,
+) -> ScalarNrrdVolume:
+    """Validate an entire bounded attached scalar NRRD before exposing a voxel ndarray."""
+    active_limits = DEFAULT_EXCHANGE_LIMITS if limits is None else limits
+    resolved = Path(path)
+    with resolved.open("rb") as stream:
+        header = _scalar_read_header(stream, active_limits)
+        fields = _scalar_parse_header(header)
+        shape, dtype, affine, size = _scalar_layout(fields, active_limits, max_total_bytes=max_total_bytes)
+        if len(header) + size > max_total_bytes:
+            raise _scalar_error("NRRD exceeds the per-file temporary byte ceiling.")
+        payload = _scalar_read_payload(
+            stream,
+            size,
+            fields["encoding"].lower(),
+            _scalar_encoded_cap(size, len(header), max_total_bytes=max_total_bytes),
+        )
+    data = np.frombuffer(payload, dtype=dtype).reshape(shape)
+    if not dtype.isnative:
+        data.byteswap(inplace=True)
+        data = data.view(dtype.newbyteorder("="))
+    return ScalarNrrdVolume(data, affine, fields)
+
+
+def _scalar_vector_text(vector: np.ndarray) -> str:
+    return "(" + ",".join(format(float(value), ".17g") for value in vector) + ")"
+
+
+def _scalar_write_header(
+    volume: ScalarNrrdVolume,
+    limits: ExchangeLimits,
+    *,
+    max_total_bytes: int = _MAX_SCALAR_BYTES,
+) -> tuple[bytes, np.dtype, int, str]:
+    data = volume.data
+    if not isinstance(data, np.ndarray) or data.dtype.kind + str(data.dtype.itemsize) not in _SCALAR_TYPE_NAMES:
+        raise _scalar_error("NRRD data must be a supported scalar NumPy array.")
+    size = _scalar_byte_count(data.shape, data.dtype, limits, max_total_bytes=max_total_bytes)
+    affine = _scalar_affine(volume.ijk_to_lps, data.shape)
+    cap = min(limits.max_header_bytes, _MAX_SCALAR_HEADER)
+    supplied: dict[str, str] = {}
+    budget = 0
+    for key, value in volume.fields.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            raise _scalar_error("NRRD fields must contain strings.")
+        budget += len(key) + len(value) + 3
+        if budget > cap or any(c in key + value for c in ("\r", "\n", "\0")):
+            raise _scalar_error("NRRD field exceeds header bounds or contains a control character.")
+        key = key if key.endswith(":=") else key.lower()
+        if key.startswith("#") or key in supplied or (not key.endswith(":=") and key not in _SCALAR_FIELDS):
+            raise _scalar_error("Duplicate or unsupported NRRD field.")
+        supplied[key] = value
+    space = supplied.get("space", "left-posterior-superior")
+    sign = _scalar_space_sign(space)
+    fields = {
+        "type": _SCALAR_TYPE_NAMES[data.dtype.kind + str(data.dtype.itemsize)][0],
+        "dimension": "3", "space": space, "sizes": " ".join(str(n) for n in data.shape[::-1]),
+        "space directions": " ".join(_scalar_vector_text(sign * affine[:3, i]) for i in range(3)),
+        "kinds": "domain domain domain", "endian": "little", "encoding": "raw",
+        "space units": '"mm" "mm" "mm"', "space origin": _scalar_vector_text(sign * affine[:3, 3]),
+    }
+    fields.update(supplied)
+    try:
+        header = ("NRRD0005\n" + "".join(
+            f"{key}{value}\n" if key.endswith(":=") else f"{key}: {value}\n"
+            for key, value in fields.items()
+        ) + "\n").encode("ascii")
+    except UnicodeError as exc:
+        raise _scalar_error("NRRD header must be ASCII.") from exc
+    if len(header) > cap or len(header) + size > max_total_bytes:
+        raise _scalar_error("NRRD header or per-file byte limit exceeded.")
+    parsed = _scalar_parse_header(header)
+    shape, dtype, encoded_affine, _ = _scalar_layout(parsed, limits, max_total_bytes=max_total_bytes)
+    if (shape != data.shape or dtype.newbyteorder("=") != data.dtype.newbyteorder("=")
+            or not np.array_equal(encoded_affine, affine)):
+        raise _scalar_error("Supplied NRRD fields conflict with array or grid geometry.")
+    return header, dtype, size, parsed["encoding"].lower()
+
+
+def write_scalar_nrrd(
+    path: Path | str,
+    volume: ScalarNrrdVolume,
+    *,
+    limits: ExchangeLimits | None = None,
+    max_total_bytes: int = _MAX_SCALAR_BYTES,
+) -> None:
+    """Stream bounded scalar NRRD chunks to a sibling temp file; replace only on success."""
+    active_limits = DEFAULT_EXCHANGE_LIMITS if limits is None else limits
+    resolved = Path(path)
+    header, dtype, size, encoding = _scalar_write_header(volume, active_limits, max_total_bytes=max_total_bytes)
+    cap = _scalar_encoded_cap(size, len(header), max_total_bytes=max_total_bytes)
+    encoder = zlib.compressobj(wbits=16 + zlib.MAX_WBITS) if encoding != "raw" else None
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=resolved.parent, prefix=".nrrd-", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(header)
+            written = 0
+            iterator = np.nditer(
+                volume.data,
+                flags=["external_loop", "buffered"],
+                op_flags=["readonly"],
+                op_dtypes=[dtype],
+                order="C",
+                buffersize=_SCALAR_CHUNK // dtype.itemsize,
+            )
+            for chunk in iterator:
+                payload = chunk.tobytes()
+                if encoder is not None:
+                    payload = encoder.compress(payload)
+                written += len(payload)
+                if written > cap:
+                    raise _scalar_error("NRRD encoded payload exceeds its byte limit.")
+                stream.write(payload)
+            if encoder is not None:
+                payload = encoder.flush()
+                if written + len(payload) > cap:
+                    raise _scalar_error("NRRD encoded payload exceeds its byte limit.")
+                stream.write(payload)
+        os.replace(temporary, resolved)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def assert_matching_nrrd_grid(
+    source_shape: tuple[int, ...],
+    source_ijk_to_lps: np.ndarray,
+    result_shape: tuple[int, ...],
+    result_ijk_to_lps: np.ndarray,
+    *,
+    tolerance_mm: float = 0.001,
+) -> None:
+    """Require identical 3D shape and <=tolerance_mm Euclidean distance at all eight corners."""
+    if result_shape != source_shape or len(result_shape) != 3:
+        raise _scalar_error("Result grid shape does not match the source.")
+    first = _scalar_corners(source_shape, _scalar_affine(source_ijk_to_lps, source_shape))
+    second = _scalar_corners(result_shape, _scalar_affine(result_ijk_to_lps, result_shape))
+    with np.errstate(over="ignore", invalid="ignore"):
+        errors = np.hypot.reduce(first - second, axis=1)
+    if np.any(errors > tolerance_mm) or not np.all(np.isfinite(errors)):
+        raise _scalar_error("Result grid corners differ from source by more than 0.001 mm.")

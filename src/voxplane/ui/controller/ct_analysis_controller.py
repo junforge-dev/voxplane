@@ -57,18 +57,18 @@ def _analyze(tool, paths, volume, phase, record, cancel):
 
     with TemporaryDirectory(prefix='voxplane-ct-analysis-') as temporary:
         folder = Path(temporary)
-        bridges = Path(__file__).resolve().parents[2] / 'infrastructure'
+        from radforge_ai import bridge_path
         if tool == 'nodules':
             pixels = nodule_detection.prepare_detection_pixels(volume, 'CT')
             write_nrrd(folder / 'source.nrrd', pixels,
                        volume.geometry.voxel_to_patient, cancelled=cancel.is_set, compression_level=1)
             request = {'bundle': str(paths.models), 'device': 'auto'}
             (folder / 'request.json').write_text(json.dumps(request), encoding='utf-8')
-            command = [str(paths.python), str(bridges / 'nodule_detection_bridge.py'), 'run', str(folder)]
+            command = [str(paths.python), str(bridge_path('nodule_detection_bridge.py')), 'run', str(folder)]
         else:
             provenance = ct_radiomics.prepare_inputs(folder, volume, record, modality='CT',
                                                      phase=phase, cancelled=cancel.is_set)
-            command = [str(paths.python), str(bridges / 'radiomics_bridge.py'), str(folder)]
+            command = [str(paths.python), str(bridge_path('radiomics_bridge.py')), str(folder)]
         errors = []
         def on_event(event):
             if event.get('event') == 'error':

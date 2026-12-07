@@ -171,7 +171,7 @@ class PresetPreviewController(QObject):
         self.changed.emit()
 
     def _report(self,options):
-        from voxplane.core.measurement_report import pdf_bytes
+        from voxplane.qt_export.measurement_report import pdf_bytes
         rows=[dict(patient='DEMO-001' if not options['anonymous'] else '—',series='CT DEMO',modality='CT',view='2D',slice=26,id='M001',kind='ROI',mean=3.2,std=5.1,minimum=-12.4,maximum=18.7,area_mm2=490.87,width_mm=25.,height_mm=25.,pixel_count=1970,unit='HU',origin=(0.,0.,25.),orientation=(1.,0.,0.,0.,1.,0.)),
               dict(patient='DEMO-001' if not options['anonymous'] else '—',series='CT DEMO',modality='CT',view='2D',slice=26,id='M002',kind='Length',length_mm=38.4,unit='mm')]
         data=pdf_bytes(rows,options=options,created='2026-01-01 12:00',images=[('M001 · CT DEMO',example_image(layers=dict(parameters=False,directions=False,scale=False))),('M002 · CT DEMO',example_image(layers=dict(parameters=False,directions=False,scale=False),measurement_kind='length'))])

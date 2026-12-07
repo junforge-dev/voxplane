@@ -993,7 +993,7 @@ class WaterQaController(QObject):
 
     def _show_report_preview(self, frozen):
         from pathlib import Path
-        from voxplane.core.water_qa_report import pdf_bytes
+        from voxplane.qt_export.water_qa_report import pdf_bytes
         category = "Air-QA" if frozen["report_kind"] == "air" else "Water-QA"
         filename = f"{category}-slice-{frozen['slice_number']:03d}.pdf"
         path = Path(self._settings_controller.exportDirectory) / filename
@@ -1013,7 +1013,7 @@ class WaterQaController(QObject):
             self.reportChanged.emit()
 
     def export_to(self, path, *, frozen=None, screenshot=None, options=None, content=None):
-        from voxplane.core.water_qa_report import pdf_bytes
+        from voxplane.qt_export.water_qa_report import pdf_bytes
         from voxplane.core.workspace_state import atomic_write
         from pathlib import Path
         frozen = self._report_snapshot(screenshot) if frozen is None else frozen

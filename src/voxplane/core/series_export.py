@@ -14,7 +14,7 @@ import pydicom
 from voxplane.core.pixel_codecs import iter_decoded_pixels, PixelDecodeError
 
 from voxplane.core.dicom_anonymizer import Anonymizer, check_pixel_identity
-from voxplane.core.export_images import frame_image
+from voxplane.qt_export.export_images import frame_image
 from voxplane.model import DicomInstanceMeta
 
 

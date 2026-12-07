@@ -4,7 +4,7 @@ Modules inside this package import from concrete sibling modules. Code outside
 the package may import stable public names from ``voxplane.model``.
 """
 
-from .dicom_core import (
+from radforge_core.model.dicom_core import (
     DicomVolume,
     MprFrame,
     MprGridAnchor,
@@ -19,7 +19,7 @@ from .dicom_core import (
     Vector3,
     VolumeGeometry,
 )
-from .dicom_models import (
+from radforge_core.model.dicom_models import (
     MprPlane,
     MprProjectionMode,
     TabType,
@@ -27,7 +27,7 @@ from .dicom_models import (
     TwoDViewType,
     ViewportType,
 )
-from .dicom_types import (
+from radforge_core.model.dicom_types import (
     DicomLoadResult,
     FrameDisplayMeta,
     ImageGeometryMeta,
@@ -38,14 +38,14 @@ from .dicom_types import (
     PointerDisplayMeta,
     WindowLevel,
 )
-from .image_geometry import (
+from radforge_core.model.image_geometry import (
     DragUpdateEvent,
     ImagePoint,
     Offset,
     Point,
     PointerPosition,
 )
-from .interaction import (
+from radforge_core.model.interaction import (
     CrosshairCenterChange,
     CrosshairMoveContext,
     CrosshairRotationChange,
@@ -65,7 +65,7 @@ from .interaction import (
     ZoomChange,
     ZoomContext,
 )
-from .measure import (
+from radforge_core.model.measure import (
     AngleMeasurement,
     AngleMeasurementDraft,
     AnglePointIndex,
@@ -87,7 +87,7 @@ from .measure import (
     RoiMeasurementDraft,
     RoiMetrics,
 )
-from .render_models import (
+from radforge_core.model.render_models import (
     MontageRenderRequest,
     MontageRenderResult,
     MprRenderResult,
@@ -98,7 +98,7 @@ from .render_models import (
     StackRenderRequest,
     StackRenderResult,
 )
-from .tool_catalog import (
+from voxplane.model.tool_catalog import (
     MEASURE_ACTIONS,
     ROTATE_ACTIONS,
     TOOL_CATALOG,
@@ -106,7 +106,7 @@ from .tool_catalog import (
     ToolActionDefinition,
     ToolDefinition,
 )
-from .ui_models import (
+from radforge_core.model.ui_models import (
     DicomFolderScanResult,
     DicomFolderScanSnapshot,
     DicomInstanceMeta,

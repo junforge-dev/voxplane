@@ -1,0 +1,18 @@
+"""Decode one frame of a representative instance into a small, detached QImage."""
+
+from pathlib import Path
+
+import pydicom
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage
+
+from voxplane.qt_export.export_images import frame_image
+from voxplane.core.pixel_codecs import decode_pixels
+
+
+def read_series_thumbnail(path: Path, frame_index=None) -> QImage:
+    metadata = pydicom.dcmread(path, stop_before_pixels=True)
+    index = frame_index or 0
+    pixels = decode_pixels(path, index=index, header=metadata)
+    image = frame_image(pixels, metadata, index, thumbnail=frame_index is None)
+    return image.scaled(128, 128, Qt.KeepAspectRatio, Qt.SmoothTransformation)

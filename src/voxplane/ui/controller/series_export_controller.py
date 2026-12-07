@@ -9,7 +9,7 @@ from threading import Event
 import pydicom
 from PySide6.QtCore import QObject, Property, QRunnable, QThreadPool, Signal, Slot
 
-from voxplane.core.export_images import frame_image, full_range_review_image
+from voxplane.qt_export.export_images import frame_image, full_range_review_image
 from voxplane.core.pixel_codecs import decode_pixels
 from voxplane.core.series_export import ExportCancelled, ExportError, ExportRequest, export_series, export_sources
 from voxplane.ui.file_location import reveal_path

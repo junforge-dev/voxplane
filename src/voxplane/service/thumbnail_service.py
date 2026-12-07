@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 from PySide6.QtGui import QImage
 
-from voxplane.core.series_thumbnail import read_series_thumbnail
+from voxplane.qt_export.series_thumbnail import read_series_thumbnail
 
 
 @dataclass(frozen=True)

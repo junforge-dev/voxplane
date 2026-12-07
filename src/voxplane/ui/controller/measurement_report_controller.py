@@ -13,7 +13,7 @@ from voxplane.ui.measurement_source import display_parameters, capture_request
 from PySide6.QtCore import QObject, Property, Signal, Slot, QPointF, QRectF, Qt
 from PySide6.QtGui import QImage, QPainter, QPen, QColor, QPolygonF, QFont
 
-from voxplane.core.measurement_report import csv_bytes, pdf_bytes
+from voxplane.qt_export.measurement_report import csv_bytes, pdf_bytes
 from voxplane.core.mtf_quality import actual_method_text
 from voxplane.core.ramp_fwhm import ramp_slice_thickness
 from voxplane.ui.controller.settings_controller import resolve_settings

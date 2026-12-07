@@ -24,7 +24,7 @@ from typing import Any, Union, get_args, get_origin, get_type_hints
 import numpy as np
 
 MAX_DOCUMENT_BYTES = 64 * 1024**2
-MAX_MASK_VOXELS = 512 * 1024**2
+from radforge_core.utils import MAX_MASK_VOXELS, atomic_write
 
 
 @lru_cache(maxsize=1)
@@ -262,18 +262,3 @@ def loads(data):
         raise ValueError(_msg('text.0128')) from exc
 
 
-def atomic_write(path, data):
-    """Keep the previous document intact if serialization or writing fails."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".voxplane-", delete=False) as stream:
-            temporary = Path(stream.name)
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)

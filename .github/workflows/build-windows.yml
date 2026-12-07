@@ -6,6 +6,7 @@ on:
     tags: ["v*"]
     paths:
       - "src/**"
+      - "packages/**"
       - "scripts/**"
       - "packaging/**"
       - "tests/**"

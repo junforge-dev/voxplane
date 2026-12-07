@@ -37,8 +37,9 @@ def _imported_roots(py_file: Path) -> tuple[set[str], set[str]]:
     return all_roots, top_level_roots
 
 
-def test_radforge_core_has_no_ui_pacs_ai_or_top_level_vtk_imports() -> None:
+def test_radforge_core_has_no_ui_pacs_ai_data_or_top_level_vtk() -> None:
     core_dir = ROOT / "packages" / "radforge-core" / "src" / "radforge_core"
+    assert not (core_dir / "data").exists(), "radforge_core must not bundle natural-language UI catalogs"
     forbidden = {"PySide6", "shiboken6", "voxplane", "radforge_pacs", "radforge_ai", "pynetdicom"}
     for py_file in sorted(core_dir.rglob("*.py")):
         all_roots, top_roots = _imported_roots(py_file)
@@ -77,6 +78,8 @@ def test_headless_packages_import_and_run_without_pyside6_voxplane_vtk_or_scipy(
     script = """
 import importlib.abc
 import sys
+import tempfile
+from pathlib import Path
 import numpy as np
 
 BLOCKED = {"PySide6", "shiboken6", "voxplane", "vtk", "vtkmodules", "scipy"}
@@ -90,13 +93,17 @@ class Blocker(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, Blocker())
 
 import radforge_core
-import radforge_core.messages as messages
 import radforge_core.connected_components as cc
+import radforge_core.errors as errors
+import radforge_core.messages as messages
+import radforge_core.nrrd_exchange as nrrd
+import radforge_core.sampling as sampling
 import radforge_core.water_qa
 import radforge_core.volume_edit
 import radforge_core.mpr_reslicer
 import radforge_core.pixel_codecs
 import radforge_core.pet
+from radforge_core.model.dicom_types import PixelSpacing
 import radforge_pacs
 import radforge_pacs.client
 import radforge_pacs.dimse_client
@@ -104,9 +111,13 @@ import radforge_ai
 import radforge_ai.nodule_detection
 import radforge_ai.ct_radiomics
 
+# Translation-free error & standalone message contract
+assert messages.bundled_locales() == ()
 msg = messages.Message("errors.outOfMemory")
-assert str(msg), "Expected non-empty standalone message"
-assert "en-US" in messages.bundled_locales()
+assert str(msg) == "errors.outOfMemory"
+err = errors.RadForgeValueError("sampling.invalid_shape", width=0, height=5)
+assert errors.error_code(err) == "sampling.invalid_shape"
+assert errors.error_code(RuntimeError(msg)) == "errors.outOfMemory"
 
 # Pure-Python 4-connected labeling check: two orthogonal regions + diagonal pixel kept separate.
 mask = np.array([
@@ -122,6 +133,22 @@ assert labels[1, 3] == labels[2, 2] == labels[2, 3] > 0
 assert labels[0, 0] != labels[1, 3]
 assert labels[3, 1] != labels[2, 2] and labels[3, 1] > 0
 assert labels[0, 2] == 0
+
+# Stateless planar & curved sampling + NRRD ExchangeLimits without scipy/vtk
+vol = np.arange(4 * 8 * 8, dtype=np.float32).reshape(4, 8, 8)
+affine = np.eye(4, dtype=np.float64)
+pose = sampling.PlanePose((3.5, 3.5, 1.5), (0.0, 1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0), 6, 6, PixelSpacing(1.0, 1.0))
+plane = sampling.reslice_plane(vol, affine, pose)
+assert isinstance(plane.geometry, sampling.PlanarGeometry) and plane.pixels.shape == (6, 6)
+cpr = sampling.reslice_cpr(vol, affine, [(1.0, 3.5, 1.5), (6.0, 3.5, 1.5)], path_id="p1", step_mm=1.0, width_mm=4.0)
+assert isinstance(cpr.geometry, sampling.CurvedGeometry) and cpr.geometry.pixel_to_patient is None
+with tempfile.TemporaryDirectory() as td:
+    try:
+        nrrd.write_nrrd(Path(td) / "too_big.nrrd", vol, affine, limits=nrrd.ExchangeLimits(max_voxels=10))
+        raise AssertionError("Expected ExchangeLimits voxel overflow error")
+    except errors.RadForgeValueError as exc:
+        assert exc.code == "nrrd.voxel_limit_exceeded"
+        assert not list(Path(td).iterdir())
 
 assert radforge_ai.bridge_path("totalsegmentator_bridge.py").is_file()
 assert radforge_ai.bridge_path("radiomics_bridge.py").is_file()

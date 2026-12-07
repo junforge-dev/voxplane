@@ -2,9 +2,10 @@
 name = "radforge-pacs"
 version = "0.1.0"
 description = "Headless DICOMweb and DIMSE PACS client and series importer."
+license = "Apache-2.0"
 requires-python = ">=3.11,<3.15"
 dependencies = [
-    "radforge-core",
+    "radforge-core>=0.1.0,<0.2.0",
     "pynetdicom==3.0.4",
 ]
 

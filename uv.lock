@@ -1454,7 +1454,7 @@ vtk = [
 [package.metadata]
 requires-dist = [
     { name = "highdicom", specifier = ">=0.28.1,<0.29" },
-    { name = "numpy", specifier = ">=2.4.6" },
+    { name = "numpy", specifier = ">=2.4.3,<3" },
     { name = "py7zr", specifier = ">=1.1.3" },
     { name = "pydicom", specifier = "==3.0.2" },
     { name = "pyjpegls", specifier = "==1.5.1" },

@@ -1,6 +1,6 @@
-"""Value-only messages can cross worker boundaries without fixing the UI language."""
+"""Host-pluggable message tokens; standalone RadForge stays translation-free."""
 from functools import lru_cache
-from importlib.resources import files
+from importlib.resources import files  # retained for host catalog monkeypatching
 import json
 from string import Formatter
 
@@ -9,7 +9,7 @@ _BUILTIN_PROVIDER = None
 
 
 def register_catalog_provider(locales_fn, builtin_fn):
-    """Allow a host application (such as VoxPlane) to supply full translation catalogs."""
+    """Allow a host application (such as VoxPlane) to supply translation catalogs."""
     global _LOCALES_PROVIDER, _BUILTIN_PROVIDER
     _LOCALES_PROVIDER = locales_fn
     _BUILTIN_PROVIDER = builtin_fn
@@ -21,22 +21,14 @@ def register_catalog_provider(locales_fn, builtin_fn):
 def bundled_locales():
     if _LOCALES_PROVIDER is not None:
         return tuple(_LOCALES_PROVIDER())
-    return ('zh-CN', 'en-US')
-
-
-def _load_default_builtin(locale='zh-CN'):
-    filename = 'messages_en_us.json' if locale == 'en-US' else 'messages_zh_cn.json'
-    resource = files('radforge_core').joinpath('data', filename)
-    if not resource.is_file():
-        return {'messages': {}}
-    return json.loads(resource.read_text(encoding='utf-8'))
+    return ()
 
 
 @lru_cache(maxsize=16)
 def builtin(locale='zh-CN'):
     if _BUILTIN_PROVIDER is not None:
         return _BUILTIN_PROVIDER(locale)
-    return _load_default_builtin(locale)
+    return {'messages': {}}
 
 
 def parameters(text):
@@ -51,20 +43,26 @@ def parameters(text):
     return result
 
 
-class Message(str):
-    """Canonical Chinese value for existing domain logic, plus a durable message ID.
+def _standalone_text(key, args, values):
+    if not args and not values:
+        return key
+    parts = [repr(v) for v in args] + [f"{k}={v!r}" for k, v in sorted(values.items())]
+    return f"{key}({', '.join(parts)})"
 
-    Display boundaries explicitly localize this value. JSON/domain comparisons
-    therefore never change when users switch languages or edit a translation.
-    """
+
+class Message(str):
+    """Machine-keyed message token; translated only when a host catalog is registered."""
 
     def __new__(cls, key, *args, **values):
         messages_map = builtin().get('messages', {})
-        source = messages_map.get(key, key)
-        try:
-            canonical = source.format(*args, **values) if args or values else source
-        except (KeyError, IndexError, ValueError):
-            canonical = source
+        if key in messages_map:
+            source = messages_map[key]
+            try:
+                canonical = source.format(*args, **values) if args or values else source
+            except (KeyError, IndexError, ValueError):
+                canonical = source
+        else:
+            canonical = _standalone_text(key, args, values)
         obj = super().__new__(cls, canonical)
         obj.key, obj.args, obj.values = key, args, values
         return obj
@@ -147,6 +145,8 @@ def localize(value, translations=None):
 def error_message(error):
     if not isinstance(error, BaseException):
         return error
+    if hasattr(error, 'code') and isinstance(getattr(error, 'code'), str):
+        return Message(error.code, **getattr(error, 'params', {}))
     if isinstance(error, MemoryError):
         return Message('errors.outOfMemory')
     value = error.args[0] if len(error.args) == 1 and isinstance(error.args[0], (Message, JoinedMessage)) else str(error)

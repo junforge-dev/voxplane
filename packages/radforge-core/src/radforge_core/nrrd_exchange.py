@@ -4,6 +4,7 @@ Supported subset: 3D scalar images and 3D/4D binary Slicer segmentations;
 attached or single-file detached raw/gzip payloads. Unsupported encodings and
 non-spatial axes are rejected explicitly. No image interpolation is implicit.
 """
+from dataclasses import dataclass
 from pathlib import Path
 import gzip
 import math
@@ -13,6 +14,7 @@ import tempfile
 
 import numpy as np
 
+from radforge_core.errors import RadForgeValueError
 from radforge_core.segmentation_masks import mask_record
 from radforge_core.utils import MAX_MASK_VOXELS
 from radforge_core.messages import message as _msg
@@ -28,22 +30,51 @@ _TYPES = {name: code for names, code in [
 ] for name in names}
 
 
+@dataclass(frozen=True, slots=True)
+class ExchangeLimits:
+    """Bounds enforced before allocating pixel buffers during NRRD exchange."""
+
+    max_voxels: int = MAX_MASK_VOXELS
+    max_uncompressed_bytes: int = 1024**3
+    max_header_bytes: int = 1024**2
+
+    def __post_init__(self) -> None:
+        for field_name, value in (
+            ("max_voxels", self.max_voxels),
+            ("max_uncompressed_bytes", self.max_uncompressed_bytes),
+            ("max_header_bytes", self.max_header_bytes),
+        ):
+            if type(value) is not int or value <= 0:
+                raise RadForgeValueError(
+                    "nrrd.invalid_limits",
+                    field=field_name,
+                    value=value,
+                )
+
+
+DEFAULT_EXCHANGE_LIMITS = ExchangeLimits()
+
+
 def _invalid():
-    return ValueError(_msg("nrrd.invalid"))
+    return RadForgeValueError("nrrd.invalid")
 
 
-def read_nrrd(path):
+def read_nrrd(path, *, limits: ExchangeLimits | None = None):
     """Return C-order (k,j,i[,layer]) data, LPS affine and header fields."""
+    active_limits = DEFAULT_EXCHANGE_LIMITS if limits is None else limits
     path = Path(path)
     with path.open("rb") as stream:
         if stream.readline(32).strip() not in [f"NRRD000{i}".encode() for i in range(1, 6)]:
             raise _invalid()
         header, total = {}, 0
         while True:
-            line = stream.readline(1024 * 1024 + 1)
+            line = stream.readline(active_limits.max_header_bytes + 1)
             total += len(line)
-            if total > 1024 * 1024 or not line:
-                raise _invalid()
+            if total > active_limits.max_header_bytes or not line:
+                raise RadForgeValueError(
+                    "nrrd.header_limit_exceeded",
+                    max_header_bytes=active_limits.max_header_bytes,
+                ) if total > active_limits.max_header_bytes else _invalid()
             line = line.decode("utf-8").strip()
             if not line:
                 break
@@ -59,8 +90,15 @@ def read_nrrd(path):
         try:
             sizes = tuple(map(int, header["sizes"].split()))
             ndim = int(header["dimension"])
-            if ndim not in (3, 4) or len(sizes) != ndim or min(sizes) <= 0 or math.prod(sizes) > MAX_MASK_VOXELS:
+            if ndim not in (3, 4) or len(sizes) != ndim or min(sizes) <= 0:
                 raise _invalid()
+            voxel_count = math.prod(sizes)
+            if voxel_count > active_limits.max_voxels:
+                raise RadForgeValueError(
+                    "nrrd.voxel_limit_exceeded",
+                    voxels=voxel_count,
+                    max_voxels=active_limits.max_voxels,
+                )
             dtype = np.dtype(_TYPES[header["type"]])
             endian = header.get("endian", "little")
             if endian not in ("little", "big"):
@@ -68,9 +106,13 @@ def read_nrrd(path):
             dtype = dtype.newbyteorder("<" if endian == "little" else ">")
             if any(int(header.get(k, "0")) != 0 for k in ("byte skip", "line skip")):
                 raise _invalid()
-            length = math.prod(sizes) * dtype.itemsize
-            if length > 1024**3:
-                raise _invalid()
+            length = voxel_count * dtype.itemsize
+            if length > active_limits.max_uncompressed_bytes:
+                raise RadForgeValueError(
+                    "nrrd.byte_limit_exceeded",
+                    bytes=length,
+                    max_uncompressed_bytes=active_limits.max_uncompressed_bytes,
+                )
             detached = header.get("data file", header.get("datafile"))
             source = stream
             if detached:
@@ -121,11 +163,37 @@ def read_nrrd(path):
             raise _invalid() from error
 
 
-def write_nrrd(path, pixels, affine, *, metadata=None, cancelled=lambda: False, compression_level=9):
+def write_nrrd(
+    path,
+    pixels,
+    affine,
+    *,
+    metadata=None,
+    cancelled=lambda: False,
+    compression_level=9,
+    limits: ExchangeLimits | None = None,
+):
+    active_limits = DEFAULT_EXCHANGE_LIMITS if limits is None else limits
     pixels, affine = np.asarray(pixels), np.asarray(affine, float)
     if pixels.ndim not in (3, 4) or affine.shape != (4, 4) or not np.isfinite(affine).all():
         raise _invalid()
+    if any(size <= 0 for size in pixels.shape):
+        raise _invalid()
+    voxel_count = math.prod(pixels.shape)
+    if voxel_count > active_limits.max_voxels:
+        raise RadForgeValueError(
+            "nrrd.voxel_limit_exceeded",
+            voxels=voxel_count,
+            max_voxels=active_limits.max_voxels,
+        )
     dtype = np.dtype(pixels.dtype).newbyteorder("<")
+    byte_count = voxel_count * dtype.itemsize
+    if byte_count > active_limits.max_uncompressed_bytes:
+        raise RadForgeValueError(
+            "nrrd.byte_limit_exceeded",
+            bytes=byte_count,
+            max_uncompressed_bytes=active_limits.max_uncompressed_bytes,
+        )
     kind = {"u1": "unsigned char", "i1": "signed char", "i2": "short", "u2": "unsigned short",
             "i4": "int", "u4": "unsigned int", "f4": "float", "f8": "double"}.get(dtype.str[1:])
     if kind is None:
@@ -143,11 +211,18 @@ def write_nrrd(path, pixels, affine, *, metadata=None, cancelled=lambda: False, 
         if any(c in str(key) + str(value) for c in "\r\n"):
             raise _invalid()
         lines.append(f"{key}:={value}")
+    header_bytes = ("\n".join(lines) + "\n\n").encode("utf-8")
+    if len(header_bytes) > active_limits.max_header_bytes:
+        raise RadForgeValueError(
+            "nrrd.header_limit_exceeded",
+            max_header_bytes=active_limits.max_header_bytes,
+        )
     path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp = tempfile.mkstemp(prefix=".nrrd-", dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as file:
-            file.write(("\n".join(lines) + "\n\n").encode("utf-8"))
+            file.write(header_bytes)
             with gzip.GzipFile(fileobj=file, mode="wb", mtime=0, compresslevel=compression_level) as compressed:
                 for slab in pixels:
                     if cancelled():

@@ -1,6 +1,12 @@
-"""Study Root DIMSE query/retrieve; every operation owns its association."""
+"""Study/Patient Root DIMSE C-FIND, C-MOVE, and C-GET; every operation owns its association."""
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+import re
 from threading import Event, Thread
+from typing import Any
 
 from pydicom.dataset import Dataset
 from pynetdicom import AE, evt
@@ -12,6 +18,42 @@ from pynetdicom.sop_class import (
 
 from radforge_core.messages import message as _msg
 from radforge_pacs.client import PacsError, check_cancel, study_filters, uid, value
+
+DIMSE_PENDING_STATUSES = frozenset({0xFF00, 0xFF01})
+DIMSE_SUCCESS_STATUS = 0x0000
+DIMSE_WARNING_STATUSES = frozenset({0xB000, 0xB006, 0xB007})
+
+
+@dataclass(frozen=True, slots=True)
+class DimseEndpoint:
+    """Connection & SOP-model target for stateless DIMSE C-ECHO / C-FIND / C-GET operations."""
+
+    host: str
+    port: int
+    called_ae: str
+    calling_ae: str
+    timeout_seconds: int = 15
+    query_model: str = "study-root"
+
+
+@lru_cache(maxsize=1)
+def _load_extended_dimse_symbols() -> dict[str, Any]:
+    from pynetdicom import StoragePresentationContexts, build_role
+    from pynetdicom.sop_class import (
+        PatientRootQueryRetrieveInformationModelFind,
+        PatientRootQueryRetrieveInformationModelGet,
+        StudyRootQueryRetrieveInformationModelGet,
+    )
+
+    return {
+        "StoragePresentationContexts": StoragePresentationContexts,
+        "build_role": build_role,
+        "PatientRootQueryRetrieveInformationModelFind": PatientRootQueryRetrieveInformationModelFind,
+        "PatientRootQueryRetrieveInformationModelGet": PatientRootQueryRetrieveInformationModelGet,
+        "StudyRootQueryRetrieveInformationModelFind": FIND,
+        "StudyRootQueryRetrieveInformationModelGet": StudyRootQueryRetrieveInformationModelGet,
+        "Verification": Verification,
+    }
 
 
 class DimseClient:
@@ -183,3 +225,217 @@ class DimseClient:
                 if not complete: raise PacsError(_msg('dimse.noResponse', operation='C-MOVE'))
             receiver.verify()
         return len(expected)
+
+
+def status_code(status: Any) -> int | None:
+    if status is None:
+        return None
+    raw = getattr(status, "Status", status)
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def format_status(code: int | None) -> str:
+    return "no status" if code is None else f"0x{code:04X}"
+
+
+def suboperation_total(status: Any) -> int:
+    if status is None:
+        return 0
+    total = 0
+    for keyword in (
+        "NumberOfRemainingSuboperations",
+        "NumberOfCompletedSuboperations",
+        "NumberOfFailedSuboperations",
+        "NumberOfWarningSuboperations",
+    ):
+        try:
+            total += int(getattr(status, keyword, 0) or 0)
+        except (TypeError, ValueError):
+            continue
+    return total
+
+
+def safe_sop_instance_uid(raw: Any) -> str:
+    safe_uid = re.sub(r"[^\d.]", "_", str(raw or "unknown"))
+    return safe_uid[:128] or "unknown"
+
+
+def store_c_get_dataset(event: Any, output_dir: Path, index: int) -> Path:
+    dataset = event.dataset
+    dataset.file_meta = event.file_meta
+    sop_instance_uid = safe_sop_instance_uid(getattr(dataset, "SOPInstanceUID", "unknown"))
+    output_path = output_dir / f"IM_{index:04d}_{sop_instance_uid}.dcm"
+    dataset.save_as(output_path, write_like_original=False)
+    return output_path
+
+
+def _default_ae_factory(calling_ae: str) -> Any:
+    return AE(ae_title=calling_ae)
+
+
+def _associate_endpoint(
+    endpoint: DimseEndpoint,
+    contexts: Iterable[Any],
+    *,
+    ae_factory: Callable[[str], Any] | None = None,
+    ext_neg: list[Any] | None = None,
+    evt_handlers: list[Any] | None = None,
+) -> Any:
+    factory = ae_factory or _default_ae_factory
+    try:
+        ae = factory(endpoint.calling_ae.strip())
+        ae.acse_timeout = endpoint.timeout_seconds
+        ae.dimse_timeout = endpoint.timeout_seconds
+        ae.network_timeout = endpoint.timeout_seconds
+        for context in contexts:
+            ae.add_requested_context(context)
+        return ae.associate(
+            endpoint.host.strip(),
+            endpoint.port,
+            ae_title=endpoint.called_ae.strip(),
+            ext_neg=ext_neg,
+            evt_handlers=evt_handlers,
+        )
+    except Exception as exc:
+        raise PacsError(f"DIMSE association failed: {exc}") from exc
+
+
+def dimse_c_echo(
+    endpoint: DimseEndpoint,
+    *,
+    ae_factory: Callable[[str], Any] | None = None,
+) -> tuple[bool, int | None, str]:
+    symbols = _load_extended_dimse_symbols()
+    try:
+        association = _associate_endpoint(endpoint, [symbols["Verification"]], ae_factory=ae_factory)
+        if not association.is_established:
+            return False, None, "DIMSE association was rejected or timed out."
+        try:
+            status = association.send_c_echo()
+            code = status_code(status)
+            if code == DIMSE_SUCCESS_STATUS:
+                return True, code, "DIMSE C-ECHO succeeded."
+            return False, code, f"DIMSE C-ECHO returned {format_status(code)}."
+        finally:
+            association.release()
+    except PacsError as exc:
+        return False, None, str(exc)
+    except Exception as exc:
+        return False, None, f"DIMSE request failed: {exc}"
+
+
+def dimse_c_find(
+    endpoint: DimseEndpoint,
+    query_dataset: Dataset,
+    *,
+    limit: int = 100,
+    offset: int = 0,
+    ae_factory: Callable[[str], Any] | None = None,
+) -> list[Dataset]:
+    symbols = _load_extended_dimse_symbols()
+    context = (
+        symbols["PatientRootQueryRetrieveInformationModelFind"]
+        if endpoint.query_model == "patient-root"
+        else symbols["StudyRootQueryRetrieveInformationModelFind"]
+    )
+    association = _associate_endpoint(endpoint, [context], ae_factory=ae_factory)
+    if not association.is_established:
+        raise PacsError("DIMSE association was rejected or timed out.")
+    records: list[Dataset] = []
+    matched_count = 0
+    try:
+        for status, identifier in association.send_c_find(query_dataset, context):
+            code = status_code(status)
+            if code in DIMSE_PENDING_STATUSES:
+                if identifier is None:
+                    continue
+                if matched_count >= offset and len(records) < limit:
+                    records.append(identifier)
+                matched_count += 1
+                if len(records) >= limit:
+                    break
+                continue
+            if code == DIMSE_SUCCESS_STATUS:
+                break
+            raise PacsError(f"DIMSE C-FIND returned {format_status(code)}.")
+    finally:
+        association.release()
+    return records
+
+
+def dimse_c_get_series(
+    endpoint: DimseEndpoint,
+    *,
+    study_instance_uid: str,
+    series_instance_uid: str,
+    output_dir: Path,
+    progress_callback: Callable[[int, int], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
+    ae_factory: Callable[[str], Any] | None = None,
+) -> int:
+    dataset = Dataset()
+    dataset.QueryRetrieveLevel = "SERIES"
+    dataset.StudyInstanceUID = study_instance_uid.strip()
+    dataset.SeriesInstanceUID = series_instance_uid.strip()
+
+    symbols = _load_extended_dimse_symbols()
+    context = (
+        symbols["PatientRootQueryRetrieveInformationModelGet"]
+        if endpoint.query_model == "patient-root"
+        else symbols["StudyRootQueryRetrieveInformationModelGet"]
+    )
+    output_dir.mkdir(parents=True, exist_ok=True)
+    received_count = 0
+    expected_total = 0
+
+    def handle_store(event: Any) -> int:
+        nonlocal received_count, expected_total
+        if should_cancel is not None and should_cancel():
+            return 0xC000
+        try:
+            received_count += 1
+            store_c_get_dataset(event, output_dir, received_count)
+        except Exception:
+            return 0xA701
+        expected_total = max(expected_total, received_count)
+        if progress_callback is not None:
+            progress_callback(received_count, expected_total)
+        return DIMSE_SUCCESS_STATUS
+
+    storage_contexts = symbols["StoragePresentationContexts"]
+    ext_neg = [symbols["build_role"](cx.abstract_syntax, scp_role=True) for cx in storage_contexts]
+    association = _associate_endpoint(
+        endpoint,
+        [context, *(cx.abstract_syntax for cx in storage_contexts)],
+        ae_factory=ae_factory,
+        ext_neg=ext_neg,
+        evt_handlers=[(evt.EVT_C_STORE, handle_store)],
+    )
+    if not association.is_established:
+        raise PacsError("DIMSE association was rejected or timed out.")
+    try:
+        for status, _identifier in association.send_c_get(dataset, context):
+            code = status_code(status)
+            total = suboperation_total(status)
+            if total:
+                expected_total = max(expected_total, total)
+                if progress_callback is not None:
+                    progress_callback(received_count, expected_total)
+            if code in DIMSE_PENDING_STATUSES:
+                continue
+            if code in {DIMSE_SUCCESS_STATUS, *DIMSE_WARNING_STATUSES}:
+                break
+            raise PacsError(f"DIMSE C-GET returned {format_status(code)}.")
+    finally:
+        association.release()
+
+    if should_cancel is not None and should_cancel():
+        raise PacsError("PACS download was cancelled.")
+    if received_count <= 0:
+        raise PacsError("DIMSE C-GET returned no instances for this series.")
+    if progress_callback is not None:
+        progress_callback(received_count, max(expected_total, received_count))
+    return received_count

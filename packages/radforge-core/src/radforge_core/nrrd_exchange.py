@@ -694,3 +694,12 @@ def assert_matching_nrrd_grid(
         errors = np.hypot.reduce(first - second, axis=1)
     if np.any(errors > tolerance_mm) or not np.all(np.isfinite(errors)):
         raise _scalar_error("Result grid corners differ from source by more than 0.001 mm.")
+
+
+validate_scalar_nrrd_bytes = _scalar_byte_count
+validate_scalar_nrrd_affine = _scalar_affine
+read_scalar_nrrd_header = _scalar_read_header
+parse_scalar_nrrd_header = _scalar_parse_header
+validate_scalar_nrrd_layout = _scalar_layout
+read_scalar_nrrd_payload = _scalar_read_payload
+scalar_nrrd_encoded_cap = _scalar_encoded_cap

@@ -1,5 +1,5 @@
 """Point-source MTF from measured spectra; optional Gaussian model fitting."""
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
@@ -8,9 +8,52 @@ import numpy as np
 from numpy.fft import rfft, rfftfreq
 from numpy.linalg import solve
 
+from radforge_core.errors import RadForgeValueError
 from radforge_core.messages import message as _msg
 from radforge_core.messages import error_message
 from radforge_core.model.mtf import BeadMtfResult, MtfAxisResult, MtfSensitivitySample, MtfSampling
+
+
+@dataclass(frozen=True)
+class MtfDetails:
+    """Auxiliary diagnostic metadata extracted alongside BeadMtfResult."""
+    center_xy: tuple[float, float]
+    polarity: int = 1
+    fit_quality: tuple[float, float] | None = None
+    context_shape: tuple[int, int] | None = None
+    prepared_psf: np.ndarray | None = None
+    neighbor_detected: bool = False
+    taper_signal_detected: bool = False
+
+
+def _gaussian_smooth_2d(array: np.ndarray) -> np.ndarray:
+    """Separable sigma=1.0 Gaussian smoothing in pure NumPy."""
+    kernel = np.exp(-0.5 * np.arange(-3, 4, dtype=np.float64) ** 2)
+    kernel /= kernel.sum()
+    padded = np.pad(array, 3, mode="reflect")
+    h, w = array.shape
+    horiz = sum(float(weight) * padded[:, i:i + w] for i, weight in enumerate(kernel))
+    return sum(float(weight) * horiz[i:i + h, :] for i, weight in enumerate(kernel))
+
+
+def _find_bead_center_xy(
+    signal: np.ndarray, source_bounds: tuple[int, int, int, int] | None = None
+) -> tuple[float, float]:
+    smoothed = _gaussian_smooth_2d(signal)
+    peak_y, peak_x = np.unravel_index(int(np.argmax(smoothed)), smoothed.shape)
+    if source_bounds is not None:
+        left, top, right, bottom = source_bounds
+        if not (left <= peak_x <= right and top <= peak_y <= bottom):
+            raise RadForgeValueError("mtf.sourceOutsideBounds")
+    radius = 5
+    y0, y1 = max(0, peak_y - radius), min(signal.shape[0], peak_y + radius + 1)
+    x0, x1 = max(0, peak_x - radius), min(signal.shape[1], peak_x + radius + 1)
+    patch = signal[y0:y1, x0:x1]
+    total = float(np.sum(patch))
+    if total <= 0.0:
+        return float(peak_x), float(peak_y)
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    return float(np.sum(xx * patch) / total), float(np.sum(yy * patch) / total)
 
 
 MEASUREMENT_METHODS = ("bead", "wire")
@@ -28,27 +71,46 @@ class MtfSupportError(ValueError):
     def __init__(self, peak, radii, row_spacing, column_spacing):
         self.peak, self.radii = tuple(peak), tuple(radii)
         self.fallback_warnings = ()
+        self.polarity = 1
         super().__init__(_msg('mtf.roiSupportIncomplete',
             width=f'{(2*radii[1]+1)*column_spacing:.1f}',
             height=f'{(2*radii[0]+1)*row_spacing:.1f}'))
 
 
-def compute_mtf_with_context(roi, row_spacing, column_spacing, *, context=None,
-                             measurement_method='bead', analysis_method='tukey_fft',
-                             sensitivity_threshold=MTF_SENSITIVITY_LIMIT, check_stability=False):
-    """Identify the source in the selection; extend only from real image pixels.
+def analyze_point_source_mtf(
+    roi,
+    row_spacing,
+    column_spacing,
+    *,
+    context=None,
+    measurement_method='bead',
+    analysis_method='tukey_fft',
+    sensitivity_threshold=MTF_SENSITIVITY_LIMIT,
+    check_stability=False,
+    include_baseline_in_sensitivity=False,
+    source_bounds=None,
+    allow_negative_polarity=False,
+) -> tuple[BeadMtfResult, MtfDetails]:
+    """Identify the source in the selection and return (BeadMtfResult, MtfDetails).
 
     Complete selections retain the existing calculation. With insufficient
     background, lock the original peak and extend around it; never search for
     a replacement source or synthesize padding. Context is a task snapshot
     (image, ROI row/column origin), separate from the measured ROI geometry.
-    Processing comparisons are opt-in development diagnostics; normal calls
-    calculate only the configured integration support.
     """
     try:
-        return compute_point_source_mtf(roi, row_spacing, column_spacing,
-            measurement_method=measurement_method, analysis_method=analysis_method,
-            sensitivity_threshold=sensitivity_threshold, check_stability=check_stability)
+        return _compute_point_source_mtf_with_details(
+            roi,
+            row_spacing,
+            column_spacing,
+            measurement_method=measurement_method,
+            analysis_method=analysis_method,
+            sensitivity_threshold=sensitivity_threshold,
+            check_stability=check_stability,
+            include_baseline_in_sensitivity=include_baseline_in_sensitivity,
+            source_bounds=source_bounds,
+            allow_negative_polarity=allow_negative_polarity,
+        )
     except MtfSupportError as exc:
         if context is None or (analysis_method != 'tukey_fft' and not exc.fallback_warnings):
             raise
@@ -57,21 +119,25 @@ def compute_mtf_with_context(roi, row_spacing, column_spacing, *, context=None,
     peak = np.asarray(origin) + needed.peak
     radii = np.asarray(needed.radii)
     for _ in range(8):
-        low, high = peak-radii, peak+radii+1
+        low, high = peak - radii, peak + radii + 1
         if np.any(low < 0) or np.any(high > image.shape):
             raise ValueError(_msg('mtf.imageSupportIncomplete'))
         pixels = image[low[0]:high[0], low[1]:high[1]]
         if not np.all(np.isfinite(pixels)):
             raise ValueError(_msg('text.0251'))
         try:
-            result = _windowed_point_source_mtf(pixels, row_spacing, column_spacing,
-                                               source_index=tuple(radii),
-                                               sensitivity_threshold=sensitivity_threshold,
-                                               check_stability=check_stability)
+            result, details = _windowed_point_source_mtf(
+                pixels,
+                row_spacing,
+                column_spacing,
+                source_index=tuple(radii),
+                sensitivity_threshold=sensitivity_threshold,
+                check_stability=check_stability,
+                include_baseline_in_sensitivity=include_baseline_in_sensitivity,
+                polarity=needed.polarity,
+                return_details=True,
+            )
         except MtfSupportError as exc:
-            # The requested radius is ceil(required support)+1, so at least
-            # the deficient axis advances. Do not add padding to an already
-            # complete axis on every retry; thin image contexts would fail.
             radii = np.maximum(radii, exc.radii)
             continue
         notice = _msg('mtf.backgroundExpanded',
@@ -81,12 +147,37 @@ def compute_mtf_with_context(roi, row_spacing, column_spacing, *, context=None,
         # for saved geometry and overlays on the original image.
         sampling = result.sampling
         if sampling is not None:
-            offset = low-np.asarray(origin)
-            sampling = replace(sampling, center=(sampling.center[0]+float(offset[1]),
-                                                 sampling.center[1]+float(offset[0])))
-        return replace(result, notes=(*result.notes, notice), sampling=sampling,
-                       warnings=(*needed.fallback_warnings, *result.warnings))
+            offset = low - np.asarray(origin)
+            sampling = replace(sampling, center=(sampling.center[0] + float(offset[1]),
+                                                 sampling.center[1] + float(offset[0])))
+            details = replace(details, center_xy=sampling.center)
+        result = replace(result, notes=(*result.notes, notice), sampling=sampling,
+                         warnings=(*needed.fallback_warnings, *result.warnings))
+        return result, details
     raise ValueError(_msg('mtf.supportNotConverged'))
+
+
+def compute_mtf_with_context(roi, row_spacing, column_spacing, *, context=None,
+                             measurement_method='bead', analysis_method='tukey_fft',
+                             sensitivity_threshold=MTF_SENSITIVITY_LIMIT, check_stability=False,
+                             include_baseline_in_sensitivity=False,
+                             source_bounds=None,
+                             allow_negative_polarity=False):
+    """Identify the source in the selection; extend only from real image pixels."""
+    result, _ = analyze_point_source_mtf(
+        roi,
+        row_spacing,
+        column_spacing,
+        context=context,
+        measurement_method=measurement_method,
+        analysis_method=analysis_method,
+        sensitivity_threshold=sensitivity_threshold,
+        check_stability=check_stability,
+        include_baseline_in_sensitivity=include_baseline_in_sensitivity,
+        source_bounds=source_bounds,
+        allow_negative_polarity=allow_negative_polarity,
+    )
+    return result
 
 
 def gaussian_equivalent_from_mtf10(result: BeadMtfResult) -> BeadMtfResult:
@@ -219,7 +310,7 @@ def subtract_lsf_baseline(lsf: np.ndarray) -> np.ndarray:
     return values
 
 
-def has_negative_sidelobes(lsf: np.ndarray, noise_floor: float) -> bool:
+def has_negative_sidelobes(lsf: np.ndarray, noise_floor: float, *, width: float | None = None) -> bool:
     """Conservative switching heuristic, not a statistical confidence test.
 
     Require two adjacent negative samples near the main lobe, deeper than 5%
@@ -230,10 +321,10 @@ def has_negative_sidelobes(lsf: np.ndarray, noise_floor: float) -> bool:
     peak = float(lsf[peak_index])
     if peak <= 0:
         return False
-    width = lsf_fwhm(lsf, 1.0)
-    if width is None:
+    measured_width = lsf_fwhm(lsf, 1.0) if width is None else width
+    if measured_width is None:
         return False
-    radius = max(3, math.ceil(2 * width))
+    radius = max(3, math.ceil(2 * measured_width))
     limit = max(0.05 * peak, 3 * noise_floor)
     for side in (lsf[max(0, peak_index - radius):peak_index],
                  lsf[peak_index + 1:min(len(lsf), peak_index + radius + 1)]):
@@ -286,7 +377,7 @@ def _axis_result(lsf: np.ndarray, spacing: float, direction: str,
                          tuple(map(float, response)), mtf50, mtf10, fwhm)
 
 
-def _fit_gaussian_lsf(lsf: np.ndarray, spacing: float, *, refinement_steps: int = 4) -> tuple[np.ndarray, float, float]:
+def _fit_gaussian_lsf(lsf: np.ndarray, spacing: float, *, refinement_steps: int = 4, polish: bool = False) -> tuple[np.ndarray, float, float]:
     """最小二乘拟合 ``C + A exp(-(x-mu)^2/(2 sigma^2))``。
 
     背景常数 C 只用于吸收积分后的残余基线；返回的 LSF 不包含该常数，
@@ -334,13 +425,42 @@ def _fit_gaussian_lsf(lsf: np.ndarray, spacing: float, *, refinement_steps: int 
     if best is None:
         raise ValueError(_msg('text.0243'))
     error, mu, sigma, amplitude = best
+    if polish:
+        baseline = float(np.mean(values - amplitude * np.exp(-((x - mu) ** 2) / (2 * sigma ** 2))))
+        for _ in range(8):
+            dx = x - mu
+            gaussian = np.exp(-0.5 * (dx / sigma) ** 2)
+            residual = amplitude * gaussian + baseline - values
+            jac = np.column_stack((
+                np.ones_like(x),
+                gaussian,
+                amplitude * gaussian * dx / (sigma ** 2),
+                amplitude * gaussian * (dx ** 2) / (sigma ** 3),
+            ))
+            delta, *_ = np.linalg.lstsq(jac, -residual, rcond=None)
+            if not np.all(np.isfinite(delta)):
+                break
+            cand_baseline = baseline + float(delta[0])
+            cand_amplitude = amplitude + float(delta[1])
+            cand_mu = float(np.clip(mu + delta[2], float(x[0]), float(x[-1])))
+            cand_sigma = float(np.clip(sigma + delta[3], spacing * 0.05, span))
+            if cand_amplitude <= 0:
+                break
+            cand_res = cand_amplitude * np.exp(-0.5 * ((x - cand_mu) / cand_sigma) ** 2) + cand_baseline - values
+            cand_error = float(np.sum(cand_res * cand_res))
+            if cand_error < error:
+                error, mu, sigma, amplitude, baseline = cand_error, cand_mu, cand_sigma, cand_amplitude, cand_baseline
+                if np.max(np.abs(delta)) < 1e-12:
+                    break
+            else:
+                break
     fitted = amplitude * np.exp(-((x - mu) ** 2) / (2 * sigma ** 2))
     quality = 1.0 if total <= tiny else max(0.0, 1.0 - error / total)
     return fitted, sigma, quality
 
 
-def _gaussian_axis_result(lsf: np.ndarray, spacing: float, direction: str,
-                          warnings: list[str]) -> MtfAxisResult:
+def _gaussian_axis_with_quality(lsf: np.ndarray, spacing: float, direction: str,
+                                warnings: list[str]) -> tuple[MtfAxisResult, float]:
     if not np.all(np.isfinite(lsf)):
         raise ValueError(_msg('text.0244', value1=direction))
     fitted, sigma, quality = _fit_gaussian_lsf(lsf, spacing)
@@ -356,10 +476,17 @@ def _gaussian_axis_result(lsf: np.ndarray, spacing: float, direction: str,
         value = math.sqrt(-math.log(threshold) / (2 * math.pi ** 2 * sigma ** 2))
         return value if value <= frequency[-1] else None
 
-    return MtfAxisResult(
+    axis = MtfAxisResult(
         tuple(map(float, fitted)), tuple(map(float, frequency)), tuple(map(float, response)),
         crossing(0.5), crossing(0.1), 2 * math.sqrt(2 * math.log(2)) * sigma,
     )
+    return axis, float(quality)
+
+
+def _gaussian_axis_result(lsf: np.ndarray, spacing: float, direction: str,
+                          warnings: list[str]) -> MtfAxisResult:
+    axis, _ = _gaussian_axis_with_quality(lsf, spacing, direction, warnings)
+    return axis
 
 
 def _warn_axis_mismatch(x: MtfAxisResult, y: MtfAxisResult, warnings: list[str]) -> None:
@@ -575,11 +702,57 @@ def _source_window(xx: np.ndarray, yy: np.ndarray, widths: np.ndarray,
     return window
 
 
+def correct_direct_lsf(raw: np.ndarray) -> np.ndarray:
+    """Skip edge-anchored baseline correction for truncated or deep-sidelobe LSFs."""
+    peak = float(np.max(raw))
+    if peak <= 0:
+        return raw
+    n = len(raw)
+    peak_index = int(np.argmax(raw))
+    if min(peak_index, n - 1 - peak_index) < n // 4:
+        return raw
+    k = max(3, n // 8)
+    if min(float(np.min(raw[:k])), float(np.min(raw[-k:]))) < -0.10 * peak:
+        return raw
+
+    def truncated(edge_level: float, segment: np.ndarray) -> bool:
+        return (edge_level > 0.05 * peak and len(segment) > 0
+                and float(np.min(segment)) > 0.02 * peak)
+
+    if (truncated(float(np.median(raw[:k])), raw[:peak_index])
+            or truncated(float(np.median(raw[-k:])), raw[peak_index + 1:])):
+        return raw
+    return subtract_lsf_baseline(raw)
+
+
 def _windowed_point_source_mtf(pixels: np.ndarray, row_spacing: float, column_spacing: float,
                                *, check_stability: bool = False, source_index=None,
-                               sensitivity_threshold=MTF_SENSITIVITY_LIMIT) -> BeadMtfResult:
-    psf, background, noise, widths, xx, yy = _source_support(
-        pixels, row_spacing, column_spacing, source_index=source_index)
+                               sensitivity_threshold=MTF_SENSITIVITY_LIMIT,
+                               include_baseline_in_sensitivity: bool = False,
+                               source_bounds: tuple[int, int, int, int] | None = None,
+                               allow_negative_polarity: bool = False,
+                               polarity: int | None = None,
+                               return_details: bool = False):
+    eff_polarity = 1 if polarity is None else int(polarity)
+    work_pixels = pixels
+    if polarity is None and allow_negative_polarity:
+        init_psf, _, _, _ = _background_plane(pixels)
+        smooth = _gaussian_smooth_2d(init_psf)
+        eff_polarity = -1 if -float(np.min(smooth)) > float(np.max(smooth)) else 1
+    if eff_polarity < 0:
+        work_pixels = -pixels
+    if source_bounds is not None and source_index is None:
+        init_psf, _, _, _ = _background_plane(work_pixels)
+        py, px = np.unravel_index(int(np.argmax(init_psf)), init_psf.shape)
+        left, top, right, bottom = source_bounds
+        if not (left <= px <= right and top <= py <= bottom):
+            raise RadForgeValueError("mtf.sourceOutsideBounds")
+    try:
+        psf, background, noise, widths, xx, yy = _source_support(
+            work_pixels, row_spacing, column_spacing, source_index=source_index)
+    except MtfSupportError as exc:
+        exc.polarity = eff_polarity
+        raise
     peak_index = (int(-yy[0, 0]), int(-xx[0, 0]))
     peak = float(psf[peak_index])
     warnings, notes = [], []
@@ -592,11 +765,15 @@ def _windowed_point_source_mtf(pixels: np.ndarray, row_spacing: float, column_sp
     # fixed peak index prevents target switching but cannot prevent mixing its
     # response with a neighbor. Report this separately from taper truncation.
     distant = ((np.abs(xx) > 2*core_widths[0]) | (np.abs(yy) > 2*core_widths[1])) & (window > 0)
-    if np.any(distant) and np.max(psf[distant]*window[distant]) > max(.25*peak, 5*noise):
+    neighbor_detected = bool(np.any(distant) and np.max(psf[distant]*window[distant]) > max(.25*peak, 5*noise))
+    if neighbor_detected:
         warnings.append(_msg('mtf.additionalPeak'))
     tapered = (window > 0) & (window < 1)
-    if np.any(tapered) and np.max(np.abs(psf[tapered])) > max(.05*peak, 5*noise):
+    taper_signal_detected = bool(np.any(tapered) and np.max(np.abs(psf[tapered])) > max(.05*peak, 5*noise))
+    if taper_signal_detected:
         warnings.append(_msg('mtf.windowSignal'))
+
+    prepared_patch: dict[str, np.ndarray] = {}
 
     def axes(response, weights, messages, notices=None, comparison=None):
         # Discard exactly-zero padding so FFT sampling depends on the source
@@ -608,6 +785,8 @@ def _windowed_point_source_mtf(pixels: np.ndarray, row_spacing: float, column_sp
         # Keep a zero sample outside each end for valid half-height crossings.
         weighted = weighted[max(0, rows.min()-1):rows.max()+2,
                             max(0, columns.min()-1):columns.max()+2]
+        if comparison is None:
+            prepared_patch["psf"] = weighted
         outputs = []
         for lsf, spacing, direction in ((weighted.sum(0)*row_spacing, column_spacing, 'X'),
                                          (weighted.sum(1)*column_spacing, row_spacing, 'Y')):
@@ -629,7 +808,7 @@ def _windowed_point_source_mtf(pixels: np.ndarray, row_spacing: float, column_sp
             try:
                 if scale is None:
                     response, _, _, other_widths, _, _ = _source_support(
-                        pixels, row_spacing, column_spacing, background_extent=5.5,
+                        work_pixels, row_spacing, column_spacing, background_extent=5.5,
                         source_index=source_index)
                     weights = _source_window(xx, yy, other_widths, MTF_INTEGRATION_SCALE)
                 else:
@@ -638,8 +817,14 @@ def _windowed_point_source_mtf(pixels: np.ndarray, row_spacing: float, column_sp
             except ValueError as exc:
                 failed = MtfSensitivitySample(name, None, None, error_message(exc))
                 comparisons.append((failed, failed))
-        x = replace(x, sensitivity=tuple(pair[0] for pair in comparisons))
-        y = replace(y, sensitivity=tuple(pair[1] for pair in comparisons))
+        if include_baseline_in_sensitivity:
+            x_sens = (MtfSensitivitySample('baseline110', x.mtf50, x.mtf10), *(pair[0] for pair in comparisons))
+            y_sens = (MtfSensitivitySample('baseline110', y.mtf50, y.mtf10), *(pair[1] for pair in comparisons))
+        else:
+            x_sens = tuple(pair[0] for pair in comparisons)
+            y_sens = tuple(pair[1] for pair in comparisons)
+        x = replace(x, sensitivity=x_sens)
+        y = replace(y, sensitivity=y_sens)
     _warn_axis_mismatch(x, y, warnings)
     sampling = MtfSampling((float(-xx[0, 0]), float(-yy[0, 0])),
                            tuple(map(float, 4*widths*MTF_INTEGRATION_SCALE)),
@@ -650,18 +835,36 @@ def _windowed_point_source_mtf(pixels: np.ndarray, row_spacing: float, column_sp
         innerWidth=f'{8*widths[0]*column_spacing:.2f}', innerHeight=f'{8*widths[1]*row_spacing:.2f}',
         backgroundWidth=f'{12*widths[0]*column_spacing:.2f}',
         backgroundHeight=f'{12*widths[1]*row_spacing:.2f}'))
-    return BeadMtfResult(x, y, background, noise, tuple(dict.fromkeys(warnings)), 'tukey_fft',
-                         tuple(dict.fromkeys(notes)), sensitivity_threshold if check_stability else None,
-                         sampling, MTF_INTEGRATION_SCALE)
+    result = BeadMtfResult(x, y, background * eff_polarity, noise, tuple(dict.fromkeys(warnings)), 'tukey_fft',
+                           tuple(dict.fromkeys(notes)), sensitivity_threshold if check_stability else None,
+                           sampling, MTF_INTEGRATION_SCALE)
+    if not return_details:
+        return result
+    details = MtfDetails(
+        center_xy=sampling.center,
+        polarity=eff_polarity,
+        context_shape=work_pixels.shape,
+        prepared_psf=prepared_patch.get("psf"),
+        neighbor_detected=neighbor_detected,
+        taper_signal_detected=taper_signal_detected,
+    )
+    return result, details
 
 
-def compute_point_source_mtf(roi: np.ndarray, row_spacing: float,
-                             column_spacing: float, *,
-                             measurement_method: str = "bead",
-                             analysis_method: str = "direct_fft",
-                             sensitivity_threshold: float = MTF_SENSITIVITY_LIMIT,
-                             check_stability: bool = False) -> BeadMtfResult:
-    """Calculate X/Y MTF; check_stability opts into extra audit comparisons."""
+def _compute_point_source_mtf_with_details(
+    roi: np.ndarray,
+    row_spacing: float,
+    column_spacing: float,
+    *,
+    measurement_method: str = "bead",
+    analysis_method: str = "direct_fft",
+    sensitivity_threshold: float = MTF_SENSITIVITY_LIMIT,
+    check_stability: bool = False,
+    include_baseline_in_sensitivity: bool = False,
+    source_bounds: tuple[int, int, int, int] | None = None,
+    allow_negative_polarity: bool = False,
+) -> tuple[BeadMtfResult, MtfDetails]:
+    """Calculate X/Y MTF plus auxiliary diagnostic metadata."""
     if (isinstance(sensitivity_threshold, bool) or not isinstance(sensitivity_threshold, (float, int))
             or not math.isfinite(sensitivity_threshold) or not .01 <= sensitivity_threshold <= 1.):
         raise ValueError(_msg('mtf.invalidSensitivityThreshold'))
@@ -682,16 +885,30 @@ def compute_point_source_mtf(roi: np.ndarray, row_spacing: float,
     if not np.all(np.isfinite(pixels)):
         raise ValueError(_msg('text.0251'))
     if analysis_method == 'tukey_fft':
-        return _windowed_point_source_mtf(pixels, row_spacing, column_spacing,
-                                            sensitivity_threshold=sensitivity_threshold,
-                                            check_stability=check_stability)
+        return _windowed_point_source_mtf(
+            pixels,
+            row_spacing,
+            column_spacing,
+            sensitivity_threshold=sensitivity_threshold,
+            check_stability=check_stability,
+            include_baseline_in_sensitivity=include_baseline_in_sensitivity,
+            source_bounds=source_bounds,
+            allow_negative_polarity=allow_negative_polarity,
+            return_details=True,
+        )
     band = max(1, math.ceil(min(pixels.shape) * 0.1))
     border = np.ones(pixels.shape, dtype=bool)
     border[band:-band, band:-band] = False
     background_pixels = pixels[border]
     background = float(np.median(background_pixels))
     noise = float(1.4826 * np.median(np.abs(background_pixels - background)))
-    psf = pixels - background
+    residual = pixels - background
+    polarity = 1
+    if allow_negative_polarity:
+        smooth = _gaussian_smooth_2d(residual)
+        if -float(np.min(smooth)) > float(np.max(smooth)):
+            polarity = -1
+    psf = residual * polarity
     peak = float(np.max(psf))
     net = float(np.sum(psf))
     magnitude = float(np.sum(np.abs(psf)))
@@ -699,6 +916,7 @@ def compute_point_source_mtf(roi: np.ndarray, row_spacing: float,
         raise ValueError(_msg('text.0252'))
     if peak <= 0 or net <= max(np.finfo(float).tiny, magnitude * 1e-12):
         raise ValueError(_msg('text.0253', value1=source_name))
+    center_xy = _find_bead_center_xy(np.maximum(psf, 0.0), source_bounds)
     warnings = []
     if noise > 0 and peak < 5 * noise:
         warnings.append(_msg('text.0254', value1=source_name))
@@ -707,36 +925,8 @@ def compute_point_source_mtf(roi: np.ndarray, row_spacing: float,
     x_lsf_raw = psf.sum(axis=0) * row_spacing
     y_lsf_raw = psf.sum(axis=1) * column_spacing
 
-    def corrected_lsf(raw: np.ndarray) -> np.ndarray:
-        # 三类情况跳过锚定校正,保持原始 LSF:
-        # 1. 主峰落在窗口外四分之一(截断/严重偏心),边缘中位数是信号;
-        # 2. 某一端中位数超过峰值 5%,且从主峰到该端的剖面从未回落到
-        #    峰值 2% 以下——说明高边缘是主峰的沿(截断),而不是与主峰
-        #    分离的背景(晕/倾斜)。后者剖面会在到达边缘前回落到近零;
-        # 3. 边缘窗口内存在深负样本(< -10% 峰值)——深负旁瓣(锐利核的
-        #    物理响应)延伸到边缘,属于信号而非背景,交给 Tukey 加权处理。
-        peak = float(np.max(raw))
-        if peak <= 0:
-            return raw
-        n = len(raw)
-        peak_index = int(np.argmax(raw))
-        if min(peak_index, n - 1 - peak_index) < n // 4:
-            return raw
-        k = max(3, n // 8)
-        if min(float(np.min(raw[:k])), float(np.min(raw[-k:]))) < -0.10 * peak:
-            return raw
-
-        def truncated(edge_level: float, segment: np.ndarray) -> bool:
-            return (edge_level > 0.05 * peak and len(segment) > 0
-                    and float(np.min(segment)) > 0.02 * peak)
-
-        if (truncated(float(np.median(raw[:k])), raw[:peak_index])
-                or truncated(float(np.median(raw[-k:])), raw[peak_index + 1:])):
-            return raw
-        return subtract_lsf_baseline(raw)
-
-    x_lsf = corrected_lsf(x_lsf_raw)
-    y_lsf = corrected_lsf(y_lsf_raw)
+    x_lsf = correct_direct_lsf(x_lsf_raw)
+    y_lsf = correct_direct_lsf(y_lsf_raw)
     for raw, corrected, direction in (
             (x_lsf_raw, x_lsf, "X"), (y_lsf_raw, y_lsf, "Y")):
         # 截断检查必须看未校正的 LSF:基线校正会把两端拉零,不能用它
@@ -755,21 +945,68 @@ def compute_point_source_mtf(roi: np.ndarray, row_spacing: float,
     if negative_axes and analysis_method == 'gaussian':
         notice = _msg('mtf.autoWeighted', directions=' / '.join(negative_axes))
         try:
-            result = _windowed_point_source_mtf(pixels, row_spacing, column_spacing,
-                                                sensitivity_threshold=sensitivity_threshold,
-                                                check_stability=check_stability)
+            result, details = _windowed_point_source_mtf(
+                pixels,
+                row_spacing,
+                column_spacing,
+                sensitivity_threshold=sensitivity_threshold,
+                check_stability=check_stability,
+                include_baseline_in_sensitivity=include_baseline_in_sensitivity,
+                allow_negative_polarity=allow_negative_polarity,
+                polarity=polarity,
+                return_details=True,
+            )
         except MtfSupportError as exc:
             # Context expansion must retain both the fixed target and the
             # reason for switching methods, even across multiple retries.
             exc.fallback_warnings = (notice,)
+            exc.polarity = polarity
             raise
-        return replace(result, warnings=(notice, *result.warnings))
+        return replace(result, warnings=(notice, *result.warnings)), details
     if negative_axes:
         warnings.append(_msg('mtf.negativeMeasured', directions=' / '.join(negative_axes)))
     notes = []
-    axis_builder = _gaussian_axis_result if analysis_method == 'gaussian' else _axis_result
-    x = axis_builder(x_lsf, column_spacing, "X", warnings, **({"notes": notes} if analysis_method != "gaussian" else {}))
-    y = axis_builder(y_lsf, row_spacing, "Y", warnings, **({"notes": notes} if analysis_method != "gaussian" else {}))
+    fit_quality = None
+    if analysis_method == 'gaussian':
+        x, qx = _gaussian_axis_with_quality(x_lsf, column_spacing, "X", warnings)
+        y, qy = _gaussian_axis_with_quality(y_lsf, row_spacing, "Y", warnings)
+        fit_quality = (qx, qy)
+    else:
+        x = _axis_result(x_lsf, column_spacing, "X", warnings, notes=notes)
+        y = _axis_result(y_lsf, row_spacing, "Y", warnings, notes=notes)
     _warn_axis_mismatch(x, y, warnings)
-    return BeadMtfResult(x, y, background, noise,
-                         tuple(dict.fromkeys(warnings)), analysis_method, tuple(notes))
+    result = BeadMtfResult(
+        x, y, background, noise, tuple(dict.fromkeys(warnings)), analysis_method, tuple(notes)
+    )
+    details = MtfDetails(
+        center_xy=center_xy,
+        polarity=polarity,
+        fit_quality=fit_quality,
+        prepared_psf=None if analysis_method == 'gaussian' else psf / net,
+    )
+    return result, details
+
+
+def compute_point_source_mtf(roi: np.ndarray, row_spacing: float,
+                             column_spacing: float, *,
+                             measurement_method: str = "bead",
+                             analysis_method: str = "direct_fft",
+                             sensitivity_threshold: float = MTF_SENSITIVITY_LIMIT,
+                             check_stability: bool = False,
+                             include_baseline_in_sensitivity: bool = False,
+                             source_bounds: tuple[int, int, int, int] | None = None,
+                             allow_negative_polarity: bool = False) -> BeadMtfResult:
+    """Calculate X/Y MTF; check_stability opts into extra audit comparisons."""
+    result, _ = _compute_point_source_mtf_with_details(
+        roi,
+        row_spacing,
+        column_spacing,
+        measurement_method=measurement_method,
+        analysis_method=analysis_method,
+        sensitivity_threshold=sensitivity_threshold,
+        check_stability=check_stability,
+        include_baseline_in_sensitivity=include_baseline_in_sensitivity,
+        source_bounds=source_bounds,
+        allow_negative_polarity=allow_negative_polarity,
+    )
+    return result

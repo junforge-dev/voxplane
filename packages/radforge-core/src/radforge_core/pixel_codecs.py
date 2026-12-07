@@ -10,7 +10,7 @@ from pydicom.dataset import Dataset
 from pydicom.pixels import get_decoder, pixel_array, iter_pixels
 from pydicom.uid import UID
 
-from radforge_core.messages import message
+from radforge_core.errors import RadForgeValueError
 
 # Values are pydicom decoder plugin names, not distribution names.
 PLUGINS = {
@@ -21,24 +21,24 @@ PLUGINS = {
 }
 
 
-class PixelDecodeError(ValueError):
-    """Safe localized diagnostics, without source paths or patient values."""
+class PixelDecodeError(RadForgeValueError):
+    """Safe machine-coded diagnostics, without source paths or patient values."""
 
 
 def decoder_options(header):
     uid = UID(str(getattr(getattr(header, "file_meta", None), "TransferSyntaxUID", "")))
     if not uid.is_transfer_syntax:
-        raise PixelDecodeError(message("codec.unsupported", syntax=str(uid) or "unknown"))
+        raise PixelDecodeError("codec.unsupported", syntax=str(uid) or "unknown")
     if not uid.is_compressed:
         return {}, uid
     plugin = PLUGINS.get(str(uid))
     if plugin is None:
-        raise PixelDecodeError(message("codec.unsupported", syntax=uid.name))
+        raise PixelDecodeError("codec.unsupported", syntax=uid.name)
     if str(uid) == "1.2.840.10008.1.2.4.51" and int(getattr(header, "BitsStored", 0)) != 8:
-        raise PixelDecodeError(message("codec.precision", syntax=uid.name))
+        raise PixelDecodeError("codec.precision", syntax=uid.name)
     decoder = get_decoder(uid)
     if plugin not in decoder.available_plugins:
-        raise PixelDecodeError(message("codec.missing", syntax=uid.name))
+        raise PixelDecodeError("codec.missing", syntax=uid.name, plugin=plugin)
     return {"decoding_plugin": plugin}, uid
 
 
@@ -79,7 +79,7 @@ def decode_pixels(source, *, header=None, **kwargs):
     except (OSError, MemoryError):
         raise
     except Exception as exc:
-        raise PixelDecodeError(message("codec.failed", syntax=uid.name)) from exc
+        raise PixelDecodeError("codec.failed", syntax=uid.name) from exc
 
 
 def iter_decoded_pixels(source, *, header=None, **kwargs):
@@ -101,4 +101,4 @@ def iter_decoded_pixels(source, *, header=None, **kwargs):
     except (OSError, MemoryError):
         raise
     except Exception as exc:
-        raise PixelDecodeError(message("codec.failed", syntax=uid.name)) from exc
+        raise PixelDecodeError("codec.failed", syntax=uid.name) from exc

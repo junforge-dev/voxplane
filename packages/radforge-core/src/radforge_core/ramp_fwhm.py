@@ -63,7 +63,7 @@ def compute_ramp_fwhm(roi: np.ndarray, row_spacing: float, column_spacing: float
     elif analysis_method == "gaussian":
         # Extra refinement keeps the reported millimetre width stable for
         # longer profiles without changing the point-source MTF fit.
-        fitted, sigma, quality = _fit_gaussian_lsf(signal, spacing, refinement_steps=6)
+        fitted, sigma, quality = _fit_gaussian_lsf(signal, spacing, refinement_steps=6, polish=True)
         # The fit includes a free constant C. Keep it for plotting so the
         # raw data and fitted curve use the same baseline and half height.
         fitted_background = float(np.mean(signal - fitted))

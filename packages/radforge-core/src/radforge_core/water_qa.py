@@ -132,24 +132,43 @@ def detect_water_phantom(pixels, spacing):
     return candidates[0]
 
 
+def sample_circular_roi_values(pixels, spacing, column, row, radius_mm, *, strict=True):
+    """Sample all pixels whose centers lie within a physical-mm circle."""
+    array = np.asarray(pixels)
+    sy, sx = float(spacing[0]), float(spacing[1])
+    if not all(math.isfinite(v) for v in (column, row, radius_mm)) or radius_mm <= 0:
+        if strict:
+            raise ValueError(_msg('text.0090'))
+        return np.empty(0, dtype=np.float64)
+    column, row = float(column), float(row)
+    rx, ry = radius_mm / sx, radius_mm / sy
+    x0, x1 = math.ceil(column - rx), math.floor(column + rx) + 1
+    y0, y1 = math.ceil(row - ry), math.floor(row + ry) + 1
+    if x0 < 0 or y0 < 0 or x1 > array.shape[1] or y1 > array.shape[0]:
+        if strict:
+            raise ValueError(_msg('text.0092'))
+        return np.empty(0, dtype=np.float64)
+    y, x = np.ogrid[y0:y1, x0:x1]
+    inside = ((x - column) * sx) ** 2 + ((y - row) * sy) ** 2 <= radius_mm ** 2
+    values = array[y0:y1, x0:x1][inside].astype(np.float64)
+    if not np.all(np.isfinite(values)):
+        if strict:
+            raise ValueError(_msg("qa.invalidSamples"))
+        return np.empty(0, dtype=np.float64)
+    if len(values) < 16:
+        if strict:
+            raise ValueError(_msg('text.0093'))
+        return np.empty(0, dtype=np.float64)
+    return values
+
+
 def _measure_roi(array, spacing, phantom, key, label, column, row, radius):
     if (not all(math.isfinite(v) for v in (column, row, radius)) or radius <= 0
             or (phantom is not None and math.hypot((column-phantom.column)*spacing[1], (row-phantom.row)*spacing[0]) + radius > phantom.radius_mm + 1e-6)):
         raise ValueError(_msg('text.0090'))
     # QML QVariant maps need Python floats, not NumPy scalar wrappers.
     column, row = float(column), float(row)
-    rx, ry = radius/spacing[1], radius/spacing[0]
-    x0, x1 = math.ceil(column-rx), math.floor(column+rx)+1
-    y0, y1 = math.ceil(row-ry), math.floor(row+ry)+1
-    if x0 < 0 or y0 < 0 or x1 > array.shape[1] or y1 > array.shape[0]:
-        raise ValueError(_msg('text.0092'))
-    y, x = np.ogrid[y0:y1, x0:x1]
-    inside = ((x-column)*spacing[1])**2 + ((y-row)*spacing[0])**2 <= radius**2
-    values = array[y0:y1, x0:x1][inside].astype(np.float64)
-    if not np.all(np.isfinite(values)):
-        raise ValueError(_msg("qa.invalidSamples"))
-    if len(values) < 16:
-        raise ValueError(_msg('text.0093'))
+    values = sample_circular_roi_values(array, spacing, column, row, radius, strict=True)
     # Do not reject outlier HU samples or drop non-water pixels here: doing
     # so would hide image artefacts and underestimate noise/nonuniformity.
     return WaterQaRoi(key, label, column, row, radius, len(values),

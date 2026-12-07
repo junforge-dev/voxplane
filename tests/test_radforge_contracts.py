@@ -32,8 +32,9 @@ from radforge_core.sampling import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-GOLDEN = json.loads((ROOT / "contracts" / "geometry_and_quant_v1.json").read_text(encoding="utf-8"))
-SLICE_SCHEMA = json.loads((ROOT / "contracts" / "slice_v1.schema.json").read_text(encoding="utf-8"))
+CONTRACTS_DIR = (ROOT.parent / "radforge" / "contracts") if (ROOT.parent / "radforge" / "contracts").is_dir() else (ROOT / "contracts")
+GOLDEN = json.loads((CONTRACTS_DIR / "geometry_and_quant_v1.json").read_text(encoding="utf-8"))
+SLICE_SCHEMA = json.loads((CONTRACTS_DIR / "slice_v1.schema.json").read_text(encoding="utf-8"))
 
 
 def test_contracts_json_schema_declares_three_geometry_variants() -> None:

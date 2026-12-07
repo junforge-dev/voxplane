@@ -32,13 +32,10 @@ dev = [
 [tool.uv.dependency-groups]
 build = { requires-python = ">=3.13,<3.14" }
 
-[tool.uv.workspace]
-members = ["packages/*"]
-
 [tool.uv.sources]
-radforge-core = { workspace = true }
-radforge-pacs = { workspace = true }
-radforge-ai = { workspace = true }
+radforge-core = { path = "../radforge/packages/radforge-core", editable = true }
+radforge-pacs = { path = "../radforge/packages/radforge-pacs", editable = true }
+radforge-ai = { path = "../radforge/packages/radforge-ai", editable = true }
 
 [build-system]
 requires = ["uv_build>=0.11.26,<0.12.0"]

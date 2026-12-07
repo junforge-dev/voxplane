@@ -2,12 +2,19 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
 import os
 from pathlib import Path
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _package_dir(name: str) -> Path:
+    spec = importlib.util.find_spec(name)
+    assert spec is not None and spec.origin is not None, f"Could not locate {name}"
+    return Path(spec.origin).resolve().parent
 
 
 def _top_module(name: str | None) -> str:
@@ -38,7 +45,7 @@ def _imported_roots(py_file: Path) -> tuple[set[str], set[str]]:
 
 
 def test_radforge_core_has_no_ui_pacs_ai_data_or_top_level_vtk() -> None:
-    core_dir = ROOT / "packages" / "radforge-core" / "src" / "radforge_core"
+    core_dir = _package_dir("radforge_core")
     assert not (core_dir / "data").exists(), "radforge_core must not bundle natural-language UI catalogs"
     forbidden = {"PySide6", "shiboken6", "voxplane", "radforge_pacs", "radforge_ai", "pynetdicom"}
     for py_file in sorted(core_dir.rglob("*.py")):
@@ -50,7 +57,7 @@ def test_radforge_core_has_no_ui_pacs_ai_data_or_top_level_vtk() -> None:
 
 
 def test_radforge_pacs_has_no_ui_ai_or_vtk_imports() -> None:
-    pacs_dir = ROOT / "packages" / "radforge-pacs" / "src" / "radforge_pacs"
+    pacs_dir = _package_dir("radforge_pacs")
     forbidden = {"PySide6", "shiboken6", "voxplane", "radforge_ai", "vtk", "vtkmodules"}
     for py_file in sorted(pacs_dir.rglob("*.py")):
         all_roots, _ = _imported_roots(py_file)
@@ -58,7 +65,7 @@ def test_radforge_pacs_has_no_ui_ai_or_vtk_imports() -> None:
 
 
 def test_radforge_ai_has_no_ui_pacs_or_vtk_imports() -> None:
-    ai_dir = ROOT / "packages" / "radforge-ai" / "src" / "radforge_ai"
+    ai_dir = _package_dir("radforge_ai")
     forbidden = {"PySide6", "shiboken6", "voxplane", "radforge_pacs", "vtk", "vtkmodules"}
     for py_file in sorted(ai_dir.rglob("*.py")):
         all_roots, _ = _imported_roots(py_file)
@@ -156,9 +163,9 @@ assert radforge_ai.bridge_path("nodule_detection_bridge.py").is_file()
 """
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join([
-        str(ROOT / "packages" / "radforge-core" / "src"),
-        str(ROOT / "packages" / "radforge-pacs" / "src"),
-        str(ROOT / "packages" / "radforge-ai" / "src"),
+        str(_package_dir("radforge_core").parent),
+        str(_package_dir("radforge_pacs").parent),
+        str(_package_dir("radforge_ai").parent),
     ])
     proc = subprocess.run(
         [sys.executable, "-c", script],

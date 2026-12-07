@@ -1,7 +1,10 @@
 """Collect radforge_ai bridge scripts and managed runtime dependency manifests."""
+import importlib.util
 from pathlib import Path
 
-root = Path(__file__).resolve().parents[2] / "packages/radforge-ai/src/radforge_ai"
+spec = importlib.util.find_spec("radforge_ai")
+assert spec is not None and spec.origin is not None, "radforge_ai must be installed in the build environment"
+root = Path(spec.origin).resolve().parent
 datas = []
 
 # Executed by the separately configured Python, not imported into the bundle.

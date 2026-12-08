@@ -12,8 +12,11 @@ A cross-platform DICOM workspace for CT, MR, and PET viewing, reconstruction, fu
 
 [macOS · Apple Silicon](https://github.com/junforge-dev/voxplane/releases/download/v2.9.0/VoxPlane-2.9.0-macos-arm64.dmg) · [Windows · Installer](https://github.com/junforge-dev/voxplane/releases/download/v2.9.0/VoxPlane-2.9.0-windows-x64-setup.exe) · [Windows · Portable](https://github.com/junforge-dev/voxplane/releases/download/v2.9.0/VoxPlane-2.9.0-windows-x64-portable.exe) · [Releases](https://github.com/junforge-dev/voxplane/releases)
 
+## Architecture and Ecosystem
 
-VoxPlane is the new name for Voxenra, with the same logo. Version 2.5.0 and earlier require a one-time manual installation. First launch copies existing settings and workspace records while preserving the originals. See [upgrade notes](docs/releases/v2.6.0.md).
+- **Native Desktop Workstation:** Built with Qt 6 / QML and local OpenGL rendering for low-latency viewing, interactive 3D reconstruction, and offline quantitative analysis.
+- **Shared Imaging Kernel:** DICOM pixel codecs, geometry, PET quantification, MPR/CPR resampling, QA, and PACS modules are powered by the shared open-source kernel [Isotome](https://github.com/junforge-dev/isotome).
+- **Companion Web & Mobile Viewer:** See [DicomVision](https://github.com/junforge-dev/DicomVisionClient) for the companion client/server workspace targeting browsers, Electron desktop, and iOS.
 
 ## Contributors and acknowledgments
 
@@ -229,7 +232,7 @@ Unselected ROIs use compact labels and expand their statistics when selected. Me
 
 ## Data and workspaces
 
-Import source DICOM images on the left and associated SEG / NRRD masks through **Import segmentation** on the right (named “Import” in v2.1.3; provides clear guidance if `FrameOfReferenceUID` is missing). Export source series as PNG or DICOM (anonymized DICOM preserves `StackID` and `ConvolutionKernel` to retain stack structure and kernel metadata), or save the current view as a PNG screenshot. Report dialogs use a unified export scope, while series export and viewport screenshots have different content scopes; see [export details](docs/export.md). Before exporting, review the frames for burned-in text and compare the selected frame count with the actual output count.
+Import source DICOM images on the left and associated SEG / NRRD masks through **Import segmentation** on the right (provides clear guidance if `FrameOfReferenceUID` is missing). Export source series as PNG or DICOM (anonymized DICOM preserves `StackID` and `ConvolutionKernel` to retain stack structure and kernel metadata), or save the current view as a PNG screenshot. Report dialogs use a unified export scope; see [export details](docs/export.md) for series export vs. viewport screenshot behavior. Before exporting, review frames for burned-in text and compare the selected frame count with the actual output count.
 
 Drag tabs into detached windows or move them between windows. Workspaces preserve image references, layouts, measurements, segmentation masks, analysis results, selected tools, and refinement settings, with automatic recovery. Opening a series activates an existing tab of the same view type and preserves its reading state, or creates a tab if none matches. If you close a tab accidentally, choose **Reopen closed tab** from the tab-bar context menu, or press Ctrl+Shift+T / ⇧⌘T. The session remembers the last 20 closed, fully loaded reading tabs without edits. Workspace files retain completed editing results from closed tabs. Exiting prompts to save workspace changes. Keep source files available: workspaces store references and results, not source pixels, unfinished drafts, or undo history. Choose a fixed theme or follow the system appearance. Use local JSON language packs and window presets, an offline manual with playable, pausable, and zoomable workflow demos, feedback, and optional startup update checks.
 

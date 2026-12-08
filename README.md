@@ -12,8 +12,11 @@
 
 [macOS · Apple Silicon](https://github.com/junforge-dev/voxplane/releases/download/v2.9.0/VoxPlane-2.9.0-macos-arm64.dmg) · [Windows · 安装版](https://github.com/junforge-dev/voxplane/releases/download/v2.9.0/VoxPlane-2.9.0-windows-x64-setup.exe) · [Windows · 便携版](https://github.com/junforge-dev/voxplane/releases/download/v2.9.0/VoxPlane-2.9.0-windows-x64-portable.exe) · [版本记录](https://github.com/junforge-dev/voxplane/releases)
 
+## 架构与生态
 
-VoxPlane 是 Voxenra 的新名称，Logo 保持不变。2.5.0 及更早版本需要手动安装一次新版本；首次启动自动复制旧设置与工作区记录，原文件保留。详见 [升级说明](docs/releases/v2.6.0.md)。
+- **原生桌面工作站**：基于 Qt 6 / QML 与 OpenGL 本地渲染构建，提供低延迟大序列阅片、交互式三维重建与离线影像分析。
+- **共享医学影像内核**：底层几何、像素编解码、PET 定量、MPR/CPR 重采样、QA 与 PACS 能力统一复用开源内核 [Isotome](https://github.com/junforge-dev/isotome)。
+- **跨平台协同**：同一项目生态还提供面向 Web 与移动端的 C/S 架构查看器 [DicomVision](https://github.com/junforge-dev/DicomVisionClient)。
 
 ## 贡献者与致谢
 
@@ -229,7 +232,7 @@ CT、PET、融合切面与全体积 MIP 联动显示；可切换三向切面、�
 
 ## 数据管理与工作区
 
-左侧导入原始 DICOM 影像，右侧 **导入分割** 导入关联 SEG / NRRD 掩膜（v2.1.3 中名为“导入”；缺少 `FrameOfReferenceUID` 时提供引导提示）。导出前可逐帧核对画面及烧录文字，分别查看所选帧数和实际输出数。源序列可导出 PNG 或 DICOM（匿名导出保留 `StackID` 与 `ConvolutionKernel` 以维持栈结构与重建核信息），当前视图可保存 PNG 截图；各报告弹窗已统一作用域范围，整序列导出与视口截图的差异见 [导出说明](docs/export.md)。
+左侧导入原始 DICOM 影像，右侧 **导入分割** 导入关联 SEG / NRRD 掩膜（缺少 `FrameOfReferenceUID` 时提供引导提示）。导出前可逐帧核对画面及烧录文字，分别查看所选帧数和实际输出数。源序列可导出 PNG 或 DICOM（匿名导出保留 `StackID` 与 `ConvolutionKernel` 以维持栈结构与重建核信息），当前视图可保存 PNG 截图；整序列导出与视口截图的作用域说明见 [导出说明](docs/export.md)。
 
 多页签可拖出成为独立窗口；工作区保存影像引用、布局、测量、分割掩膜与分析结果，并恢复之前选择的工具和精修参数。从序列列表打开影像时，若同一序列已有同类页签则直接切换并保留阅片状态，否则新建页签。误关时可在页签栏右键菜单选择 **撤销关闭页签**，或按 Ctrl+Shift+T／⇧⌘T。会话保留最近关闭的 20 个已就绪且无编辑的阅片页签，已完成的编辑结果随工作区保存。工作区保存影像引用和结果，仍需保留原始文件；未完成草稿与撤销历史不保存。支持自动恢复、跟随系统或固定主题、本地 JSON 语言包与窗模板、离线手册、反馈和可关闭的启动更新检查。离线手册包含可播放、暂停和放大的操作动图。
 

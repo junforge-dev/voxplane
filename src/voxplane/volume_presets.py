@@ -1,5 +1,5 @@
-"""Compatibility alias to radforge_core.presets.volume."""
+"""Compatibility alias to isotome_core.presets.volume."""
 import importlib
 import sys
 
-sys.modules[__name__] = importlib.import_module("radforge_core.presets.volume")
+sys.modules[__name__] = importlib.import_module("isotome_core.presets.volume")

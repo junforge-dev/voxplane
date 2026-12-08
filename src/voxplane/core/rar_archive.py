@@ -1,5 +1,5 @@
-"""Compatibility alias to radforge_core.rar_archive."""
+"""Compatibility alias to isotome_core.rar_archive."""
 import importlib
 import sys
 
-sys.modules[__name__] = importlib.import_module("radforge_core.rar_archive")
+sys.modules[__name__] = importlib.import_module("isotome_core.rar_archive")

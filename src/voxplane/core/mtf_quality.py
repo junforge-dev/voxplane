@@ -1,5 +1,5 @@
-"""Compatibility alias to radforge_core.mtf_quality."""
+"""Compatibility alias to isotome_core.mtf_quality."""
 import importlib
 import sys
 
-sys.modules[__name__] = importlib.import_module("radforge_core.mtf_quality")
+sys.modules[__name__] = importlib.import_module("isotome_core.mtf_quality")

@@ -320,7 +320,7 @@ class LocalSegmentationController(QObject):
                                volume.geometry.voxel_to_patient, cancelled=cancel.is_set)
                 (root/'request.json').write_text(json.dumps(request),encoding='utf-8')
                 # A data resource: never statically import the external runtime.
-                from radforge_ai import bridge_path
+                from isotome_ai import bridge_path
                 bridge=bridge_path('totalsegmentator_bridge.py')
                 if not bridge.is_file():raise FileNotFoundError('TotalSegmentator bridge resource is missing')
                 def receive(event):

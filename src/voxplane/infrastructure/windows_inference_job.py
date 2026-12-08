@@ -1,5 +1,5 @@
-"""Compatibility alias to radforge_ai.windows_inference_job."""
+"""Compatibility alias to isotome_ai.windows_inference_job."""
 import importlib
 import sys
 
-sys.modules[__name__] = importlib.import_module("radforge_ai.windows_inference_job")
+sys.modules[__name__] = importlib.import_module("isotome_ai.windows_inference_job")

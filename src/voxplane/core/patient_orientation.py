@@ -1,5 +1,5 @@
-"""Compatibility alias to radforge_core.patient_orientation."""
+"""Compatibility alias to isotome_core.patient_orientation."""
 import importlib
 import sys
 
-sys.modules[__name__] = importlib.import_module("radforge_core.patient_orientation")
+sys.modules[__name__] = importlib.import_module("isotome_core.patient_orientation")

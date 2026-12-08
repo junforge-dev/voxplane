@@ -11,12 +11,12 @@ from pydicom.dataset import FileDataset, FileMetaDataset
 from pydicom.uid import CTImageStorage, ExplicitVRLittleEndian
 import pytest
 
-from radforge_core.dicom_scanner import DicomFolderScanner
-from radforge_core.errors import RadForgeValueError
-from radforge_core.model.dicom_types import PixelSpacing
-from radforge_core.nrrd_exchange import ExchangeLimits, read_nrrd, write_nrrd
-from radforge_core.ramp_fwhm import compute_ramp_fwhm
-from radforge_core.sampling import (
+from isotome_core.dicom_scanner import DicomFolderScanner
+from isotome_core.errors import IsotomeValueError
+from isotome_core.model.dicom_types import PixelSpacing
+from isotome_core.nrrd_exchange import ExchangeLimits, read_nrrd, write_nrrd
+from isotome_core.ramp_fwhm import compute_ramp_fwhm
+from isotome_core.sampling import (
     CurvedGeometry,
     MipConfig,
     PlanarGeometry,
@@ -32,7 +32,7 @@ from radforge_core.sampling import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-CONTRACTS_DIR = (ROOT.parent / "radforge" / "contracts") if (ROOT.parent / "radforge" / "contracts").is_dir() else (ROOT / "contracts")
+CONTRACTS_DIR = (ROOT.parent / "isotome" / "contracts") if (ROOT.parent / "isotome" / "contracts").is_dir() else (ROOT / "contracts")
 GOLDEN = json.loads((CONTRACTS_DIR / "geometry_and_quant_v1.json").read_text(encoding="utf-8"))
 SLICE_SCHEMA = json.loads((CONTRACTS_DIR / "slice_v1.schema.json").read_text(encoding="utf-8"))
 
@@ -233,22 +233,22 @@ def test_nrrd_exchange_limits_reject_before_allocation_without_partial_files(tmp
     write_nrrd(valid_path, data, affine)
 
     # Reject on read when limits are tighter than the file's voxel/byte/header bounds
-    with pytest.raises(RadForgeValueError) as exc_voxels:
+    with pytest.raises(IsotomeValueError) as exc_voxels:
         read_nrrd(valid_path, limits=ExchangeLimits(max_voxels=12))
     assert exc_voxels.value.code == "nrrd.voxel_limit_exceeded"
 
-    with pytest.raises(RadForgeValueError) as exc_bytes:
+    with pytest.raises(IsotomeValueError) as exc_bytes:
         read_nrrd(valid_path, limits=ExchangeLimits(max_uncompressed_bytes=32))
     assert exc_bytes.value.code == "nrrd.byte_limit_exceeded"
 
-    with pytest.raises(RadForgeValueError) as exc_header:
+    with pytest.raises(IsotomeValueError) as exc_header:
         read_nrrd(valid_path, limits=ExchangeLimits(max_header_bytes=32))
     assert exc_header.value.code == "nrrd.header_limit_exceeded"
 
     # Write rejection leaves zero output or temp files behind
     out_dir = tmp_path / "out"
     out_dir.mkdir()
-    with pytest.raises(RadForgeValueError) as exc_write:
+    with pytest.raises(IsotomeValueError) as exc_write:
         write_nrrd(out_dir / "blocked.nrrd", data, affine, limits=ExchangeLimits(max_voxels=10))
     assert exc_write.value.code == "nrrd.voxel_limit_exceeded"
     assert list(out_dir.iterdir()) == []

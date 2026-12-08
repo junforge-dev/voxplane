@@ -33,7 +33,7 @@ MEASUREMENT_COLUMNS = frozenset({"length_mm", "angle_deg", "width_mm", "height_m
                                  "fwhm_mm", "slice_thickness_mm"})
 
 
-from radforge_core.utils import csv_cell as cell
+from isotome_core.utils import csv_cell as cell
 
 
 def csv_bytes(rows, *, translations=None, decimal_places=DEFAULT_DECIMAL_PLACES):

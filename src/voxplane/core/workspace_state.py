@@ -24,7 +24,7 @@ from typing import Any, Union, get_args, get_origin, get_type_hints
 import numpy as np
 
 MAX_DOCUMENT_BYTES = 64 * 1024**2
-from radforge_core.utils import MAX_MASK_VOXELS, atomic_write
+from isotome_core.utils import MAX_MASK_VOXELS, atomic_write
 
 
 @lru_cache(maxsize=1)

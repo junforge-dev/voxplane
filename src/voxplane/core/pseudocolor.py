@@ -1,5 +1,5 @@
-"""Compatibility alias to radforge_core.pseudocolor."""
+"""Compatibility alias to isotome_core.pseudocolor."""
 import importlib
 import sys
 
-sys.modules[__name__] = importlib.import_module("radforge_core.pseudocolor")
+sys.modules[__name__] = importlib.import_module("isotome_core.pseudocolor")

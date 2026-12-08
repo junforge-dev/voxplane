@@ -47,9 +47,6 @@ def pyinstaller_command(root: Path, *, console: bool = False, installer: bool = 
         "--workpath", str(root / "build" / "windows" / name),
         "--specpath", str(root / "build" / "windows"),
         "--paths", str(root / "src"),
-        "--paths", str(root / "packages" / "radforge-core" / "src"),
-        "--paths", str(root / "packages" / "radforge-pacs" / "src"),
-        "--paths", str(root / "packages" / "radforge-ai" / "src"),
         "--additional-hooks-dir", str(root / "packaging" / "hooks"),
         # hook-voxplane.py preserves package-relative QML/SVG/brand assets
         # and omits superseded PNG icon originals (still kept in the repository).

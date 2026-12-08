@@ -518,6 +518,40 @@ wheels = [
 ]
 
 [[package]]
+name = "isotome-ai"
+version = "0.1.0"
+source = { git = "https://github.com/junforge-dev/isotome.git?subdirectory=packages%2Fisotome-ai&tag=v0.1.0#125338e62067d8558eaf144d716af67b1a8fb534" }
+dependencies = [
+    { name = "isotome-core" },
+]
+
+[[package]]
+name = "isotome-core"
+version = "0.1.0"
+source = { git = "https://github.com/junforge-dev/isotome.git?subdirectory=packages%2Fisotome-core&tag=v0.1.0#125338e62067d8558eaf144d716af67b1a8fb534" }
+dependencies = [
+    { name = "highdicom" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "py7zr" },
+    { name = "pydicom" },
+    { name = "pyjpegls" },
+    { name = "pylibjpeg" },
+    { name = "pylibjpeg-openjpeg" },
+    { name = "python-gdcm" },
+    { name = "unrar2-cffi" },
+]
+
+[[package]]
+name = "isotome-pacs"
+version = "0.1.0"
+source = { git = "https://github.com/junforge-dev/isotome.git?subdirectory=packages%2Fisotome-pacs&tag=v0.1.0#125338e62067d8558eaf144d716af67b1a8fb534" }
+dependencies = [
+    { name = "isotome-core" },
+    { name = "pynetdicom" },
+]
+
+[[package]]
 name = "kiwisolver"
 version = "1.5.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1407,65 +1441,6 @@ wheels = [
 ]
 
 [[package]]
-name = "radforge-ai"
-version = "0.1.0"
-source = { editable = "../radforge/packages/radforge-ai" }
-dependencies = [
-    { name = "radforge-core" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "radforge-core", editable = "../radforge/packages/radforge-core" }]
-
-[[package]]
-name = "radforge-core"
-version = "0.1.0"
-source = { editable = "../radforge/packages/radforge-core" }
-dependencies = [
-    { name = "highdicom" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "numpy", version = "2.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "py7zr" },
-    { name = "pydicom" },
-    { name = "pyjpegls" },
-    { name = "pylibjpeg" },
-    { name = "pylibjpeg-openjpeg" },
-    { name = "python-gdcm" },
-    { name = "unrar2-cffi" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "highdicom", specifier = ">=0.28.1,<0.29" },
-    { name = "numpy", specifier = ">=2.4.3,<3" },
-    { name = "py7zr", specifier = ">=1.1.3" },
-    { name = "pydicom", specifier = "==3.0.2" },
-    { name = "pyjpegls", specifier = "==1.5.1" },
-    { name = "pylibjpeg", specifier = "==2.1.0" },
-    { name = "pylibjpeg-openjpeg", specifier = "==2.5.0" },
-    { name = "python-gdcm", specifier = "==3.2.1" },
-    { name = "scipy", marker = "extra == 'qa'", specifier = ">=1.14" },
-    { name = "unrar2-cffi", specifier = "==0.5.0" },
-    { name = "vtk", marker = "extra == 'vtk'", specifier = ">=9.5" },
-]
-provides-extras = ["qa", "vtk"]
-
-[[package]]
-name = "radforge-pacs"
-version = "0.1.0"
-source = { editable = "../radforge/packages/radforge-pacs" }
-dependencies = [
-    { name = "pynetdicom" },
-    { name = "radforge-core" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "pynetdicom", specifier = "==3.0.4" },
-    { name = "radforge-core", editable = "../radforge/packages/radforge-core" },
-]
-
-[[package]]
 name = "setuptools"
 version = "84.0.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1554,10 +1529,10 @@ name = "voxplane"
 version = "2.9.0"
 source = { editable = "." }
 dependencies = [
+    { name = "isotome-ai" },
+    { name = "isotome-core" },
+    { name = "isotome-pacs" },
     { name = "pyside6" },
-    { name = "radforge-ai" },
-    { name = "radforge-core" },
-    { name = "radforge-pacs" },
     { name = "vtk" },
 ]
 
@@ -1574,10 +1549,10 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "isotome-ai", git = "https://github.com/junforge-dev/isotome.git?subdirectory=packages%2Fisotome-ai&tag=v0.1.0" },
+    { name = "isotome-core", git = "https://github.com/junforge-dev/isotome.git?subdirectory=packages%2Fisotome-core&tag=v0.1.0" },
+    { name = "isotome-pacs", git = "https://github.com/junforge-dev/isotome.git?subdirectory=packages%2Fisotome-pacs&tag=v0.1.0" },
     { name = "pyside6", specifier = ">=6.9.0" },
-    { name = "radforge-ai", editable = "../radforge/packages/radforge-ai" },
-    { name = "radforge-core", editable = "../radforge/packages/radforge-core" },
-    { name = "radforge-pacs", editable = "../radforge/packages/radforge-pacs" },
     { name = "vtk", specifier = "==9.5.2" },
 ]
 

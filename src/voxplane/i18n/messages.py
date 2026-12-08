@@ -1,8 +1,8 @@
-"""Register VoxPlane's full UI localization catalog onto radforge_core.messages."""
+"""Register VoxPlane's full UI localization catalog onto isotome_core.messages."""
 import json
 import sys
 
-import radforge_core.messages as _core_messages
+import isotome_core.messages as _core_messages
 
 
 def _bundled_locales():

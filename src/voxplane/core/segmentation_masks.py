@@ -1,5 +1,5 @@
-"""Compatibility alias to radforge_core.segmentation_masks."""
+"""Compatibility alias to isotome_core.segmentation_masks."""
 import importlib
 import sys
 
-sys.modules[__name__] = importlib.import_module("radforge_core.segmentation_masks")
+sys.modules[__name__] = importlib.import_module("isotome_core.segmentation_masks")

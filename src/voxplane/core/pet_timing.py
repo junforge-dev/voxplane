@@ -1,5 +1,5 @@
-"""Compatibility alias to radforge_core.pet_timing."""
+"""Compatibility alias to isotome_core.pet_timing."""
 import importlib
 import sys
 
-sys.modules[__name__] = importlib.import_module("radforge_core.pet_timing")
+sys.modules[__name__] = importlib.import_module("isotome_core.pet_timing")

@@ -1,5 +1,5 @@
-"""Compatibility alias to radforge_core.model.display_mapping."""
+"""Compatibility alias to isotome_core.model.display_mapping."""
 import importlib
 import sys
 
-sys.modules[__name__] = importlib.import_module("radforge_core.model.display_mapping")
+sys.modules[__name__] = importlib.import_module("isotome_core.model.display_mapping")

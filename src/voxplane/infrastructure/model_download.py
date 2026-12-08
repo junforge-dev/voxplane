@@ -1,5 +1,5 @@
-"""Compatibility alias to radforge_ai.model_download."""
+"""Compatibility alias to isotome_ai.model_download."""
 import importlib
 import sys
 
-sys.modules[__name__] = importlib.import_module("radforge_ai.model_download")
+sys.modules[__name__] = importlib.import_module("isotome_ai.model_download")

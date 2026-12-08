@@ -4,7 +4,7 @@ Modules inside this package import from concrete sibling modules. Code outside
 the package may import stable public names from ``voxplane.model``.
 """
 
-from radforge_core.model.dicom_core import (
+from isotome_core.model.dicom_core import (
     DicomVolume,
     MprFrame,
     MprGridAnchor,
@@ -19,7 +19,7 @@ from radforge_core.model.dicom_core import (
     Vector3,
     VolumeGeometry,
 )
-from radforge_core.model.dicom_models import (
+from isotome_core.model.dicom_models import (
     MprPlane,
     MprProjectionMode,
     TabType,
@@ -27,7 +27,7 @@ from radforge_core.model.dicom_models import (
     TwoDViewType,
     ViewportType,
 )
-from radforge_core.model.dicom_types import (
+from isotome_core.model.dicom_types import (
     DicomLoadResult,
     FrameDisplayMeta,
     ImageGeometryMeta,
@@ -38,14 +38,14 @@ from radforge_core.model.dicom_types import (
     PointerDisplayMeta,
     WindowLevel,
 )
-from radforge_core.model.image_geometry import (
+from isotome_core.model.image_geometry import (
     DragUpdateEvent,
     ImagePoint,
     Offset,
     Point,
     PointerPosition,
 )
-from radforge_core.model.interaction import (
+from isotome_core.model.interaction import (
     CrosshairCenterChange,
     CrosshairMoveContext,
     CrosshairRotationChange,
@@ -65,7 +65,7 @@ from radforge_core.model.interaction import (
     ZoomChange,
     ZoomContext,
 )
-from radforge_core.model.measure import (
+from isotome_core.model.measure import (
     AngleMeasurement,
     AngleMeasurementDraft,
     AnglePointIndex,
@@ -87,7 +87,7 @@ from radforge_core.model.measure import (
     RoiMeasurementDraft,
     RoiMetrics,
 )
-from radforge_core.model.render_models import (
+from isotome_core.model.render_models import (
     MontageRenderRequest,
     MontageRenderResult,
     MprRenderResult,
@@ -106,7 +106,7 @@ from voxplane.model.tool_catalog import (
     ToolActionDefinition,
     ToolDefinition,
 )
-from radforge_core.model.ui_models import (
+from isotome_core.model.ui_models import (
     DicomFolderScanResult,
     DicomFolderScanSnapshot,
     DicomInstanceMeta,

@@ -8,9 +8,9 @@ authors = [
 ]
 requires-python = ">=3.11,<3.15"
 dependencies = [
-    "radforge-core",
-    "radforge-pacs",
-    "radforge-ai",
+    "isotome-core",
+    "isotome-pacs",
+    "isotome-ai",
     "PySide6>=6.9.0",
     "vtk==9.5.2",
 ]
@@ -33,9 +33,9 @@ dev = [
 build = { requires-python = ">=3.13,<3.14" }
 
 [tool.uv.sources]
-radforge-core = { path = "../radforge/packages/radforge-core", editable = true }
-radforge-pacs = { path = "../radforge/packages/radforge-pacs", editable = true }
-radforge-ai = { path = "../radforge/packages/radforge-ai", editable = true }
+isotome-core = { git = "https://github.com/junforge-dev/isotome.git", subdirectory = "packages/isotome-core", tag = "v0.1.0" }
+isotome-pacs = { git = "https://github.com/junforge-dev/isotome.git", subdirectory = "packages/isotome-pacs", tag = "v0.1.0" }
+isotome-ai = { git = "https://github.com/junforge-dev/isotome.git", subdirectory = "packages/isotome-ai", tag = "v0.1.0" }
 
 [build-system]
 requires = ["uv_build>=0.11.26,<0.12.0"]

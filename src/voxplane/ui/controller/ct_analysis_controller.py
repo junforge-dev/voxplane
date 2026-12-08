@@ -57,7 +57,7 @@ def _analyze(tool, paths, volume, phase, record, cancel):
 
     with TemporaryDirectory(prefix='voxplane-ct-analysis-') as temporary:
         folder = Path(temporary)
-        from radforge_ai import bridge_path
+        from isotome_ai import bridge_path
         if tool == 'nodules':
             pixels = nodule_detection.prepare_detection_pixels(volume, 'CT')
             write_nrrd(folder / 'source.nrrd', pixels,

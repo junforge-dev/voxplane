@@ -1,4 +1,4 @@
-"""Architecture guards ensuring radforge_core, radforge_pacs, radforge_ai, and voxplane.core stay decoupled."""
+"""Architecture guards ensuring isotome_core, isotome_pacs, isotome_ai, and voxplane.core stay decoupled."""
 from __future__ import annotations
 
 import ast
@@ -44,10 +44,10 @@ def _imported_roots(py_file: Path) -> tuple[set[str], set[str]]:
     return all_roots, top_level_roots
 
 
-def test_radforge_core_has_no_ui_pacs_ai_data_or_top_level_vtk() -> None:
-    core_dir = _package_dir("radforge_core")
-    assert not (core_dir / "data").exists(), "radforge_core must not bundle natural-language UI catalogs"
-    forbidden = {"PySide6", "shiboken6", "voxplane", "radforge_pacs", "radforge_ai", "pynetdicom"}
+def test_isotome_core_has_no_ui_pacs_ai_data_or_top_level_vtk() -> None:
+    core_dir = _package_dir("isotome_core")
+    assert not (core_dir / "data").exists(), "isotome_core must not bundle natural-language UI catalogs"
+    forbidden = {"PySide6", "shiboken6", "voxplane", "isotome_pacs", "isotome_ai", "pynetdicom"}
     for py_file in sorted(core_dir.rglob("*.py")):
         all_roots, top_roots = _imported_roots(py_file)
         assert not (all_roots & forbidden), f"{py_file} imports forbidden {all_roots & forbidden}"
@@ -56,17 +56,17 @@ def test_radforge_core_has_no_ui_pacs_ai_data_or_top_level_vtk() -> None:
             assert not (all_roots & {"vtk", "vtkmodules"}), f"{py_file} directly imports VTK"
 
 
-def test_radforge_pacs_has_no_ui_ai_or_vtk_imports() -> None:
-    pacs_dir = _package_dir("radforge_pacs")
-    forbidden = {"PySide6", "shiboken6", "voxplane", "radforge_ai", "vtk", "vtkmodules"}
+def test_isotome_pacs_has_no_ui_ai_or_vtk_imports() -> None:
+    pacs_dir = _package_dir("isotome_pacs")
+    forbidden = {"PySide6", "shiboken6", "voxplane", "isotome_ai", "vtk", "vtkmodules"}
     for py_file in sorted(pacs_dir.rglob("*.py")):
         all_roots, _ = _imported_roots(py_file)
         assert not (all_roots & forbidden), f"{py_file} imports forbidden {all_roots & forbidden}"
 
 
-def test_radforge_ai_has_no_ui_pacs_or_vtk_imports() -> None:
-    ai_dir = _package_dir("radforge_ai")
-    forbidden = {"PySide6", "shiboken6", "voxplane", "radforge_pacs", "vtk", "vtkmodules"}
+def test_isotome_ai_has_no_ui_pacs_or_vtk_imports() -> None:
+    ai_dir = _package_dir("isotome_ai")
+    forbidden = {"PySide6", "shiboken6", "voxplane", "isotome_pacs", "vtk", "vtkmodules"}
     for py_file in sorted(ai_dir.rglob("*.py")):
         all_roots, _ = _imported_roots(py_file)
         assert not (all_roots & forbidden), f"{py_file} imports forbidden {all_roots & forbidden}"
@@ -99,30 +99,30 @@ class Blocker(importlib.abc.MetaPathFinder):
 
 sys.meta_path.insert(0, Blocker())
 
-import radforge_core
-import radforge_core.connected_components as cc
-import radforge_core.errors as errors
-import radforge_core.messages as messages
-import radforge_core.nrrd_exchange as nrrd
-import radforge_core.sampling as sampling
-import radforge_core.water_qa
-import radforge_core.volume_edit
-import radforge_core.mpr_reslicer
-import radforge_core.pixel_codecs
-import radforge_core.pet
-from radforge_core.model.dicom_types import PixelSpacing
-import radforge_pacs
-import radforge_pacs.client
-import radforge_pacs.dimse_client
-import radforge_ai
-import radforge_ai.nodule_detection
-import radforge_ai.ct_radiomics
+import isotome_core
+import isotome_core.connected_components as cc
+import isotome_core.errors as errors
+import isotome_core.messages as messages
+import isotome_core.nrrd_exchange as nrrd
+import isotome_core.sampling as sampling
+import isotome_core.water_qa
+import isotome_core.volume_edit
+import isotome_core.mpr_reslicer
+import isotome_core.pixel_codecs
+import isotome_core.pet
+from isotome_core.model.dicom_types import PixelSpacing
+import isotome_pacs
+import isotome_pacs.client
+import isotome_pacs.dimse_client
+import isotome_ai
+import isotome_ai.nodule_detection
+import isotome_ai.ct_radiomics
 
 # Translation-free error & standalone message contract
 assert messages.bundled_locales() == ()
 msg = messages.Message("errors.outOfMemory")
 assert str(msg) == "errors.outOfMemory"
-err = errors.RadForgeValueError("sampling.invalid_shape", width=0, height=5)
+err = errors.IsotomeValueError("sampling.invalid_shape", width=0, height=5)
 assert errors.error_code(err) == "sampling.invalid_shape"
 assert errors.error_code(RuntimeError(msg)) == "errors.outOfMemory"
 
@@ -153,19 +153,19 @@ with tempfile.TemporaryDirectory() as td:
     try:
         nrrd.write_nrrd(Path(td) / "too_big.nrrd", vol, affine, limits=nrrd.ExchangeLimits(max_voxels=10))
         raise AssertionError("Expected ExchangeLimits voxel overflow error")
-    except errors.RadForgeValueError as exc:
+    except errors.IsotomeValueError as exc:
         assert exc.code == "nrrd.voxel_limit_exceeded"
         assert not list(Path(td).iterdir())
 
-assert radforge_ai.bridge_path("totalsegmentator_bridge.py").is_file()
-assert radforge_ai.bridge_path("radiomics_bridge.py").is_file()
-assert radforge_ai.bridge_path("nodule_detection_bridge.py").is_file()
+assert isotome_ai.bridge_path("totalsegmentator_bridge.py").is_file()
+assert isotome_ai.bridge_path("radiomics_bridge.py").is_file()
+assert isotome_ai.bridge_path("nodule_detection_bridge.py").is_file()
 """
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join([
-        str(_package_dir("radforge_core").parent),
-        str(_package_dir("radforge_pacs").parent),
-        str(_package_dir("radforge_ai").parent),
+        str(_package_dir("isotome_core").parent),
+        str(_package_dir("isotome_pacs").parent),
+        str(_package_dir("isotome_ai").parent),
     ])
     proc = subprocess.run(
         [sys.executable, "-c", script],

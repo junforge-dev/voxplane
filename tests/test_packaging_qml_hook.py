@@ -45,12 +45,12 @@ def test_qml_runtime_keeps_plugin_and_resources_but_omits_development_files(monk
 
 def test_runtime_resources_keep_svg_brand_and_all_qml():
     hook = runpy.run_path(str(ROOT / "packaging/hooks/hook-voxplane.py"))
-    ai_hook = runpy.run_path(str(ROOT / "packaging/hooks/hook-radforge_ai.py"))
+    ai_hook = runpy.run_path(str(ROOT / "packaging/hooks/hook-isotome_ai.py"))
     entries = {Path(source).relative_to(ROOT / "src/voxplane/qml").as_posix(): destination
                for source, destination in hook["datas"] if Path(source).is_relative_to(ROOT / "src/voxplane/qml")}
-    assert any(Path(source).name == 'totalsegmentator_bridge.py' and destination == 'radforge_ai'
+    assert any(Path(source).name == 'totalsegmentator_bridge.py' and destination == 'isotome_ai'
                for source, destination in ai_hook['datas'])
-    assert (ROOT / "packaging/hooks/hook-radforge_core.pixel_codecs.py").is_file()
+    assert (ROOT / "packaging/hooks/hook-isotome_core.pixel_codecs.py").is_file()
     assert "assets/brand/voxplane-mark.png" in entries
     assert not any(name.startswith("assets/icons/") and name.endswith(".png") for name in entries)
     assert "assets/icons/README.md" in entries

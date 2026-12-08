@@ -1,5 +1,5 @@
-"""Compatibility alias to radforge_ai.totalsegmentator_bridge."""
+"""Compatibility alias to isotome_ai.totalsegmentator_bridge."""
 import importlib
 import sys
 
-sys.modules[__name__] = importlib.import_module("radforge_ai.totalsegmentator_bridge")
+sys.modules[__name__] = importlib.import_module("isotome_ai.totalsegmentator_bridge")

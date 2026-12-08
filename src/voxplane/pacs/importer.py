@@ -1,5 +1,5 @@
-"""Compatibility alias to radforge_pacs.importer."""
+"""Compatibility alias to isotome_pacs.importer."""
 import importlib
 import sys
 
-sys.modules[__name__] = importlib.import_module("radforge_pacs.importer")
+sys.modules[__name__] = importlib.import_module("isotome_pacs.importer")

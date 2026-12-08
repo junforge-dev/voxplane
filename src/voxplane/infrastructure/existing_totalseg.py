@@ -1,5 +1,5 @@
-"""Compatibility alias to radforge_ai.existing_totalseg."""
+"""Compatibility alias to isotome_ai.existing_totalseg."""
 import importlib
 import sys
 
-sys.modules[__name__] = importlib.import_module("radforge_ai.existing_totalseg")
+sys.modules[__name__] = importlib.import_module("isotome_ai.existing_totalseg")

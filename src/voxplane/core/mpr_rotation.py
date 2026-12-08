@@ -1,5 +1,5 @@
-"""Compatibility alias to radforge_core.mpr_rotation."""
+"""Compatibility alias to isotome_core.mpr_rotation."""
 import importlib
 import sys
 
-sys.modules[__name__] = importlib.import_module("radforge_core.mpr_rotation")
+sys.modules[__name__] = importlib.import_module("isotome_core.mpr_rotation")

@@ -5,8 +5,8 @@ from pathlib import Path
 import subprocess
 import numpy as np
 import pytest
-from radforge_ai import bridge_path
-from radforge_core.nrrd_exchange import write_nrrd, read_nrrd
+from isotome_ai import bridge_path
+from isotome_core.nrrd_exchange import write_nrrd, read_nrrd
 
 BRIDGE = bridge_path('totalsegmentator_bridge.py')
 PYTHON=Path(os.environ.get('VOXPLANE_TOTALSEG_PYTHON',str(Path.home()/'Applications/TotalSegmentator-Local/venv/bin/python')))

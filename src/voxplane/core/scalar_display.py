@@ -1,5 +1,5 @@
-"""Compatibility alias to radforge_core.scalar_display."""
+"""Compatibility alias to isotome_core.scalar_display."""
 import importlib
 import sys
 
-sys.modules[__name__] = importlib.import_module("radforge_core.scalar_display")
+sys.modules[__name__] = importlib.import_module("isotome_core.scalar_display")

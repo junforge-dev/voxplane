@@ -114,10 +114,10 @@ def test_normal_completion_stops_real_descendant_tree(tmp_path, mode):
 
 
 def test_packaged_ownership_helper_executes_with_external_python(tmp_path):
-    hook = runpy.run_path(str(ROOT / 'packaging/hooks/hook-voxplane.py'))
+    hook = runpy.run_path(str(ROOT / 'packaging/hooks/hook-isotome_ai.py'))
     resources = [Path(source) for source, target in hook['datas']
                  if Path(source).name == 'posix_inference_supervisor.py'
-                 and target == 'voxplane/infrastructure']
+                 and target == 'isotome_ai']
     assert len(resources) == 1, 'Ownership helper must be an external-Python bundle resource'
     # No application imports: execute the bundled script after moving it away from src.
     helper = tmp_path / resources[0].name

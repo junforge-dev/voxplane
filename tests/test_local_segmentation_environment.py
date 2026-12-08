@@ -57,9 +57,12 @@ def test_model_directory_accepts_dataset_or_trainer_and_rejects_arbitrary_folder
 
 
 def bridge():
-    path=Path(__file__).resolve().parents[1]/'src/voxplane/infrastructure/totalsegmentator_bridge.py'
-    spec=importlib.util.spec_from_file_location('isolated_totalseg_bridge',path)
-    result=importlib.util.module_from_spec(spec);spec.loader.exec_module(result)
+    from isotome_ai import bridge_path
+
+    path = bridge_path('totalsegmentator_bridge.py')
+    spec = importlib.util.spec_from_file_location('isolated_totalseg_bridge', path)
+    result = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(result)
     return result
 
 

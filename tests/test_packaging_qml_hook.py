@@ -67,3 +67,41 @@ def test_gui_hook_keeps_native_platform_and_image_codecs(monkeypatch):
     monkeypatch.setattr(qt, "add_qt6_dependencies", lambda _: (["PySide6.QtCore"], entries, []))
     hook = runpy.run_path(str(ROOT / "packaging/hooks/hook-PySide6.QtGui.py"))
     assert hook["binaries"] == entries[4:]
+
+
+def test_hooks_collect_all_dynamic_import_module_targets():
+    import ast
+    import sys
+
+    vox_hook = runpy.run_path(str(ROOT / "packaging/hooks/hook-voxplane.py"))
+    core_hook = runpy.run_path(str(ROOT / "packaging/hooks/hook-isotome_core.py"))
+    pacs_hook = runpy.run_path(str(ROOT / "packaging/hooks/hook-isotome_pacs.py"))
+    ai_hook = runpy.run_path(str(ROOT / "packaging/hooks/hook-isotome_ai.py"))
+
+    collected = set(
+        vox_hook["hiddenimports"]
+        + core_hook["hiddenimports"]
+        + pacs_hook["hiddenimports"]
+        + ai_hook["hiddenimports"]
+    )
+    platform_skip = (
+        {"isotome_ai.windows_inference_job", "isotome_ai.windows_slot"}
+        if sys.platform != "win32"
+        else {"isotome_ai.posix_inference_supervisor"}
+    )
+
+    for py_file in sorted((ROOT / "src/voxplane").rglob("*.py")):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "import_module"
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+            ):
+                target = node.args[0].value
+                if target in platform_skip:
+                    continue
+                assert target in collected, f"{py_file} dynamically imports uncollected module {target!r}"

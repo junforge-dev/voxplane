@@ -134,6 +134,9 @@ QtObject {
 
     // Measurement colors are separate from UI selection colors so overlays
     // remain visible on grayscale and pseudo-color images.
+    readonly property color reviewStroke: PaletteData.data.imaging.reviewStroke
+    readonly property color reviewOutline: PaletteData.data.imaging.reviewOutline
+    readonly property color reviewBadgeBackground: PaletteData.data.imaging.reviewBadgeBackground
     readonly property color measurementPrimary: PaletteData.data.imaging.measurementPrimary
     readonly property color measurementSelected: PaletteData.data.imaging.measurementSelected
     readonly property color measurementHandle: PaletteData.data.imaging.measurementHandle

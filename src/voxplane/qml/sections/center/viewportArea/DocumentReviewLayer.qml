@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import "../../../theme"
 
 Canvas {
     id: overlay
@@ -30,10 +31,10 @@ Canvas {
                 ctx.lineTo(point.x, point.y)
         }
         ctx.lineJoin = "round"
-        ctx.strokeStyle = "#10232b"
+        ctx.strokeStyle = Theme.reviewOutline
         ctx.lineWidth = 4
         ctx.stroke()
-        ctx.strokeStyle = "#33edff"
+        ctx.strokeStyle = Theme.reviewStroke
         ctx.lineWidth = 2
         ctx.stroke()
     }
@@ -43,13 +44,13 @@ Canvas {
         width: badge.implicitWidth + 16
         height: badge.implicitHeight + 8
         radius: 4
-        color: "#dc10232b"
+        color: Theme.reviewBadgeBackground
         Text {
             id: badge
             anchors.centerIn: parent
             text: overlay.visible ? qsTrId("review.badge").arg(overlay.document.kind)
                 .arg(overlay.document.position) : ""
-            color: "#33edff"
+            color: Theme.reviewStroke
             font.pixelSize: 12
         }
     }

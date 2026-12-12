@@ -198,12 +198,19 @@ def test_qml_read_only_review(scene, source, tmp_path, monkeypatch):
     path = folder / "SR-001.dcm"
     monkeypatch.setattr("voxplane.ui.controller.dicom_results_controller.QFileDialog.getOpenFileName",
                         lambda *args: (str(path), ""))
-    click(window, find(window, "importDocument"))
+    from PySide6.QtGui import QAccessible
+    button = find(window, "importDocument")
+    assert QAccessible.queryAccessibleInterface(button).text(QAccessible.Name) == button.property("text")
+    click(window, button)
     wait_until(lambda: not controller.busy and not view.render_pending)
     assert not controller.isError, controller.message
     doc = view.reviewDocument
     assert doc.count == 1 and doc.onSource and view.sliceIndex == 1
     assert not view._measure_controller.committed_measurements
+    for item in ("documentLabel", "documentPosition"):
+        text = find(window, item)
+        interface = QAccessible.queryAccessibleInterface(text)
+        assert interface and interface.text(QAccessible.Name) == text.property("text")
     assert "Area" in find(window, "documentLabel").property("text")
     overlay = find(window, "documentOverlay")
     assert_pixels(window, tmp_path / "sr.png", (1, 1), (7, 1), (7, 6))

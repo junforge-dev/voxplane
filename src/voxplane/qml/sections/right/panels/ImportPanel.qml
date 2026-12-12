@@ -38,6 +38,8 @@ ColumnLayout {
         }
         Components.AppButton {
             objectName: "importDocument"
+            Accessible.role: Accessible.Button
+            Accessible.name: text
             Layout.fillWidth: true
             text: qsTrId("review.open")
             enabled: !!panel.controller && !panel.controller.busy && panel.viewportController?.loadState === "ready"
@@ -45,6 +47,8 @@ ColumnLayout {
         }
         Text {
             objectName: "documentPosition"
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
             Layout.fillWidth: true
             visible: (panel.document?.count ?? 0) > 0
             text: visible ? qsTrId("review.entry").arg(panel.document.kind).arg(panel.document.position)
@@ -59,6 +63,8 @@ ColumnLayout {
             visible: (panel.document?.count ?? 0) > 1
             Components.AppButton {
                 objectName: "documentPrevious"
+                Accessible.role: Accessible.Button
+                Accessible.name: text
                 Layout.fillWidth: true
                 compact: true
                 text: qsTrId("review.previous")
@@ -67,6 +73,8 @@ ColumnLayout {
             }
             Components.AppButton {
                 objectName: "documentNext"
+                Accessible.role: Accessible.Button
+                Accessible.name: text
                 Layout.fillWidth: true
                 compact: true
                 text: qsTrId("review.next")
@@ -76,6 +84,8 @@ ColumnLayout {
         }
         Components.AppButton {
             objectName: "documentLocate"
+            Accessible.role: Accessible.Button
+            Accessible.name: text
             Layout.fillWidth: true
             visible: (panel.document?.count ?? 0) > 0 && !panel.document.onSource
             text: qsTrId("review.locate")
@@ -83,6 +93,8 @@ ColumnLayout {
         }
         Text {
             objectName: "documentLabel"
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
             Layout.fillWidth: true
             text: panel.document?.label ?? ""
             textFormat: Text.PlainText
@@ -93,6 +105,8 @@ ColumnLayout {
         }
         Components.AppButton {
             objectName: "documentClear"
+            Accessible.role: Accessible.Button
+            Accessible.name: text
             Layout.fillWidth: true
             visible: (panel.document?.count ?? 0) > 0
             text: qsTrId("review.clear")

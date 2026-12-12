@@ -110,7 +110,7 @@ def test_ct_voi_reaches_cached_montage_mpr_and_pet_ct_fusion(paired_series, phot
 
 
 @pytest.mark.parametrize("photometric", ["MONOCHROME1", "MONOCHROME2"])
-@pytest.mark.parametrize("mode", ["window", "auto", "lut", "all-padding-lut", "uncalibrated-ct-lut"])
+@pytest.mark.parametrize("mode", ["window", "window-and-lut", "auto", "lut", "all-padding-lut", "uncalibrated-ct-lut"])
 def test_padding_and_source_polarity_in_png_and_thumbnail(tmp_path, photometric, mode):
     from pydicom.dataset import Dataset
     from PySide6.QtGui import QImage
@@ -126,7 +126,7 @@ def test_padding_and_source_polarity_in_png_and_thumbnail(tmp_path, photometric,
     stored = np.tile(np.repeat(np.array(samples, np.uint16), 8), (24, 1))
     ds.Rows, ds.Columns = stored.shape
     ds.PixelData = stored.tobytes()
-    if mode == "window":
+    if mode in {"window", "window-and-lut"}:
         ds.WindowCenter, ds.WindowWidth = 3, 6
         ds.VOILUTFunction = "LINEAR_EXACT"
     else:

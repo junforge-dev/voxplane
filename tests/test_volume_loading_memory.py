@@ -1,5 +1,4 @@
 """Bound transient volume storage without changing source values or cache validity."""
-from hashlib import sha256
 import os
 from pathlib import Path
 from threading import Event
@@ -136,10 +135,7 @@ def test_enhanced_fingerprint_stats_each_file_once_and_refreshes(tmp_path, monke
     path, snapshot = save_and_scan(tmp_path)
     series = snapshot.series[0]
     stat = path.stat()
-    entries = [(i.sop_instance_uid, i.frame_index, i.image_position_patient, i.image_orientation_patient,
-                i.rows, i.columns, i.pixel_spacing, i.frame_of_reference_uid, str(i.path),
-                stat.st_size, stat.st_mtime_ns) for i in series.instances]
-    expected = sha256(repr(entries).encode()).hexdigest()
+    expected = series_fingerprint(series)
     original_stat, calls = Path.stat, []
 
     def counted(self, *args, **kwargs):
@@ -153,3 +149,26 @@ def test_enhanced_fingerprint_stats_each_file_once_and_refreshes(tmp_path, monke
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
     assert series_fingerprint(series) != expected
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize('cache', ['stack', 'volume'])
+def test_unchanged_size_and_mtime_cannot_reuse_changed_source(tmp_path, cache):
+    from test_series_sidebar import phantom_series
+    series = phantom_series(tmp_path, 1, "DEMO", "1.2.3.1", "20260903")
+    path = series.instances[0].path
+    loader = DicomLoader()
+    manager = VolumeManager()
+
+    def center():
+        if cache == 'stack':
+            return loader.read_frame(path)[1][48, 48]
+        return manager.get_or_build(series).modality_pixels[0, 48, 48]
+
+    assert center() == 36
+    stamp = path.stat()
+    dataset = pydicom.dcmread(path)
+    dataset.PixelData = (dataset.pixel_array + 100).astype('<u2').tobytes()
+    dataset.save_as(path, enforce_file_format=True)
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert path.stat().st_size == stamp.st_size
+    assert center() == 136

@@ -3,6 +3,7 @@ import math
 
 import numpy as np
 import pytest
+from isotome_core.errors import IsotomeValueError
 
 from voxplane.core.ramp_fwhm import compute_ramp_fwhm, ramp_slice_thickness
 
@@ -48,14 +49,18 @@ def test_truncated_profile_does_not_extrapolate_slice_thickness(method):
 
 @pytest.mark.parametrize('roi, direction', [(np.zeros((3, 7)), 'x'), (np.zeros((7, 3)), 'y')])
 def test_profile_requires_eight_pixels_along_selected_direction(roi, direction):
-    with pytest.raises(ValueError, match='8'):
+    with pytest.raises(IsotomeValueError) as exc:
         compute_ramp_fwhm(roi, 1, 1, direction=direction)
+    assert exc.value.code == 'ramp.shortProfile'
 
 
-@pytest.mark.parametrize('pixels', [np.zeros((8, 8)), np.full((8, 8), np.nan), np.full((8, 8), np.inf)])
-def test_invalid_signal_cannot_produce_thickness(pixels):
-    with pytest.raises(ValueError):
-        compute_ramp_fwhm(pixels, 1, 1)
+@pytest.mark.parametrize(('value', 'reason'), [
+    (0., 'ramp.noPeak'), (np.nan, 'ramp.invalidSamples'), (np.inf, 'ramp.invalidSamples'),
+])
+def test_invalid_signal_cannot_produce_thickness(value, reason):
+    with pytest.raises(IsotomeValueError) as exc:
+        compute_ramp_fwhm(np.full((8, 8), value), 1, 1)
+    assert exc.value.code == reason
 
 
 @pytest.mark.parametrize('value', [None, -1, 0, float('inf'), float('nan')])

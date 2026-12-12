@@ -1157,10 +1157,12 @@ class TabController(QObject):
         slice_index: int,
         window,
         inverted: bool,
+        *,
+        prefer_voi_lut: bool = False,
     ) -> None:
         for viewport in self._viewport_dict.values():
             if isinstance(viewport, StackViewportController):
-                viewport.navigate_to_slice(slice_index, window, inverted)
+                viewport.navigate_to_slice(slice_index, window, inverted, prefer_voi_lut=prefer_voi_lut)
                 return
 
     def _mpr_viewport_ids(self) -> list[str]:

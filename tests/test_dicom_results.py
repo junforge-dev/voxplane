@@ -298,6 +298,16 @@ def test_enhanced_mr_segment_uses_actual_frame_numbers(tmp_path):
     d = enhanced_dataset()
     path, snapshot = save_and_scan(tmp_path, d)
     series = snapshot.series[-1]
+    from isotome_core.segmentation_import import load_segmentation_source
+    one_frame = series.instances[0]
+    with pytest.raises(ValueError):
+        load_segmentation_source([path], series_uid=d.SeriesInstanceUID)
+    loaded = load_segmentation_source([path], series_uid=d.SeriesInstanceUID,
+        frame_references=[(str(d.SOPInstanceUID), one_frame.frame_index + 1)])
+    assert loaded.instances == series.instances
+    with pytest.raises(ValueError):
+        load_segmentation_source([path], series_uid=d.SeriesInstanceUID,
+            frame_references=[(str(d.SOPInstanceUID), None)])
     volume = VolumeManager().get_or_build(series)
     r = segmentation(series, volume)
     r = replace(

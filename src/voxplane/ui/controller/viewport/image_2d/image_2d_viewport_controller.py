@@ -16,7 +16,7 @@ from voxplane.core.color_maps import COLOR_MAPS, apply_color_map
 from voxplane.core.patient_orientation import (
     displayed_image_edge_labels,
 )
-from voxplane.model import ViewportState, ViewportConfig, RenderRequest, RenderResult, \
+from voxplane.model import TwoDViewType, ViewportState, ViewportConfig, RenderRequest, RenderResult, \
     WindowLevel, FrameDisplayMeta, InteractionType, Point, Offset, DragUpdateEvent, \
     DisplayStyle, ViewportDisplaySettings, ViewportTransformAction, PointerPosition, ImagePoint, MeasurementKind, OperationStartContext, ToolType, \
     PointerHoverContext
@@ -190,6 +190,12 @@ class Image2DViewportController(ViewportController):
         self._settings_controller = tool_controller.settingsController
         self._state = replace(self._state, display_settings=self._default_display_settings())
         self._configure_initial_display()
+        # A numeric fallback remains editable even when a source table is active.
+        # Only source stacks use instance VOI, never reformatted views.
+        self._baseline_prefer_voi_lut = (
+            viewport_config.viewport_type == TwoDViewType.STACK and self._state.window is None
+        )
+        self.prefer_voi_lut = self._baseline_prefer_voi_lut
         self._measure_controller = MeasurementController(self)
         self._text_annotation_controller = TextAnnotationController(self)
         self._mtf_controller = None
@@ -229,7 +235,7 @@ class Image2DViewportController(ViewportController):
     def _configure_initial_display(self):
         # Snapshot settings once. Live preference changes must not move existing views.
         from voxplane.settings.display_defaults import DEFAULTS, validate_options
-        from voxplane.model import MprPlane, TwoDViewType
+        from voxplane.model import MprPlane
         self._initial_pixel_state = None
         if not (self.viewport_config.viewport_type == TwoDViewType.STACK
                 or isinstance(self.viewport_config.viewport_type, MprPlane)):
@@ -1188,7 +1194,19 @@ class Image2DViewportController(ViewportController):
     @Slot()
     def toggleInverted(self):
         if self.supportsGrayscaleWindow and self._state.window is not None:
-            self.apply_window_level(WindowLevelChange(self._state.window, not self.inverted))
+            self.apply_window_level(WindowLevelChange(
+                self._state.window, not self.inverted, prefer_voi_lut=self.prefer_voi_lut))
+
+    @Property(bool, notify=overlayChanged)
+    def voiLutActive(self):
+        return self._active_voi_lut() is not None
+
+    def _active_voi_lut(self):
+        frame = self._frame_meta
+        if (self.prefer_voi_lut and frame is not None
+                and not self._state.display_mapping.applies_to(frame.pixel_value_meta.unit)):
+            return frame.instance_meta.voi_lut
+        return None
 
     @Property('QVariantMap', notify=scalarDisplayChanged)
     def scalarDisplay(self):
@@ -1216,6 +1234,8 @@ class Image2DViewportController(ViewportController):
             pixels = frame.window_pixels
         if (frame is None or pixels is None or pixels.ndim != 2
                 or self.viewportRole == "fusion"
+                # The scalar shader only implements parametric VOI functions.
+                or self.voiLutActive
                 or frame.supplemental_overlay is not None or frame.pixel_value_meta.quantification == "color"
                 or self.current_window is None):
             if self._scalar_frame is not None:
@@ -1274,7 +1294,8 @@ class Image2DViewportController(ViewportController):
         from voxplane.core.display_mapping import map_display
         frame = self._frame_meta
         gray = DicomLoader.apply_window(pixels, window, frame.instance_meta.grayscale_inverted(self.inverted), minimum,
-                                        voi_lut_function=frame.instance_meta.voi_lut_function)
+                                        voi_lut_function=frame.instance_meta.voi_lut_function,
+                                        voi_lut=self._active_voi_lut())
         overlay = frame.supplemental_overlay
         self.present_display_image(map_display(gray, self._modality_pixel, frame.pixel_value_meta,
             overlay, frame.source_palette, self._state.display_mapping, self.activeColorMap))
@@ -1288,8 +1309,10 @@ class Image2DViewportController(ViewportController):
         """Update display state without scheduling; linked views commit as a batch."""
         if self.viewport_config.series_meta.is_color:
             return False
-        if result.window == self._state.window and result.inverted == self.inverted:
+        if (result.window == self._state.window and result.inverted == self.inverted
+                and self.prefer_voi_lut == result.prefer_voi_lut):
             return False
+        self.prefer_voi_lut = result.prefer_voi_lut
         self._state = replace(self._state, window=result.window, inverted=result.inverted)
         self.refresh_window_image()
         self.overlayChanged.emit()
@@ -1493,10 +1516,12 @@ class Image2DViewportController(ViewportController):
                     return
                 if (
                     self._baseline_window is None
-                    or (state.window == self._baseline_window and not state.inverted)
+                    or (state.window == self._baseline_window and not state.inverted
+                        and self.prefer_voi_lut == self._baseline_prefer_voi_lut)
                 ):
                     return
-                self.apply_window_level(WindowLevelChange(self._baseline_window, False))
+                self.apply_window_level(WindowLevelChange(
+                    self._baseline_window, False, prefer_voi_lut=self._baseline_prefer_voi_lut))
 
             case ToolType.SCROLL:
                 if self._baseline_slice_index is not None:
@@ -1589,7 +1614,9 @@ class Image2DViewportController(ViewportController):
                 state.vertical_flip,
             )
         )
-        window_changed = window != state.window or state.inverted
+        window_changed = (window != state.window or state.inverted
+                          or self.prefer_voi_lut != self._baseline_prefer_voi_lut)
+        self.prefer_voi_lut = self._baseline_prefer_voi_lut
         direction_changed = (
             state.rotation_degrees != 0.0
             or state.horizontal_flip

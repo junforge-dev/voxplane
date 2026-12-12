@@ -12,7 +12,7 @@ import numpy as np
 import uuid
 from voxplane.core.dicom_loader import DicomLoader
 from voxplane.core.color_maps import apply_color_map
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from math import isfinite
 from voxplane.core.zoom_anchor import anchored_pan
 
@@ -76,6 +76,11 @@ from voxplane.core.pseudocolor import color_map_options
 from voxplane.model import DisplayStyle
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _MontageWindowRequest(MontageRenderRequest):
+    window_unit: str | None = None
 
 
 class MontageSliceModel(QAbstractListModel):
@@ -206,6 +211,8 @@ class MontageViewportController(ViewportController):
         self._column_count = 4
         self._details_expanded = True
         self._baseline_window: WindowLevel | None = None
+        self.prefer_voi_lut = True
+        self._baseline_window_unit: str | None = None
         self._automatic_window: WindowLevel | None = None
         self._visible_indices: set[int] = set()
         self._retained_indices: set[int] = set()
@@ -415,6 +422,14 @@ class MontageViewportController(ViewportController):
         self._column_count = count
         self.columnCountChanged.emit()
 
+    @Property(bool, notify=exportReadinessChanged)
+    def voiLutActive(self):
+        return self.prefer_voi_lut and any(
+            frame.instance_meta.voi_lut is not None
+            and not self._state.display_mapping.applies_to(frame.pixel_value_meta.unit)
+            for index, frame in self._display_frames.items() if index in self._visible_indices
+        )
+
     @Property(bool, notify=displayStateChanged)
     def hasWindow(self) -> bool:
         return self._state.window is not None
@@ -492,13 +507,21 @@ class MontageViewportController(ViewportController):
             return
         self._display_revision += 1
         if self._state.window is not None:
+            is_pet = self.modality.upper() == "PT"
             for index, pixels in self._display_samples.items():
                 from voxplane.core.display_mapping import map_display
                 frame = self._display_frames[index]
-                gray = DicomLoader.apply_window(pixels, self._state.window,
-                    frame.instance_meta.grayscale_inverted(self.inverted),
-                    frame.instance_meta.minimum_window_width(self.minimumWindowWidth),
-                    voi_lut_function=frame.instance_meta.voi_lut_function)
+                window = self._state.window
+                minimum = self.minimumWindowWidth
+                if is_pet:
+                    if frame.pixel_value_meta.unit != self._baseline_window_unit:
+                        window = frame.window
+                    minimum = .01 if frame.pixel_value_meta.is_suv else .001
+                gray = DicomLoader.apply_window(pixels, window,
+                    self.inverted if is_pet else frame.instance_meta.grayscale_inverted(self.inverted),
+                    frame.instance_meta.minimum_window_width(minimum),
+                    voi_lut_function=frame.instance_meta.voi_lut_function,
+                    voi_lut=frame.instance_meta.voi_lut if self.prefer_voi_lut else None)
                 image = map_display(gray, self._display_values[index], frame.pixel_value_meta,
                     frame.supplemental_overlay, frame.source_palette, self._state.display_mapping, self.activeColorMap)
                 self.imageUpdateRequested.emit(self.image_key(index), image)
@@ -573,12 +596,14 @@ class MontageViewportController(ViewportController):
         if slice_index is None:
             return
         self._dirty_indices.discard(slice_index)
-        request = MontageRenderRequest(
+        request = _MontageWindowRequest(
             request_id=str(uuid.uuid4()),
             viewport_id=self.viewport_config.viewport_id,
             series_uid=self.viewport_config.series_uid,
             slice_index=slice_index,
             window=self._state.window if self._baseline_window else None,
+            prefer_voi_lut=self.prefer_voi_lut,
+            window_unit=self._baseline_window_unit if self.modality.upper() == "PT" else None,
             inverted=self.inverted,
             color_map=self.activeColorMap,
             display_mapping=self._state.display_mapping,
@@ -633,6 +658,7 @@ class MontageViewportController(ViewportController):
 
         if self._baseline_window is None:
             self._baseline_window = result.frame_meta.window
+            self._baseline_window_unit = result.frame_meta.pixel_value_meta.unit
             self._automatic_window = result.frame_meta.automatic_window
             self._state = replace(
                 self._state,
@@ -819,8 +845,9 @@ class MontageViewportController(ViewportController):
             center=float(window.center),
             width=max(float(window.width), self.minimumWindowWidth),
         )
-        if self._state.window == window:
+        if self._state.window == window and not self.prefer_voi_lut:
             return
+        self.prefer_voi_lut = False
         self._state = replace(self._state, window=window)
         self.displayStateChanged.emit()
         self.request_render()
@@ -910,7 +937,8 @@ class MontageViewportController(ViewportController):
                     self.setDisplayMappingMode("source")
                     return
                 if self._baseline_window is not None:
-                    changed = state.window != self._baseline_window or state.inverted
+                    changed = state.window != self._baseline_window or state.inverted or not self.prefer_voi_lut
+                    self.prefer_voi_lut = True
                     self._state = replace(state, window=self._baseline_window, inverted=False)
                     if changed:
                         self.displayStateChanged.emit()
@@ -952,7 +980,8 @@ class MontageViewportController(ViewportController):
             self._baseline_window is not None
             and state.window != self._baseline_window
         )
-        window_changed = window_changed or state.inverted or mapping_changed
+        window_changed = window_changed or state.inverted or mapping_changed or not self.prefer_voi_lut
+        self.prefer_voi_lut = True
         self._set_default_color_map()
         default_style = self._state.display_style
         window_changed = window_changed or default_style != state.display_style

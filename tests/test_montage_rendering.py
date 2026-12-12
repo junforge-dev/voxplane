@@ -130,3 +130,24 @@ def test_montage_worker_reuses_cached_modality_pixels_for_windowing(
     assert results[1].frame_meta.window == WindowLevel(80.0, 200.0)
     assert results[0].image_key == "montage-1:slice:0"
     assert worker._montage_cache.total_bytes == 16
+
+
+def test_montage_reindex_uses_current_source_pixels_and_metadata(tmp_path):
+    from dataclasses import replace
+    from test_series_sidebar import phantom_series
+
+    full_series = phantom_series(tmp_path, 1, "DEMO", "1.2.3.1", "20260903")
+    first, second, third = full_series.instances
+    catalog = SeriesCatalog()
+    worker = DicomRenderWorker(catalog, VolumeManager())
+    results = []
+    worker.render_finished.connect(results.append)
+    for number, instances in enumerate([(second, third), (first, second, third)]):
+        catalog.update(DicomFolderScanSnapshot(tmp_path, len(instances), len(instances), 0,
+                                              [replace(full_series, instances=instances)]))
+        worker.handleRenderRequest(replace(_request(str(number)), series_uid=full_series.series_instance_uid))
+    before, after = results
+    assert before.frame_meta.instance_meta.sop_instance_uid == second.sop_instance_uid
+    assert after.frame_meta.instance_meta.sop_instance_uid == first.sop_instance_uid
+    assert after.frame_meta.geometry.image_position_patient == first.image_position_patient
+    assert not np.array_equal(before.modality_pixel, after.modality_pixel)

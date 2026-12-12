@@ -9,6 +9,8 @@ ColumnLayout {
     Components.DelayedActivity { id: feedback; active: panel.visible && (panel.controller?.busy ?? false) }
     objectName: "associatedImportPanel"
     property var controller: null
+    property var viewportController: null
+    readonly property var document: viewportController?.reviewDocument ?? null
     property var regionController: null
     property var toolController: null
     spacing: 10
@@ -25,6 +27,77 @@ ColumnLayout {
         actionRole: "primary"
         enabled: !!panel.controller && !panel.controller.busy && panel.controller.importMode !== "unavailable"
         onClicked: panel.controller.importSegmentation()
+    }
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: !!panel.document
+        spacing: 8
+        Components.PanelHeading {
+            title: qsTrId("review.title")
+            explanation: qsTrId("review.guide")
+        }
+        Components.AppButton {
+            objectName: "importDocument"
+            Layout.fillWidth: true
+            text: qsTrId("review.open")
+            enabled: !!panel.controller && !panel.controller.busy && panel.viewportController?.loadState === "ready"
+            onClicked: panel.controller.importDocument()
+        }
+        Text {
+            objectName: "documentPosition"
+            Layout.fillWidth: true
+            visible: (panel.document?.count ?? 0) > 0
+            text: visible ? qsTrId("review.entry").arg(panel.document.kind).arg(panel.document.position)
+                .arg(panel.document.count).arg(panel.document.sliceNumber) : ""
+            color: Theme.textPrimary
+            font.pixelSize: 13
+            font.weight: Font.DemiBold
+            wrapMode: Text.Wrap
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: (panel.document?.count ?? 0) > 1
+            Components.AppButton {
+                objectName: "documentPrevious"
+                Layout.fillWidth: true
+                compact: true
+                text: qsTrId("review.previous")
+                enabled: panel.document?.position > 1
+                onClicked: panel.document.step(-1)
+            }
+            Components.AppButton {
+                objectName: "documentNext"
+                Layout.fillWidth: true
+                compact: true
+                text: qsTrId("review.next")
+                enabled: !!panel.document && panel.document.position < panel.document.count
+                onClicked: panel.document.step(1)
+            }
+        }
+        Components.AppButton {
+            objectName: "documentLocate"
+            Layout.fillWidth: true
+            visible: (panel.document?.count ?? 0) > 0 && !panel.document.onSource
+            text: qsTrId("review.locate")
+            onClicked: panel.document.locate()
+        }
+        Text {
+            objectName: "documentLabel"
+            Layout.fillWidth: true
+            text: panel.document?.label ?? ""
+            textFormat: Text.PlainText
+            visible: !!text
+            color: Theme.textPrimary
+            font.pixelSize: 13
+            wrapMode: Text.Wrap
+        }
+        Components.AppButton {
+            objectName: "documentClear"
+            Layout.fillWidth: true
+            visible: (panel.document?.count ?? 0) > 0
+            text: qsTrId("review.clear")
+            onClicked: panel.document.clear()
+        }
     }
     Components.AppProgressBar {
         Layout.fillWidth: true

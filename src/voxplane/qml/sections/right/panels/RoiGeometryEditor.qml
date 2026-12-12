@@ -95,7 +95,8 @@ Components.AppButton {
                 objectName: "analysisRoiError"
                 Layout.fillWidth: true
                 visible: false
-                text: qsTrId("analysis.invalidRoi")
+                text: root.controller?.measurementMethod === "ramp"
+                    ? qsTrId("analysis.invalidRampRoi") : qsTrId("analysis.invalidRoi")
                 color: Theme.chartY
                 wrapMode: Text.Wrap
                 Accessible.role: Accessible.StaticText

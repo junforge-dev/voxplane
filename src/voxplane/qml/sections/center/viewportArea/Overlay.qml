@@ -89,6 +89,7 @@ Item {
     }
     function label(key, title, unit = "") { const text = value(key); return text ? title + text + unit : "" }
     function windowLabels(ct) {
+        if (!ct && viewportController?.voiLutActive) return ["VOI LUT"]
         return [label(ct ? "ctWindowWidth" : "windowWidth", ct ? "CT WW: " : "WW: "),
                 label(ct ? "ctWindowCenter" : "windowCenter", "WL: ")].filter(Boolean)
     }

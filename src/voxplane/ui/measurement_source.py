@@ -65,6 +65,8 @@ def restore_request(source, viewport_id, *, display=None, cancel_event=None):
 def display_parameters(view):
     state = view.viewport_state
     result = dict(window=state.window, inverted=state.inverted, color_map=state.display_style.color_map)
+    if hasattr(view, "prefer_voi_lut"):
+        result["prefer_voi_lut"] = view.prefer_voi_lut
     if hasattr(view, "display_mapping_intent"):
         result["display_mapping"] = view.display_mapping_intent
     return result

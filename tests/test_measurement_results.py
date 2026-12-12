@@ -373,3 +373,75 @@ def test_locked_copy_has_independent_metadata_and_redo(qt_app, tmp_path):
         assert measure.presentation(first)['locked'] and not measure.presentation(copied)['locked']
     finally:
         app.shutdown()
+
+
+def test_report_mtf_after_restore_with_fwhm_and_withheld_value(qt_app, tmp_path, monkeypatch):
+    import csv
+    import io
+    import numpy as np
+    import pydicom
+    from PySide6.QtPdf import QPdfDocument
+    import test_workspace_persistence as fixture
+    from voxplane.core.measurement_report import csv_bytes, pdf_bytes
+    from voxplane.i18n.messages import builtin
+
+    original = fixture.phantom_series
+
+    def point_source(*args):
+        series = original(*args)
+        path = series.instances[0].path
+        ds = pydicom.dcmread(path)
+        y, x = np.mgrid[:96, :96]
+        ds.PixelData = (1000 + 2000 * np.exp(-((x-48)**2/8 + (y-48)**2/12))).astype('<u2').tobytes()
+        ds.save_as(path)
+        return series
+
+    monkeypatch.setattr(fixture, 'phantom_series', point_source)
+    app, _ = populated_app(tmp_path)
+    try:
+        ws = app.workspaceController
+        view = ws.activeViewport
+        view.setSliceIndex(0)
+        wait_until(lambda: view._frame_meta.slice_index == 0 and not view.render_pending)
+        mtf = view.mtfController
+        view.settingsController.setValue('services', 'mtfGaussianEquivalent', False)
+        view.settingsController.setValue('services', 'mtfFrequencyUnit', 'lp/cm')
+        y, x = view._frame_meta.instance_meta.pixel_spacing
+        assert mtf.applyRoi(48, 48, 64*x, 64*y)
+        wait_until(lambda: mtf.status != 'calculating')
+        assert mtf.status == 'ready', mtf.error
+        state = loads(dumps(mtf.persistent_state()))
+        record = next(iter(state['records'].values()))
+        result = record['presented']
+        assert result.x.mtf50 and result.y.mtf10
+        record['presented'] = replace(result, y=replace(result.y, unreliable_metrics=('mtf10',)))
+        mtf.reset()
+        mtf.restore_state(state)
+        view.setSliceIndex(1)
+        wait_until(lambda: view._frame_meta.slice_index == 1 and not view.render_pending)
+        assert view.fwhmController.applyRoi(48, 62, 36*x, 2*y)
+        wait_until(lambda: view.fwhmController.status == 'ready')
+        rows, pictures, _ = capture_results(ws, app._series_catalog, include_images=True)
+        assert [(r["kind"], r["slice"]) for r in rows] == [('MTF', 1), ('FWHM', 2)]
+        assert rows[0]['mtf50_x'] == result.x.mtf50
+        assert rows[0]['mtf10_y'] is None
+        images, warnings = render_references(pictures, app._series_catalog, Event(), lambda _: None)
+        assert len(images) == 2 and not warnings
+        labels = builtin('en-US')['messages']
+        data = csv_bytes(rows, translations=labels, decimal_places=4).decode('utf-8-sig')
+        assert "PRIVATE-ID" not in data
+        mtf_entry, fwhm_entry = csv.DictReader(io.StringIO(data))
+        assert abs(float(mtf_entry['MTF50 X (lp/mm)']) - result.x.mtf50) < 0.0001
+        assert not mtf_entry['MTF10 Y (lp/mm)'] and not mtf_entry['FWHM (mm)']
+        assert not fwhm_entry['MTF50 X (lp/mm)'] and fwhm_entry['FWHM (mm)']
+        path = tmp_path / 'mixed.pdf'
+        path.write_bytes(pdf_bytes(rows, translations=labels))
+        doc = QPdfDocument()
+        assert doc.load(str(path)) == QPdfDocument.Error.None_
+        pdf = " ".join(doc.getAllText(i).text() for i in range(doc.pageCount()))
+        doc.close()
+        assert "MTF50 X" in pdf and "FWHM" in pdf
+        mtf.reset()
+        assert all(r["kind"] != 'MTF' for r in capture_results(ws, app._series_catalog)[0])
+    finally:
+        app.shutdown()

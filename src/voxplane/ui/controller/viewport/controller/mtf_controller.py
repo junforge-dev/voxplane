@@ -147,6 +147,19 @@ class MtfController(QObject):
         return _msg("analysis.provenance", value1=record.get("app", __version__),
                     value2=record.get("algorithm", "1"), value3=analysis.timestamp)
 
+    @property
+    def completed_records(self):
+        """Yield completed ROI records, including results on other slices."""
+        for mid, record in self._records.items():
+            analysis = self._analyses.get(mid)
+            if analysis is None or analysis.result is None or analysis.error:
+                continue
+            if self._source_error and record["frame"][:3] == self._roi.frame_key[:3]:
+                continue
+            result = self._presented_analysis_result(analysis)
+            if result is not None:
+                yield dict(record, presented=result, warnings=self._result_warnings(result, analysis.result))
+
     def persistent_state(self):
         return dict(version=1, roi=self._roi.persistent_state(), records=dict(self._records),
                     method=self._measurement_method, analysis=self._analysis_method,
@@ -333,6 +346,11 @@ class MtfController(QObject):
     def frequencyUnit(self):
         return self._settings_controller.section("services")["mtfFrequencyUnit"]
 
+    @staticmethod
+    def frequency_withheld(result, axis, name):
+        return (name in axis.unreliable_metrics or
+                (result.analysis_method == "gaussian_equivalent" and name == "mtf50" and axis.mtf10 is None))
+
     def _display_frequency(self, value):
         # Cached analysis stays in lp/mm; convert only the presentation copy.
         return None if value is None else value * (10.0 if self.frequencyUnit == "lp/cm" else 1.0)
@@ -368,10 +386,13 @@ class MtfController(QObject):
         row_spacing, column_spacing = self._frame.instance_meta.pixel_spacing
         dx, dy = width_mm / column_spacing / 2, height_mm / row_spacing / 2
         points = [ImagePoint(center_x-dx, center_y-dy), ImagePoint(center_x+dx, center_y+dy)]
+        is_ramp = self._measurement_method == 'ramp'
         try:
-            extract_rect_pixels(self._pixels, points,
-                                minimum_side=1 if self._measurement_method == 'ramp' else 8)
+            pixels = extract_rect_pixels(self._pixels, points, minimum_side=1 if is_ramp else 8)
         except (ValueError, TypeError):
+            return False
+        # The ramp algorithm needs eight profile samples along the selected source axis.
+        if is_ramp and pixels.shape[1 if self._ramp_direction == 'x' else 0] < 8:
             return False
         context = MeasureContext(
             measurement_kind=MeasurementKind.RECT, series_uid=self._roi.frame_key[0],
@@ -547,8 +568,9 @@ class MtfController(QObject):
         if self._show_y:
             axes.append(("Y", result.y))
         def frequency_metric(axis, name):
-            model_unavailable = result.analysis_method == 'gaussian_equivalent' and name == 'mtf50' and axis.mtf10 is None
-            return "—" if name in axis.unreliable_metrics or model_unavailable else metric(self._display_frequency(getattr(axis, name)))
+            if self.frequency_withheld(result, axis, name):
+                return "—"
+            return metric(self._display_frequency(getattr(axis, name)))
 
         line50 = " · ".join(f"{name} {frequency_metric(axis, 'mtf50')}" for name, axis in axes)
         line10 = " · ".join(f"{name} {frequency_metric(axis, 'mtf10')}" for name, axis in axes)
@@ -597,17 +619,19 @@ class MtfController(QObject):
 
     @_TextProperty("QStringList", notify=_i18n_warnings, notify_name='_i18n_warnings', source_notify='stateChanged')
     def warnings(self):
-        result = self._presented_result()
+        analysis = self._current_analysis()
+        return self._result_warnings(self._presented_result(), analysis.result if analysis else None)
+
+    def _result_warnings(self, result, measured):
         if isinstance(result, BeadMtfResult):
             return quality_warnings(result) + [
                 _msg('mtf.modeledReferenceWarning', direction=direction)
-                for direction in self._modeled_reference_directions(result)]
+                for direction in self._modeled_reference_directions(result, measured)]
         return list(result.warnings) if result is not None else []
 
-    def _modeled_reference_directions(self, result):
+    def _modeled_reference_directions(self, result, measured):
         if not isinstance(result, BeadMtfResult) or result.analysis_method != 'gaussian_equivalent':
             return []
-        measured = self._current_analysis().result
         return [direction for direction in ('X', 'Y')
                 if metric_quality(getattr(measured, direction.lower()), 'mtf50',
                                   measured.sensitivity_threshold, direction)['status']

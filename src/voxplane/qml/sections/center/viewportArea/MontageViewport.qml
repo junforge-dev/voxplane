@@ -104,7 +104,9 @@ Item {
 
                         Text {
                             Layout.fillWidth: true
-                            text: I18n.format(qsTrId("montage.summary"), {count: montageRoot.viewportController?.sliceCount,
+                            text: I18n.format(montageRoot.viewportController?.voiLutActive
+                                ? qsTrId("montage.summaryLut") : qsTrId("montage.summary"), {
+                                count: montageRoot.viewportController?.sliceCount,
                                 width: montageRoot.viewportController?.hasWindow ? montageRoot.formatNumber(montageRoot.viewportController?.windowWidth) : "—",
                                 center: montageRoot.viewportController?.hasWindow ? montageRoot.formatNumber(montageRoot.viewportController?.windowCenter) : "—",
                                 modality: montageRoot.viewportController?.modality || "—"})

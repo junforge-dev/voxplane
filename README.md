@@ -12,6 +12,10 @@
 
 [macOS · Apple Silicon](https://github.com/junforge-dev/voxplane/releases/download/v2.9.0/VoxPlane-2.9.0-macos-arm64.dmg) · [Windows · 安装版](https://github.com/junforge-dev/voxplane/releases/download/v2.9.0/VoxPlane-2.9.0-windows-x64-setup.exe) · [Windows · 便携版](https://github.com/junforge-dev/voxplane/releases/download/v2.9.0/VoxPlane-2.9.0-windows-x64-portable.exe) · [版本记录](https://github.com/junforge-dev/voxplane/releases)
 
+[2.10.0 候选版说明](docs/releases/v2.10.0.md) · [观看 60 秒操作演示](docs/manual-site/voxplane-zh.mp4)
+
+上方下载链接仍指向已发布的 2.9.0。
+
 ## 架构与生态
 
 - **原生桌面工作站**：基于 Qt 6 / QML 与 OpenGL 本地渲染构建，提供低延迟大序列阅片、交互式三维重建与离线影像分析。
@@ -232,7 +236,7 @@ CT、PET、融合切面与全体积 MIP 联动显示；可切换三向切面、�
 
 ## 数据管理与工作区
 
-左侧导入原始 DICOM 影像，右侧 **导入分割** 导入关联 SEG / NRRD 掩膜（缺少 `FrameOfReferenceUID` 时提供引导提示）。导出前可逐帧核对画面及烧录文字，分别查看所选帧数和实际输出数。源序列可导出 PNG 或 DICOM（匿名导出保留 `StackID` 与 `ConvolutionKernel` 以维持栈结构与重建核信息），当前视图可保存 PNG 截图；整序列导出与视口截图的作用域说明见 [导出说明](docs/export.md)。
+左侧导入原始 DICOM 影像，右侧 **导入结果** 导入关联 SEG / NRRD 掩膜（缺少 `FrameOfReferenceUID` 时提供引导提示）。导出前可逐帧核对画面及烧录文字，分别查看所选帧数和实际输出数。源序列可导出 PNG 或 DICOM（匿名导出保留 `StackID` 与 `ConvolutionKernel` 以维持栈结构与重建核信息），当前视图可保存 PNG 截图；整序列导出与视口截图的作用域说明见 [导出说明](docs/export.md)。
 
 多页签可拖出成为独立窗口；工作区保存影像引用、布局、测量、分割掩膜与分析结果，并恢复之前选择的工具和精修参数。从序列列表打开影像时，若同一序列已有同类页签则直接切换并保留阅片状态，否则新建页签。误关时可在页签栏右键菜单选择 **撤销关闭页签**，或按 Ctrl+Shift+T／⇧⌘T。会话保留最近关闭的 20 个已就绪且无编辑的阅片页签，已完成的编辑结果随工作区保存。工作区保存影像引用和结果，仍需保留原始文件；未完成草稿与撤销历史不保存。支持自动恢复、跟随系统或固定主题、本地 JSON 语言包与窗模板、离线手册、反馈和可关闭的启动更新检查。离线手册包含可播放、暂停和放大的操作动图。
 
@@ -252,6 +256,16 @@ CT、PET、融合切面与全体积 MIP 联动显示；可切换三向切面、�
 影像来源窗口左侧分区显示 **收藏目录** 与 **最近打开**，右侧浏览文件。路径栏的星标可收藏当前目录；最近记录单击打开，选中行末尾可清除单项，也可 **删除全部**。清除历史不删除文件或收藏。通过收藏标题旁的 **⋯** 管理名称、路径和顺序，重启后保留。
 
 ![收藏目录快捷切换](docs/screenshots/66-image-sources-voxplane-2.6.0.png)
+
+### 在 2.10.0 中核对外部文档
+
+在 2D 打开单帧原图序列，选择右侧 **导入结果 → 打开 SR / GSPS**。按项目切换，可在对应切片上查看支持的测量与标注。青色叠加仅用于核对，关闭文档即移除，不写入工作区或报告。
+
+CSV 和 PDF 现在也会列出 MTF50、MTF10 双向结果、实际算法及质量提示。报告固定使用 lp/mm，不受屏幕图表单位影响。
+
+[![在合成模体原图上核对 SR 测量](docs/screenshots/2.10/sr-zh-CN.png)](docs/screenshots/2.10/sr-zh-CN.png)
+
+[只读文档的支持范围](docs/document-review.md) · [查看 GSPS 标注叠加示例](docs/screenshots/2.10/gsps-zh-CN.png)
 
 ## 外观与操作偏好
 

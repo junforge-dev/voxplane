@@ -362,7 +362,7 @@ class PanelController(QObject):
 
         self._scanning = scanning
         self.scanningChanged.emit()
-        if not scanning and not self._closing:
+        if not scanning and not self._closing and self._thumbnail_service is not None:
             self._thumbnail_timer.start()
 
     def _update_series_record(self, process:DicomFolderScanSnapshot | None) -> None:

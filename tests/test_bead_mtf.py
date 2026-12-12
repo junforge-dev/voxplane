@@ -4,6 +4,7 @@ import math
 
 import numpy as np
 import pytest
+from isotome_core.errors import IsotomeValueError
 
 from voxplane.core.bead_mtf import (
     compute_point_source_mtf, extract_rect_pixels, lsf_fwhm,
@@ -150,8 +151,9 @@ def test_invalid_pixels_are_not_filtered_out(value):
 @pytest.mark.parametrize("pixels", [np.zeros((12, 12)), np.ones((12, 12)) * 1024,
                                      -np.pad(np.ones((4, 4)), 4)])
 def test_flat_or_nonpositive_net_response_is_error(pixels):
-    with pytest.raises(ValueError, match="有效正净响应"):
+    with pytest.raises(IsotomeValueError) as exc:
         compute_point_source_mtf(pixels, 1, 1)
+    assert exc.value.code == "mtf.noDetectableSource"
 
 
 def test_rect_pixel_centers_reverse_drag_and_snapshot():

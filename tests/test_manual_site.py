@@ -21,6 +21,7 @@ class Links(HTMLParser):
         super().__init__()
         self.references = []
         self.images = []
+        self.videos = []
         self.classes = set()
 
     def handle_starttag(self, tag, attrs):
@@ -28,6 +29,8 @@ class Links(HTMLParser):
         self.classes.update(attributes.get('class', '').split())
         if tag == 'img':
             self.images.append(attributes)
+        if tag == 'video':
+            self.videos.append(attributes)
         for name in ("href", "src"):
             if name in attributes:
                 self.references.append(attributes[name])
@@ -112,6 +115,20 @@ def test_product_home_is_bilingual_and_keeps_manual_urls(tmp_path):
         assert 'class="site-brand"' in source
         assert ('产品主页' if page.parent == tmp_path else 'Product home') not in source
         assert "hero-mpr-" in source
+        # The poster is the existing hero. Only a deliberate click loads the movie.
+        homepage = Links()
+        homepage.feed(source)
+        assert len(homepage.videos) == 1
+        video = homepage.videos[0]
+        assert video['preload'] == 'none'
+        assert 'controls' in video and 'playsinline' in video
+        assert 'autoplay' not in video and 'src' not in video and '<source src=' not in source
+        prefix, language = ('', 'zh') if page.parent == tmp_path else ('../', 'en')
+        movie = f'voxplane-{language}.mp4'
+        assert SITE.site_asset(prefix, movie) in homepage.references
+        assert SITE.site_asset(prefix, 'product.js') in homepage.references
+        assert (tmp_path / 'assets' / movie).read_bytes()[4:8] == b'ftyp'
+        assert 'aria-controls="product-demo"' in source
         assert "feature-fusion.png" in source
         assert "feature-pacs.png?v=" in source
         assert "feature-zip-drag-" in source

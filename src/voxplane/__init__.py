@@ -1,4 +1,4 @@
-__version__ = "2.9.0"
+__version__ = "2.10.0"
 
 # Ensure VoxPlane's full language catalogs are registered whenever any
 # voxplane.* module (including core/model/pacs/ai shims) is imported.

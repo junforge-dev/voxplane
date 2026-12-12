@@ -3,11 +3,9 @@ from voxplane.i18n import message as _msg
 
 import numpy as np
 from pydicom.dataset import Dataset
-from pydicom.pixels import apply_voi
 from PySide6.QtGui import QImage
 
-from voxplane.core.ct import ct_uses_stored_values
-from voxplane.core.dicom_loader import DicomLoader, source_voi
+from voxplane.core.dicom_loader import DicomLoader, source_voi, source_voi_lut
 from voxplane.model import WindowLevel
 
 
@@ -68,16 +66,9 @@ def frame_image(pixels, dataset, frame_index=0, *, thumbnail=False):
         values = DicomLoader.rescale_pixels(pixels, metadata)
         valid = np.isfinite(values)
         window, function = source_voi(metadata)
-        if getattr(metadata, "VOILUTSequence", None) and not ct_uses_stored_values(metadata):
-            # LUTs index modality values. Clamp in that domain before integer
-            # conversion, keeping invalid samples out of both lookup and inversion.
-            count, first, bits = map(int, metadata.VOILUTSequence[0].LUTDescriptor)
-            last = first + (count or 65536) - 1
-            inputs = np.floor(np.clip(values[valid], first, last)).astype(np.int64)
-            mapped = apply_voi(inputs, metadata).astype(float)
-            gray = np.clip(mapped * 255 / (2 ** bits - 1), 0, 255).astype(np.uint8)
-            pixels = np.zeros(values.shape, dtype=np.uint8)
-            pixels[valid] = 255 - gray if photometric == "MONOCHROME1" else gray
+        lut = source_voi_lut(metadata)
+        if lut is not None:
+            pixels = lut.apply(values, photometric == "MONOCHROME1")
         else:
             if window is None:
                 finite = values[valid]

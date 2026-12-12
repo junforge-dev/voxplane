@@ -8,7 +8,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import Qt, QObject
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt
 from PySide6.QtWidgets import QListWidget
 from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtTest import QTest
@@ -19,8 +19,20 @@ from voxplane.ui.dialogs.local_import_dialog import LocalImportDialog
 from test_dicom_tags import make_dicom, qt_app, wait_until
 
 
-def panel(tmp_path):
-    return PanelController(series_catalog=SeriesCatalog(), recent_path=tmp_path / 'recent.json')
+@pytest.fixture
+def panel(qt_app):
+    # Production panels belong to the app controller. Keep the same ownership
+    # here so cyclic garbage collection on a scan worker cannot destroy timers.
+    owner = QObject()
+
+    def create(tmp_path):
+        return PanelController(owner, SeriesCatalog(), recent_path=tmp_path / 'recent.json')
+
+    yield create
+    for controller in owner.findChildren(PanelController):
+        controller.shutdown()
+    owner.deleteLater()
+    QCoreApplication.sendPostedEvents(owner, QEvent.DeferredDelete)
 
 
 def complete_import(controller, paths):
@@ -28,7 +40,7 @@ def complete_import(controller, paths):
     wait_until(lambda: not controller.scanning, 15000)
 
 
-def test_successful_sources_persist_deduplicate_and_limit(qt_app, tmp_path):
+def test_successful_sources_persist_deduplicate_and_limit(panel, tmp_path):
     controller = panel(tmp_path)
     folder = tmp_path / 'images'
     folder.mkdir()
@@ -44,11 +56,12 @@ def test_successful_sources_persist_deduplicate_and_limit(qt_app, tmp_path):
     alias = tmp_path / 'alias.dcm'
     alias.symlink_to(files[2])
     complete_import(controller, [alias])
+    assert not controller._thumbnail_timer.isActive()
     assert controller.recentImagePaths.items == [str(files[2]), *expected[:-1]]
     assert len(controller.recentImagePaths.items) == 10
 
 
-def test_mixed_selection_records_valid_files_directories_and_outer_archives(qt_app, tmp_path):
+def test_mixed_selection_records_valid_files_directories_and_outer_archives(panel, tmp_path):
     controller = panel(tmp_path)
     folder = tmp_path / 'series'
     folder.mkdir()
@@ -68,7 +81,7 @@ def test_mixed_selection_records_valid_files_directories_and_outer_archives(qt_a
     assert archive.is_file() and image.is_file()
 
 
-def test_failure_empty_and_cancelled_scans_leave_history_unchanged(qt_app, tmp_path, monkeypatch):
+def test_failure_empty_and_cancelled_scans_leave_history_unchanged(panel, tmp_path, monkeypatch):
     controller = panel(tmp_path)
     image = tmp_path / 'image.dcm'
     make_dicom(image)
@@ -95,7 +108,7 @@ def test_failure_empty_and_cancelled_scans_leave_history_unchanged(qt_app, tmp_p
     assert (tmp_path / 'recent.json').read_bytes() == before
 
 
-def test_loading_missing_history_does_not_probe_saved_paths_and_clear_preserves_sources(qt_app, tmp_path, monkeypatch):
+def test_loading_missing_history_does_not_probe_saved_paths_and_clear_preserves_sources(panel, tmp_path, monkeypatch):
     controller = panel(tmp_path)
     image = tmp_path / 'image.dcm'
     make_dicom(image)
@@ -115,7 +128,7 @@ def test_loading_missing_history_does_not_probe_saved_paths_and_clear_preserves_
     assert restored.recentImagePaths.last_directory == ''
 
 
-def test_picker_reopens_history_and_missing_entry_can_be_removed(qt_app, tmp_path):
+def test_picker_reopens_history_and_missing_entry_can_be_removed(panel, tmp_path):
     controller = panel(tmp_path)
     image = tmp_path / 'image.dcm'
     make_dicom(image)
@@ -155,7 +168,7 @@ def test_picker_reopens_history_and_missing_entry_can_be_removed(qt_app, tmp_pat
         picker.deleteLater()
 
 
-def test_recent_malformed_history_and_failed_persistence_are_non_destructive(qt_app, tmp_path):
+def test_recent_malformed_history_and_failed_persistence_are_non_destructive(panel, tmp_path):
     history = tmp_path / 'recent.json'
     history.write_text('{broken')
     controller = panel(tmp_path)
@@ -173,7 +186,7 @@ def test_recent_malformed_history_and_failed_persistence_are_non_destructive(qt_
     assert controller.recentImagePaths.message in controller.statusMessage
 
 
-def test_restart_reads_recent_sources_and_starting_directory_in_new_process(qt_app, tmp_path):
+def test_restart_reads_recent_sources_and_starting_directory_in_new_process(panel, tmp_path):
     controller = panel(tmp_path)
     folder = tmp_path / 'images'
     folder.mkdir()
@@ -189,7 +202,7 @@ print(json.dumps([history.items, history.directory]))
     assert json.loads(result.stdout) == [[str(folder)], str(folder)]
 
 
-def test_cancel_after_partial_image_publication_does_not_record_source(qt_app, tmp_path, monkeypatch):
+def test_cancel_after_partial_image_publication_does_not_record_source(panel, tmp_path, monkeypatch):
     from voxplane.core import dicom_scanner
     from voxplane.ui.workers.dicom_scan_worker import DicomScanWorker
     controller = panel(tmp_path)
@@ -216,14 +229,13 @@ def test_cancel_after_partial_image_publication_does_not_record_source(qt_app, t
     assert not (tmp_path / 'recent.json').exists()
 
 
-def test_busy_blocked_and_pacs_cache_imports_do_not_enter_history(qt_app, tmp_path):
-    owner = QObject()
+def test_busy_blocked_and_pacs_cache_imports_do_not_enter_history(panel, tmp_path):
+    controller = panel(tmp_path)
     cache = tmp_path / 'pacs-cache'
     cache.mkdir()
     image = cache / 'image.dcm'
     make_dicom(image)
-    owner._pacs_controller = SimpleNamespace(_import_root=cache)
-    controller = PanelController(owner, SeriesCatalog(), recent_path=tmp_path / 'recent.json')
+    controller.parent()._pacs_controller = SimpleNamespace(_import_root=cache)
     controller._scanning = True
     assert not controller._start_import([str(image)])
     controller._scanning = False
@@ -235,7 +247,7 @@ def test_busy_blocked_and_pacs_cache_imports_do_not_enter_history(qt_app, tmp_pa
 
 
 @pytest.mark.parametrize(('key', 'modifier'), [(Qt.Key_Return, Qt.NoModifier), (Qt.Key_Enter, Qt.KeypadModifier)])
-def test_recent_list_keyboard_opens_selected_source(qt_app, tmp_path, key, modifier):
+def test_recent_list_keyboard_opens_selected_source(panel, tmp_path, key, modifier):
     controller = panel(tmp_path)
     first, second = tmp_path / 'first.dcm', tmp_path / 'second.dcm'
     make_dicom(first, 1)
@@ -260,7 +272,7 @@ def test_recent_list_keyboard_opens_selected_source(qt_app, tmp_path, key, modif
 
 
 @pytest.mark.parametrize('action', ['context', 'delete', 'backspace'])
-def test_remove_recent_row_preserves_sources_favorites_and_other_records(qt_app, tmp_path, action):
+def test_remove_recent_row_preserves_sources_favorites_and_other_records(panel, qt_app, tmp_path, action):
     controller = panel(tmp_path)
     folder = tmp_path / 'images'
     folder.mkdir()
@@ -305,7 +317,7 @@ def test_remove_recent_row_preserves_sources_favorites_and_other_records(qt_app,
 
 @pytest.mark.parametrize('size', [(1040, 640), (620, 400)])
 @pytest.mark.parametrize('keyboard', [False, True])
-def test_active_recent_clear_removes_only_selected_row_without_opening(qt_app, tmp_path, keyboard, size):
+def test_active_recent_clear_removes_only_selected_row_without_opening(panel, tmp_path, keyboard, size):
     from PySide6.QtWidgets import QPushButton
     controller = panel(tmp_path)
     sources = [tmp_path / f'image-{i}.dcm' for i in range(8)]
@@ -337,7 +349,7 @@ def test_active_recent_clear_removes_only_selected_row_without_opening(qt_app, t
 
 
 @pytest.mark.parametrize('keyboard', [False, True])
-def test_recent_clear_all_keeps_favorites_source_files_and_current_directory(qt_app, tmp_path, keyboard):
+def test_recent_clear_all_keeps_favorites_source_files_and_current_directory(panel, tmp_path, keyboard):
     from PySide6.QtWidgets import QPushButton
     controller = panel(tmp_path)
     source = tmp_path / 'image.dcm'

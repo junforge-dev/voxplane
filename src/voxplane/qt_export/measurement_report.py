@@ -24,13 +24,20 @@ COLUMNS = (
 
 FWHM_COLUMNS = (
     ("fwhm_mm", "FWHM (mm)"), ("slice_thickness_mm", _msg("ramp.reportThickness")),
-    ("profile_direction", _msg("ramp.direction")), ("actual_method", _msg("mtf.details")),
+    ("profile_direction", _msg("ramp.direction")),
+)
+MTF_COLUMNS = tuple(
+    (f"{metric}_{axis}", f"{metric.upper()} {axis.upper()} (lp/mm)")
+    for metric in ("mtf50", "mtf10") for axis in ("x", "y")
+)
+ANALYSIS_COLUMNS = (
+    ("actual_method", _msg("mtf.details")),
     ("profile_warnings", _msg("ramp.reportWarnings")),
 )
 
 MEASUREMENT_COLUMNS = frozenset({"length_mm", "angle_deg", "width_mm", "height_mm", "area_mm2",
                                  "perimeter_mm", "volume_cm3", "mean", "std", "minimum", "maximum", "threshold",
-                                 "fwhm_mm", "slice_thickness_mm"})
+                                 "fwhm_mm", "slice_thickness_mm", *(key for key, _ in MTF_COLUMNS)})
 
 
 from isotome_core.utils import csv_cell as cell
@@ -39,7 +46,13 @@ from isotome_core.utils import csv_cell as cell
 def csv_bytes(rows, *, translations=None, decimal_places=DEFAULT_DECIMAL_PLACES):
     translations = snapshot() if translations is None else translations
     rows = localize(list(rows), translations)
-    columns = COLUMNS + FWHM_COLUMNS if any("actual_method" in row for row in rows) else COLUMNS
+    columns = COLUMNS
+    if any("fwhm_mm" in row for row in rows):
+        columns += FWHM_COLUMNS
+    if any("mtf50_x" in row for row in rows):
+        columns += MTF_COLUMNS
+    if any("actual_method" in row for row in rows):
+        columns += ANALYSIS_COLUMNS
     output = io.StringIO(newline="")
     writer = csv.writer(output)
     writer.writerow([localize(label, translations) for _, label in columns])
@@ -125,14 +138,15 @@ def pdf_bytes(rows, *, anonymous=True, images=(), created=None, translations=Non
             metrics = [(localize(label, translations), cell(row.get(key), decimal_places=decimal_places if key in MEASUREMENT_COLUMNS else None)) for key, label in (*COLUMNS[9:22], COLUMNS[-3])
                        if row.get(key) is not None and row.get(key) != ""]
             if "actual_method" in row:
-                for key, label in FWHM_COLUMNS[:3]:
+                for key, label in (MTF_COLUMNS if "mtf50_x" in row else FWHM_COLUMNS):
                     value = cell(row.get(key), decimal_places=decimal_places if key in MEASUREMENT_COLUMNS else None)
                     metrics.append((localize(label, translations), value or "—"))
             lines = ["  ·  ".join(f"{label}: {value}" for label, value in metrics[i:i+2])
                      for i in range(0, len(metrics), 2)]
             if "actual_method" in row:
                 lines.append(row["actual_method"])
-                lines.extend(row["profile_warnings"])
+                for warning in row["profile_warnings"]:
+                    lines.extend(str(warning).splitlines())
             if row.get("reference_status"):
                 lines.append(row["reference_status"])
             if row.get("text"):

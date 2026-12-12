@@ -3,8 +3,8 @@
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QEvent, QItemSelectionModel, QTimer, Qt
-from PySide6.QtGui import QKeyEvent, QKeySequence
+from PySide6.QtCore import QEvent, QItemSelectionModel, QRect, QSize, QTimer, Qt
+from PySide6.QtGui import QKeyEvent, QKeySequence, QScreen
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QPushButton
 from shiboken6 import delete
@@ -82,6 +82,27 @@ def test_single_click_opens_mixed_picker(scene, entry, tmp_path):
         for i in descendants(window.contentItem())
     )
     assert not warnings, warnings
+
+
+@pytest.mark.parametrize("size", [QSize(800, 600), QSize(900, 650)])
+def test_picker_fits_small_desktop_with_clickable_footer(qt_app, tmp_path, monkeypatch, size):
+    available = QRect(qt_app.primaryScreen().availableGeometry())
+    available.setSize(size)
+    monkeypatch.setattr(QScreen, "availableGeometry", lambda _: available)
+    dialog = LocalImportDialog(str(tmp_path))
+    dialog.move(available.topLeft())
+    dialog.show()
+    try:
+        wait_until(dialog.open_button.isEnabled)
+        assert dialog.frameGeometry().width() <= size.width()
+        assert dialog.frameGeometry().height() <= size.height()
+        for button in (dialog.cancel_button, dialog.open_button):
+            assert available.contains(QRect(button.mapToGlobal(button.rect().topLeft()), button.size()))
+        QTest.mouseClick(dialog.open_button, Qt.LeftButton)
+        assert dialog.result() == QDialog.Accepted and dialog.paths == [str(tmp_path)]
+    finally:
+        dialog.close()
+        delete(dialog)
 
 
 def test_picker_mixed_selection_folders_files_and_archives(qt_app, tmp_path):

@@ -105,6 +105,7 @@ def test_onefile_build_keeps_package_resource_layout() -> None:
     assert command[-1] == str(PROJECT_ROOT / "scripts/windows_entry.py")
     assert command[command.index("--icon") + 1] == str(PROJECT_ROOT / "build/installer-assets/app.ico")
     assert {"PySide6.QtQuick", "PySide6.QtQuickControls2", "PySide6.QtSvg"} <= set(command)
+    assert ("--collect-data", "highdicom") in zip(command, command[1:])
     assert {
         "vtkmodules.qt.QVTKRenderWindowInteractor", "vtkmodules.vtkRenderingOpenGL2",
         "vtkmodules.vtkRenderingVolumeOpenGL2", "vtkmodules.vtkRenderingFreeType",

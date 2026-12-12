@@ -11,6 +11,7 @@ from test_tag_qml import find, click, descendants, settled_point
 from test_sidebar_style_polish import reveal
 from test_measurement_qml import _mouse_drag
 from test_mpr_voi_qml import _owner
+from toolbar_navigation import reveal_primary_tool
 
 
 @pytest.mark.parametrize("tab_type", ["2d", "mpr"])
@@ -25,7 +26,9 @@ def test_toolbar_rotation_is_continuous_and_children_are_one_shot(sidebar_scene,
     wait_until(lambda: ws.activeViewport.loadState == "ready")
     vp = ws.activeViewport
     viewport = find(window, "imageViewport-" + vp.viewportId)
-    rotate = find(window, ("compactTool-" if compact else "primaryTool-") + "rotate")
+    rotate_name = ("compactTool-" if compact else "primaryTool-") + "rotate"
+    reveal_primary_tool(window.contentItem(), rotate_name)
+    rotate = find(window, rotate_name)
     if compact:
         rail = find(window, "compactToolRail")
         reveal(window, rail, rotate)

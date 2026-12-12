@@ -5,13 +5,13 @@ from dataclasses import dataclass, field
 from dataclasses import replace
 
 import numpy as np
-import pydicom
 from PySide6.QtCore import QObject, Signal, Slot
 
 from voxplane.core.color_maps import apply_color_map
 from voxplane.core.display_mapping import map_display
 from voxplane.model.display_mapping import SourcePalette
 from voxplane.core.render_cancellation import render_cancellation, check_render_cancelled
+from isotome_core.source_identity import file_revision
 from voxplane.core.volume_manager import VolumeManager
 from voxplane.core.dicom_scanner import stack_phase_key
 from voxplane.core.dicom_loader import DicomLoader
@@ -37,7 +37,6 @@ from voxplane.model import (
 from voxplane.application.series_catalog import SeriesCatalog
 from voxplane.model.render_models import MprRenderResult, StackRenderResult
 from voxplane.model.render_models import VolumeLoadRequest, VolumeLoadResult
-from voxplane.core.volume_view import validate_volume_series
 from voxplane.core.pet_reconstruction import PetReconstructor
 from voxplane.model.render_models import PetBatchRenderRequest
 
@@ -60,7 +59,11 @@ class _CachedMontageFrame:
 
     @property
     def nbytes(self):
-        return sum(a.nbytes for a in (self.modality_pixels, self.window_pixels, self.supplemental_overlay, self.color_image) if a is not None) + (self.source_palette.colors.nbytes if self.source_palette else 0)
+        lut = self.instance_meta.voi_lut
+        arrays = (self.modality_pixels, self.window_pixels, self.supplemental_overlay, self.color_image)
+        return (sum(a.nbytes for a in arrays if a is not None)
+                + (len(lut.values) if lut else 0)
+                + (self.source_palette.colors.nbytes if self.source_palette else 0))
 
 
 class _MontageFrameCache:
@@ -70,14 +73,14 @@ class _MontageFrameCache:
         self._maximum_bytes = max(0, int(maximum_bytes))
         self._total_bytes = 0
         self._items: OrderedDict[
-            tuple[str, int], _CachedMontageFrame
+            tuple, _CachedMontageFrame
         ] = OrderedDict()
 
     @property
     def total_bytes(self) -> int:
         return self._total_bytes
 
-    def get(self, key: tuple[str, int]) -> _CachedMontageFrame | None:
+    def get(self, key: tuple) -> _CachedMontageFrame | None:
         value = self._items.get(key)
         if value is not None:
             self._items.move_to_end(key)
@@ -85,7 +88,7 @@ class _MontageFrameCache:
 
     def put(
         self,
-        key: tuple[str, int],
+        key: tuple,
         value: _CachedMontageFrame,
     ) -> None:
         byte_count = int(value.nbytes)
@@ -142,18 +145,12 @@ class DicomRenderWorker(QObject):
                 series = self.series_catalog.get_series(request.series_uid)
                 if series is None:
                     raise LookupError(_msg('text.0548'))
-                validate_volume_series(series)
+                VolumeManager.validate_reconstruction_grid(series, allow_resampled_pet=True)
                 volume = self._volume_manager.get_or_build(series)
                 if getattr(series, "modality", "").upper() == "PT":
                     volume = volume.in_unit(request.value_unit)
-                    # Sanitize padding in the worker, before native VTK creation.
-                    from dataclasses import replace
-                    finite = np.isfinite(volume.modality_pixels)
-                    if not finite.any():
+                    if not np.isfinite(volume.modality_pixels).any():
                         raise ValueError(_msg('text.0549'))
-                    if not finite.all():
-                        volume = replace(volume, modality_pixels=np.where(
-                            finite, volume.modality_pixels, 0).astype(np.float32))
                 self.render_finished.emit(VolumeLoadResult(
                     response_id=request.request_id, viewport_id=request.viewport_id,
                     series_uid=request.series_uid, volume=volume,
@@ -188,6 +185,7 @@ class DicomRenderWorker(QObject):
                 f"series_uid={request.series_uid}"
             )
 
+        validate_pet_2d_series(series)
         validate_mr_series(series)
         instances = series.instances
         if not instances:
@@ -198,13 +196,15 @@ class DicomRenderWorker(QObject):
 
         slice_index = min(max(0, request.slice_index), len(instances) - 1)
         instance = instances[slice_index]
-        cache_key = (request.series_uid, slice_index)
+        cache_key = (request.series_uid, instance.frame_identity, file_revision(instance.path),
+                     series.pet_series_start)
         cached = self._montage_cache.get(cache_key)
         loader = DicomLoader()
 
         if cached is None:
             dataset, modality_pixels = self._stack_loader.read_frame(instance.path, instance.frame_index)
-            loaded = loader.load_dataset(dataset, None, False, modality_pixels=modality_pixels)
+            loaded = loader.load_dataset(dataset, None, False, modality_pixels=modality_pixels,
+                                         pet_series_start=series.pet_series_start)
             cached = _CachedMontageFrame(
                 window_pixels=loaded.window_pixels,
                 supplemental_overlay=loaded.supplemental_overlay,
@@ -220,17 +220,30 @@ class DicomRenderWorker(QObject):
             self._montage_cache.put(cache_key, cached)
 
         is_mr = series.modality.upper() == "MR"
-        minimum = cached.instance_meta.minimum_window_width(0.001 if is_mr else 1.0)
-        effective_window = loader.normalize_window(
-            request.window or cached.default_window, minimum_width=minimum
-        )
-        image = cached.color_image if cached.color_image is not None else loader.apply_window(
-            modality_pixels=cached.window_pixels if cached.window_pixels is not None else cached.modality_pixels,
-            target_window=effective_window,
-            inverted=cached.instance_meta.grayscale_inverted(request.inverted),
-            minimum_width=minimum,
-            voi_lut_function=cached.instance_meta.voi_lut_function,
-        )
+        is_pet = series.modality.upper() == "PT"
+        inverted = request.inverted
+        effective_window = cached.default_window
+        image = cached.color_image
+        if image is None:
+            minimum = 0.01 if is_pet and cached.pixel_value_meta.is_suv else 0.001 if is_mr or is_pet else 1.0
+            minimum = cached.instance_meta.minimum_window_width(minimum)
+            window_unit = getattr(request, "window_unit", None)
+            if request.window is not None and window_unit in (None, cached.pixel_value_meta.unit):
+                if is_pet:
+                    upper = max(request.window.center + request.window.width / 2, minimum)
+                    effective_window = WindowLevel(upper / 2, upper)
+                else:
+                    effective_window = loader.normalize_window(request.window, minimum_width=minimum)
+            image = loader.apply_window(
+                modality_pixels=cached.window_pixels if cached.window_pixels is not None else cached.modality_pixels,
+                target_window=effective_window,
+                inverted=inverted if is_pet else cached.instance_meta.grayscale_inverted(inverted),
+                minimum_width=minimum,
+                voi_lut_function=cached.instance_meta.voi_lut_function,
+                voi_lut=cached.instance_meta.voi_lut if request.window is None or request.prefer_voi_lut else None,
+            )
+        else:
+            inverted = False
         image = map_display(image, cached.modality_pixels, cached.pixel_value_meta,
             cached.supplemental_overlay, cached.source_palette, request.display_mapping, request.color_map)
         pixel_spacing = instance.pixel_spacing or PixelSpacing(
@@ -257,7 +270,7 @@ class DicomRenderWorker(QObject):
                     window_pixels=cached.window_pixels,
                     supplemental_overlay=cached.supplemental_overlay,
                     source_palette=cached.source_palette,
-                    inverted=request.inverted,
+                    inverted=inverted,
                     geometry=ImageGeometryMeta(
                         rows=instance.rows or image.shape[0],
                         columns=instance.columns or image.shape[1],

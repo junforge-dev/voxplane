@@ -11,9 +11,11 @@ from PySide6.QtTest import QTest
 from shiboken6 import delete
 
 from voxplane.model import TabType, ToolType
+from voxplane.ui.controller.language_controller import LanguageController
+from voxplane.ui.controller.settings_controller import SettingsController
 from voxplane.ui.dicom_image_provider import DicomImageProvider
 from test_measurement_qml import qt_app, _mouse_drag, _click_points, _scene, _visual_children
-from test_mtf_controller import bead_render, wait_result
+from test_mtf_controller import bead_render, deliver_frame, wait_result
 from test_service_panel_qml import _click, _find
 from test_viewport_transform import _controller
 
@@ -50,6 +52,40 @@ def workspace(qt_app, request):
         controller.shutdown()
         view.hide()
         delete(view)
+
+
+@pytest.mark.parametrize("locale", ["zh-CN", "en-US", "pt-BR"])
+@pytest.mark.parametrize(("service", "method", "reason"), [
+    ("mtf", "direct_fft", "mtf.noDetectableSource"),
+    ("mtf", "gaussian", "mtf.noDetectableSource"),
+    ("fwhm", "direct_fft", "ramp.invalidSamples"),
+])
+def test_invalid_roi_shows_localized_error(workspace, tmp_path, locale, service, method, reason):
+    view, controller, pixels, _ = workspace
+    language = LanguageController(SettingsController(path=tmp_path / "settings.json"), root=False)
+    try:
+        language.selectLanguage(locale)
+        assert language.locale == locale
+        frame = bead_render(controller)
+        values = np.full_like(frame.modality_pixel, 42.)
+        if service == "fwhm":
+            values[42:47, 42:47] = np.nan
+        image = np.where(np.isfinite(values), 110, 0).astype(np.uint8)
+        view.engine().imageProvider("dicom").set_array(controller.viewport_config.viewport_id, image)
+        deliver_frame(controller, replace(frame, modality_pixel=values, image=image))
+        _click(view, _find(view, "primaryTool-service"))
+        _click(view, _find(view, "serviceEntry-" + service))
+        analysis = controller.mtfController if service == "mtf" else controller.fwhmController
+        analysis.setAnalysisMethod(method)
+        _mouse_drag(view, _scene(pixels, 20, 20), _scene(pixels, 95, 95))
+        wait_result(analysis)
+        error = _find(view, "mtfError")
+        assert analysis.status == "error" and analysis.currentResult == {}
+        assert error.isVisible() and error.property("text") == analysis.error
+        assert analysis.error != reason
+        assert analysis.error == language.messages[reason]
+    finally:
+        language.shutdown()
 
 
 @pytest.mark.parametrize("workspace", [(1200, 820), (760, 560)], indirect=True)
@@ -1009,6 +1045,36 @@ def test_numeric_fwhm_editor_and_accessible_thickness(workspace):
     metrics = QAccessible.queryAccessibleInterface(_find(view, 'rampMetrics'))
     assert 'FWHM' in metrics.text(QAccessible.Name)
     assert '23' in metrics.text(QAccessible.Name)
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize(('direction', 'dimension', 'short_value'), [
+    ('x', 'Width', '0.6'),
+    ('y', 'Height', '0.9'),
+])
+def test_numeric_fwhm_editor_rejects_short_profile_without_replacing_result(
+        workspace, direction, dimension, short_value):
+    from test_tag_qml import find, type_text
+
+    view, controller, _, warnings = workspace
+    _click(view, _find(view, 'primaryTool-service'))
+    _click(view, _find(view, 'serviceEntry-fwhm'))
+    _click(view, _find(view, 'rampDirection-' + direction))
+    _click(view, _find(view, 'editAnalysisRoi'))
+    QTest.keyClick(view, Qt.Key_Return)
+    analysis = controller.fwhmController
+    wait_result(analysis)
+    saved = analysis.stateSnapshot
+    assert saved['status'] == 'ready'
+    assert saved['result']['ramp']['fwhm'] > 0
+
+    _click(view, _find(view, 'editAnalysisRoi'))
+    type_text(view, find(view, 'analysisRoi' + dimension), short_value)
+    QTest.keyClick(view, Qt.Key_Return)
+
+    assert analysis.stateSnapshot == saved
+    error = find(view, 'analysisRoiError')
+    assert error.isVisible() and 'FWHM' in error.property('text')
     assert not warnings, warnings
 
 

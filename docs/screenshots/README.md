@@ -2,6 +2,15 @@
 
 VoxPlane 的实际应用界面：当前界面截图与操作动画。[中文首页](../../README.md) · [English README](../../README.en.md)
 
+## 2.10.0 候选版的 2D 结果核对
+
+合成模体演示。青色标注只用于核对外部文档，原图不变。
+
+| 文档 | 中文 | English |
+| --- | --- | --- |
+| SR | [测量与来源切片](2.10/sr-zh-CN.png) | [Measurements and source slice](2.10/sr-en-US.png) |
+| GSPS | [只读图形与标签](2.10/gsps-zh-CN.png) | [Read-only graphics and labels](2.10/gsps-en-US.png) |
+
 ## 本地 AI 与影像组学
 
 实景界面截图与操作动画（含 `zh-CN` / `en-US` 双语图集、LIDC-IDRI 与 TotalSegmentator 公开示例署名及说明见 [local-ai/README.md](local-ai/README.md)）：

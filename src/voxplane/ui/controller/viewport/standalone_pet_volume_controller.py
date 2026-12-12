@@ -131,9 +131,21 @@ class StandalonePetVolumeController(VolumeViewportController):
             self._upper = max(.01 if self.volume.pixel_value_meta.is_suv else .001,
                 self.volume.default_window.center + self.volume.default_window.width / 2)
             self._initial_unit, self._initial_upper = self._unit, self._upper
-        else:
-            self._upper *= (self.volume.pixel_value_meta.scale_from_source /
-                            previous.pixel_value_meta.scale_from_source)
+        elif not self._reset_display_pending and self._workspace_upper is None:
+            current_meta, previous_meta = self.volume.pixel_value_meta, previous.pixel_value_meta
+            ratio = current_meta.scale_from_source / previous_meta.scale_from_source
+            minimum = .01 if current_meta.is_suv else .001
+            if ratio < 0:
+                window = self.volume.default_window
+                self._upper = max(minimum, window.center + window.width / 2.)
+                self._threshold_fraction = .1
+            else:
+                offset = (getattr(current_meta, "offset_from_source", 0.0)
+                          - getattr(previous_meta, "offset_from_source", 0.0) * ratio)
+                threshold = self.petThreshold * ratio + offset
+                self._upper = max(minimum, self._upper * ratio + offset)
+                if offset:
+                    self._threshold_fraction = min(max(threshold / self._upper, 0.0), np.nextafter(1., 0.))
         if self._reset_display_pending:
             self._upper = self._initial_upper
             self._reset_display_pending = False

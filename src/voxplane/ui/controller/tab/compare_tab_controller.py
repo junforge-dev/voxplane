@@ -24,6 +24,7 @@ def display_command(method):
     def wrapped(self, *args, **kwargs):
         outer = self._command_depth == 0
         before = self.display_values() if outer else None
+        preferred = self.prefer_voi_lut
         self._command_depth += 1
         try:
             return method(self, *args, **kwargs)
@@ -32,6 +33,8 @@ def display_command(method):
             if outer:
                 after = self.display_values()
                 changed = [key for key in SYNC_OPERATIONS if before[key] != after[key]]
+                if preferred != self.prefer_voi_lut and "window" not in changed:
+                    changed.append("window")
                 if changed:
                     self.displayCommand.emit(changed)
     return wrapped
@@ -281,7 +284,8 @@ class CompareTabController(TabController):
                     window = values["window"] if "window" in operations else target.display_values()["window"]
                     inverted = values["invert"] if "invert" in operations else target.inverted
                     if window is not None:
-                        target.apply_window_level(WindowLevelChange(window, inverted))
+                        prefer = source.prefer_voi_lut if "window" in operations else target.prefer_voi_lut
+                        target.apply_window_level(WindowLevelChange(window, inverted, prefer_voi_lut=prefer))
             self.navigationChanged.emit()
         finally:
             self._syncing = False

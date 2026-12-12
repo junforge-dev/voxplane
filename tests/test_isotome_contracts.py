@@ -32,9 +32,37 @@ from isotome_core.sampling import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-CONTRACTS_DIR = (ROOT.parent / "isotome" / "contracts") if (ROOT.parent / "isotome" / "contracts").is_dir() else (ROOT / "contracts")
+# Check the versioned copy in this checkout even when another Isotome
+# branch happens to be present in a neighbour directory.
+CONTRACTS_DIR = ROOT / "contracts"
 GOLDEN = json.loads((CONTRACTS_DIR / "geometry_and_quant_v1.json").read_text(encoding="utf-8"))
 SLICE_SCHEMA = json.loads((CONTRACTS_DIR / "slice_v1.schema.json").read_text(encoding="utf-8"))
+
+
+def test_host_grayscale_matches_shared_display_examples():
+    from voxplane.core.dicom_loader import DicomLoader
+    from voxplane.core.mr import automatic_mr_window
+    from voxplane.model import WindowLevel
+
+    mr = GOLDEN["mr_auto_window_case"]
+    expected = mr["expected_window"]
+    for size in mr["square_sizes"]:
+        raster = np.resize(mr["alternating_columns"], size) + np.arange(size)[:, None] % mr["row_offset_period"]
+        assert automatic_mr_window(raster) == WindowLevel(expected["wl"], expected["ww"])
+    case = GOLDEN["slice_voi_lut_case"]
+    source = case["header"]["metadata"]["voiLut"]
+    values = np.asarray(case["modality_values"], dtype="<f4").reshape(1, -1)
+    dataset = pydicom.Dataset()
+    dataset.Modality = "DX"
+    table = pydicom.Dataset()
+    table.add_new(0x00283002, "SS", [len(source["values"]), source["first"], 8])
+    table.add_new(0x00283006, "US", source["values"])
+    dataset.VOILUTSequence = [table]
+    for polarity, key in (("MONOCHROME2", "expected_gray"), ("MONOCHROME1", "expected_monochrome1")):
+        dataset.PhotometricInterpretation = polarity
+        frame = DicomLoader().load_dataset(dataset, None, False, modality_pixels=values)
+        np.testing.assert_array_equal(frame.image[0], case[key])
+        np.testing.assert_array_equal(frame.modality_pixel, values)
 
 
 def test_contracts_json_schema_declares_three_geometry_variants() -> None:

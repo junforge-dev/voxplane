@@ -29,7 +29,7 @@ class PlaneViewportController(MprViewportController):
     def _build_render_request(self, *, initial):
         request = self.build_mpr_render_request(mpr_frame=self.slice_frame, initial=initial)
         return replace(request, value_unit=self.pet_active_unit_id or None,
-                       window=self._pet_display.target.window if not initial and self.isPetViewport
+                       window=self._pet_display.request_window if not initial and self.isPetViewport
                            and self._pet_display.target else request.window)
 
     request_render = Image2DViewportController.request_render
@@ -321,7 +321,7 @@ class TwoDTabController(TabController):
         view.renderRequested.connect(self._handle_render_requested)
         for name in ("transformChanged", "sliceChanged", "displayStyleChanged", "petDisplayChanged"):
             getattr(view, name).connect(self.persistenceChanged.emit)
-        view._persisted_window = (view._state.window, view._state.inverted)
+        view._persisted_window = (view._state.window, view._state.inverted, view.prefer_voi_lut)
         view._persisted_display = view._state.display_settings
         view.viewportSettingsChanged.connect(lambda: self._display_settings_changed(view))
         view.overlayChanged.connect(lambda: self._window_changed(view))
@@ -334,7 +334,7 @@ class TwoDTabController(TabController):
     def _window_changed(self, view):
         # Overlay notifications also announce a language/theme refresh. Only
         # actual intensity changes should dirty the saved workspace.
-        state = (view._state.window, view._state.inverted)
+        state = (view._state.window, view._state.inverted, view.prefer_voi_lut)
         if state != view._persisted_window:
             view._persisted_window = state
             self.persistenceChanged.emit()

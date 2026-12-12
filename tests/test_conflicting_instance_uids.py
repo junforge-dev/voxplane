@@ -133,3 +133,93 @@ def test_legacy_workspace_does_not_guess_between_ambiguous_sources(tmp_path):
         assert restored.series == []
     finally:
         store.cleanup()
+
+
+@pytest.mark.parametrize("split", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_same_file_meta_uid_with_different_pixels_preserves_both_sources(tmp_path, split, reverse):
+    from voxplane.core.series_import import merge_import_snapshot
+    from voxplane.core.dicom_results import source_headers
+
+    original = make_series(tmp_path, 1).instances[0].path
+    alternative = tmp_path / 'other.dcm'
+    ds = pydicom.dcmread(original)
+    ds.PixelData = (ds.pixel_array + 100).tobytes()
+    ds.save_as(alternative, enforce_file_format=True)
+    paths = [original, alternative]
+    if reverse:
+        paths.reverse()
+    if split:
+        previous, incoming = (scan([p], tmp_path) for p in paths)
+        result = merge_import_snapshot(incoming, {s.series_instance_uid: s for s in previous.series})
+        assert result.existing_file_count == 0
+    else:
+        result = scan(paths, tmp_path)
+        assert result.duplicate_file_count == 0
+    series, = result.series
+    assert {i.path for i in series.instances} == {original, alternative}
+    assert len({i.frame_identity for i in series.instances}) == 2
+    with pytest.raises(ValueError):
+        source_headers(series.instances, {})
+
+    store = LocalImportStore(tmp_path / 'cache')
+    try:
+        target = tmp_path / 'review.voxworkspace'
+        manifest = source_manifest(series, store, target)
+        restored, missing = load_referenced_series({'series': [manifest]}, target, store)
+        assert missing == []
+        assert len(restored.series[0].instances) == 2
+    finally:
+        store.cleanup()
+
+
+def test_legacy_missing_file_meta_never_selects_one_of_two_valid_geometry_matches(tmp_path):
+    paths, uid = conflicting_files(tmp_path)
+    for path in paths:
+        ds = pydicom.dcmread(path)
+        ds.ImagePositionPatient = [0, 0, 0]
+        if path == paths[0]:
+            ds.file_meta.MediaStorageSOPInstanceUID = uid
+        ds.save_as(path, enforce_file_format=False)
+    series = scan(paths, tmp_path).series[0]
+    store = LocalImportStore(tmp_path / 'cache')
+    try:
+        target = tmp_path / 'review.voxworkspace'
+        manifest = source_manifest(series, store, target)
+        manifest['instances'] = [next(sig for sig in manifest['instances']
+                                      if 'media_storage_sop_instance_uid' not in sig)]
+        restored, missing = load_referenced_series({'series': [manifest]}, target, store)
+        assert missing == [series.series_instance_uid]
+        assert restored.series == []
+    finally:
+        store.cleanup()
+
+
+def test_reimport_moved_file_recovers_missing_catalog_path(tmp_path):
+    from voxplane.core.series_import import merge_import_snapshot
+
+    original = make_series(tmp_path, 1).instances[0].path
+    old = scan([original], tmp_path).series[0]
+    moved = original.rename(tmp_path / "moved.dcm")
+    incoming = scan([moved], tmp_path)
+    merged = merge_import_snapshot(incoming, {old.series_instance_uid: old})
+    series, = merged.series
+    assert [i.path for i in series.instances] == [moved]
+
+
+def test_moved_file_with_known_collision_digest_relinks_only_its_own_frames(tmp_path):
+    from voxplane.core.series_import import merge_import_snapshot
+
+    original = make_series(tmp_path, 1).instances[0].path
+    different = tmp_path / 'different.dcm'
+    ds = pydicom.dcmread(original)
+    ds.PixelData = (ds.pixel_array + 20).tobytes()
+    ds.save_as(different, enforce_file_format=True)
+    previous = scan([original, different], tmp_path).series[0]
+    old_digests = {frame.content_digest for frame in previous.instances}
+    moved = original.rename(tmp_path / 'relinked.dcm')
+    merged = merge_import_snapshot(scan([moved], tmp_path), {previous.series_instance_uid: previous})
+    series, = merged.series
+    assert {i.path for i in series.instances} == {moved, different}
+    assert {i.content_digest for i in series.instances} == old_digests
+    assert merged.existing_file_count == 1

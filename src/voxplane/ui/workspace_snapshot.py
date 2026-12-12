@@ -186,6 +186,8 @@ def tab_snapshot(tab):
             state["sliceFrame"] = view.slice_frame
         if hasattr(view, "_state"):
             state["image"] = view._state
+            if hasattr(view, "prefer_voi_lut"):
+                state["preferVoiLut"] = view.prefer_voi_lut
         if hasattr(view, "state"):
             state.update(volume=view.state, display=view.display_state)
         if getattr(view, "scene", None) is not None:
@@ -303,6 +305,8 @@ def _apply_tab_snapshot(tab, record):
             view.slice_frame = state.get("sliceFrame")
         if "image" in state:
             saved = state["image"]
+            if hasattr(view, "prefer_voi_lut"):
+                view.prefer_voi_lut = state.get("preferVoiLut", False) is True
             view._state = replace(saved, width=view._state.width, height=view._state.height,
                                   slice_count=view._state.slice_count)
             # A reopened view can already be visible before restoration. The

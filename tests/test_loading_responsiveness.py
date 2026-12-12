@@ -88,6 +88,35 @@ def test_disposed_host_ignores_late_native_expose(host, loaded_tab):
     native_host.eventFilter(window, QEvent(QEvent.Expose))
 
 
+def test_native_canvas_can_receive_resize_before_vtk_interactor_exists(qt_app):
+    from PySide6.QtCore import QSize
+    from PySide6.QtGui import QResizeEvent
+    from PySide6.QtWidgets import QWidget
+    from shiboken6 import delete
+    from vtkmodules.vtkRenderingCore import vtkRenderWindow
+    from voxplane.ui.volume_viewport_host import VolumeInteractor
+
+    host = QWidget()
+    host._disposed = False
+    host.controller = Mock()
+    host.request_render = Mock()
+    host._update_cursor = Mock()
+    # VTK calls winId() after it creates the render window and before it sets
+    # _Iren. Reproduce Cocoa delivering a DPI or resize event in that interval.
+    canvas = VolumeInteractor.__new__(VolumeInteractor)
+    canvas.host = host
+    QWidget.__init__(canvas, host)
+    canvas._RenderWindow = vtkRenderWindow()
+    try:
+        canvas.event(QEvent(QEvent.DevicePixelRatioChange))
+        canvas.resizeEvent(QResizeEvent(QSize(300, 200), QSize(200, 120)))
+        host.controller.viewport_resized.assert_not_called()
+        host.request_render.assert_not_called()
+        host._update_cursor.assert_not_called()
+    finally:
+        delete(host)
+
+
 def test_disposed_native_canvas_ignores_late_focus_and_resize(qt_app, loaded_tab):
     from PySide6.QtCore import QEvent, QSize, Qt
     from PySide6.QtGui import QFocusEvent, QResizeEvent

@@ -1,5 +1,7 @@
 """Workspace manifests reference original files/archives, never temporary extracts."""
 from voxplane.i18n import message as _msg
+from collections import defaultdict
+from hashlib import file_digest
 from pathlib import Path
 from sys import float_info
 from dataclasses import replace
@@ -18,6 +20,8 @@ def instance_signature(instance):
     result = {key: getattr(instance, key, None) for key in (
         "sop_instance_uid", "rows", "columns", "number_of_frames",
         "image_position_patient", "image_orientation_patient", "pixel_spacing")}
+    if instance.content_digest:
+        result["content_digest"] = instance.content_digest
     if instance.frame_index is not None:
         result["frame_index"] = instance.frame_index
     if instance.file_identity[1] != instance.sop_instance_uid:
@@ -25,27 +29,28 @@ def instance_signature(instance):
     return result
 
 
-def _signature_identity(signature):
+def _valid_digest(digest):
+    return isinstance(digest, str) and len(digest) == 64 and all(c in "0123456789abcdef" for c in digest)
+
+
+def _signature_file_identity(signature):
     uid = signature["sop_instance_uid"]
-    return (uid, signature.get("media_storage_sop_instance_uid") or uid,
-            signature.get("frame_index"))
+    return (uid, signature.get("media_storage_sop_instance_uid") or uid, signature.get("content_digest", ""))
 
 
-def _resolve_signature(signature, current):
-    instance = current.get(_signature_identity(signature))
-    if instance is not None and instance_signature(instance) == signature:
-        return instance
-    if "media_storage_sop_instance_uid" in signature:
-        return None
-    # Older workspaces had no file-meta identity. Only restore when their
-    # complete saved geometry identifies exactly one source object.
+def _resolve_signature(signature, candidates):
+    # Older documents may omit the file-meta UID and content digest. Compare
+    # every candidate for this SOP/frame before accepting a unique match.
     matches = []
-    for candidate in current.values():
-        if (candidate.sop_instance_uid != signature["sop_instance_uid"]
-                or candidate.frame_index != signature.get("frame_index")):
-            continue
+    for candidate in candidates:
         actual = instance_signature(candidate)
-        actual.pop("media_storage_sop_instance_uid", None)
+        if "media_storage_sop_instance_uid" not in signature:
+            actual.pop("media_storage_sop_instance_uid", None)
+        if "content_digest" not in signature:
+            actual.pop("content_digest", None)
+        elif not candidate.content_digest:
+            with candidate.path.open("rb") as stream:
+                actual["content_digest"] = file_digest(stream, "sha256").hexdigest()
         if actual == signature:
             matches.append(candidate)
     return matches[0] if len(matches) == 1 else None
@@ -139,6 +144,7 @@ def validate_document(document):
         if not isinstance(signatures, list) or not signatures or any(
                 not isinstance(sig, dict) or not isinstance(sig.get("sop_instance_uid"), str)
                 or not isinstance(sig.get("media_storage_sop_instance_uid", ""), str)
+                or ("content_digest" in sig and not _valid_digest(sig["content_digest"]))
                 for sig in signatures):
             raise ValueError(_msg('text.0215'))
         instances_by_uid[record["uid"]] = signatures
@@ -177,7 +183,7 @@ def _validate_tag_browser(state, instances):
     if not isinstance(state, dict):
         raise ValueError(_msg('text.0222'))
     # The metadata browser pages through files, including for multiframe images.
-    file_count = len({_signature_identity(sig)[:2] for sig in instances})
+    file_count = len({_signature_file_identity(sig) for sig in instances})
     page, scroll = state.get("page", 1), state.get("scroll", 0)
     expanded = state.get("expanded", [])
     if (type(page) is not int or not 1 <= page <= file_count
@@ -339,7 +345,11 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
                 legacy_groups[record["uid"]] = record["instances"]
         current = {i.frame_identity: i for group in (series, *series.phases)
                    for i in group.instances} if series else {}
-        resolved = [_resolve_signature(sig, current) for sig in record["instances"]]
+        candidates = defaultdict(list)
+        for instance in current.values():
+            candidates[instance.sop_instance_uid, instance.frame_index].append(instance)
+        resolved = [_resolve_signature(sig, candidates[sig["sop_instance_uid"], sig.get("frame_index")])
+                    for sig in record["instances"]]
         if series is None or any(instance is None for instance in resolved):
             missing.append(record["uid"])
             continue

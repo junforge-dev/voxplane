@@ -720,6 +720,7 @@ class WorkspaceController(QObject):
         if series is None:
             return
         source = self.sender()
+        prefer_voi_lut = getattr(getattr(source, "activeViewport", None), "prefer_voi_lut", False)
         session = (self._window_manager.owner(source.tab_config.tab_id)
                    if self._window_manager and hasattr(source, 'tab_config') else None)
         args = (series_uid, series.patient_name, TabType.TWO_D)
@@ -734,6 +735,7 @@ class WorkspaceController(QObject):
                 width=max(float(window_width), 1.0),
             ),
             bool(inverted),
+            prefer_voi_lut=prefer_voi_lut,
         )
 
 

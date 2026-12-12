@@ -100,17 +100,28 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                 rows.append(row)
                 if include_images:
                     add_reference(view, row, item, measure.frame_for(mid), measure.source(mid))
-            fwhm = getattr(view, "fwhmController", None)
-            if fwhm is not None:
-                if fwhm.roiController.has_active_transaction:
+            for kind, controller in (("MTF", getattr(view, "mtfController", None)),
+                                     ("FWHM", getattr(view, "fwhmController", None))):
+                if controller is None:
+                    continue
+                if controller.roiController.has_active_transaction:
                     raise ValueError(_msg('text.0383'))
-                for record in fwhm.completed_records:
-                    roi, result = record["roi"], record["result"]
-                    angle = record["preferences"]["rampThicknessAngle"]
-                    row = base(roi.series_uid, role, "FWHM", roi.slice_index, record["frame"], roi.sop_instance_uid)
-                    row.update(fwhm_mm=result.fwhm, slice_thickness_mm=ramp_slice_thickness(result.fwhm, angle),
-                               angle_deg=angle, profile_direction=result.direction.upper(),
-                               actual_method=actual_method_text(result.analysis_method), profile_warnings=result.warnings)
+                for record in controller.completed_records:
+                    roi, result = record["roi"], record["presented"]
+                    row = base(roi.series_uid, role, kind, roi.slice_index, record["frame"], roi.sop_instance_uid)
+                    row.update(actual_method=actual_method_text(result.analysis_method),
+                               profile_warnings=record["warnings"])
+                    if kind == "MTF":
+                        # The immutable record uses lp/mm regardless of the current chart unit.
+                        for axis in ("x", "y"):
+                            values = getattr(result, axis)
+                            for metric in ("mtf50", "mtf10"):
+                                withheld = controller.frequency_withheld(result, values, metric)
+                                row[f"{metric}_{axis}"] = None if withheld else getattr(values, metric)
+                    else:
+                        angle = record["preferences"]["rampThicknessAngle"]
+                        row.update(fwhm_mm=result.fwhm, slice_thickness_mm=ramp_slice_thickness(result.fwhm, angle),
+                                   angle_deg=angle, profile_direction=result.direction.upper())
                     rows.append(row)
                     if include_images:
                         add_reference(view, row, roi, record["frame"], {

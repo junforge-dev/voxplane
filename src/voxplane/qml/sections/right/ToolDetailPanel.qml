@@ -152,6 +152,7 @@ Rectangle {
         id: importComponent
         Panels.ImportPanel {
             controller: detailPanel.exportController?.dicomResults ?? null
+            viewportController: detailPanel.viewportController
             regionController: detailPanel.tabController?.voiController ?? null
             toolController: detailPanel.toolController
         }
@@ -287,7 +288,9 @@ Rectangle {
         Panels.WindowLevelToolPanel {
             maximumPanelHeight: Math.max(0, detailPanel.availableHeight - 24)
             readonly property bool volumeWindow: detailPanel.viewportController?.viewportType === "volume"
-            description: volumeWindow ? qsTrId("volume.windowHint") : detailPanel.viewportController?.overlayInfo?.supplementalColor ? qsTrId("ct.paletteHint") : ""
+            description: volumeWindow ? qsTrId("volume.windowHint")
+                : detailPanel.viewportController?.voiLutActive ? qsTrId("window.voiLutHint")
+                : detailPanel.viewportController?.overlayInfo?.supplementalColor ? qsTrId("ct.paletteHint") : ""
             settingsController: detailPanel.toolController?.settingsController ?? null
             editContext: detailPanel.viewportController
             contextReady: !!detailPanel.viewportController && (detailPanel.viewportController.loadState === undefined || detailPanel.viewportController.loadState === "ready")

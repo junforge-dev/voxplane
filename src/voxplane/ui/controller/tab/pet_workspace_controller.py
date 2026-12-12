@@ -269,7 +269,7 @@ class PetWorkspaceController(TabController):
             viewports=tuple((v.viewportRole, v.viewportId) for v in self._viewport_dict.values()),
             state=self._target_mpr_state, plane=self._plane,
             value_unit=state.meta.unit_id if state else None,
-            pet_window=state.window if state else None, ct_window=self._ct_window,
+            pet_window=self.pet_display.request_window, ct_window=self._ct_window,
             ct_inverted=self._ct_inverted,
             transform=tuple(self.matrix.ravel()), opacity=self._opacity,
             pet_color_map=self._pet_color, fusion_color_map=self._fusion_color,

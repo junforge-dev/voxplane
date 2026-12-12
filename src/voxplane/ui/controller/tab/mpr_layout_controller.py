@@ -350,12 +350,27 @@ class MprLayoutController(QObject):
         view, record = self._view, self._pending_pet
         if not record or view.volume is None:
             return
+        meta = view.volume.pixel_value_meta
+        target = self.tab.pet_display.target
+        if target is not None and target.meta.unit_id != meta.unit_id and any(
+                option.unit_id == target.meta.unit_id and option.available for option in meta.unit_options):
+            # A workspace applies the saved PET unit after the initial volume loads.
+            return
+        if "_upper" in record and record.get("scale"):
+            ratio = meta.scale_from_source / record["scale"]
+            offset = getattr(meta, "offset_from_source", 0.0) - record.get("offset", 0.0) * ratio
+            if ratio < 0:
+                record = dict(record, _upper=view._initial_upper, _threshold_fraction=.1)
+            else:
+                source_upper = record["_upper"]
+                upper = max(.01 if meta.is_suv else .001, source_upper * ratio + offset)
+                record = dict(record, _upper=upper)
+                if "_threshold_fraction" in record and offset:
+                    threshold = source_upper * record["_threshold_fraction"] * ratio + offset
+                    record["_threshold_fraction"] = min(max(threshold / upper, 0.), np.nextafter(1., 0.))
         for key in ("_upper", "_threshold_fraction", "_opacity", "_palette"):
             if key in record and hasattr(view, key):
-                value = record[key]
-                if key == "_upper" and record.get("scale"):
-                    value *= view.volume.pixel_value_meta.scale_from_source / record["scale"]
-                setattr(view, key, value)
+                setattr(view, key, record[key])
         self._pending_pet = {}
         view.displayStateChanged.emit()
 
@@ -412,7 +427,10 @@ class MprLayoutController(QObject):
         pet = {key: getattr(view, key) for key in ("_upper", "_threshold_fraction", "_opacity", "_palette")
                if hasattr(view, key)} if view.volume is not None else {}
         if pet:
-            pet["scale"] = view.volume.pixel_value_meta.scale_from_source
+            meta = view.volume.pixel_value_meta
+            pet["scale"] = meta.scale_from_source
+            if offset := getattr(meta, "offset_from_source", 0.0):
+                pet["offset"] = offset
         return dict(layout=self._layout, reference=self._reference_mode, linked=self._link_rotation,
                     camera=view.state, display=view.display_state,
                     pet=pet, tool=str(self._tools.activeTool), toolSelection=self._tools.persistent_selection())

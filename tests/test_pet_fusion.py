@@ -242,7 +242,7 @@ def test_per_slice_quantification_and_global_fallback(paired_series):
     np.testing.assert_allclose(downgraded.modality_pixels[:, 1, 2], [1000, 4000, 3000])
 
 
-@pytest.mark.parametrize("change", ["duplicate", "unequal", "offset", "orientation", "matrix", "reference", "nan"])
+@pytest.mark.parametrize("change", ["duplicate", "unequal", "offset", "orientation", "matrix", "reference", "nan", "color"])
 def test_reconstruction_rejects_nonregular_geometry(paired_series, change):
     from voxplane.core.pet_fusion import fusion_series_error
     _, _, pet = paired_series
@@ -253,6 +253,7 @@ def test_reconstruction_rejects_nonregular_geometry(paired_series, change):
         "offset": dict(image_position_patient=(1., 0., 2.)),
         "orientation": dict(image_orientation_patient=(0., 1., 0., 1., 0., 0.)),
         "matrix": dict(columns=5),
+        "color": dict(samples_per_pixel=3),
         "reference": dict(frame_of_reference_uid="another"),
         "nan": dict(image_position_patient=(float("nan"), 0., 2.)),
     }
@@ -582,3 +583,46 @@ def test_pet_volume_window_accounts_for_later_slice_uptake(paired_series, missin
     volume = VolumeManager().get_or_build(pet)
     scale = volume.pixel_value_meta.scale_from_source
     assert volume.default_window.width == pytest.approx(14000 * scale)
+
+
+def test_irregular_pet_uses_true_ipp_for_mpr_fusion_and_native_stack(paired_series):
+    from voxplane.core.pet_fusion import fusion_series_error
+    from voxplane.model import StackRenderRequest
+    from voxplane.model.render_models import VolumeLoadRequest
+    from voxplane.ui.workers.dicom_render_worker import DicomRenderWorker
+
+    catalog, ct, pet = paired_series
+    middle = pet.instances[1]
+    ds = pydicom.dcmread(middle.path)
+    ds.ImagePositionPatient = [0, 0, 1.94]
+    _write_dataset(ds, middle.path)
+    pet = _build_series_record([_read_instance(i.path) for i in pet.instances])
+    catalog.update(DicomFolderScanSnapshot(pet.first_file.parent, 6, 6, 0, [ct, pet]))
+    assert not fusion_series_error(pet)
+    with pytest.raises(ValueError):
+        VolumeManager.validate_reconstruction_grid(pet)  # Source-referenced SEG requires native geometry.
+    manager = VolumeManager()
+    expected_bqml = 2000 + 1000 * (.06 / 2.06)
+    vol = manager.get_or_build(pet)
+    assert vol.geometry.slice_spacing == pytest.approx(2.)
+    assert vol.source_pixels[1, 1, 2] == pytest.approx(expected_bqml)
+    assert vol.suv_pixels[1, 1, 2] == pytest.approx(.002 * expected_bqml)
+
+    worker = DicomRenderWorker(catalog, manager)
+    results, failures = [], []
+    worker.render_finished.connect(results.append)
+    worker.render_failed.connect(failures.append)
+    worker.handleRenderRequest(StackRenderRequest(request_id='stack', viewport_id='a',
+        series_uid=pet.series_instance_uid, slice_index=1, window=None, inverted=False))
+    assert results[-1].modality_pixel[1, 2] == pytest.approx(4.)
+    assert results[-1].frame_meta.geometry.image_position_patient == pytest.approx((0, 0, 1.94))
+    worker.handleRenderRequest(VolumeLoadRequest(request_id='3d', viewport_id='a', series_uid=pet.series_instance_uid))
+    assert results[-1].volume.modality_pixels[1, 1, 2] == pytest.approx(.002 * expected_bqml)
+    for ct_uid, roles in ((None, ('axial', 'coronal', 'sagittal', 'mip')),
+                          (ct.series_instance_uid, ('ct', 'pet', 'fusion', 'mip'))):
+        worker.handleRenderRequest(PetBatchRenderRequest(request_id='mpr', viewport_id='a',
+            series_uid=pet.series_instance_uid, ct_series_uid=ct_uid, viewports=tuple((r, r) for r in roles)))
+        assert not failures
+        assert len(results[-1].frames) == 4
+        axial = results[-1].frames[0 if ct_uid is None else 1]
+        assert np.nanmax(axial.modality_pixel) == pytest.approx(.002 * expected_bqml)

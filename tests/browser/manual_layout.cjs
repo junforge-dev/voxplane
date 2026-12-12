@@ -58,6 +58,30 @@ async function layout(page, label) {
   results.push({page: label, status: 'pass'});
 }
 
+async function productDemo(page, language, width) {
+  const trigger = page.locator('.play-demo');
+  const dialog = page.locator('#product-demo');
+  const video = dialog.locator('video');
+  assert.equal(await video.getAttribute('src'), null);
+  assert.ok(await video.evaluate(v => v.networkState === v.NETWORK_EMPTY && v.paused));
+  if (width < 768) await trigger.click();
+  else await trigger.press('Enter');
+  await dialog.waitFor({state: 'visible'});
+  assert.equal(new URL(await video.getAttribute('src')).pathname, path.join(site, 'assets', `voxplane-${language}.mp4`));
+  // Playwright's open-source Chromium builds may omit the H.264 decoder.
+  if (await video.evaluate(v => v.canPlayType('video/mp4; codecs="avc1.64001f"'))) {
+    await page.waitForFunction(() => document.querySelector('#product-demo video').currentTime > 0);
+    const info = await video.evaluate(v => [v.duration, v.videoWidth, v.videoHeight]);
+    assert.deepEqual(info, [60, 1280, 720]);
+  }
+  if (width < 768) await dialog.locator('button').click();
+  else await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#product-demo video').hasAttribute('src'));
+  assert.ok(await dialog.isHidden());
+  assert.ok(await video.evaluate(v => v.paused));
+  assert.ok(await trigger.evaluate(link => document.activeElement === link));
+}
+
 async function search(page, selector, target) {
   const input = page.locator(selector);
   const links = page.locator('a[data-search]');
@@ -80,7 +104,7 @@ async function search(page, selector, target) {
   const browser = await chromium.launch({headless: true,
     ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? {executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE} : {})});
   const inputs = {};
-  for (const name of ['index.html', 'en-us/index.html', 'zh/index.html', 'en/index.html', 'zh/local-import.html', 'en/local-import.html', 'assets/manual.css', 'assets/manual.js', 'assets/product.css', 'assets/site-shell.css'])
+  for (const name of ['index.html', 'en-us/index.html', 'zh/index.html', 'en/index.html', 'zh/local-import.html', 'en/local-import.html', 'assets/manual.css', 'assets/manual.js', 'assets/product.css', 'assets/product.js', 'assets/voxplane-zh.mp4', 'assets/voxplane-en.mp4', 'assets/site-shell.css'])
     inputs[name] = createHash('sha256').update(await fs.readFile(path.join(site, name))).digest('hex');
   await fs.writeFile(path.join(evidence, 'environment.json'), JSON.stringify({browser: browser.version(), playwright: require('playwright/package.json').version, widths, inputs}, null, 2));
   try {
@@ -99,6 +123,7 @@ async function search(page, selector, target) {
       if (process.env.MANUAL_LAYOUT_MUTANT === 'overflow')
         await page.addStyleTag({content: 'body { min-width: 3000px !important; }'});
       await layout(page, `${language}-product-${width}`);
+      await productDemo(page, language, width);
       const manualHref = language === 'zh' ? 'zh/index.html' : '../en/index.html';
       await page.locator(`a[href="${manualHref}"]`).first().click();
       assert.equal(new URL(page.url()).pathname, path.join(site, language, 'index.html'));

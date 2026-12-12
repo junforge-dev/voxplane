@@ -61,6 +61,8 @@ def pyinstaller_command(root: Path, *, console: bool = False, installer: bool = 
         "--hidden-import", "vtkmodules.vtkRenderingVolumeOpenGL2",
         "--hidden-import", "vtkmodules.vtkRenderingFreeType",
         "--hidden-import", "vtkmodules.vtkInteractionStyle",
+        # The SEG/SR writer loads DICOM IOD and module dictionaries at runtime.
+        "--collect-data", "highdicom",
         # Archive readers include native libraries; no external unrar executable.
         "--collect-all", "py7zr",
         "--collect-all", "unrar",

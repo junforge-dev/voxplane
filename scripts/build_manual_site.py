@@ -429,6 +429,12 @@ def render_landing(categories: list[dict], chapters: list[dict], messages: dict[
 
 PRODUCT_COPY = {
     "zh": {
+        'demo_play': '观看演示',
+        'demo_title': 'VoxPlane 操作演示',
+        'demo_note': '无声实录，部分等待时间已缩短。',
+        'demo_credits': '示例数据与许可',
+        'demo_close': '关闭演示',
+        'demo_fallback': '无法播放？下载 MP4',
         'development_note': '本页包含当前开发版新增功能：DIMSE、工具栏自定义、窗模板收藏与视图区最大化。下方下载仍为正式版 v{version}，这些新增功能将在后续版本提供。',
         'pacs_title': '连接 DICOMweb 或传统 DICOM PACS',
         'pacs_body': '按服务器选择连接方式，查询检查、勾选序列并导入。DIMSE 使用 C-ECHO 测试连接、C-FIND 查询、C-MOVE 回传；请管理员先登记本机接收 AE、IP 和端口。连接测试成功后，仍需实际导入一个序列验证回传。',
@@ -496,6 +502,12 @@ PRODUCT_COPY = {
         "appearance_captions": ("深色", "中性深灰", "浅色"),
     },
     "en": {
+        'demo_play': 'Watch demo',
+        'demo_title': 'VoxPlane demo',
+        'demo_note': 'Silent recording with shorter wait times.',
+        'demo_credits': 'Sample data and licenses',
+        'demo_close': 'Close demo',
+        'demo_fallback': 'Having trouble playing? Download MP4',
         'development_note': 'This page includes current development features: DIMSE, customizable toolbars, favorite window presets and image-area maximization. Downloads below are still the stable v{version}; these additions will arrive in a later release.',
         'pacs_title': 'Connect to DICOMweb or traditional DICOM PACS',
         'pacs_body': 'Choose the server protocol, find a study, select series and import them. DIMSE uses C-ECHO to test the connection, C-FIND to query and C-MOVE for retrieval. Ask the administrator to register your receiver AE, IP and port. Import a small series after testing to verify the return route.',
@@ -586,6 +598,7 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
     heading = "让医学影像<br>工作更连贯" if code == "zh" else escape(copy["heading"])
     prefix = "" if code == "zh" else "../"
     other_home = "en-us/index.html" if code == "zh" else "index.html"
+    demo_url = site_asset(prefix, f"voxplane-{code}.mp4")
     manual_home = "zh/index.html" if code == "zh" else "en/index.html"
     download_base = f'https://github.com/junforge-dev/voxplane/releases/download/{quote(release["tag"], safe="")}/'
     mac_url = escape(download_base + quote(release["macos"], safe=""))
@@ -717,10 +730,19 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
     return f'''<!doctype html><html lang="{copy["lang"]}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="{escape(copy["description"])}"><title>{escape(copy["title"])}</title>
 <link rel="icon" href="{prefix}assets/voxplane-mark.svg" type="image/svg+xml"><link rel="stylesheet" href="{site_asset(prefix, 'site-shell.css')}"><link rel="stylesheet" href="{site_asset(prefix, 'product.css')}">
-<link rel="alternate" hreflang="zh-CN" href="{prefix}index.html"><link rel="alternate" hreflang="en-US" href="{prefix}en-us/index.html"></head>
+<link rel="alternate" hreflang="zh-CN" href="{prefix}index.html"><link rel="alternate" hreflang="en-US" href="{prefix}en-us/index.html">
+<script defer src="{site_asset(prefix, 'product.js')}"></script></head>
 <body><a class="skip-link" href="#main">{'跳转到正文' if code == 'zh' else 'Skip to content'}</a>{header}
 <main id="main"><section class="product-hero product-container"><div class="hero-copy"><h1>{heading}</h1><p>{escape(copy["intro"])}</p><a class="ai-highlight" href="#ai">{escape(copy["ai_highlight"])}</a><div class="product-actions"><a class="primary-action" href="#download">{escape(copy["download"])}</a><a class="text-action" href="{prefix}{manual_home}">{escape(copy["explore"])}</a></div></div>
-<figure class="hero-visual"><img {localized_image_attributes(prefix, 'hero-mpr.png', 'hero')} {localized_image_size("hero-mpr.png")} alt="{escape(copy["alt_hero"])}" fetchpriority="high"><figcaption class="sr-only">{escape(copy["alt_hero"])}</figcaption></figure></section>
+<figure class="hero-visual"><img {localized_image_attributes(prefix, 'hero-mpr.png', 'hero')} {localized_image_size("hero-mpr.png")} alt="{escape(copy["alt_hero"])}" fetchpriority="high">
+<figcaption><a class="play-demo" href="{demo_url}" aria-haspopup="dialog" aria-controls="product-demo">
+<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="14" fill="currentColor"/><path d="M11 8.5v11l9-5.5z" fill="white"/></svg>
+{escape(copy['demo_play'])} <span>1:00</span></a></figcaption></figure></section>
+<dialog id="product-demo" aria-labelledby="demo-title">
+<header><h2 id="demo-title">{escape(copy["demo_title"])}</h2><form method="dialog"><button aria-label="{escape(copy["demo_close"])}" autofocus>×</button></form></header>
+<video controls playsinline preload="none" aria-labelledby="demo-title"></video>
+<footer><span>{escape(copy['demo_note'])}</span><a href="https://github.com/junforge-dev/voxplane/tree/main/docs/screenshots/local-ai" target="_blank" rel="noopener">{escape(copy['demo_credits'])}</a>
+<a href="{demo_url}" download hidden>{escape(copy['demo_fallback'])}</a></footer></dialog>
 <nav class="product-topics product-container" aria-label="{escape(copy["features"])}">{topics}</nav>
 {development_notice}
 <div id="features"><section class="product-workflow product-container" id="workflow"><div class="workflow-heading"><h2>{escape(copy["workflow_title"])}</h2><p>{escape(copy["workflow_intro"])}</p></div><div class="workflow-grid">{"".join(workflow_cards)}</div></section>
@@ -760,10 +782,8 @@ def build(output: Path) -> None:
         shutil.copy2(ROOT / "docs/screenshots" / source, asset_output / target)
         for _, filename, data in product_image_variants(target):
             (asset_output / filename).write_bytes(data)
-    for name in ("site-shell.css", "manual.css", "manual.js"):
-        shutil.copy2(SITE / name, asset_output / name)
-    shutil.copy2(SITE / "product.css", asset_output / "product.css")
-    for name in ("macos.svg", "windows.svg"):
+    for name in ("site-shell.css", "manual.css", "manual.js", "macos.svg", "windows.svg",
+                 "product.css", "product.js", "voxplane-zh.mp4", "voxplane-en.mp4"):
         shutil.copy2(SITE / name, asset_output / name)
     used_icons = {item["icon"] for item in categories}
     (asset_output / "icons").mkdir(exist_ok=True)

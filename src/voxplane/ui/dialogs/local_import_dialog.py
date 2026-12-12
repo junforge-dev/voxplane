@@ -582,6 +582,14 @@ class LocalImportDialog(QDialog):
         self._position_favorite_remove()
         self._position_recent_clear()
 
+    def showEvent(self, event):
+        window = self.windowHandle()
+        screen = QGuiApplication.screenAt(self.frameGeometry().center()) or QGuiApplication.primaryScreen()
+        area = screen.availableGeometry().marginsRemoved(window.frameMargins())
+        self.setMinimumSize(QSize(620, 400).boundedTo(area.size()))
+        self.resize(self.size().boundedTo(area.size()))
+        super().showEvent(event)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if hasattr(self, 'recent_clear'):
@@ -868,6 +876,9 @@ def select_import_paths(directory="", favorites=None, recent=None):
         options['recent'] = recent
     dialog = LocalImportDialog(directory, **options)
     if owner is not None:
+        screen = QGuiApplication.screenAt(owner.geometry().center())
+        if screen is not None:
+            dialog.setScreen(screen)
         dialog.winId()
         dialog.windowHandle().setTransientParent(owner)
     try:

@@ -1,7 +1,7 @@
 import logging
 import uuid
 from dataclasses import replace
-from PySide6.QtCore import Slot
+from PySide6.QtCore import Property, QObject, Slot
 from PySide6.QtGui import QGuiApplication
 
 from voxplane.model import (
@@ -14,6 +14,7 @@ from voxplane.model import (
     WindowLevel,
 )
 from voxplane.ui.controller.tab.tool_controller import ToolController
+from voxplane.ui.controller.viewport.controller.document_review_controller import DocumentReviewController
 from voxplane.ui.controller.viewport.controller.mtf_controller import MtfController
 from voxplane.ui.controller.viewport.controller.fwhm_controller import FwhmController
 from voxplane.ui.controller.viewport.controller.water_qa_controller import WaterQaController
@@ -34,6 +35,7 @@ class StackViewportController(Image2DViewportController):
                 "StackViewportController requires a stack viewport config"
             )
         super().__init__(viewport_config, tool_controller, parent)
+        self._review_document = DocumentReviewController(self)
         self._mtf_controller = MtfController(self)
         self._fwhm_controller = FwhmController(self)
         self._qa_controller = WaterQaController(
@@ -55,6 +57,10 @@ class StackViewportController(Image2DViewportController):
         tool_controller.activePanelChanged.connect(self._service_panel_changed)
         self.transformChanged.connect(self._mtf_controller.roiController.clearHover)
         self.transformChanged.connect(self._fwhm_controller.roiController.clearHover)
+
+    @Property(QObject, constant=True)
+    def reviewDocument(self):
+        return self._review_document
 
     @Slot(str)
     def _service_selected(self, action):
@@ -86,6 +92,8 @@ class StackViewportController(Image2DViewportController):
         index: int,
         window: WindowLevel,
         inverted: bool,
+        *,
+        prefer_voi_lut: bool = False,
     ) -> None:
         """Atomically select a stack slice and display window."""
         count = self.viewport_state.slice_count
@@ -101,8 +109,10 @@ class StackViewportController(Image2DViewportController):
         window_changed = (
             normalized_window != self.viewport_state.window
             or bool(inverted) != self.viewport_state.inverted
+            or self.prefer_voi_lut != prefer_voi_lut
         )
         if window_changed:
+            self.prefer_voi_lut = prefer_voi_lut
             self._state = replace(
                 self._state,
                 window=normalized_window,
@@ -124,9 +134,10 @@ class StackViewportController(Image2DViewportController):
                 if initial or state.slice_index is None
                 else state.slice_index
             ),
-            window=(state.window if initial else self._pet_display.target.window
+            window=(state.window if initial else self._pet_display.request_window
                     if self.isPetViewport and self._pet_display.target else state.window),
             inverted=False if initial else state.inverted,
+            prefer_voi_lut=self.prefer_voi_lut,
             color_map=state.display_style.color_map,
             display_mapping=state.display_mapping,
             value_unit=self.pet_active_unit_id or None,

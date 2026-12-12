@@ -415,7 +415,8 @@ ColumnLayout {
             topPadding: 0
             bottomPadding: 0
             hoverEnabled: true
-            checked: Number.isFinite(windowPanel.currentCenter) && Number.isFinite(windowPanel.currentWidth)
+            checked: !windowPanel.editContext?.voiLutActive
+                && Number.isFinite(windowPanel.currentCenter) && Number.isFinite(windowPanel.currentWidth)
                 && Math.abs(windowPanel.currentCenter - Number(modelData.center)) < 0.01
                 && Math.abs(windowPanel.currentWidth - Number(modelData.width)) < 0.01
 

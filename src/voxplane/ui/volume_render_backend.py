@@ -103,9 +103,27 @@ def volume_to_vtk(volume, prepared=None):
     return image, pixels
 
 
+def _prepare_standalone_volume_data(volume, padding):
+    if volume.representative_instance_meta.mr_parameters is not None:
+        return prepare_volume_data(volume)
+    source = volume.modality_pixels
+    prepared = prepare_volume_data(volume, padding)
+    if prepared.pixels is source:
+        return prepared
+    if np.isinf(source).any():
+        raise ValueError(_msg('text.0017'))
+    validity = np.isfinite(source)
+    if validity.all():
+        return prepared
+    # VTK's scalar buffer must be finite. The binary mask keeps stored padding
+    # separate from real voxels even when they share the same physical intensity.
+    return replace(prepared, validity=validity, mask_pixels=validity.astype(np.uint8) * 255)
+
+
 class VolumeRenderBackend:
     # Quantitative, unshaded PET keeps its physical image-grid convention.
     use_index_grid = True
+    padding = "ct"
 
     def __init__(self, widget):
         self.widget = widget
@@ -187,10 +205,12 @@ class VolumeRenderBackend:
         return volume_data_key(volume)
 
     def preparation_request(self, volume):
-        return prepare_volume_data, (volume,)
+        return _prepare_standalone_volume_data, (volume, self.padding)
 
     def set_volume(self, volume, prepared=None):
-        prepared = prepared if prepared is not None else prepare_volume_data(volume)
+        if prepared is None:
+            prepare, args = self.preparation_request(volume)
+            prepared = prepare(*args)
         image, pixels = volume_to_vtk(volume, prepared)
         # Use the same GPU geometry convention as Slicer: a unit IJK grid
         # transformed into patient LPS by the actor. Encoding anisotropic

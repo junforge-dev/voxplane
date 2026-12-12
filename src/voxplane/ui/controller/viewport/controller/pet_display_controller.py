@@ -32,6 +32,7 @@ class PetDisplayController(QObject):
         self.applied: PetDisplayState | None = None
         self.target: PetDisplayState | None = None
         self.baseline: PetDisplayState | None = None
+        self._default_window_target: PetDisplayState | None = None
         self.color_map = "grayscale"
 
     @property
@@ -45,39 +46,48 @@ class PetDisplayController(QObject):
         return bool(self.applied and self.target and
                     self.applied.meta.unit_id != self.target.meta.unit_id)
 
+    @property
+    def request_window(self):
+        if self.target is None or self.target is self._default_window_target:
+            return None
+        return self.target.window
+
     def accept(self, meta, window):
         upper = max(window.center + window.width / 2, 0.01 if meta.is_suv else 0.001)
         state = self.target
-        if state is None or state.meta.unit_id != meta.unit_id:
+        if state is None or state.meta.unit_id != meta.unit_id or state is self._default_window_target:
             magnitude = 10 ** floor(log10(max(upper, 0.001)))
             presets = ((5., 10., 20., 30., 40.) if meta.is_suv else
                        tuple(x * magnitude for x in (0.5, 1, 2, 3, 4, 5, 10)))
             control = max(30., upper) if meta.is_suv else next(x for x in presets if x >= upper)
             state = PetDisplayState(meta, upper, control, presets)
         else:
-            # Keep the initialization reference factors for display thresholds,
-            # but use the current frame's availability and quantitative warning.
-            options = tuple(replace(o, available=next((n.available for n in meta.unit_options
-                                                      if n.unit_id == o.unit_id), False),
-                                    warning=next((n.warning for n in meta.unit_options
-                                                  if n.unit_id == o.unit_id), o.warning))
-                            for o in state.meta.unit_options)
+            # Keep valid reference factors for display thresholds. An unavailable
+            # option carries no calibration to reuse when it becomes available.
+            previous = {option.unit_id: option for option in state.meta.unit_options if option.available}
+            options = tuple(replace(previous.get(option.unit_id, option), available=option.available,
+                                    warning=option.warning) for option in meta.unit_options)
             state = replace(state, upper=upper, control=max(state.control, upper),
-                            meta=replace(state.meta, warning=meta.warning, unit_options=options))
+                            meta=replace(state.meta, unit=meta.unit, source_unit=meta.source_unit, suv_type=meta.suv_type,
+                                         quantification=meta.quantification, warning=meta.warning,
+                                         unit_options=options))
         self.applied = self.target = state
+        self._default_window_target = None
         if self.baseline is None:
             self.baseline = state
         self.changed.emit()
 
     def fail(self):
         self.target = self.applied
+        self._default_window_target = None
         self.changed.emit()
 
-    def _set(self, state):
+    def _set(self, state, *, use_default_window=False):
         if state == self.target:
             self.changed.emit()  # restore clamped text fields, even on a no-op
             return
         self.target = state
+        self._default_window_target = state if use_default_window else None
         self.changed.emit()
         self.invalidated.emit()
 
@@ -100,13 +110,24 @@ class PetDisplayController(QObject):
         if option is None:
             return
         ratio = option.scale_from_source / state.meta.scale_from_source
+        option_offset = getattr(option, "offset_from_source", 0.0)
+        offset = option_offset - getattr(state.meta, "offset_from_source", 0.0) * ratio
         meta = replace(state.meta, unit=option.unit, unit_id=option.unit_id,
                        scale_from_source=option.scale_from_source,
                        suv_type="BW" if unit_id == "suvbw" else None)
+        if hasattr(meta, "offset_from_source"):
+            meta = replace(meta, offset_from_source=option_offset)
+        if ratio < 0:
+            # Upper-tail windowing cannot preserve a threshold when the order reverses.
+            if state is self._default_window_target and self.applied and self.applied.meta.unit_id == unit_id:
+                self._set(self.applied)
+            else:
+                self._set(replace(state, meta=meta), use_default_window=True)
+            return
         minimum = 0.01 if meta.is_suv else 0.001
-        self._set(PetDisplayState(meta, max(minimum, state.upper * ratio),
-                                 max(minimum, state.control * ratio),
-                                 tuple(p * ratio for p in state.presets)))
+        self._set(PetDisplayState(meta, max(minimum, state.upper * ratio + offset),
+                                 max(minimum, state.control * ratio + offset),
+                                 tuple(max(minimum, p * ratio + offset) for p in state.presets)))
 
     def reset(self):
         if self.baseline is None or self.target is None:

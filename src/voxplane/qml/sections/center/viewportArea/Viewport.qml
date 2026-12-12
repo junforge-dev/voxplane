@@ -29,12 +29,17 @@ Item {
     required property bool hasTabs
     Accessible.role: Accessible.Pane
     Accessible.name: qsTrId("view.accessibleName").arg(viewportController?.viewportType ?? "2D")
-    Accessible.description: qsTrId("view.accessibleState")
+    Accessible.description: (viewportController?.voiLutActive
+        ? qsTrId("view.accessibleLutState")
+            .arg((viewportController?.sliceIndex ?? 0) + 1)
+            .arg(viewportController?.sliceCount ?? 0)
+            .arg(viewportController?.loadState ?? "")
+        : qsTrId("view.accessibleState")
         .arg((viewportController?.sliceIndex ?? 0) + 1)
         .arg(viewportController?.sliceCount ?? 0)
         .arg(String(viewportController?.windowWidth ?? "—"))
         .arg(String(viewportController?.windowCenter ?? "—"))
-        .arg(viewportController?.loadState ?? "")
+        .arg(viewportController?.loadState ?? ""))
         + (viewportController?.errorMessage ? " · " + viewportController.errorMessage : "")
     Keys.enabled: !viewportRoot.Window.window?.shortcutPopupOpen
     property bool rightClickPending: false
@@ -281,6 +286,15 @@ Item {
             viewportRoot.viewportController
                 ? viewportRoot.viewportController.directionLabels
                 : ({})
+    }
+
+    DocumentReviewLayer {
+        anchors.fill: parent
+        z: 9
+        document: viewportRoot.viewportController?.reviewDocument ?? null
+        visible: !viewportRoot.capturingPng && !!document?.onSource
+        coordinateMapper: imageCanvas
+        transformState: imageCanvas.measurementTransformState
     }
 
     MprSlabGuideLayer {

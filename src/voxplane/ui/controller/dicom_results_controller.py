@@ -177,6 +177,7 @@ class DicomResultsController(QObject):
     importTargetChanged = Signal()
     completed = Signal(object, bool, str)
     masksCompleted = Signal(object)
+    documentCompleted = Signal(object)
 
     def __init__(self, workspace, catalog, parent=None):
         super().__init__(parent)
@@ -201,6 +202,7 @@ class DicomResultsController(QObject):
         )
         self.completed.connect(self._finish)
         self.masksCompleted.connect(self._accept_masks)
+        self.documentCompleted.connect(self._accept_document)
 
     @Property(bool, notify=changed)
     def busy(self):
@@ -361,6 +363,66 @@ class DicomResultsController(QObject):
         self._pending_import = None
         if state is not None and state.status == "ready":
             self.importSegmentation()
+
+    @Slot()
+    def importDocument(self):
+        import weakref
+        from voxplane.core.document_review import read_document
+        if self._busy or self._closed or self.workspace.activeTabType != "2d":
+            return
+        view = self.workspace.activeViewport
+        if not getattr(view, "reviewDocument", None) or view.loadState != "ready":
+            return
+        series = self.catalog.get_series(view.viewport_config.series_uid)
+        if not series:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            None, _msg("review.open"), "", "DICOM (*.dcm *.DCM *.sr *.pr);;All files (*)"
+        )
+        if not path or self._closed or self._busy or self.workspace.activeViewport is not view:
+            return
+        target = weakref.ref(view)
+        catalog = self.catalog.snapshot()
+        self._cancel.clear()
+        self._operation = "import"
+        self._busy, self._error, self._message, self._result_path = True, False, _msg("review.reading"), ""
+        self.changed.emit()
+
+        def read():
+            # An image reference is ambiguous even if the other UID owner
+            # ended up in a different series in the same catalog.
+            others = {i.sop_instance_uid for s in catalog.values() if s is not series for i in s.instances}
+            return read_document(path, series, ambiguous=others, cancelled=self._cancel.is_set)
+
+        def done(future):
+            try:
+                payload = (target, series, catalog, future.result(), None)
+            except Exception as exc:
+                payload = (target, series, catalog, (), exc)
+            if not self._closed:
+                self.documentCompleted.emit(payload)
+
+        self._executor.submit(read).add_done_callback(done)
+
+    @Slot(object)
+    def _accept_document(self, payload):
+        from voxplane.core.document_review import DocumentReviewError
+        if self._closed:
+            return
+        target, series, catalog, items, error = payload
+        view = target()
+        if self._cancel.is_set() or isinstance(error, InterruptedError):
+            self._finish(_msg("results.cancelled"), False, "")
+        elif (view is None or self.workspace.activeTabType != "2d" or self.workspace.activeViewport is not view
+              or self.catalog.get_series(series.series_instance_uid) is not series
+              or any(catalog.get(k) is not v for k, v in self.catalog.snapshot().items())):
+            self._finish(_msg("results.changedSource"), True, "")
+        elif error is not None:
+            self._finish(error_message(error) if isinstance(error, DocumentReviewError)
+                         else _msg("review.unsupported"), True, "")
+        else:
+            view.reviewDocument.open(items)
+            self._finish("", False, "")
 
     @Slot()
     def importSegmentation(self):

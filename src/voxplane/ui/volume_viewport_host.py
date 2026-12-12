@@ -45,10 +45,10 @@ class VolumeInteractor(QVTKRenderWindowInteractor):
                 event.accept()
                 return True
         handled = super().event(event)
-        if event.type() == QEvent.DevicePixelRatioChange and "_RenderWindow" in self.__dict__:
+        if (event.type() == QEvent.DevicePixelRatioChange and not self.host._disposed
+                and getattr(self.host, "vtk_widget", None) is self):
             self.resizeEvent(None)
-            if getattr(self.host, "vtk_widget", None) is self:
-                self.host._update_cursor()
+            self.host._update_cursor()
         return handled
 
     def paintEvent(self, event):
@@ -58,7 +58,9 @@ class VolumeInteractor(QVTKRenderWindowInteractor):
             self.host.native_paint()
 
     def resizeEvent(self, event):
-        if self.host._disposed:
+        # winId() can synchronously resize the native widget before VTK has
+        # created its interactor. Looking up a missing _Iren via VTK recurses.
+        if self.host._disposed or "_Iren" not in self.__dict__:
             return
         super().resizeEvent(event)
         self.host.controller.viewport_resized()

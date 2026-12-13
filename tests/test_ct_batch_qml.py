@@ -52,7 +52,9 @@ def test_sidebar_preview_and_export(sidebar_scene, tmp_path, monkeypatch, locale
     wait_until(lambda: ctl.stateSnapshot["status"] == "ready")
     assert ctl.stateSnapshot["ready"] == 14
     assert "14" in find(window, "batchCounts").property("text")
-    assert "S0001" in find(window, "batchSample").property("text")
+    sample = find(window, "batchSample").property("text")
+    assert "S0001" in sample and " 1" in sample and "CSV" in sample and " 0" in sample
+    assert ctl.stateSnapshot["sample"]["phase"] == 0
     assert "40" == find(window, "batchSample_voxel_count").property("text")
     assert find(window, "batchIssues").property("count") == 1
     assert find(window, "batchRun").isEnabled()

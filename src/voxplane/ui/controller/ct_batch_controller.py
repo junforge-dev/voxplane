@@ -190,7 +190,10 @@ class CtBatchController(QObject):
 
     @staticmethod
     def _preview(plan):
-        return dict(plan.counts, sample=plan.sample, issues=[vars(i) for i in plan.issues],
+        # The viewer numbers phases from 1. Keep the zero-based manifest
+        # index visible alongside it without changing any exported fields.
+        sample = dict(plan.sample, phaseNumber=plan.sample["phase"] + 1) if plan.sample else {}
+        return dict(plan.counts, sample=sample, issues=[vars(i) for i in plan.issues],
                     toolMissing=plan.tool_missing, version=plan.engine.versions["version"] if plan.engine else "")
 
     @Slot(object)

@@ -39,6 +39,8 @@ def run():
             env.pop(name, None)
     else:
         env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+        if sys.platform == "win32":
+            env.setdefault("QT_QPA_FONTDIR", str(Path(env.get("WINDIR", "C:/Windows")) / "Fonts"))
 
     def call(script, *params, stdout=None):
         print(f"Running {script}", flush=True)
@@ -62,10 +64,14 @@ def run():
         rounds = 2 if args.smoke else 30 if kind == "ct" else 0
         path = output / (kind + ".json")
         call("tests/manual/benchmark_reader.py", path, "--kind", kind, "--slices", count,
-             "--runs", runs, "--rounds", rounds, "--size", 128 if args.smoke else 512)
+             "--runs", runs, "--rounds", rounds, "--size", 128 if args.smoke else 512,
+             *(["--mpr"] if kind == "rle" else []))
         result = json.loads(path.read_text(encoding="utf-8"))
         probes[kind] = dict(result["medians"], rss_growth_pct=result["runs"][0]["rss_growth_pct"],
-                            slices=result["slices"], size=result["size"], qt=result["qt"])
+                            slices=result["slices"], size=result["size"], qt=result["qt"], plugin=result["plugin"])
+    path = output / "ct-batch.json"
+    call("tests/manual/benchmark_ct_batch.py", path, *(["--smoke"] if args.smoke else []))
+    probes["ct_batch"] = json.loads(path.read_text(encoding="utf-8"))
     if args.native:
         path = output / "volume.json"
         call("tests/manual/benchmark_volume_loading.py", path)

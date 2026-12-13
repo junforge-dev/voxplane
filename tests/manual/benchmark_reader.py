@@ -84,7 +84,7 @@ def find_item(item, name):
     return None
 
 
-def sample(root, source, count, rounds, screenshot):
+def sample(root, source, count, rounds, screenshot, *, mpr=False):
     provider = DicomImageProvider()
     controller = AppController(provider, settings_path=root / "settings.json",
                                pacs_config_path=root / "pacs.json", pacs_import_root=root / "imports")
@@ -186,8 +186,47 @@ def sample(root, source, count, rounds, screenshot):
             panel.openSeriesView(uid, "2d")
             presented(workspace.activeViewport.sliceIndex if workspace.activeViewport.sliceIndex >= 0 else 0,
                       opening=True)
+        extra = {}
+        if mpr:
+            # Use a series already listed in the application, but with no
+            # previous 3D assembly. Check all three planes in one Qt frame.
+            started_mpr = perf_counter()
+            panel.openSeriesView(uid, "mpr")
+            wait(lambda: workspace.activeTabType == "mpr" and workspace.activeLoadState.status == "ready", 120)
+            views = list(workspace.activeTab.viewports_by_id.values())
+            assert {v.viewportType for v in views} == {"axial", "sagittal", "coronal"}
+            assert all(v.loadState == "ready" and not v.render_pending for v in views)
+            names = ["imageViewport-" + v.viewportId for v in views]
+            wait(lambda: all(find_item(window.contentItem(), key) for key in names))
+            before = len(frames)
+            window.update()
+            wait(lambda: len(frames) > before)
+            extra["mpr_ms"] = (frames[before] - started_mpr) * 1000
+            image = window.grabWindow()
+            assert image.save(str(screenshot.with_name(screenshot.stem + "-mpr.png")))
+            for view, name in zip(views, names):
+                canvas = find_item(window.contentItem(), name)
+                shader = find_item(canvas, "scalarDisplayShader")
+                array = view._modality_pixel
+                height, width = array.shape
+                assert canvas.isVisible() and shader.width() > 0
+                # Sample beside the crosshair to avoid its colored lines.
+                def red(y):
+                    point = shader.mapToScene(QPointF(shader.width() * .60, shader.height() * y))
+                    return image.pixelColor((point * image.devicePixelRatio()).toPoint()).red()
+
+                if view.viewportType == "axial":
+                    center = (value(count//2) + value((count-1)//2)) / 2
+                    assert array[height//2, width//2] == center and abs(red(.60) - center) <= 2
+                else:
+                    assert height == count
+                    np.testing.assert_array_equal(array[:, width//2], [value(z) for z in reversed(range(count))])
+                    # The vertical marker stripes must actually be visible,
+                    # allowing for resampling to desktop or high-DPI pixels.
+                    levels = [red(y) for y in np.linspace(.2, .8, 41)]
+                    assert max(levels) - min(levels) > 30
         assert not warnings, warnings[:3]
-        return dict(first_list_ms=(seen[0] - started) * 1000, import_ms=(scanned - started) * 1000,
+        return dict(**extra, first_list_ms=(seen[0] - started) * 1000, import_ms=(scanned - started) * 1000,
                     open_ms=(first - scanned) * 1000, first_image_ms=(first - started) * 1000,
                     wheel_p95_ms=float(np.percentile(times, 95)), wheel_samples=len(times),
                     burst_ms=reversed_ms, rss_mib=rss,
@@ -210,6 +249,7 @@ def main():
     parser.add_argument("--rounds", type=int, default=30)
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--kind", choices=("ct", "rle", "zip"), default="ct")
+    parser.add_argument("--mpr", action="store_true", help="Time opening all three CT planes after 2D")
     args = parser.parse_args()
     if not (12 <= args.slices <= 65535 and args.size >= 32 and args.rounds >= 0 and args.runs >= 1):
         parser.error("Use 12–65535 slices, at least 32 pixels, nonnegative rounds and at least one run")
@@ -221,7 +261,7 @@ def main():
     for i in range(args.runs):
         with TemporaryDirectory() as root:
             runs.append(sample(Path(root), source, args.slices, args.rounds if not i else 0,
-                               args.output.with_suffix(".png")))
+                               args.output.with_suffix(".png"), mpr=args.mpr))
         print(runs[-1], flush=True)
     result = dict(platform=platform.platform(), python=platform.python_version(), qt=qt_version,
                   plugin=app.platformName(), kind=args.kind, slices=args.slices, size=args.size,

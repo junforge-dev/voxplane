@@ -33,7 +33,8 @@ def worker(qml_import_root=None):
     with tempfile.TemporaryDirectory(prefix="voxplane-startup-") as directory:
         root = Path(directory)
         provider = DicomImageProvider()
-        controller = AppController(provider, pacs_config_path=root / "pacs.json",
+        controller = AppController(provider, settings_path=root / "settings.json",
+                                   pacs_config_path=root / "pacs.json",
                                    pacs_import_root=root / "imports")
         constructed = time.perf_counter()
         engine = QQmlApplicationEngine()

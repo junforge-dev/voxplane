@@ -50,8 +50,14 @@ def verify():
             assert math.isclose(float(row[field]), observed[key], rel_tol=1e-8, abs_tol=1e-8)
         # Slicer's VTK plugin may report sample SD. Compare population SD
         # independently from the scalar and label arrays read by Slicer.
-        values = slicer.util.arrayFromVolume(image)[slicer.util.arrayFromVolume(label) > 0]
-        observed["population_sd"] = float(values.astype(np.float64).std(ddof=0))
+        values = slicer.util.arrayFromVolume(image)[slicer.util.arrayFromVolume(label) > 0].astype(np.float64)
+        observed["population_sd"] = float(values.std(ddof=0))
+        sample_sd = float(values.std(ddof=1))
+        if math.isclose(observed["stdev"], sample_sd, abs_tol=1e-8):
+            observed["slicer_ddof"] = 1
+        else:
+            assert math.isclose(observed["stdev"], observed["population_sd"], abs_tol=1e-8)
+            observed["slicer_ddof"] = 0
         assert math.isclose(float(row["sd_hu"]), observed["population_sd"], abs_tol=1e-8)
         checked.append(dict(study=row["study_id"], region=row["region_id"], **observed))
         for node in (image, label, segment):

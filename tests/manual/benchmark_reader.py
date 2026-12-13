@@ -145,20 +145,34 @@ def sample(root, source, count, rounds, screenshot):
         panel.openSeriesView(uid, "2d")
         first = presented(0, opening=True, save=True)
         view = workspace.activeViewport
-        view.updateCursorPosition(1, 1, count_row, count_row, count_row, count_row, True, 0, 0)
+
+        def check_readout(index):
+            # A native hover can replace the synthetic pointer while Qt is
+            # processing frames. Check what is actually under that pointer.
+            info = view.cursorController.cursorInfo
+            if info["inside"]:
+                col, row = int(info["x"]), int(info["y"])
+                assert float(info["value"]) == view._modality_pixel[row, col], (index, info)
+            # Also verify the independent known marker, and leave a stationary
+            # pointer for the next slice to resample.
+            view.updateCursorPosition(1, 1, count_row, count_row, count_row, count_row, True, 0, 0)
+            assert float(view.cursorController.cursorInfo["value"]) == value(index)
+
+        check_readout(0)
         times = []
         for cycle in range(4):
             for index in [*range(1, 9), *range(7, -1, -1)]:
                 tick = perf_counter()
                 view.handleWheel(-120 if index > view.sliceIndex else 120, 0, 0, 0, 0)
                 ended = presented(index)
-                assert float(view.cursorController.cursorInfo["value"]) == value(index)
+                check_readout(index)
                 if cycle:
                     times.append((ended - tick) * 1000)
         tick = perf_counter()
         for index in [*range(1, 10), count - 1, *range(9, 2, -1)]:
             view.setSliceIndex(index)
         reversed_ms = (presented(3) - tick) * 1000
+        check_readout(3)
         del view
         rss = []
         process = psutil.Process()

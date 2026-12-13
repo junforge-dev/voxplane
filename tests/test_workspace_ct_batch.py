@@ -119,3 +119,23 @@ def test_selection_failure_does_not_keep_partial_studies(selection, tmp_path, ca
         write_selection(root, catalog, selected, cancel)
     assert not list(root.rglob("*.nrrd"))
     assert not list(root.rglob("*.csv"))
+
+
+def test_reordering_and_narrowing_selection_keep_result_identity(selection):
+    from voxplane.application.ct_batch import read_manifest
+    from voxplane.ui.ct_batch_selection import write_selection
+
+    app, _, selected = selection
+    root = app.ctBatchController.root
+    catalog = app._series_catalog.snapshot()
+
+    def aliases(rows):
+        path = write_selection(root, catalog, rows, Event())
+        _, regions, issues = read_manifest(path)
+        assert not issues
+        return {r.mask_revision: r.public()["result_id"] for r in regions}
+
+    expected = aliases(selected)
+    assert aliases(selected[::-1]) == expected
+    key = selected[1]["mask_revision"]
+    assert aliases(selected[1:]) == {key: expected[key]}

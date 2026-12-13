@@ -6,10 +6,40 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from PySide6.QtCore import QLockFile
 from isotome_core.render_cancellation import check_render_cancelled, render_cancellation
+from isotome_core.utils import atomic_write
 from isotome_core.volume_manager import VolumeManager
 
-from voxplane.application.ct_batch import InputError, write_manifest, write_region
+from voxplane.application.ct_batch import InputError, digest, write_manifest, write_region
+
+
+def _aliases(root, catalog, selected):
+    """Codes are stable within the local profile, independent of selection order."""
+    path = root / "aliases-v1.json"
+    lock = QLockFile(str(path) + ".lock")
+    if not lock.tryLock(2000):
+        raise InputError("selection")
+    try:
+        index = json.loads(path.read_bytes()) if path.exists() else {"studies": {}, "regions": {}}
+        studies, regions = index["studies"], index["regions"]
+        for entries in (studies, regions):
+            if set(entries.values()) != set(range(1, len(entries) + 1)):
+                raise InputError("selection")
+        result = {}
+        for row in selected:
+            series = catalog[row["_series_uid"]]
+            # Only digests and ordinal numbers enter the private codebook.
+            study = digest(series.study_instance_uid or series.series_instance_uid,
+                           series.patient_id_issuer, series.patient_id)
+            identity = row["result_id"]
+            number = studies.setdefault(study, len(studies) + 1)
+            region = regions.setdefault(identity, len(regions) + 1)
+            result[identity] = (f"S{number:04d}", f"R{region:04d}")
+        atomic_write(path, json.dumps(index).encode("utf-8"))
+        return result
+    finally:
+        lock.unlock()
 
 
 def write_selection(root, catalog, selected, cancel):
@@ -18,7 +48,6 @@ def write_selection(root, catalog, selected, cancel):
 
     groups = defaultdict(list)
     identities = set()
-    studies = {}
     for row in selected:
         key, uid = row["result_id"], row["_series_uid"]
         series = catalog.get(uid)
@@ -31,8 +60,13 @@ def write_selection(root, catalog, selected, cancel):
     if not groups:
         raise InputError("changed")
 
-    root = Path(root) / "selections"
+    root = Path(root)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if cancel.is_set():
+        raise InterruptedError()
+    aliases = _aliases(root, catalog, selected)
+    root = root / "selections"
+    root.mkdir(mode=0o700, exist_ok=True)
     destination = root / uuid4().hex
     with TemporaryDirectory(dir=root, prefix=".prepare-") as temporary, render_cancellation(cancel):
         folder = Path(temporary) / "snapshot"
@@ -41,8 +75,6 @@ def write_selection(root, catalog, selected, cancel):
         for (uid, identifier), group in groups.items():
             check_render_cancelled()
             series = catalog[uid]
-            study = (series.study_instance_uid or uid, series.patient_id_issuer, series.patient_id)
-            alias = studies.setdefault(study, f"S{len(studies) + 1:04d}")
             phase = None
             if identifier is not None:
                 if identifier not in series.phase_identifiers:
@@ -57,7 +89,7 @@ def write_selection(root, catalog, selected, cancel):
                         or record["id"] != row["_mask_id"] or record["kind"] != row["type"]
                         or region_revision(record) != row["mask_revision"]):
                     raise InputError("changed")
-                region = f"R{len(manifest) + 1:04d}"
+                alias, region = aliases[row["result_id"]]
                 manifest.append(write_region(
                     folder, alias, region, row["mask_revision"], volume.in_unit(record["unit"]),
                     dict(record, phase=phase), phase, cancelled=cancel.is_set))

@@ -17,6 +17,7 @@ Rectangle {
     property var workspaceController: null
     readonly property bool nativeViewportPresent: workspaceController?.activeViewport?.viewportType === "volume"
         || workspaceController?.activeTab?.mprLayout?.layout === "quad"
+    readonly property var batchController: typeof appController !== "undefined" ? appController.ctBatchController ?? null : null
     property var exportController: null
     property var documentController: null
     readonly property bool showNavigationLabels: typeof appController !== "undefined"
@@ -171,7 +172,7 @@ Rectangle {
 
     CompactSeriesRail {
         anchors.fill: parent
-        anchors.bottomMargin: footer.height
+        anchors.bottomMargin: footer.height + (compactBatch.visible ? leftPanel.footerRowHeight : 0)
         visible: leftPanel.compact
         panelController: leftPanel.panelController
         pacsController: leftPanel.pacsController
@@ -251,6 +252,32 @@ Rectangle {
             }
         }
 
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 10
+            Layout.rightMargin: 10
+            Text {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                elide: Text.ElideRight
+                color: Theme.textMuted
+                font.pixelSize: 11
+                text: I18n.format(qsTrId("sidebar.selected"), {count: leftPanel.panelController.selectedSeriesUids.length})
+            }
+            Components.AppButton {
+                objectName: "sidebarCtBatch"
+                visible: !!leftPanel.batchController
+                compact: true
+                fontPixelSize: 12
+                iconName: "cpr-results"
+                iconSize: 15
+                text: qsTrId("batch.short")
+                hintText: qsTrId("batch.title")
+                checked: leftPanel.batchController?.busy ?? false
+                onClicked: leftPanel.showBatch()
+            }
+        }
+
         Components.AppTextField {
             objectName: "sidebarPatientSearch"
             Layout.fillWidth: true
@@ -265,17 +292,6 @@ Rectangle {
             selectionColor: Theme.selectionBackground
             font.pixelSize: 13
             leftPadding: 10
-        }
-
-        Text {
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            Layout.leftMargin: 10
-            Layout.rightMargin: 10
-            elide: Text.ElideRight
-            color: Theme.textMuted
-            font.pixelSize: 11
-            text: I18n.format(qsTrId("sidebar.selected"), {count: leftPanel.panelController.selectedSeriesUids.length})
         }
 
         ListView {
@@ -509,6 +525,44 @@ Rectangle {
                 lineHeight: 1.4
             }
         }
+    }
+
+    function showBatch() {
+        batchLoader.active = true
+        batchLoader.item.open()
+    }
+
+    Connections {
+        target: leftPanel.batchController
+        function onOpenRequested() {
+            if (leftPanel.workspaceController?.windowId === appController.windowManager?.focusedWindowId)
+                leftPanel.showBatch()
+        }
+    }
+
+    Loader {
+        id: batchLoader
+        active: false
+        sourceComponent: CtBatchDialog {
+            controller: leftPanel.batchController
+            popupType: leftPanel.nativeViewportPresent ? Basic.Popup.Window : Basic.Popup.Item
+        }
+    }
+
+    Components.ToolbarAction {
+        id: compactBatch
+        buttonObjectName: "compactCtBatch"
+        visible: leftPanel.compact && !!leftPanel.batchController
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: footer.top
+        anchors.bottomMargin: 4
+        width: 28; height: 28
+        label: qsTrId("batch.title")
+        checked: leftPanel.batchController?.busy ?? false
+        iconName: "cpr-results"
+        iconSize: 18
+        tooltipPlacement: "right"
+        onTriggered: leftPanel.showBatch()
     }
 
     Item {

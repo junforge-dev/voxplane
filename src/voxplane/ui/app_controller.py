@@ -74,6 +74,10 @@ class AppController(QObject):
         from voxplane.ui.controller.ct_analysis_controller import CtAnalysisController
         self._ct_analysis_controller = CtAnalysisController(self._series_catalog, self._local_segmentation_controller, self,
             root=Path(settings_path).parent / "ai-tools" if settings_path else None)
+        from voxplane.ui.controller.ct_batch_controller import CtBatchController
+        self._ct_batch_controller = CtBatchController(self,
+            root=Path(settings_path).parent / "ct-batches" if settings_path else None,
+            tools_root=self._ct_analysis_controller.root)
         self._signal_connect()
         from voxplane.ui.file_drop_filter import NativeFileDropFilter
         self._file_drop_filter = NativeFileDropFilter(self)
@@ -168,6 +172,10 @@ class AppController(QObject):
         return self._local_segmentation_controller
 
     @Property(QObject, constant=True)
+    def ctBatchController(self):
+        return self._ct_batch_controller
+
+    @Property(QObject, constant=True)
     def ctAnalysisController(self):
         return self._ct_analysis_controller
 
@@ -205,6 +213,7 @@ class AppController(QObject):
 
     @Slot()
     def shutdown(self) -> None:
+        self._ct_batch_controller.shutdown()
         self._ct_analysis_controller.shutdown()
         self._local_segmentation_controller.shutdown()
         self._shortcut_controller.cancelRecording()

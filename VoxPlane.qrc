@@ -82,6 +82,7 @@
         <file>src/voxplane/qml/components/AppScrollBar.qml</file>
         <file>src/voxplane/qml/components/AppIcon.qml</file>
         <file>src/voxplane/qml/components/ToolbarAction.qml</file>
+        <file>src/voxplane/qml/sections/CtBatchDialog.qml</file>
         <file>src/voxplane/qml/sections/LeftPanel.qml</file>
         <file>src/voxplane/qml/sections/FusionSeriesDialog.qml</file>
         <file>src/voxplane/qml/sections/ExportDialog.qml</file>

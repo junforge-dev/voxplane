@@ -95,6 +95,8 @@ def test_export_help_long_result_link_and_measurement_instructions(sidebar_scene
     assert link.property('contentItem').property('truncated')
     calls = []
     monkeypatch.setattr('voxplane.ui.controller.measurement_report_controller.reveal_path', lambda path: calls.append(path) or True)
+    flick = find(window, 'toolDetailFlickable')
+    assert 0 <= link.mapToItem(flick, QPointF()).y() <= flick.height() - link.height()
     click(window, link)
     assert calls == [str(path)]
     assert window.grabWindow().save(str(tmp_path / 'export-help-links.png'))

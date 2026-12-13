@@ -225,6 +225,10 @@ Flickable {
                         && (!rail.tabController?.playing || group.running)
                         && (!group.bedAction || (!!rail.viewportController?.bedRemovalAvailable && !rail.viewportController?.editBusy))
                         && (!group.playback || group.running || (group.playMode === "phase" ? !!rail.tabController?.phasePlaybackAvailable : !!rail.tabController?.slicePlaybackAvailable))
+                    tooltipText: actionEnabled ? tooltipBody + (shortcutHint ? " (" + shortcutHint + ")" : "")
+                        : tooltipBody + " · " + (!rail.viewportController ? qsTrId("tools.chooseView")
+                            : ToolLabels.unavailable(rail.tabController?.playing, group.playback,
+                                group.playMode === "phase", rail.viewportController?.editBusy))
                     onPressed: {
                         const tool = group.modelData.toolType
                         group.closePopupOnRelease = tool === "pseudocolor" && !rail.paletteUsesToolPanel

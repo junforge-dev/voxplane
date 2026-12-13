@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import "../../../components" as Components
+import "../../../components/ScrollFocus.js" as ScrollFocus
 import "../../../theme"
 import "../../settings" as Settings
 import "../components" as PanelComponents
@@ -33,6 +34,25 @@ ColumnLayout {
     Components.DelayedActivity { id: imageFeedback; active: root.visible && (root.exportController?.busy ?? false) }
     Components.DelayedActivity { id: reportFeedback; active: root.visible && (root.report?.busy ?? false) }
     Components.DelayedActivity { id: resultFeedback; active: root.visible && (root.dicomResults?.busy ?? false) }
+    // Long paths and localized scope notes can push results below the fold.
+    // Reveal newly written files without taking keyboard focus from a button.
+    component ExportPath: Components.AppLinkButton {
+        id: resultLink
+        Layout.fillWidth: true
+        visible: text !== ""
+        tooltip: (Qt.platform.os === "osx" ? qsTrId("text.1014") : qsTrId("text.1015")) + "\n" + text
+        onTextChanged: if (text) revealTimer.restart()
+        Timer {
+            id: revealTimer
+            interval: 32 // Wait for ColumnLayout and the parent clip to resize.
+            onTriggered: {
+                if (!resultLink.visible) return
+                let view = resultLink.parent
+                while (view && !(view instanceof Flickable)) view = view.parent
+                if (view) ScrollFocus.reveal(view, resultLink)
+            }
+        }
+    }
     component ExportOption: Components.AppCheckBox {
         Layout.fillWidth: true
         Layout.minimumWidth: 0
@@ -69,15 +89,18 @@ ColumnLayout {
     ExportOption {
         id: anonymous
         objectName: "viewportExportAnonymous"
-        text: qsTrId("text.0141")
+        text: qsTrId("export.hideIdentityScope")
         checked: root.screenshotDraft.anonymous ?? true
         onToggled: root.screenshotDraft = Object.assign({}, root.screenshotDraft, {anonymous: checked})
     }
     Text {
         Layout.fillWidth: true
-        visible: anonymous.checked && !screenshotOptionsToggle.checked
-        text: qsTrId("screenshot.anonymousHint")
-        color: Theme.textMuted
+        objectName: "exportActualScope"
+        text: I18n.format(qsTrId("export.imageScope"), {
+            format: root.screenshotDraft.format === "jpeg" ? "JPEG" : "PNG",
+            target: qsTrId(root.screenshotDraft.scope === "tab" ? "screenshot.tab" : "screenshot.viewport")
+        }) + "\n" + qsTrId(anonymous.checked ? "export.maskedScope" : "export.identifiedScope")
+        color: anonymous.checked ? Theme.textSecondary : Theme.warningColor
         wrapMode: Text.Wrap
         font.pixelSize: 12
     }
@@ -139,7 +162,7 @@ ColumnLayout {
         objectName: "pngUnavailableReason"
         Layout.fillWidth: true
         visible: !!root.exportController && !root.exportController.busy && !root.exportController.canExportPng
-        text: qsTrId("text.0460")
+        text: qsTrId("export.waitForImage")
         wrapMode: Text.Wrap
         font.pixelSize: 12
         color: Theme.textMuted
@@ -160,12 +183,9 @@ ColumnLayout {
         font.pixelSize: 12
         color: root.exportController && root.exportController.isError ? Theme.dangerColor : Theme.textSecondary
     }
-    Components.AppLinkButton {
+    ExportPath {
         objectName: "exportResultPath"
-        Layout.fillWidth: true
         text: root.exportController?.resultPath ?? ""
-        visible: text !== ""
-        tooltip: (Qt.platform.os === "osx" ? qsTrId("text.1014") : qsTrId("text.1015")) + "\n" + text
         onClicked: root.exportController.openResultLocation()
     }
     Components.AppButton {
@@ -182,6 +202,14 @@ ColumnLayout {
         Accessible.name: qsTrId("export.reportScope")
         model: [qsTrId("report.currentTab"), qsTrId("report.currentStudy"), qsTrId("report.allTabs")]
         enabled: !root.report?.busy
+    }
+    Text {
+        objectName: "exportReportIdentity"
+        Layout.fillWidth: true
+        text: qsTrId(anonymous.checked ? "export.csvMasked" : "export.csvIdentified")
+        color: anonymous.checked ? Theme.textSecondary : Theme.warningColor
+        wrapMode: Text.Wrap
+        font.pixelSize: 12
     }
     GridLayout {
         Layout.fillWidth: true
@@ -224,12 +252,9 @@ ColumnLayout {
         font.pixelSize: 12
         color: root.report?.isError ? Theme.dangerColor : Theme.textSecondary
     }
-    Components.AppLinkButton {
+    ExportPath {
         objectName: "measurementReportResultPath"
-        Layout.fillWidth: true
         text: root.report?.resultPath ?? ""
-        visible: text !== ""
-        tooltip: (Qt.platform.os === "osx" ? qsTrId("text.1014") : qsTrId("text.1015")) + "\n" + text
         onClicked: root.report.openResultLocation()
     }
     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.borderDefault }
@@ -288,11 +313,9 @@ ColumnLayout {
         visible: resultFeedback.showing
         onClicked: root.dicomResults.cancel()
     }
-    Components.AppLinkButton {
+    ExportPath {
         objectName: "dicomResultsPath"
-        Layout.fillWidth: true
         text: root.dicomResults?.resultPath ?? ""
-        visible: text !== ""
         onClicked: root.dicomResults.openResultLocation()
     }
 }

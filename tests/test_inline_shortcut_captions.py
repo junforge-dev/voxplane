@@ -7,7 +7,7 @@ from qt_pointer import move_pointer
 from test_dicom_tags import qt_app, wait_until
 from test_input_settings_qml import reading_scene
 from test_series_sidebar import sidebar_scene
-from test_tag_qml import click, descendants, find
+from test_tag_qml import click, descendants, find, settled_point
 
 
 def caption(button, name):
@@ -41,10 +41,13 @@ def test_wide_and_compact_captions_preserve_name_and_shortcut_scope(sidebar_scen
     assert child.parentItem().property('tooltipText').endswith('(P)')
     # The compact button omits its key: hover must actually expose it.
     rail = find(window, 'compactToolRail')
-    # Shortcut activation scrolls the rail to the group on the next layout pass.
-    wait_until(lambda: 0 <= child.mapToItem(rail, QPointF()).y() <= rail.height() - child.height())
+    # The new buttons can be inside the visible rail before the nested columns
+    # lay them out. Move once to the final position, as we do for a real click.
+    point = settled_point(child, ready=lambda: (
+        0 <= child.mapToItem(rail, QPointF()).y() <= rail.height() - child.height()
+    ))
     action_item = child.parentItem()
-    move_pointer(window, child.mapToScene(QPointF(child.width() / 2, child.height() / 2)).toPoint())
+    move_pointer(window, point)
     wait_until(lambda: action_item.property('tooltipVisible'))
     tip = action_item.findChild(QObject, 'toolbarTooltip')
     assert tip.property('contentItem').property('text') == action_item.property('tooltipText')

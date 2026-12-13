@@ -10,11 +10,11 @@
 
 A cross-platform DICOM workspace for CT, MR, and PET viewing, reconstruction, fusion, measurement, and segmentation. Includes **local AI multi-organ and renal cyst segmentation (TotalSegmentator), lung nodule detection (MONAI), and 14-feature CT lesion radiomics (PyRadiomics)**, with results ready to review, refine, export, and save.
 
-[macOS · Apple Silicon](https://github.com/junforge-dev/voxplane/releases/download/v2.9.0/VoxPlane-2.9.0-macos-arm64.dmg) · [Windows · Installer](https://github.com/junforge-dev/voxplane/releases/download/v2.9.0/VoxPlane-2.9.0-windows-x64-setup.exe) · [Windows · Portable](https://github.com/junforge-dev/voxplane/releases/download/v2.9.0/VoxPlane-2.9.0-windows-x64-portable.exe) · [Releases](https://github.com/junforge-dev/voxplane/releases)
+[macOS · Apple Silicon](https://github.com/junforge-dev/voxplane/releases/download/v2.10.0/VoxPlane-2.10.0-macos-arm64.dmg) · [Windows · Installer](https://github.com/junforge-dev/voxplane/releases/download/v2.10.0/VoxPlane-2.10.0-windows-x64-setup.exe) · [Windows · Portable](https://github.com/junforge-dev/voxplane/releases/download/v2.10.0/VoxPlane-2.10.0-windows-x64-portable.exe) · [Releases](https://github.com/junforge-dev/voxplane/releases)
 
-[2.10.0 candidate notes](docs/releases/v2.10.0.md) · [Watch the 60-second demo](docs/manual-site/voxplane-en.mp4)
+[2.10.0 release notes](docs/releases/v2.10.0.md) · [Watch the 60-second demo](docs/manual-site/voxplane-en.mp4)
 
-The downloads above are the public 2.9.0 builds.
+**Before installing on macOS**  The 2.10.0 build requires Apple silicon. It is ad-hoc signed and has no Apple notarization. Back up workspaces and keep the original images before upgrading.
 
 ## Architecture and Ecosystem
 

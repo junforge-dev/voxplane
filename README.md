@@ -10,11 +10,11 @@
 
 面向 CT、MR 与 PET 的跨平台 DICOM 工作台，集阅片、三维重建、影像融合与测量分割于一体。支持 **本地 AI 多器官与肾囊肿分割（TotalSegmentator）、肺结节检测（MONAI）与 14 项病灶影像组学（PyRadiomics）**，结果可直接核查、精修、导出和保存。
 
-[macOS · Apple Silicon](https://github.com/junforge-dev/voxplane/releases/download/v2.9.0/VoxPlane-2.9.0-macos-arm64.dmg) · [Windows · 安装版](https://github.com/junforge-dev/voxplane/releases/download/v2.9.0/VoxPlane-2.9.0-windows-x64-setup.exe) · [Windows · 便携版](https://github.com/junforge-dev/voxplane/releases/download/v2.9.0/VoxPlane-2.9.0-windows-x64-portable.exe) · [版本记录](https://github.com/junforge-dev/voxplane/releases)
+[macOS · Apple Silicon](https://github.com/junforge-dev/voxplane/releases/download/v2.10.0/VoxPlane-2.10.0-macos-arm64.dmg) · [Windows · 安装版](https://github.com/junforge-dev/voxplane/releases/download/v2.10.0/VoxPlane-2.10.0-windows-x64-setup.exe) · [Windows · 便携版](https://github.com/junforge-dev/voxplane/releases/download/v2.10.0/VoxPlane-2.10.0-windows-x64-portable.exe) · [版本记录](https://github.com/junforge-dev/voxplane/releases)
 
-[2.10.0 候选版说明](docs/releases/v2.10.0.md) · [观看 60 秒操作演示](docs/manual-site/voxplane-zh.mp4)
+[2.10.0 发布说明](docs/releases/v2.10.0.md) · [观看 60 秒操作演示](docs/manual-site/voxplane-zh.mp4)
 
-上方下载链接仍指向已发布的 2.9.0。
+**Mac 安装须知**　2.10.0 仅支持 Apple 芯片，使用临时签名，未经 Apple 公证。升级前请备份工作区并保留原始影像。
 
 ## 架构与生态
 

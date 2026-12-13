@@ -17,6 +17,7 @@ class ReportPreviewController(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._suggested_path = ''
+        self._guard = None
         self._data = b''
         self._temporary = None
         self._pages = []
@@ -34,6 +35,7 @@ class ReportPreviewController(QObject):
     @Slot()
     def clear(self):
         self._suggested_path = ''
+        self._guard = None
         self._data = b''
         self._pages = []
         if self._temporary:
@@ -42,7 +44,7 @@ class ReportPreviewController(QObject):
         self._error = ''
         self.changed.emit()
 
-    def set_pdf(self, data, *, suggested_path=None):
+    def set_pdf(self, data, *, suggested_path=None, guard=None):
         self.clear()
         self._suggested_path = str(suggested_path or localize(_msg('text.0396', value1='pdf')))
         document = QPdfDocument(self)
@@ -74,6 +76,7 @@ class ReportPreviewController(QObject):
                 # Windows. Release it before cleanup or a reentrant changed slot.
                 document.close()
                 delete(document)
+            self._guard = guard
             self._data = bytes(data)
             self.changed.emit()
             return True
@@ -86,8 +89,15 @@ class ReportPreviewController(QObject):
     def save_to(self, path):
         if not self._data: return False
         try:
+            if self._guard:
+                self._guard()
             atomic_write(Path(path), self._data)
             return True
+        except ValueError as exc:
+            from voxplane.i18n import error_message
+            self._error = localize(error_message(exc))
+            self.changed.emit()
+            return False
         except OSError as exc:
             self._error = str(exc)
             self.changed.emit()

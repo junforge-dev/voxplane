@@ -17,7 +17,8 @@ from voxplane.qt_export.measurement_report import csv_bytes, pdf_bytes
 from voxplane.core.mtf_quality import actual_method_text
 from voxplane.core.ramp_fwhm import ramp_slice_thickness
 from voxplane.ui.controller.settings_controller import resolve_settings
-from voxplane.core.workspace_state import atomic_write
+from voxplane.core.workspace_state import atomic_write, fingerprint
+from voxplane.ui.workspace_results import evaluate_region, region_metrics, result_id
 from voxplane.model.measure import LengthMeasurement, AngleMeasurement, RoiMeasurement
 from voxplane.ui.file_location import reveal_path
 from voxplane.i18n.widgets import QFileDialog
@@ -89,6 +90,8 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                 kind = "angle" if isinstance(item, AngleMeasurement) else str(item.kind)
                 row = base(item.series_uid, role, kind, item.slice_index,
                            measure.frame_for(mid), item.sop_instance_uid)
+                row["result_id"] = result_id(kind, mid)
+                row["revision"] = fingerprint((item, measure.source(mid), measure.presentation(mid))).hex()
                 if isinstance(item, LengthMeasurement) and kind in ("length", "curve"):
                     row["length_mm"] = item.length_mm
                 elif isinstance(item, AngleMeasurement): row["angle_deg"] = item.angle
@@ -113,6 +116,8 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                 for record in controller.completed_records:
                     roi, result = record["roi"], record["presented"]
                     row = base(roi.series_uid, role, kind, roi.slice_index, record["frame"], roi.sop_instance_uid)
+                    row["result_id"] = result_id(kind, roi.measurement_id)
+                    row["revision"] = fingerprint((roi, record.get("fingerprint"), record.get("timestamp"))).hex()
                     row.update(actual_method=actual_method_text(result.analysis_method),
                                profile_warnings=record["warnings"])
                     if kind == "MTF":
@@ -133,6 +138,8 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                             "frameIndex": record.get("source", {}).get("frameIndex")}, analysis=True)
             for item in view._text_annotation_controller._annotations.values():
                 row = base(view.viewport_config.series_uid, role, "text", item.slice_index, item.frame_key)
+                row["result_id"] = result_id("text", item.annotation_id)
+                row["revision"] = fingerprint(item).hex()
                 row["text"] = "" if anonymous else item.text
                 rows.append(row)
         voi = getattr(tab, "_voi_controller", None)
@@ -155,9 +162,11 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                     if phase_identifier not in catalog_identifiers:
                         raise ValueError(_msg("results.changedSource"))
                     row["phase"] = catalog_identifiers.index(phase_identifier) + 1
+                row["result_id"] = result_id(item["kind"], item["id"])
+                row["revision"] = fingerprint((item, phase_identifier)).hex()
                 row["unit"] = item["unitLabel"]
                 if result is not None:
-                    _region_metrics(row, result)
+                    row.update(region_metrics(result))
                 elif region_jobs is not None:
                     # Own mutable masks and metadata before edits, deletion,
                     # phase changes or tab closure can affect this report.
@@ -169,17 +178,8 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
     return rows, pictures, sources
 
 
-def _region_metrics(row, result):
-    row.update(threshold=result.threshold,
-               volume_cm3=result.metrics["volume"], pixel_count=result.metrics["count"],
-               mean=result.metrics["mean"], std=result.metrics["sd"],
-               minimum=result.metrics["minimum"], maximum=result.metrics["maximum"])
-
-
 def evaluate_report_regions(jobs, catalog, cancelled):
     """Complete frozen region rows without touching live views or their cache."""
-    from voxplane.core.mpr_voi import evaluate_voi
-    from voxplane.core.segmentation_masks import evaluate_mask
     from voxplane.core.volume_manager import VolumeManager
     from voxplane.core.render_cancellation import render_cancellation, check_render_cancelled
 
@@ -189,14 +189,9 @@ def evaluate_report_regions(jobs, catalog, cancelled):
             check_render_cancelled()
             series = catalog.get_series(record["series"])
             volume = volumes.get_or_build(series, phase_identifier).in_unit(record["unit"])
-            if "mask" in record:
-                result = evaluate_mask(volume, record)
-            else:
-                result = evaluate_voi(volume, record["region"],
-                    threshold=record["threshold"] if record["kind"] == "segmentation" else None,
-                    percent=record["percent"], pet=record["pet"])
+            result = evaluate_region(volume, record)
             check_render_cancelled()
-            _region_metrics(row, result)
+            row.update(region_metrics(result))
 
 
 def report_images(pictures):
@@ -271,6 +266,7 @@ class MeasurementReportController(QObject):
         self._preview = ReportPreviewController(self)
         self.previewReady.connect(self._accept_preview)
         self._selection_rows = None
+        self._preview_guard = None
         self.workspace, self.catalog = workspace, catalog
         self._settings_controller = resolve_settings(parent)
         self._busy = self._error = self._closed = False
@@ -288,7 +284,7 @@ class MeasurementReportController(QObject):
         if not self._closed and not self._cancel.is_set():
             from voxplane.i18n.messages import localize
             path = Path(self._settings_controller.exportDirectory) / localize(_msg('text.0396', value1='pdf'))
-            self._preview.set_pdf(data, suggested_path=path)
+            self._preview.set_pdf(data, suggested_path=path, guard=self._preview_guard)
 
     def _current_study_rows(self, rows):
         view = self.workspace.activeViewport
@@ -388,11 +384,22 @@ class MeasurementReportController(QObject):
                 study_ids = {r["id"] for r in study_rows}
             else:
                 study_ids = {r["id"] for r in rows}
-            if selected_ids:
+            if selected_ids or path is None:
                 current, _, _ = capture_results(self.workspace, self.catalog, all_tabs=all_tabs, anonymous=True, region_jobs=[])
                 if current_study: current = self._current_study_rows(current)
-                if self._selection_rows is None or current != self._selection_rows:
-                    raise ValueError('Results changed; refresh the result selection')
+                if selected_ids and (self._selection_rows is None or current != self._selection_rows):
+                    raise ValueError(_msg("inventory.changed"))
+            self._preview_guard = None
+            if path is None:
+                frozen = deepcopy(current)
+                def check_preview():
+                    current_rows, _, _ = capture_results(self.workspace, self.catalog,
+                        all_tabs=all_tabs, anonymous=True, region_jobs=[])
+                    if current_study:
+                        current_rows = self._current_study_rows(current_rows)
+                    if current_rows != frozen:
+                        raise ValueError(_msg("inventory.changed"))
+                self._preview_guard = check_preview
             if selected_ids or current_study:
                 selected = set(selected_ids) if selected_ids else study_ids
                 if selected - study_ids:
@@ -409,6 +416,11 @@ class MeasurementReportController(QObject):
         except ValueError as error:
             self._finish(error_message(error), True)
             return False
+        return self._submit_report(path, rows, pictures, sources, region_jobs, format,
+                                   anonymous, options, content)
+
+    def _submit_report(self, path, rows, pictures, sources, region_jobs, format, anonymous, options, content,
+                       *, research=False):
         from voxplane.application.series_catalog import SeriesCatalog
         catalog = SeriesCatalog()
         catalog._series_by_uid = self.catalog.snapshot()
@@ -438,7 +450,18 @@ class MeasurementReportController(QObject):
                 rendered, warnings = render_references(pictures, catalog, self._cancel, self.progressChanged.emit)
             if self._cancel.is_set():
                 raise InterruptedError()
-            data = csv_bytes(rows, translations=translations, decimal_places=decimal_places) if format == "csv" else pdf_bytes(rows, anonymous=anonymous, images=report_images(rendered), translations=translations, decimal_places=decimal_places, options=options, content=content)
+            images = report_images(rendered)
+            if research:
+                from voxplane.qt_export.workspace_results import verify_volumes, research_csv
+                if warnings:
+                    raise ValueError(_msg("inventory.changed"))
+                images.extend(verify_volumes(rows, catalog, self._cancel, options["includeImages"]))
+            if format == "csv":
+                data = (research_csv(rows) if research else
+                        csv_bytes(rows, translations=translations, decimal_places=decimal_places))
+            else:
+                data = pdf_bytes(rows, anonymous=anonymous, images=images, translations=translations,
+                                 decimal_places=decimal_places, options=options, content=content)
             with self._write_lock:
                 if self._cancel.is_set():
                     raise InterruptedError()

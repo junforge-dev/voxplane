@@ -193,6 +193,27 @@ def _validate_tag_browser(state, instances):
         raise ValueError(_msg('text.0222'))
 
 
+def _validate_region_summaries(summaries):
+    from math import isfinite
+    fields = {"pixel_count", "volume_cm3", "threshold", "mean", "std", "minimum", "maximum"}
+    if not isinstance(summaries, dict):
+        raise ValueError(_msg("text.0225"))
+    for summary in summaries.values():
+        if not isinstance(summary, dict) or not _valid_digest(summary.get("revision")):
+            raise ValueError(_msg("text.0225"))
+        source, metrics = summary.get("source"), summary.get("metrics")
+        if (not isinstance(summary.get("version"), str) or not isinstance(summary.get("fingerprint"), str)
+                or not isinstance(source, dict) or not _valid_digest(source.get("mask_sha256"))
+                or not all(isinstance(source.get(k), list) and len(source[k]) == 3
+                           and all(type(n) is int and n >= 0 for n in source[k])
+                           for k in ("mask_shape_kji", "mask_offset_kji"))
+                or not isinstance(metrics, dict) or set(metrics) != fields
+                or type(metrics["pixel_count"]) is not int or metrics["pixel_count"] < 0
+                or any(v is not None and (type(v) not in (float, int) or not isfinite(v))
+                       for v in metrics.values())):
+            raise ValueError(_msg("text.0225"))
+
+
 def _validate_tab(tab):
     from voxplane.model import ViewportState, MprState, MprProjectionSettings, WindowLevelChange
     from voxplane.model.measure import LengthMeasurement, AngleMeasurement, RoiMeasurement
@@ -200,6 +221,7 @@ def _validate_tab(tab):
     if "closedId" in tab and (not isinstance(tab["closedId"], str)
                                or not 1 <= len(tab["closedId"]) <= 4096):
         raise ValueError(_msg('text.0221'))
+    _validate_region_summaries(tab.get("regionResults", {}))
     if "ctAnalysis" in tab:
         from voxplane.core.ct_analysis_state import validate_state
         if tab["type"] not in ("mpr", "4d"):

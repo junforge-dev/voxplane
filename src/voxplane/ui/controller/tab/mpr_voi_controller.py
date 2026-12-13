@@ -40,6 +40,7 @@ class MprVoiController(QObject):
         self._phase_ready = True
         self.sources = {}
         self.evaluations = {}
+        self._region_summaries = {}
         self._overlay_cache = {}
         self._contour_cache = {}
         self._mask_renderer = SegmentationOverlayRenderer()
@@ -352,6 +353,9 @@ class MprVoiController(QObject):
         if self._phase == phase and self._phase_ready == ready:
             return
         self.cancel()
+        if self.evaluations:
+            from voxplane.ui.workspace_results import region_summaries
+            self._region_summaries = region_summaries(self)
         if self._phase != phase:
             self.sources.clear()
         self._phase, self._phase_ready = phase, ready

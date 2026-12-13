@@ -674,10 +674,14 @@ class WorkspaceDocumentController(QObject):
         self.workspace._session_only_closed.clear()
         self.workspace._closed_tab_snapshots = {
             tab["closedId"]: dumps({k: v for k, v in tab.items() if k != "closedId"})
-            for tab in doc["tabs"] if "closedId" in tab
-            and (tab["type"] == "cpr" or all(uid in available for uid in tab["series"]))}
+            for tab in doc["tabs"] if "closedId" in tab}
         for tab in doc["tabs"]:
-            if tab["type"] == "cpr" and "closedId" not in tab and any(uid not in available for uid in tab["series"]):
+            # Partial restore keeps committed results with their original references.
+            # Never attach them to a different series to make a result appear usable.
+            edits = tab.get("edits", {})
+            retained = (tab["type"] == "cpr" or tab.get("ctAnalysis") or edits.get("voi")
+                        or any(v.get("measurements") or v.get("annotations") for v in edits.get("views", {}).values()))
+            if retained and "closedId" not in tab and any(uid not in available for uid in tab["series"]):
                 self.workspace._closed_tab_snapshots[str(uuid4())] = dumps(tab)
         self._load_queue = [(index, tab) for index, tab in enumerate(doc["tabs"])
                             if "closedId" not in tab and all(uid in available for uid in tab["series"])]

@@ -64,6 +64,18 @@ Rectangle {
                 documentController: centerPanel.documentController
             }
             Components.AppButton {
+                objectName: "openWorkspaceResults"
+                visible: typeof appController !== "undefined" && !!appController.workspaceResults
+                enabled: !(centerPanel.documentController?.restoring ?? false)
+                compact: true
+                Layout.preferredHeight: 32
+                iconName: "cpr-results"
+                text: qsTrId("inventory.entry")
+                Accessible.name: qsTrId("inventory.title")
+                hintText: Accessible.name
+                onClicked: resultsDialog.active = true
+            }
+            Components.AppButton {
                 id: maximizeButton
                 objectName: "toggleViewportMaximize"
                 visible: centerPanel.canMaximizeViewport
@@ -265,6 +277,18 @@ Rectangle {
         ViewportSection.MontageViewport {
             viewportController: centerPanel.workspaceController.activeTab?.activeViewport ?? null
         }
+    }
+
+    Loader {
+        id: resultsDialog
+        active: false
+        sourceComponent: WorkspaceResultsDialog {
+            controller: appController.workspaceResults
+            nativePopup: centerPanel.workspaceController.activeTabType === "3d"
+                || centerPanel.workspaceController.activeTab?.mprLayout?.layout === "quad"
+            onClosed: resultsDialog.active = false
+        }
+        onLoaded: item.open()
     }
 
     WorkspaceEmptyState {

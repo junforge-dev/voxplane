@@ -58,6 +58,14 @@ Thank you to everyone who contributes to and supports VoxPlane.
 | Analysis and export | CT water phantom QA/circular ROIs, point-source MTF, ramp FWHM and slice thickness; PNG, DICOM (preserving `StackID`/`ConvolutionKernel` when anonymized), unified-scope CSV/PDF, SEG/SR, and NRRD. |
 | Workspaces and preferences | Tabs, detached windows, create/save/recover, retained results from closed tabs, themes, full zh-CN / en-US / pt-BR localization, input/display settings, and an offline manual. Supports toolbar ordering, active indicators inside "More", preset favorites, and reading-area maximization. |
 
+## Reading and research tools in the development build
+
+These changes have been integrated locally and are awaiting release. See the [roadmap](docs/roadmap.md) for the planned sequence.
+
+- **2.11 Reading** — Search [Settings](docs/display-settings.md) for window width, PET, privacy or decimal places. A manually chosen palette stays in place until you opt back into defaults. Resetting window presets keeps custom entries. Failed saves can be retried.
+- **2.12 Workspace results** — Open [Results](docs/workspaces.md#工作区结果) on the tab bar to find measurements, segmentations, VOIs and existing CT analyses, including records in closed tabs. Locate the source image, preview a PDF or export selected records as [research CSV](docs/workspace-results-v1.md).
+- **2.13 CT batch statistics** — Select reviewed CT segmentations or VOIs, or import the [sample manifest](docs/examples/ct-batch/manifest.csv). [Check inputs and run](docs/ct-batch.md) to create a table, field dictionary, run manifest and failure list. Interrupted runs can resume. Fourteen radiomics features are optional. Study codes remain linkable locally.
+
 ## Display and export presets
 
 Configure **initial display, screenshots, and reports** with live previews. Source window values are the default, and templates show exact WW / WL values. Review screenshot size, overlays, and privacy before saving the actual output. Configure report paper, orientation, content, and attribution with enlarged page previews. Presets apply to subsequent operations without overwriting current viewports.
@@ -240,7 +248,7 @@ Import source DICOM images on the left and associated SEG / NRRD masks through *
 
 Drag tabs into detached windows or move them between windows. Workspaces preserve image references, layouts, measurements, segmentation masks, analysis results, selected tools, and refinement settings, with automatic recovery. Opening a series activates an existing tab of the same view type and preserves its reading state, or creates a tab if none matches. If you close a tab accidentally, choose **Reopen closed tab** from the tab-bar context menu, or press Ctrl+Shift+T / ⇧⌘T. The session remembers the last 20 closed, fully loaded reading tabs without edits. Workspace files retain completed editing results from closed tabs. Exiting prompts to save workspace changes. Keep source files available: workspaces store references and results, not source pixels, unfinished drafts, or undo history. Choose a fixed theme or follow the system appearance. Use local JSON language packs and window presets, an offline manual, feedback, and optional startup update checks.
 
-The built-in manual keeps search, instructions, shortcuts and zoomable screenshots available offline. Choose **Watch demo online** to open the matching step in your browser. For offline animations, download the bilingual ZIP from the [online manual](https://junforge-dev.github.io/voxplane/en/), extract it and open `index.html` in a browser.
+The development build keeps search, instructions, shortcuts and zoomable screenshots available offline. Choose **Watch demo online** to open the matching step in the [online manual](https://junforge-dev.github.io/voxplane/en/). For offline animations, [build the bilingual ZIP locally](docs/manual.md#阅读方式), extract it and open `index.html` in a browser. The public download is planned for the next release.
 
 ![Offline manual and workflow demos](docs/screenshots/en/78-manual-tasks-voxplane-2.7.0.png)
 

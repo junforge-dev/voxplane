@@ -37,6 +37,9 @@ def test_setting_task_navigation_restores_terms_and_position(sidebar_scene, loca
     window, app, tab = reading_scene(sidebar_scene)
     workspace = app.workspaceController
     workspace.openSettings()
+    feedback = find(window, "settingsFeedback")
+    wait_until(lambda: feedback.width() > 0)
+    assert feedback.property("displayedButtonCaption") == feedback.property("text")
     settings.setValue("layout", "settingsCollapsedGroups", ["measurement-cards", "export-screenshot"])
     search_for(window, precision, "setting-measurement-decimalPlaces")
     assert "measurement-cards" not in settings.values["layout"]["settingsCollapsedGroups"]

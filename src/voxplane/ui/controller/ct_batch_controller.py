@@ -46,6 +46,7 @@ class CtBatchController(QObject):
             feature_list = "  ·  ".join(f"{key.split('_')[-1]} ({unit})" for key, unit in FEATURE_UNITS.items())
         return dict(self._details, featureList=feature_list, status=self._state, error=self._error, busy=self.busy,
                     manifest=self._manifest, output=self._output, features=self._features,
+                    workspaceCopy=Path(self._manifest).parent.parent == self.root / "selections",
                     canCheck=bool(self._manifest and not self.busy),
                     canRun=bool(self._plan and self._plan.jobs and not self._plan.tool_missing
                                 and self._output and not self.busy),
@@ -65,23 +66,33 @@ class CtBatchController(QObject):
         if not self.busy:
             path, _ = QFileDialog.getOpenFileName(None, message("batch.manifest"), "", "CSV (*.csv)")
             if path:
-                self._manifest = path
-                self._reset()
+                self._check_manifest(path)
+
+    def _check_manifest(self, path):
+        if self._manifest and path != self._manifest:
+            self._output = ""
+        self._manifest = path
+        self.preflight()
 
     @Slot(str)
     def loadManifest(self, path):
-        if not self.busy:
-            self._manifest = path
-            self._reset()
+        if path and not self.busy:
+            self._check_manifest(path)
             self.openRequested.emit()
 
     @Slot()
     def chooseOutput(self):
         if not self.busy:
             path = QFileDialog.getExistingDirectory(None, message("batch.output"), self._output)
-            if path:
+            if path and path != self._output:
                 self._output = path
                 self._error = ""
+                if self._run:
+                    # A previous folder and Retry must not masquerade as results
+                    # in the newly chosen destination.
+                    self._run = None
+                    self._state = "ready"
+                    self._details = self._preview(self._plan)
                 self.changed.emit()
 
     @Slot(bool)
@@ -94,7 +105,7 @@ class CtBatchController(QObject):
         """collect(cancel: Event) returns a frozen, private workspace CSV path."""
         if self.busy or self._closed:
             return False
-        self._manifest = ""
+        self._manifest = self._output = ""
         self._reset()
         self._submit("preparing", collect)
         self.openRequested.emit()
@@ -214,9 +225,11 @@ class CtBatchController(QObject):
                 self._plan = None
                 self._details.clear()
         else:
-            if operation == "preparing":
-                self._manifest = str(result)
-                self._state = "idle"
+            if operation in ("preparing", "checking") and self._cancel.is_set():
+                self._state = "cancelled"
+            elif operation == "preparing":
+                self._check_manifest(str(result))
+                return
             elif operation == "checking":
                 self._plan = result
                 self._state = "ready"

@@ -57,6 +57,7 @@ def _display(row, places):
 class WorkspaceResultsController(QObject):
     changed = Signal()
     selectionChanged = Signal()
+    errorChanged = Signal()
     batchRequested = Signal(object)
     _translated = Signal()
 
@@ -91,9 +92,15 @@ class WorkspaceResultsController(QObject):
         counts = Counter(row["status"] for row in self._rows if row["status"] != "ready")
         return "  ·  ".join(f"{localize(message('inventory.' + state))} {count}" for state, count in counts.items())
 
-    @translated_property(str, notify=_translated, notify_name="_translated", source_notify="changed")
+    @translated_property(str, notify=errorChanged, notify_name="errorChanged")
     def error(self):
         return self._error
+
+    def _set_error(self, value):
+        # Feedback changes must not rebuild the list and reset filter or row focus.
+        if self._error != value:
+            self._error = value
+            self.errorChanged.emit()
 
     @Property("QStringList", notify=selectionChanged)
     def selectedIds(self):
@@ -107,7 +114,8 @@ class WorkspaceResultsController(QObject):
 
     @Slot()
     def release(self):
-        self._rows, self._selected, self._error = [], [], ""
+        self._rows, self._selected = [], []
+        self._set_error("")
         self._report.cancelPreview()
         if not self._report.busy:
             self._report._finish("", False)
@@ -121,13 +129,19 @@ class WorkspaceResultsController(QObject):
         try:
             self._rows = collect_results(self.workspace, self.catalog, scope)
         except (ValueError, KeyError, TypeError, OSError):
-            self._error = message("inventory.changed")
+            self._set_error(message("inventory.changed"))
         self.changed.emit()
 
     @Slot("QStringList")
     def select(self, ids):
         allowed = {row["result_id"] for row in self._rows if row["status"] == "ready"}
-        self._selected = list(dict.fromkeys(key for key in ids if key in allowed))
+        selection = list(dict.fromkeys(key for key in ids if key in allowed))
+        if selection == self._selected:
+            return
+        self._selected = selection
+        self._set_error("")
+        if not self._report.busy and self._report.message:
+            self._report._finish("", False)
         self.selectionChanged.emit()
 
     def selected_results(self):
@@ -157,8 +171,7 @@ class WorkspaceResultsController(QObject):
             if getattr(getattr(self.app, "ctBatchController", None), "busy", False):
                 return False
         except ValueError as error:
-            self._error = error_message(error)
-            self.changed.emit()
+            self._set_error(error_message(error))
             return False
         self.batchRequested.emit(selected)
         return True
@@ -180,7 +193,7 @@ class WorkspaceResultsController(QObject):
             return False
         if format == "pdf":
             report.previewController.clear()
-        self._error = ""
+        self._set_error("")
         try:
             rows = deepcopy(self.selected_results())
             if format not in ("csv", "pdf"):
@@ -211,8 +224,7 @@ class WorkspaceResultsController(QObject):
             return report._submit_report(path, rows, pictures, sources, [], format, True,
                                          {"anonymous": True, "includeImages": include_images}, {}, research=True)
         except (ValueError, OSError) as error:
-            self._error = error_message(error)
-            self.changed.emit()
+            self._set_error(error_message(error))
             return False
 
     @Slot(str, result=bool)
@@ -232,8 +244,7 @@ class WorkspaceResultsController(QObject):
     def _failed(self):
         self._poll.stop()
         self._target = None
-        self._error = message("results.locationUnavailable")
-        self.changed.emit()
+        self._set_error(message("results.locationUnavailable"))
         return False
 
     @Slot()

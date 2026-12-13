@@ -289,9 +289,19 @@ Rectangle {
                 }
                 Rectangle { Layout.fillWidth: true; height: 1; color: Theme.dividerColor }
                 Components.AppButton {
+                    id: feedback
                     objectName: "settingsFeedback"
                     Layout.fillWidth: true
-                    text: qsTrId("feedback.title")
+                    compact: true
+                    hintText: qsTrId("feedback.title")
+                    Accessible.name: hintText
+                    TextMetrics {
+                        id: feedbackLabel
+                        font.pixelSize: feedback.fontPixelSize
+                        text: feedback.hintText
+                    }
+                    text: availableWidth >= Math.ceil(feedbackLabel.advanceWidth) + iconSize + 7
+                        ? hintText : qsTrId("feedback.short")
                     iconName: "feedback"
                     normalColor: "transparent"
                     onClicked: appController.feedbackController.show()

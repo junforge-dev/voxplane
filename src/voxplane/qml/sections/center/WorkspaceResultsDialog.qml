@@ -13,6 +13,7 @@ Components.AppDialog {
     readonly property var preview: report.previewController
     readonly property var records: controller.rows
     readonly property var selected: controller.selectedIds
+    readonly property var selectedKeys: new Set(selected)
     readonly property bool narrow: width < 740
     readonly property var listed: {
         const rows = records.filter(r => (series.currentIndex <= 0 || r.series === series.currentText)
@@ -22,9 +23,13 @@ Components.AppDialog {
             rows.sort((a, b) => a.series.localeCompare(b.series) || a.kind.localeCompare(b.kind))
         return rows
     }
-    readonly property bool hasMasks: listed.some(r => r.canBatch && selected.includes(r.key))
-    readonly property bool onlyMasks: hasMasks && !listed.some(r => !r.canBatch && selected.includes(r.key))
-    readonly property string batchHint: qsTrId(onlyMasks ? "inventory.batchHint" : "inventory.batchOnly")
+    readonly property var eligible: listed.filter(r => r.state === "ready")
+    readonly property var masks: eligible.filter(r => r.canBatch)
+    readonly property bool offersBatch: masks.length > 0
+    readonly property bool onlyMasks: selected.length > 0
+        && masks.filter(r => selectedKeys.has(r.key)).length === selected.length
+    readonly property string batchHint: qsTrId(!selected.length ? "inventory.batchSelect"
+        : onlyMasks ? "inventory.batchHint" : "inventory.batchOnly")
     objectName: "workspaceResultsDialog"
     parent: Basic.Overlay.overlay
     anchors.centerIn: parent
@@ -35,9 +40,15 @@ Components.AppDialog {
     titleIcon: "cpr-results"
     defaultButton: null
 
+    function resetFilters() {
+        series.currentIndex = kind.currentIndex = status.currentIndex = 0
+    }
     function refresh() {
         controller.refresh(["study", "tab", "open", "workspace"][scope.currentIndex])
-        series.currentIndex = kind.currentIndex = status.currentIndex = 0
+        resetFilters()
+    }
+    function selectEligible() {
+        controller.select(eligible.map(r => r.key))
     }
     onOpened: {
         scope.currentIndex = appController.workspaceController.activeViewport ? 0 : 3
@@ -53,7 +64,11 @@ Components.AppDialog {
         minimumPopupWidth: 195
         model: [caption].concat([...new Set(dialog.records.map(row => row[field]))])
         Accessible.name: caption
-        onActivated: dialog.controller.select([])
+        // Never keep an invisible export target or silently reselect it on reset.
+        onActivated: {
+            const visibleKeys = new Set(dialog.listed.map(r => r.key))
+            dialog.controller.select(dialog.selected.filter(key => visibleKeys.has(key)))
+        }
     }
     component Label: Text {
         color: Theme.textSecondary
@@ -64,6 +79,14 @@ Components.AppDialog {
 
     contentItem: ColumnLayout {
         spacing: 10
+        Keys.onPressed: event => {
+            if (!dialog.activeFocus || !list.visible || !list.enabled || !event.matches(StandardKey.SelectAll)
+                    || scope.popup.visible || series.popup.visible || kind.popup.visible || status.popup.visible)
+                return
+            event.accepted = true
+            if (!event.isAutoRepeat)
+                dialog.selectEligible()
+        }
         GridLayout {
             visible: !dialog.preview.ready
             enabled: !dialog.report.busy
@@ -108,9 +131,16 @@ Components.AppDialog {
             Components.AppButton {
                 objectName: "workspaceResultsSelectAll"
                 text: qsTrId("inventory.select")
-                enabled: dialog.listed.some(row => row.state === "ready")
+                enabled: dialog.eligible.length > 0
                 compact: true
-                onClicked: dialog.controller.select(dialog.listed.filter(row => row.state === "ready").map(row => row.key))
+                onClicked: dialog.selectEligible()
+            }
+            Components.AppButton {
+                objectName: "workspaceResultsSelectCT"
+                visible: dialog.offersBatch && dialog.masks.length !== dialog.eligible.length
+                text: qsTrId("inventory.selectCT")
+                compact: true
+                onClicked: dialog.controller.select(dialog.masks.map(r => r.key))
             }
             Components.AppButton {
                 text: qsTrId("inventory.clear")
@@ -146,13 +176,27 @@ Components.AppDialog {
             delegate: Rectangle {
                 id: row
                 required property var modelData
-                readonly property bool selected: dialog.selected.includes(modelData.key)
+                readonly property bool selected: dialog.selectedKeys.has(modelData.key)
                 property bool expanded: false
                 width: list.width - 12
                 height: layout.implicitHeight + 16
                 radius: 5
-                color: selected ? Theme.selectionBackground : Theme.cardBackground
+                color: selected ? (rowHit.containsMouse ? Theme.selectionHover : Theme.selectionBackground)
+                    : rowHit.containsMouse ? Theme.cardBackgroundHover : Theme.cardBackground
                 border.color: selected ? Theme.selectionBorder : Theme.borderDefault
+                // Behind the actual controls so Locate, Details and the checkbox get
+                // their own click. Leave the checkbox as the single keyboard stop.
+                MouseArea {
+                    id: rowHit
+                    anchors.fill: parent
+                    enabled: check.enabled
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        check.forceActiveFocus(Qt.MouseFocusReason)
+                        check.click()
+                    }
+                }
                 ColumnLayout {
                     id: layout
                     anchors.left: parent.left
@@ -163,6 +207,7 @@ Components.AppDialog {
                         Layout.fillWidth: true
                         spacing: 8
                         Components.AppCheckBox {
+                            id: check
                             objectName: "workspaceResultSelect-" + row.modelData.key
                             checked: row.selected
                             enabled: row.modelData.state === "ready"
@@ -240,13 +285,33 @@ Components.AppDialog {
                     }
                 }
             }
-            Label {
+            ColumnLayout {
                 anchors.centerIn: parent
                 width: parent.width * .8
-                horizontalAlignment: Text.AlignHCenter
                 visible: list.count === 0
-                text: qsTrId("inventory.noResults")
-                wrapMode: Text.Wrap
+                spacing: 12
+                Label {
+                    objectName: "workspaceResultsEmpty"
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    text: qsTrId(dialog.records.length ? "inventory.noMatch" : scope.currentIndex === 3
+                        ? "inventory.emptyWorkspace" : "inventory.noResults")
+                    wrapMode: Text.Wrap
+                }
+                Components.AppButton {
+                    objectName: "workspaceResultsExpandScope"
+                    Layout.alignment: Qt.AlignHCenter
+                    visible: dialog.records.length > 0 || scope.currentIndex !== 3
+                    text: qsTrId(dialog.records.length ? "inventory.resetFilters" : "inventory.workspace")
+                    onClicked: {
+                        if (dialog.records.length) {
+                            dialog.resetFilters()
+                        } else {
+                            scope.currentIndex = 3
+                            dialog.refresh()
+                        }
+                    }
+                }
             }
         }
         Basic.ScrollView {
@@ -277,12 +342,12 @@ Components.AppDialog {
             objectName: "workspaceResultExclusions"
             Layout.fillWidth: true
             visible: !dialog.preview.ready && !!dialog.controller.exclusions
-            text: qsTrId("inventory.exclude") + "   " + dialog.controller.exclusions
+            text: qsTrId("inventory.excludeScope") + "   " + dialog.controller.exclusions
             wrapMode: Text.Wrap
         }
         Label {
             Layout.fillWidth: true
-            visible: !dialog.preview.ready && dialog.hasMasks
+            visible: !dialog.preview.ready && dialog.offersBatch
             text: dialog.batchHint
             wrapMode: Text.Wrap
         }
@@ -310,13 +375,13 @@ Components.AppDialog {
                 visible: !dialog.preview.ready
                 enabled: !dialog.report.busy
                 objectName: "workspaceResultImages"
-                text: qsTrId("report.includeImages")
+                text: qsTrId("inventory.pdfImages")
                 Layout.columnSpan: dialog.narrow ? 2 : 1
             }
             Item { Layout.fillWidth: true; visible: !dialog.narrow }
             Components.AppButton {
                 objectName: "workspaceResultsBatch"
-                visible: !dialog.preview.ready && dialog.hasMasks
+                visible: !dialog.preview.ready && dialog.offersBatch
                 enabled: dialog.onlyMasks && !dialog.report.busy && !appController.ctBatchController?.busy
                 hintText: dialog.batchHint
                 text: qsTrId("inventory.batch")

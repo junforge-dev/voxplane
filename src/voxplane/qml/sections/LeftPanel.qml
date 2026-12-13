@@ -637,7 +637,8 @@ Rectangle {
             width: 28
             height: 28
             label: qsTrId("text.0495")
-            tooltipText: qsTrId("text.0495")
+            tooltipText: label + (typeof appController !== "undefined" && appController.shortcutController
+                ? " (" + appController.shortcutController.hint("manual") + ")" : "")
             iconName: "manual"
             iconSize: 18
             checked: leftPanel.workspaceController?.activeTabType === "manual"
@@ -653,7 +654,8 @@ Rectangle {
             width: 28
             height: 28
             label: qsTrId("text.0694")
-            tooltipText: qsTrId("text.0694")
+            tooltipText: label + (typeof appController !== "undefined" && appController.shortcutController
+                ? " (" + appController.shortcutController.hint("settings") + ")" : "")
             iconName: "settings"
             iconSize: 18
             checked: leftPanel.workspaceController && leftPanel.workspaceController.activeTabType === "settings"

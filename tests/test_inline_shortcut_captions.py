@@ -95,3 +95,17 @@ def test_play_and_stop_share_the_actual_reassigned_hint(sidebar_scene):
     QTest.keyClick(window, Qt.Key_F8)
     assert not tab.playing
     assert not sidebar_scene[3], sidebar_scene[3]
+
+
+def test_play_caption_follows_reader_language_without_reassigning_space(sidebar_scene):
+    window, app, tab = reading_scene(sidebar_scene)
+    for locale, name in [('zh-CN', '空格'), ('en-US', 'Space'), ('pt-BR', 'Espaço')]:
+        assert app.languageController.selectLanguage(locale)
+        assert app.shortcutController.hint('play') == name
+        play = find(window, 'primaryTool-play').parentItem()
+        assert play.property('tooltipText').endswith('(' + name + ')')
+    QTest.keyClick(window, Qt.Key_Space)
+    assert tab.playing
+    QTest.keyClick(window, Qt.Key_Space)
+    assert not tab.playing
+    assert not sidebar_scene[3], sidebar_scene[3]

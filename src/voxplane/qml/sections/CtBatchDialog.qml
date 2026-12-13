@@ -17,7 +17,7 @@ Components.AppDialog {
     title: qsTrId("batch.title")
     titleIcon: "cpr-results"
     subtitle: qsTrId("batch.subtitle")
-    defaultButton: checkButton.enabled && !job.canRun ? checkButton : null
+    defaultButton: checkButton.enabled && job.status === "idle" ? checkButton : null
 
     component Label: Text {
         Layout.fillWidth: true
@@ -33,7 +33,9 @@ Components.AppDialog {
         id: choice
         required property string label
         required property string path
+        property string description: ""
         required property string buttonId
+        property bool nextStep: false
         signal choose()
         Layout.fillWidth: true
         spacing: 12
@@ -41,18 +43,20 @@ Components.AppDialog {
             objectName: choice.buttonId
             Layout.preferredWidth: 165
             enabled: !dialog.job.busy
+            actionRole: choice.nextStep ? "primary" : "neutral"
             text: choice.label
             onClicked: choice.choose()
         }
         Label {
-            text: choice.path || "—"
+            objectName: choice.buttonId + "Value"
+            text: choice.description || choice.path || "—"
             color: Theme.textMuted
             wrapMode: Text.NoWrap
             maximumLineCount: 1
             elide: Text.ElideMiddle
             Components.AppToolTip {
                 text: choice.path
-                requested: hover.hovered && parent.truncated
+                requested: hover.hovered && (parent.truncated || !!choice.description)
             }
             HoverHandler { id: hover }
         }
@@ -77,14 +81,23 @@ Components.AppDialog {
                 Choice {
                     label: qsTrId("batch.manifest")
                     path: dialog.job.manifest
+                    description: dialog.job.workspaceCopy ? qsTrId("batch.workspaceCopy") : ""
                     buttonId: "batchManifest"
+                    nextStep: !dialog.job.manifest
                     onChoose: dialog.controller.chooseManifest()
                 }
                 Choice {
                     label: qsTrId("batch.output")
                     path: dialog.job.output
                     buttonId: "batchOutput"
+                    nextStep: !dialog.job.output && dialog.job.ready > 0 && !dialog.job.toolMissing
                     onChoose: dialog.controller.chooseOutput()
+                }
+                Label {
+                    objectName: "batchGettingStarted"
+                    visible: !dialog.job.manifest && !dialog.job.busy
+                    text: qsTrId("batch.gettingStarted")
+                    color: Theme.textPrimary
                 }
                 Label {
                     color: Theme.textMuted
@@ -234,6 +247,8 @@ Components.AppDialog {
                     + I18n.format(qsTrId("batch.progress"), Object.assign(
                         {completedCases: 0, done: 0, reused: 0}, s))
                 if (s.status === "ready" && !s.ready) return qsTrId("batch.empty")
+                if (s.status === "idle" && s.manifest) return qsTrId("batch.recheck")
+                if (s.status === "ready" && s.toolMissing) return qsTrId("batch.needTool")
                 if (s.status === "ready" && !s.output) return qsTrId("batch.needOutput")
                 return qsTrId("batch." + s.status)
             }
@@ -261,6 +276,7 @@ Components.AppDialog {
                 objectName: "batchReveal"
                 visible: !!dialog.job.folder
                 text: qsTrId("batch.reveal")
+                actionRole: "primary"
                 onClicked: dialog.controller.reveal(false)
             },
             Components.AppButton {
@@ -275,7 +291,8 @@ Components.AppDialog {
             objectName: "batchPreflight"
             visible: !dialog.job.busy
             enabled: dialog.job.canCheck
-            text: qsTrId("batch.check")
+            actionRole: enabled && dialog.job.status === "idle" ? "primary" : "neutral"
+            text: qsTrId(dialog.job.status === "ready" ? "batch.checkAgain" : "batch.check")
             onClicked: dialog.controller.preflight()
         }
         Components.AppButton {
@@ -288,8 +305,9 @@ Components.AppDialog {
             objectName: "batchRun"
             visible: !dialog.job.busy
             enabled: dialog.job.canRun
-            text: qsTrId("batch.start")
-            actionRole: "primary"
+            text: qsTrId(dialog.job.folder ? "batch.runAgain" : dialog.job.status === "cancelled"
+                && dialog.job.canRun ? "batch.resume" : "batch.start")
+            actionRole: dialog.job.folder ? "neutral" : "primary"
             onClicked: dialog.controller.start()
         }
         Components.AppButton {

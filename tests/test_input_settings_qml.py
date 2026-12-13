@@ -69,12 +69,45 @@ def test_tool_keys_respect_text_focus_modal_and_remapping(sidebar_scene, tmp_pat
     assert window.grabWindow().save(str(tmp_path/'shortcut-modal.png'))
 
 
+def test_settings_and_manual_shortcuts_respect_reading_focus(sidebar_scene):
+    window, app, tab = reading_scene(sidebar_scene)
+    ws = app.workspaceController
+    click(window, find(window, 'sidebarPatientSearch'))
+    QTest.keyClick(window, Qt.Key_Comma, Qt.ControlModifier)
+    QTest.keyClick(window, Qt.Key_F1)
+    assert ws.activeTab == tab
+    click(window, find(window, 'openWorkspaceResults'))
+    assert window.property('shortcutPopupOpen')
+    QTest.keyClick(window, Qt.Key_Comma, Qt.ControlModifier)
+    QTest.keyClick(window, Qt.Key_F1)
+    assert ws.activeTab == tab
+    QTest.keyClick(window, Qt.Key_Escape)
+    wait_until(lambda: window.property('standardShortcutsAllowed'))
+    click(window, visible_viewport(window))
+    for action, key, modifiers, button in [
+        ('settings', Qt.Key_Comma, Qt.ControlModifier, 'sidebarSettings'),
+        ('manual', Qt.Key_F1, Qt.NoModifier, 'sidebarManual'),
+    ]:
+        hint = app.shortcutController.hint(action)
+        assert hint and hint in find(window, button).parentItem().property('tooltipText')
+        QTest.keyClick(window, key, modifiers)
+        wait_until(lambda: ws.activeTabType == action)
+        assert find(window, button).parentItem().property('checked')
+        QTest.keyClick(window, Qt.Key_W, Qt.ControlModifier)
+        wait_until(lambda: ws.activeTab == tab)
+        assert tab.activeViewport.sliceIndex >= 0
+    assert not sidebar_scene[3], sidebar_scene[3]
+
+
 def test_settings_record_conflicts_privacy_and_scale(sidebar_scene, tmp_path):
     window, app, tab = reading_scene(sidebar_scene)
     app.workspaceController.openSettings()
     app.settingsController.selectCategory('input')
     QTest.qWait(60)
     click(window, find(window,'shortcutRecord-pan'))
+    assert app.shortcutController.recordingAction=='pan'
+    QTest.keyClick(window, Qt.Key_F1)
+    assert app.workspaceController.activeTabType == 'settings'
     assert app.shortcutController.recordingAction=='pan'
     QTest.keyClick(window, Qt.Key_W)
     assert app.settingsController.messageIsError

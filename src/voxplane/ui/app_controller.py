@@ -47,6 +47,7 @@ class AppController(QObject):
         self._appearance_controller = AppearanceController(self._settings_controller, self)
         language_root = Path(settings_path).parent / "languages" if settings_path else (False if settings_path is False else None)
         self._language_controller = LanguageController(self._settings_controller, self, root=language_root)
+        self._language_controller.changed.connect(self._shortcut_controller.refreshLabels)
         self._workspace_controller = WorkspaceController(self._series_catalog,self._image_provider,parent= self)
         self._series_export_controller = SeriesExportController(
             self._series_catalog, self._settings_controller, self,

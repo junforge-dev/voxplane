@@ -40,6 +40,10 @@ def test_sidebar_preview_and_export(sidebar_scene, tmp_path, monkeypatch, locale
     click(window, find(window, entry))
     assert not find(window, "batchRun").isEnabled()
     click(window, find(window, "batchManifest"))
+    wait_until(lambda: not ctl.busy)
+    assert ctl.stateSnapshot["status"] == "ready"
+    assert not find(window, "batchRun").isEnabled()
+    assert "S0001" in find(window, "batchSample").property("text")
     click(window, find(window, "batchOutput"))
     click(window, find(window, "batchFeatures"))
     assert ctl.stateSnapshot["features"]
@@ -71,6 +75,20 @@ def test_sidebar_preview_and_export(sidebar_scene, tmp_path, monkeypatch, locale
         settled_point(item)
         assert 0 <= item.mapToScene(QPointF()).x() <= window.width() - item.width()
     assert window.grabWindow().save(str(tmp_path / f"complete-{locale}.png"))
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(other))
+    click(window, find(window, "batchOutput"))
+    assert ctl.stateSnapshot["output"] == str(other)
+    assert ctl.stateSnapshot["status"] == "ready" and not ctl.stateSnapshot["canRetry"]
+    assert "folder" not in ctl.stateSnapshot and not list(other.iterdir())
+    second = tmp_path / "second.csv"
+    write_manifest(second, rows[:1])
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(second), ""))
+    click(window, find(window, "batchManifest"))
+    wait_until(lambda: not ctl.busy)
+    assert not ctl.stateSnapshot["output"] and not ctl.stateSnapshot["canRun"]
+    assert ctl.stateSnapshot["ready"] == 1
     assert not warnings, warnings
 
 
@@ -83,7 +101,7 @@ def test_workspace_prepare_pause_cancel_restore_retry(sidebar_scene, tmp_path, m
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path))
     (ctl.root / "selections").mkdir(parents=True)
     assert ctl.prepareSelection(lambda cancel: manifest)
-    wait_until(lambda: ctl.stateSnapshot["manifest"] == str(manifest))
+    wait_until(lambda: not ctl.busy and ctl.stateSnapshot["manifest"] == str(manifest))
     opened = []
     monkeypatch.setattr("voxplane.ui.controller.ct_batch_controller.QDesktopServices.openUrl",
                         lambda url: opened.append(url.toLocalFile()) or True)

@@ -31,6 +31,8 @@ ApplicationWindow {
     onShortcutPopupOpenChanged: if (shortcutPopupOpen && shortcutRecording) shortcuts.cancelRecording()
     readonly property bool shortcutRecording: (shortcuts?.recordingAction ?? "").length > 0
     readonly property bool standardShortcutsAllowed: active && !shortcutPopupOpen && !shortcutRecording
+    readonly property bool utilityShortcutsAllowed: standardShortcutsAllowed && !editingText
+        && !documentController?.busy && !windowManager?.dragging
     function isCprPanelControl(item) {
         for (let current = item; current; current = current.parent) {
             if (["cprPanel", "cprBottomActions", "primaryTool-cpr-path"].includes(current.objectName)) return true
@@ -230,6 +232,20 @@ ApplicationWindow {
         enabled: window.standardShortcutsAllowed && !window.editingText
             && (window.documentController?.canReopenClosed ?? false)
         onActivated: window.documentController.reopenLastClosed()
+    }
+    Shortcut {
+        context: Qt.WindowShortcut
+        sequence: window.shortcuts?.fixedSequence("settings") ?? ""
+        enabled: window.utilityShortcutsAllowed
+        autoRepeat: false
+        onActivated: if (window.shortcuts.pointerIdle()) window.workspaceController.openSettings()
+    }
+    Shortcut {
+        context: Qt.WindowShortcut
+        sequence: window.shortcuts?.fixedSequence("manual") ?? ""
+        enabled: window.utilityShortcutsAllowed
+        autoRepeat: false
+        onActivated: if (window.shortcuts.pointerIdle()) window.workspaceController.openManual("")
     }
     Shortcut {
         objectName: "newWorkspaceShortcut"

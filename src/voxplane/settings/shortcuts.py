@@ -52,6 +52,7 @@ FIXED = {'reopenClosedTab': ('workspace.reopenClosed', 'Ctrl+Shift+T'), 'newWork
          'delete': ('input.action.delete', 'Delete'), 'cancel': ('input.action.cancel', 'Esc'),
          'finish': ('input.action.finish', 'Return'), 'close': ('input.action.close', 'Ctrl+W'),
          'compare': ('input.action.compare', 'Ctrl+D'),
+         'settings': ('text.0694', 'Ctrl+,'), 'manual': ('text.0495', 'F1'),
          'maximizeViewport': ('reading.maximizeViewport', 'F12'),
          'nextTab': ('input.action.nextTab', 'Meta+Tab' if sys.platform == 'darwin' else 'Ctrl+Tab'),
          'previousTab': ('input.action.previousTab', 'Meta+Shift+Tab' if sys.platform == 'darwin' else 'Ctrl+Shift+Tab'),
@@ -103,7 +104,7 @@ def validate_bindings(raw):
             result[action] = ''
     reserved = {canonical(v[1]) for v in FIXED.values()} | {canonical(v) for v in (
         'Ctrl+A', 'Ctrl+X', 'Ctrl+Q', 'Ctrl+H', 'Ctrl+M', 'Ctrl+N', 'Ctrl+F', 'Ctrl+P',
-        'Ctrl+Shift+Z', 'Ctrl+Y', 'Ctrl+,', 'Ctrl+Space', 'Ctrl+Shift+3', 'Ctrl+Shift+4', 'Ctrl+Shift+5', 'F1', 'F11', 'F12')}
+        'Ctrl+Shift+Z', 'Ctrl+Y', 'Ctrl+Space', 'Ctrl+Shift+3', 'Ctrl+Shift+4', 'Ctrl+Shift+5', 'F11', 'F12')}
     used = {}
     for action, value in result.items():
         if not isinstance(value, str) or len(value) > 50:

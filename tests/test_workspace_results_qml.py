@@ -2,6 +2,7 @@ import csv
 from pathlib import Path
 import pytest
 
+from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 
 from test_dicom_tags import qt_app, wait_until
@@ -37,6 +38,17 @@ def test_real_panel_selection_preview_export_locate(sidebar_scene, tmp_path, mon
     key = row["key"]
     assert find(window, "workspaceResultTitle-" + key).property("text") == row["title"]
     assert find(window, "workspaceResultStatus-" + key).property("text") == localize(message("inventory.ready"))
+    click(window, find(window, "workspaceResultTitle-" + key))
+    assert ctrl.selectedIds == [key]
+    click(window, find(window, "workspaceResultDetails-" + key))
+    assert ctrl.selectedIds == [key]
+    click(window, find(window, "workspaceResultDetails-" + key))
+    click(window, find(window, "workspaceResultStatus-" + key))
+    assert not ctrl.selectedIds
+    QTest.keyClick(window, Qt.Key_Space)
+    assert ctrl.selectedIds == [key] and not ws.activeTab.playing
+    QTest.keyClick(window, Qt.Key_Space)
+    assert not ctrl.selectedIds
     click(window, find(window, "workspaceResultSelect-" + key))
     assert ctrl.selectedIds == [key]
     assert "1 / 1" in find(window, "workspaceResultCount").property("text")
@@ -67,7 +79,6 @@ def test_real_panel_selection_preview_export_locate(sidebar_scene, tmp_path, mon
 
 def test_unknown_studies_are_separate_in_the_dialog_and_block_a_combined_pdf(sidebar_scene, tmp_path):
     from dataclasses import replace
-    from PySide6.QtCore import Qt
     from voxplane.model import DicomFolderScanSnapshot
 
     window, app, originals, warnings = sidebar_scene
@@ -93,6 +104,16 @@ def test_unknown_studies_are_separate_in_the_dialog_and_block_a_combined_pdf(sid
     QTest.keyClick(window, Qt.Key_End)
     wait_until(lambda: scope.property("currentIndex") == 3 and len(ctrl.rows) == 2)
     assert sum(row["closed"] for row in ctrl.rows) == 1
+    QTest.keyClick(window, Qt.Key_A, Qt.ControlModifier)
+    assert len(ctrl.selectedIds) == 2
+    series = find(window, "workspaceResultsSeries")
+    series.forceActiveFocus()
+    QTest.keyClick(window, Qt.Key_End)
+    wait_until(lambda: series.property("currentIndex") == 2)
+    remaining, = (r for r in ctrl.rows if r["series"] == series.property("currentText"))
+    assert ctrl.selectedIds == [remaining["key"]]
+    QTest.keyClick(window, Qt.Key_Home)
+    assert len(ctrl.selectedIds) == 1
     click(window, find(window, "workspaceResultsSelectAll"))
     assert find(window, "workspaceResultCount").property("text").endswith("2 / 2")
     click(window, find(window, "workspaceResultsPreview"))
@@ -104,4 +125,33 @@ def test_unknown_studies_are_separate_in_the_dialog_and_block_a_combined_pdf(sid
     root.mkdir(parents=True, exist_ok=True)
     QTest.qWait(60)
     assert window.grabWindow().save(str(root / "mixed-patient.png"))
+    click(window, find(window, "workspaceResultTitle-" + ctrl.selectedIds[0]))
+    assert len(ctrl.selectedIds) == 1
+    assert feedback.property("text") == localize(message("inventory.privacy"))
+    click(window, find(window, "workspaceResultsPreview"))
+    wait_until(lambda: not ctrl.report.busy)
+    assert not ctrl.error and ctrl.report.previewController.ready
+    assert find(window, "workspaceResultPreviewPages").isVisible()
+    QTest.keyClick(window, Qt.Key_A, Qt.ControlModifier)
+    assert len(ctrl.selectedIds) == 1
+    assert not warnings, warnings
+
+
+def test_empty_study_can_expand_to_the_saved_results(sidebar_scene):
+    window, app, records, warnings = sidebar_scene
+    ws = app.workspaceController
+    ws.createTab(records[0].series_instance_uid, "CT", "2d")
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    draw_length(ws.activeViewport)
+    assert ws.closeTab(ws.activeTabId)
+    ws.createTab(records[-1].series_instance_uid, "CT", "2d")
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    click(window, find(window, "openWorkspaceResults"))
+    assert not app.workspaceResults.rows
+    assert find(window, "workspaceResultsEmpty").property("text")
+    click(window, find(window, "workspaceResultsExpandScope"))
+    assert find(window, "workspaceResultsScope").property("currentIndex") == 3
+    row, = app.workspaceResults.rows
+    assert row["closed"] and not app.workspaceResults.selectedIds
+    assert find(window, "workspaceResultTitle-" + row["key"]).isVisible()
     assert not warnings, warnings

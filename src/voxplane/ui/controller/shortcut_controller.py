@@ -1,7 +1,19 @@
 """Shortcut preferences and focused recording; never installs OS-wide hotkeys."""
 from PySide6.QtCore import QObject, Property, Signal, Slot, QEvent, Qt, QCoreApplication
 from PySide6.QtGui import QKeySequence, QGuiApplication
+from voxplane.i18n import localize, message
 from voxplane.settings.shortcuts import DEFAULT_BINDINGS, BINDINGS, MENU_LABELS, FIXED, menu_scopes
+
+
+def _key_label(value):
+    display = QKeySequence(value).toString(QKeySequence.NativeText)
+    if value.endswith('Space'):
+        # NativeText follows the OS language on some platforms. The shortcut
+        # sequence stays portable and modifiers retain their native symbols.
+        space = QKeySequence('Space').toString(QKeySequence.NativeText)
+        return display.removesuffix(space) + localize(message('input.keySpace'))
+    return display
+
 
 class ShortcutController(QObject):
     changed = Signal()
@@ -21,8 +33,12 @@ class ShortcutController(QObject):
     @Slot(str)
     def _settings_changed(self, section):
         if section == 'shortcuts':
-            self._bindings = None
-            self.changed.emit()
+            self.refreshLabels()
+
+    @Slot()
+    def refreshLabels(self):
+        self._bindings = None
+        self.changed.emit()
 
     @Property('QVariantList', notify=changed)
     def bindings(self):
@@ -36,11 +52,11 @@ class ShortcutController(QObject):
                      menuLabelId='input.openViews' if action.startswith('open-view-') else MENU_LABELS[menu],
                      viewType=action.removeprefix('open-view-') if action.startswith('open-view-') else '',
                      listIndex=int(action.split('-')[1]) - 1 if menu == 'preset-lists' else -1,
-                     sequence=values[action], display=QKeySequence(values[action]).toString(QKeySequence.NativeText))
+                     sequence=values[action], display=_key_label(values[action]))
                 for action, (menu, _, label) in BINDINGS.items()]
         return self._bindings
 
-    @Property('QVariantList', constant=True)
+    @Property('QVariantList', notify=changed)
     def fixedBindings(self):
         return [dict(action=k, labelId=v[0], display=QKeySequence(v[1]).toString(QKeySequence.NativeText)) for k,v in FIXED.items()]
 

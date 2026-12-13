@@ -68,12 +68,32 @@ def test_neutral_theme_surfaces_are_gray_and_image_roles_stay_identical():
     assert {key: neutral[key] for key in imaging} == imaging
 
 
+def lightness(hex_color):
+    c = QColor(hex_color)
+    def linear(v):
+        return v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
+    return .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF()) + .05
+
+
+def test_reader_text_actions_and_focus_contrast_in_each_theme():
+    surfaces = ('panelBackground', 'panelBackgroundStrong', 'cardBackground', 'controlBackground')
+    for theme in ('light', 'graphite', 'dark'):
+        palette = palette_for(theme)
+        groups = [
+            (('inputBorder', 'focusBorder'), surfaces, 3),
+            (('textPrimary', 'textSecondary', 'textMuted', 'textSubtle', 'primaryColor', 'dangerColor'),
+             surfaces + ('selectionBackground', 'selectionHover', 'controlHover'), 4.5),
+            (('textOnPrimary',), ('primaryButtonBackground', 'primaryButtonHover', 'primaryButtonPressed'), 4.5),
+            (('dangerColor',), ('dangerSurface', 'dangerButtonHover', 'dangerButtonPressed'), 4.5),
+        ]
+        for inks, backgrounds, threshold in groups:
+            for a in inks:
+                for b in backgrounds:
+                    low, high = sorted(lightness(palette[role]) for role in (a, b))
+                    assert high / low >= threshold, (theme, a, b, high / low)
+
+
 def test_control_boundaries_and_progress_contrast_on_panel_and_card():
-    def lightness(hex_color):
-        c = QColor(hex_color)
-        def linear(v):
-            return v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
-        return .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF()) + .05
 
     for theme in ('light', 'graphite', 'dark'):
         palette = palette_for(theme)

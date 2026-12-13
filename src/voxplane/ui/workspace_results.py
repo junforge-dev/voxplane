@@ -44,40 +44,58 @@ def mask_source(mask, offset):
                 mask_sha256=sha256(np.packbits(mask)).hexdigest())
 
 
-def region_revision(record):
-    return fingerprint({k: record.get(k) for k in (
+def region_revision(record, source):
+    # Incorporate the already computed digest. Never trust an array identity
+    # between calls, including across undo or an in-place pixel change.
+    return fingerprint(({k: record.get(k) for k in (
         "id", "series", "phase", "kind", "region", "threshold", "percent", "pet",
-        "unit", "unitLabel", "mask", "mask_offset", "mask_affine")}).hex()
+        "unit", "unitLabel", "mask_offset", "mask_affine")}, source)).hex()
 
 
-def region_summaries(voi):
+def region_summaries(voi, *, mask_ids=None):
     """Keep scalar values for inactive phases, never a second copy of a mask."""
     saved = {}
     for record in voi.records:
         key = record["id"]
+        if mask_ids is not None and key not in mask_ids:
+            continue
         evaluation = voi.evaluations.get(key)
         if evaluation is not None:
             volume = voi.sources.get(record["series"])
-            saved[key] = dict(revision=region_revision(record), metrics=region_metrics(evaluation),
-                              version=__version__, fingerprint=getattr(volume, "fingerprint", ""),
-                              source=mask_source(evaluation.mask, evaluation.offset))
+            source = mask_source(evaluation.mask, evaluation.offset)
+            saved[key] = dict(revision=region_revision(record, source), metrics=region_metrics(evaluation),
+                              version=__version__, fingerprint=getattr(volume, "fingerprint", ""), source=source)
         elif key in voi._region_summaries:
             saved[key] = voi._region_summaries[key]
     return saved
 
 
-def _live(tab):
-    views = {}
+def _live(tab, mask_ids):
+    views, drafts = {}, []
     for view in tab.viewports_by_id.values():
         measure = getattr(view, "_measure_controller", None)
         if measure is not None:
-            views[view_key(view)] = dict(measure.persistent_state(), editing=measure.has_active_transaction)
+            current = measure._active_transaction
+            draft = current.draft if current else None
+            key = draft.measurement_id if draft else ""
+            views[view_key(view)] = dict(measure.persistent_state(), editing=key)
+            if draft and key not in measure._measurements:
+                kind = str(getattr(draft, "kind", "angle"))
+                if kind != "arrow":
+                    drafts.append((draft.series_uid, kind, key, view.viewport_config.viewport_type.value))
     voi = getattr(tab, "_voi_controller", None)
+    editing = ""
+    if voi and voi._draft:
+        draft = voi._draft
+        if draft.get("record"):
+            editing = draft["record"]["id"]
+        else:
+            drafts.append((draft["viewport"]._voi_volume.series_uid, draft["kind"],
+                           draft.get("id", tab.tab_config.tab_id), "3D"))
     return dict(type=tab.tab_config.tab_type.value, series=[s.series_uid for s in tab.tab_config.series_metas],
                 edits=dict(views=views, voi=voi.records if voi else []),
-                regionResults=region_summaries(voi) if voi else {},
-                editing=bool(voi and voi._draft),
-                phaseIdentifiers=getattr(tab, "_phase_identifiers", ()),
+                regionResults=region_summaries(voi, mask_ids=mask_ids) if voi else {},
+                drafts=drafts, editing=editing, phaseIdentifiers=getattr(tab, "_phase_identifiers", ()),
                 ctAnalysis=getattr(tab, "_ct_analysis", {}))
 
 
@@ -107,15 +125,8 @@ class _Inventory:
         self.series = {}
         self.fingerprints = {}
 
-    def _source(self, uid):
-        if uid not in self.sources:
-            series = self.catalog.get_series(uid)
-            files = {i.path for group in (series, *series.phases) for i in group.instances} if series else set()
-            self.sources[uid] = series, bool(files) and all(p.is_file() for p in files)
-        return self.sources[uid]
-
     def add(self, uid, kind, ids, content, *, status="ready", phase=None, identifier=None, **data):
-        series, available = self._source(uid)
+        series = self.catalog.get_series(uid)
         study = getattr(series, "study_instance_uid", "")
         patient = (series.patient_id_issuer, series.patient_id, series.patient_name) if series else ()
         if not any(patient):
@@ -131,7 +142,12 @@ class _Inventory:
                 status = "stale"
             else:
                 phase_number = series.phase_identifiers.index(identifier) + 1
-        if not available or self.unavailable:
+        key = (uid, identifier)
+        if series and key not in self.sources:
+            phase_record = series.phase_by_identifier(identifier) if identifier is not None else None
+            instances = phase_record.instances if phase_record else series.instances
+            self.sources[key] = bool(instances) and all(p.is_file() for p in {i.path for i in instances})
+        if not self.sources.get(key) or self.unavailable:
             status = "missing"
         row = dict(result_id=result_id(kind, *ids), type=kind, status=status,
                    revision=fingerprint((uid, study, patient, identifier, content)).hex(),
@@ -141,9 +157,9 @@ class _Inventory:
                    modality=getattr(series, "modality", ""), phase=phase_number, slice=None, unit="",
                    _series_uid=uid, _study_uid=study, _patient_key=patient, _phase_identifier=identifier,
                    _phase_index=phase, _tab_id=self.tab_id, _closed_key=self.closed_key, _mask_id="",
-                   _sop_uid="", _volume_fingerprint="", features={}, feature_units={})
+                   _sop_uid="", _volume_fingerprint="", features={}, feature_units={}, _group_index=self.group)
         row.update(data)
-        if available and row["_volume_fingerprint"] and row["status"] != "missing":
+        if row["_volume_fingerprint"] and row["status"] != "missing":
             from voxplane.core.volume_manager import series_fingerprint
             key = (uid, identifier)
             if key not in self.fingerprints:
@@ -158,12 +174,21 @@ class _Inventory:
         self.rows.append(row)
         return row
 
-    def collect(self, snapshot, *, tab_id="", closed_key=""):
+    def collect(self, snapshot, *, tab_id="", closed_key="", mask_ids=None, group=None,
+                missing=False, live_voi=None):
         if snapshot["type"] == "cpr":
             return  # Path measurements retain their dedicated workflow.
         self.tab_id, self.closed_key = tab_id, closed_key
         self.identifiers = snapshot.get("phaseIdentifiers", ())
-        self.unavailable = any(self.catalog.get_series(uid) is None for uid in snapshot["series"])
+        self.unavailable = missing or any(self.catalog.get_series(uid) is None for uid in snapshot["series"])
+        if snapshot["type"] == "comparempr":
+            # The outer tab repeats planar edits. Each child owns a distinct VOI collection.
+            for i, child in enumerate(snapshot["mprCompare"]["groups"]):
+                self.collect(child, closed_key=closed_key, group=i, mask_ids=mask_ids, missing=self.unavailable)
+            return
+        self.group = group
+        for uid, kind, key, view in snapshot.get("drafts", ()):
+            self.add(uid, kind, (key,), (), status="draft", view=view, algorithm="VoxPlane", version=__version__)
         edits = snapshot.get("edits", {})
         for key, state in edits.get("views", {}).items():
             for mid, item in state.get("measurements", {}).items():
@@ -178,22 +203,29 @@ class _Inventory:
         masks = {}
         for record in records:
             key = record["id"]
+            if mask_ids is not None and key not in mask_ids:
+                continue
             summary = snapshot.get("regionResults", {}).get(key, {})
             source = summary.get("source", {})
             version = summary.get("version", "")
             status = "ready"
             metrics = summary.get("metrics", {})
-            digest = region_revision(record)
-            if snapshot.get("editing"):
+            evaluation = live_voi.evaluations.get(key) if live_voi else None
+            # A fixed-mask evaluation normally owns the exact same array. Hash it
+            # only once per capture, but recheck a replaced or restored array.
+            actual = source
+            if "mask" in record and (evaluation is None or evaluation.mask is not record["mask"]):
+                actual = mask_source(record["mask"], record["mask_offset"])
+            digest = region_revision(record, actual)
+            if snapshot.get("editing") == key:
                 status = "draft"
-            elif not metrics or summary.get("revision") != digest:
+            elif (not metrics or summary.get("revision") != digest or source != actual
+                  or live_voi and live_voi._phase == record.get("phase") and evaluation is None):
                 status = "stale"
             elif not metrics["pixel_count"]:
                 status = "empty"
             elif key in decisions and decisions[key] != "accepted":
                 status = decisions[key]
-            elif "mask" in record and source != mask_source(record["mask"], record["mask_offset"]):
-                status = "stale"
             row = self.add(record["series"], record["kind"], (key,),
                            (digest, summary, record.get("name"), decisions.get(key)),
                            status=status, phase=record.get("phase"), unit=record["unitLabel"],
@@ -203,6 +235,8 @@ class _Inventory:
             masks[key] = row
         for group in groups.values():
             for mask_id, report in group.get("radiomics", {}).items():
+                if mask_ids is not None and mask_id not in mask_ids:
+                    continue
                 mask = masks.get(mask_id)
                 if (not mask or mask["_series_uid"] != report["series"]
                         or mask["_phase_index"] != report.get("phase")
@@ -251,7 +285,7 @@ class _Inventory:
                        identifier=params.get("phase_identifier"), slice=item.slice_index + 1,
                        _sop_uid=item.sop_instance_uid, _view_key=key, _measurement_id=mid,
                        _frame=frame, _source=source, _item=item, view=plane,
-                       status="draft" if state.get("editing") else "ready",
+                       status="draft" if state.get("editing") == mid else "ready",
                        name=name, algorithm="VoxPlane", version=version)
         if frame and len(frame) > 5 and len(frame[5]) >= 11:
             row["origin"] = " / ".join(f"{v:.7g}" for v in frame[5][2:5])
@@ -279,7 +313,7 @@ class _Inventory:
             row["status"] = "stale"
 
 
-def collect_results(workspace, catalog, scope="workspace"):
+def collect_results(workspace, catalog, scope="workspace", *, selection=None):
     """Return local values, including provenance. Do not serialize rows wholesale."""
     if scope not in ("study", "tab", "open", "workspace"):
         raise ValueError("Unknown result scope")
@@ -288,13 +322,24 @@ def collect_results(workspace, catalog, scope="workspace"):
         tabs = [workspace.activeTab] if workspace.activeTab else []
     else:
         tabs = workspace.all_tabs() if hasattr(workspace, "all_tabs") else workspace._tab_dict.values()
+    # Recheck every selected object against its original owner. Never trust a
+    # cached mask digest and never decompress an unrelated retained tab on save.
+    owners = {(r["_tab_id"], r["_closed_key"]) for r in selection} if selection else None
+    mask_ids = {r["_mask_id"] for r in selection} if selection else None
     for tab in tabs:
-        inventory.collect(_live(tab), tab_id=tab.tab_config.tab_id)
+        tab_id = tab.tab_config.tab_id
+        if owners is not None and (tab_id, "") not in owners:
+            continue
+        groups = getattr(tab, "groups", ())
+        for index, group in enumerate(groups or (tab,)):
+            inventory.collect(_live(group, mask_ids), tab_id=tab_id, group=index if groups else None,
+                              mask_ids=mask_ids, live_voi=getattr(group, "_voi_controller", None))
     if scope in ("study", "workspace"):
         registry = getattr(workspace, "registry", workspace)
         for key, data in registry._closed_tab_snapshots.items():
-            if key not in registry._session_only_closed:
-                inventory.collect(loads(data), closed_key=key)
+            if key not in registry._session_only_closed and (owners is None or ("", key) in owners):
+                inventory.collect(loads(data), closed_key=key, mask_ids=mask_ids,
+                                  missing=key in registry._unresolved_tabs)
     counts = Counter(r["result_id"] for r in inventory.rows)
     for row in inventory.rows:
         if counts[row["result_id"]] > 1:

@@ -36,7 +36,7 @@ def numeric(value):
 
 
 def version(value):
-    return value if isinstance(value, str) and re.fullmatch(r"v?\d{1,3}(?:\.\d{1,3}){1,3}", value) else ""
+    return value if isinstance(value, str) and re.fullmatch(r"(?:v?\d{1,3}(?:\.\d{1,3}){1,3}|[0-9a-f]{40})", value) else ""
 
 
 def research_csv(rows):

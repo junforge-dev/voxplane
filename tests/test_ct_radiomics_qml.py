@@ -278,6 +278,20 @@ def test_real_radiomics_from_panel_csv_and_saved_workspace(mpr_scene, monkeypatc
     wait_until(lambda: bool(controller.resultFor(restored, "radiomics")))
     assert controller.resultFor(restored, "radiomics") == result
 
+    inventory = app.workspaceResults
+    inventory.refresh("tab")
+    target = next(row["key"] for row in inventory.rows if "14 features" in row["value"])
+    inventory.select([target])
+    research_path = tmp_path / "features.csv"
+    assert inventory.export_to(research_path)
+    wait_until(lambda: not inventory.report.busy)
+    assert not inventory.report.isError, inventory.report.message
+    with research_path.open(encoding="utf-8-sig", newline="") as stream:
+        research, = csv.DictReader(stream)
+    assert research["result_id"] == target
+    assert {name: float(research[name]) for name in features} == features
+    assert record["name"] not in research_path.read_text("utf-8-sig")
+
     # An ordinary brush edit retains the segment identity but changes its voxels.
     voi = restored.voiController
     view = restored.activeViewport

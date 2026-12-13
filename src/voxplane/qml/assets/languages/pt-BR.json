@@ -2253,6 +2253,8 @@
         "analysis.recalculate": "Recalcular",
         "analysis.savedHint": "Os resultados salvos mantêm os parâmetros usados no cálculo. Selecione Recalcular para usar as configurações atuais.",
         "report.imageUnavailable": "Imagem de referência indisponível",
+        "report.analysisNoFingerprint": "O resultado {id} não tem uma assinatura dos pixels salva. Recalcule-o na imagem original ou desmarque-o.",
+        "report.analysisUnavailable": "A imagem de origem de {id} está ausente, ilegível ou foi alterada. Restaure a imagem original, recalcule o resultado ou desmarque-o.",
         "report.referenceStatus": "Estado da imagem de referência",
         "report.missingImages": "{value1} imagens de referência indisponíveis. Consulte os motivos no relatório.",
         "report.cancelled": "Exportação cancelada",

@@ -149,12 +149,10 @@ class MtfController(QObject):
 
     @property
     def completed_records(self):
-        """Yield completed ROI records, including results on other slices."""
+        """Yield historical results. Export rechecks every selected source independently of the visible slice."""
         for mid, record in self._records.items():
             analysis = self._analyses.get(mid)
             if analysis is None or analysis.result is None or analysis.error:
-                continue
-            if self._source_error and record["frame"][:3] == self._roi.frame_key[:3]:
                 continue
             result = self._presented_analysis_result(analysis)
             if result is not None:

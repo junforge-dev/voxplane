@@ -27,8 +27,8 @@ KINDS = {"curve": _msg("measurement.curve"), "freehand": _msg("measurement.freeh
 
 
 def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, include_images=False,
-                    region_jobs=None):
-    """Capture rows, optionally deferring uncached region statistics to a worker."""
+                    region_jobs=None, verify_analyses=False):
+    """Freeze report inputs. Only the export worker opens the referenced images."""
     tabs = ((workspace.all_tabs() if hasattr(workspace, "all_tabs") else list(workspace._tab_dict.values()))
             if all_tabs else [workspace.activeTab])
     rows, pictures, sources = [], [], set()
@@ -54,18 +54,22 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
             row["orientation"] = " / ".join(f"{v:.7g}" for v in frame[5][5:11])
         return row
 
-    def add_reference(view, row, item, frame, source):
+    def add_reference(view, row, item, frame, source, *, analysis=False):
         if not source.get("kind") and str(view.viewport_config.viewport_type.value) == "stack":
             request = replace(view._build_render_request(initial=False), slice_index=item.slice_index)
             source = capture_request(request) | source
-        key = (view.viewportId, repr(frame), source.get("parameters", {}).get("phase_identifier"), source.get("pixelFingerprint"))
+        key = (view.viewportId, repr(frame), source.get("parameters", {}).get("phase_identifier"),
+               source.get("pixelFingerprint"), analysis, source.get("frameIndex"))
         picture = picture_groups.get(key)
         if picture is None:
             picture = dict(source=source, frame=frame, display=display_parameters(view), rows=[], measurements=[],
+                analysis=analysis, verify_only=not include_images, anonymous=anonymous,
                 caption=_msg("text.0389", value1=row["patient"], value2=row["series"], value3=row["view"], value4=row["slice"]))
             picture_groups[key] = picture
             pictures.append(picture)
         picture["rows"].append(row)
+        if not include_images:
+            return
         picture["measurements"].append((row["id"], item))
         series = catalog.get_series(item.series_uid)
         picture.setdefault("source_paths", set()).update(i.path for group in (series, *series.phases) for i in group.instances)
@@ -123,9 +127,10 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                         row.update(fwhm_mm=result.fwhm, slice_thickness_mm=ramp_slice_thickness(result.fwhm, angle),
                                    angle_deg=angle, profile_direction=result.direction.upper())
                     rows.append(row)
-                    if include_images:
+                    if include_images or verify_analyses:
                         add_reference(view, row, roi, record["frame"], {
-                            "verifySourceSpacing": True, "pixelFingerprint": record.get("fingerprint", "")})
+                            "verifySourceSpacing": True, "pixelFingerprint": record.get("fingerprint", ""),
+                            "frameIndex": record.get("source", {}).get("frameIndex")}, analysis=True)
             for item in view._text_annotation_controller._annotations.values():
                 row = base(view.viewport_config.series_uid, role, "text", item.slice_index, item.frame_key)
                 row["text"] = "" if anonymous else item.text
@@ -375,7 +380,8 @@ class MeasurementReportController(QObject):
             if format not in ("csv", "pdf"): raise ValueError(_msg('text.0397'))
             region_jobs = []
             rows, pictures, sources = capture_results(self.workspace, self.catalog, all_tabs=all_tabs,
-                anonymous=anonymous, include_images=include_images and format == "pdf", region_jobs=region_jobs)
+                anonymous=anonymous, include_images=include_images and format == "pdf", region_jobs=region_jobs,
+                verify_analyses=True)
             if current_study:
                 study_rows = self._current_study_rows(rows)
                 if not study_rows: raise ValueError("No results in the current study")
@@ -415,7 +421,7 @@ class MeasurementReportController(QObject):
         self.changed.emit()
         def write():
             evaluate_report_regions(region_jobs, catalog, self._cancel)
-            if anonymous and pictures:
+            if anonymous and sources:
                 import pydicom
                 from voxplane.core.dicom_anonymizer import check_pixel_identity
                 for source in sources:

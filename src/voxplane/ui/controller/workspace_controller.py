@@ -483,6 +483,14 @@ class WorkspaceController(QObject):
         return tab, new_tab is not None
 
 
+    @Slot(object)
+    def check_review_sources(self, changed):
+        for tab in self._tab_dict.values():
+            for view in tab.viewports_by_id.values():
+                document = getattr(view, "reviewDocument", None)
+                if document and document.count:
+                    document.check_sources(changed)
+
     @Slot()
     def shutdown(self) -> None:
         for state in self._load_states.values():

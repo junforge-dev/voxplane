@@ -1,6 +1,8 @@
 """User-visible result navigation, immutable report sources and saved metadata."""
 from dataclasses import replace
-from threading import Event
+from threading import Event, get_ident
+
+import pytest
 
 from test_dicom_tags import qt_app, wait_until
 from test_workspace_persistence import populated_app, draw_length
@@ -375,15 +377,11 @@ def test_locked_copy_has_independent_metadata_and_redo(qt_app, tmp_path):
         app.shutdown()
 
 
-def test_report_mtf_after_restore_with_fwhm_and_withheld_value(qt_app, tmp_path, monkeypatch):
-    import csv
-    import io
+@pytest.fixture
+def point_source_app(qt_app, tmp_path, monkeypatch):
     import numpy as np
     import pydicom
-    from PySide6.QtPdf import QPdfDocument
     import test_workspace_persistence as fixture
-    from voxplane.core.measurement_report import csv_bytes, pdf_bytes
-    from voxplane.i18n.messages import builtin
 
     original = fixture.phantom_series
 
@@ -397,7 +395,7 @@ def test_report_mtf_after_restore_with_fwhm_and_withheld_value(qt_app, tmp_path,
         return series
 
     monkeypatch.setattr(fixture, 'phantom_series', point_source)
-    app, _ = populated_app(tmp_path)
+    app, series = populated_app(tmp_path)
     try:
         ws = app.workspaceController
         view = ws.activeViewport
@@ -410,38 +408,201 @@ def test_report_mtf_after_restore_with_fwhm_and_withheld_value(qt_app, tmp_path,
         assert mtf.applyRoi(48, 48, 64*x, 64*y)
         wait_until(lambda: mtf.status != 'calculating')
         assert mtf.status == 'ready', mtf.error
-        state = loads(dumps(mtf.persistent_state()))
-        record = next(iter(state['records'].values()))
-        result = record['presented']
-        assert result.x.mtf50 and result.y.mtf10
-        record['presented'] = replace(result, y=replace(result.y, unreliable_metrics=('mtf10',)))
-        mtf.reset()
-        mtf.restore_state(state)
-        view.setSliceIndex(1)
-        wait_until(lambda: view._frame_meta.slice_index == 1 and not view.render_pending)
-        assert view.fwhmController.applyRoi(48, 62, 36*x, 2*y)
-        wait_until(lambda: view.fwhmController.status == 'ready')
-        rows, pictures, _ = capture_results(ws, app._series_catalog, include_images=True)
-        assert [(r["kind"], r["slice"]) for r in rows] == [('MTF', 1), ('FWHM', 2)]
-        assert rows[0]['mtf50_x'] == result.x.mtf50
-        assert rows[0]['mtf10_y'] is None
-        images, warnings = render_references(pictures, app._series_catalog, Event(), lambda _: None)
-        assert len(images) == 2 and not warnings
-        labels = builtin('en-US')['messages']
-        data = csv_bytes(rows, translations=labels, decimal_places=4).decode('utf-8-sig')
-        assert "PRIVATE-ID" not in data
-        mtf_entry, fwhm_entry = csv.DictReader(io.StringIO(data))
-        assert abs(float(mtf_entry['MTF50 X (lp/mm)']) - result.x.mtf50) < 0.0001
-        assert not mtf_entry['MTF10 Y (lp/mm)'] and not mtf_entry['FWHM (mm)']
-        assert not fwhm_entry['MTF50 X (lp/mm)'] and fwhm_entry['FWHM (mm)']
-        path = tmp_path / 'mixed.pdf'
-        path.write_bytes(pdf_bytes(rows, translations=labels))
+        yield app, series
+    finally:
+        app.shutdown()
+
+
+def test_report_mtf_after_restore_with_fwhm_and_withheld_value(point_source_app, tmp_path):
+    import csv
+    import io
+    from PySide6.QtPdf import QPdfDocument
+    from voxplane.core.measurement_report import csv_bytes, pdf_bytes
+    from voxplane.i18n.messages import builtin
+
+    app, _ = point_source_app
+    ws = app.workspaceController
+    view = ws.activeViewport
+    mtf = view.mtfController
+    y, x = view._frame_meta.instance_meta.pixel_spacing
+    state = loads(dumps(mtf.persistent_state()))
+    record = next(iter(state['records'].values()))
+    result = record['presented']
+    assert result.x.mtf50 and result.y.mtf10
+    record['presented'] = replace(result, y=replace(result.y, unreliable_metrics=('mtf10',)))
+    mtf.reset()
+    mtf.restore_state(state)
+    view.setSliceIndex(1)
+    wait_until(lambda: view._frame_meta.slice_index == 1 and not view.render_pending)
+    assert view.fwhmController.applyRoi(48, 62, 36*x, 2*y)
+    wait_until(lambda: view.fwhmController.status == 'ready')
+    rows, pictures, _ = capture_results(ws, app._series_catalog, include_images=True)
+    assert [(r["kind"], r["slice"]) for r in rows] == [('MTF', 1), ('FWHM', 2)]
+    assert rows[0]['mtf50_x'] == result.x.mtf50
+    assert rows[0]['mtf10_y'] is None
+    images, warnings = render_references(pictures, app._series_catalog, Event(), lambda _: None)
+    assert len(images) == 2 and not warnings
+    labels = builtin('en-US')['messages']
+    data = csv_bytes(rows, translations=labels, decimal_places=4).decode('utf-8-sig')
+    assert "PRIVATE-ID" not in data
+    mtf_entry, fwhm_entry = csv.DictReader(io.StringIO(data))
+    assert abs(float(mtf_entry['MTF50 X (lp/mm)']) - result.x.mtf50) < 0.0001
+    assert not mtf_entry['MTF10 Y (lp/mm)'] and not mtf_entry['FWHM (mm)']
+    assert not fwhm_entry['MTF50 X (lp/mm)'] and fwhm_entry['FWHM (mm)']
+    path = tmp_path / 'mixed.pdf'
+    path.write_bytes(pdf_bytes(rows, translations=labels))
+    doc = QPdfDocument()
+    assert doc.load(str(path)) == QPdfDocument.Error.None_
+    pdf = " ".join(doc.getAllText(i).text() for i in range(doc.pageCount()))
+    doc.close()
+    assert "MTF50 X" in pdf and "FWHM" in pdf
+    mtf.reset()
+    assert all(r["kind"] != 'MTF' for r in capture_results(ws, app._series_catalog)[0])
+
+
+@pytest.mark.parametrize('format,include_images', [('csv', False), ('pdf', False), ('pdf', True)])
+def test_report_verifies_offscreen_analyses_before_writing(
+        point_source_app, tmp_path, monkeypatch, format, include_images):
+    import numpy as np
+    import pydicom
+    from PySide6.QtPdf import QPdfDocument
+    from voxplane.core.dicom_loader import DicomLoader
+
+    app, series = point_source_app
+    view = app.workspaceController.activeViewport
+    y, x = view._frame_meta.instance_meta.pixel_spacing
+    view.setSliceIndex(1)
+    wait_until(lambda: view._frame_meta.slice_index == 1 and not view.render_pending)
+    assert view.fwhmController.applyRoi(48, 62, 36*x, 2*y)
+    wait_until(lambda: view.fwhmController.status == 'ready')
+    view.setSliceIndex(2)
+    wait_until(lambda: view._frame_meta.slice_index == 2 and not view.render_pending)
+    saved = tmp_path / 'analyses.voxworkspace'
+    manager = app.workspaceDocumentController
+    assert manager.save_to(saved)
+    wait_until(lambda: not manager.busy)
+    assert not manager.isError, manager.message
+    assert manager.restore_from(saved)
+    wait_until(lambda: not manager.busy, timeout=20000)
+    assert not manager.isError, manager.message
+    restored = app.workspaceController.activeViewport
+    wait_until(lambda: restored._frame_meta.slice_index == 2 and not restored.render_pending)
+
+    reads = []
+    owner = get_ident()
+    original = DicomLoader.read_frame
+
+    def read(loader, path, *args, **kwargs):
+        reads.append((path, get_ident()))
+        return original(loader, path, *args, **kwargs)
+
+    monkeypatch.setattr(DicomLoader, 'read_frame', read)
+    report = app.exportController.measurementReport
+    target = tmp_path / ('results.' + format)
+    options = dict(format=format, include_images=include_images)
+    assert report.export_to(target, **options)
+    wait_until(lambda: not report.busy, timeout=20000)
+    assert not report.isError, report.message
+    if format == 'csv':
+        text = target.read_text('utf-8-sig')
+    else:
+        doc = QPdfDocument()
+        assert doc.load(str(target)) == QPdfDocument.Error.None_
+        assert doc.pageCount() == (3 if include_images else 1)
+        text = " ".join(doc.getAllText(i).text() for i in range(doc.pageCount()))
+        doc.close()
+    assert 'MTF50' in text and 'FWHM' in text and 'PRIVATE-ID' not in text
+    before = target.read_bytes()
+
+    # Keep SOP, spacing and geometry identical. Only the pixels change.
+    source = series.instances[0].path
+    ds = pydicom.dcmread(source)
+    ds.PixelData = np.zeros_like(ds.pixel_array).tobytes()
+    ds.save_as(source)
+    assert report.export_to(target, **options)
+    wait_until(lambda: not report.busy, timeout=20000)
+    assert report.isError and not report.resultPath
+    assert 'M001' in report.message and str(source) not in report.message
+    assert target.read_bytes() == before
+    assert restored.sliceIndex == 2
+    assert {p for p, _ in reads} == {i.path for i in series.instances[:2]}
+    assert all(thread != owner for _, thread in reads)
+
+    # A bad unselected source must not prevent a verified selection.
+    selected = next(r['id'] for r in report.availableResults(False) if 'FWHM' in r['label'])
+    assert report.export_to(target, selected_ids=[selected], **options)
+    wait_until(lambda: not report.busy, timeout=20000)
+    assert not report.isError, report.message
+    before = target.read_bytes()
+    series.instances[1].path.unlink()
+    assert report.export_to(target, selected_ids=[selected], **options)
+    wait_until(lambda: not report.busy, timeout=20000)
+    assert report.isError and not report.resultPath and target.read_bytes() == before
+    assert selected in report.message and str(series.instances[1].path) not in report.message
+
+
+def test_legacy_analysis_requires_recalculation_before_preview(point_source_app):
+    app, _ = point_source_app
+    app.languageController.selectLanguage('en-US')
+    view = app.workspaceController.activeViewport
+    mtf = view.mtfController
+    state = loads(dumps(mtf.persistent_state()))
+    next(iter(state['records'].values())).pop('fingerprint')
+    mtf.restore_state(state)
+    assert mtf.status == 'ready'
+    report = app.exportController.measurementReport
+    assert report.previewReport(False, {'includeImages': False}, {}, [])
+    wait_until(lambda: not report.busy)
+    assert report.isError and not report.previewController.ready
+    assert 'M001' in report.message and 'fingerprint' in report.message and 'Recalculate' in report.message
+    mtf.recalculate()
+    wait_until(lambda: mtf.status == 'ready')
+    assert report.previewReport(False, {'includeImages': False}, {}, [])
+    wait_until(lambda: not report.busy, timeout=20000)
+    assert not report.isError and report.previewController.ready
+
+
+@pytest.mark.parametrize('keyword,value', [
+    ('ImagePositionPatient', [0, 0, 9]),
+    ('ImageOrientationPatient', [0, 1, 0, 1, 0, 0]),
+    ('StudyInstanceUID', '1.2.3.10'),
+    ('PatientID', 'OTHER'),
+])
+def test_analysis_report_checks_disk_metadata_even_if_pixels_match(
+        point_source_app, tmp_path, keyword, value):
+    import pydicom
+
+    app, series = point_source_app
+    source = series.instances[0].path
+    ds = pydicom.dcmread(source)
+    setattr(ds, keyword, value)
+    ds.save_as(source)
+    report = app.exportController.measurementReport
+    path = tmp_path / 'mismatched.csv'
+    assert report.export_to(path, anonymous=False)
+    wait_until(lambda: not report.busy)
+    assert report.isError and 'M001' in report.message and not path.exists()
+
+
+def test_anonymous_report_omits_paths_in_missing_image_warning(qt_app, tmp_path):
+    from PySide6.QtPdf import QPdfDocument
+
+    app, series = populated_app(tmp_path)
+    try:
+        app.languageController.selectLanguage('en-US')
+        draw_length(app.workspaceController.activeViewport)
+        series.instances[0].path.unlink()
+        report = app.exportController.measurementReport
+        path = tmp_path / 'anonymous.pdf'
+        assert report.export_to(path, format='pdf', anonymous=True, include_images=True)
+        wait_until(lambda: not report.busy, timeout=20000)
+        assert not report.isError, report.message
         doc = QPdfDocument()
         assert doc.load(str(path)) == QPdfDocument.Error.None_
-        pdf = " ".join(doc.getAllText(i).text() for i in range(doc.pageCount()))
+        text = ' '.join(doc.getAllText(i).text() for i in range(doc.pageCount()))
         doc.close()
-        assert "MTF50 X" in pdf and "FWHM" in pdf
-        mtf.reset()
-        assert all(r["kind"] != 'MTF' for r in capture_results(ws, app._series_catalog)[0])
+        assert 'Reference image unavailable' in ' '.join(text.split())
+        assert 'Errno' not in text and 'PRIVATE-ID' not in text
+        assert str(tmp_path)[:10] not in text
     finally:
         app.shutdown()

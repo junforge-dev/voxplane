@@ -301,3 +301,15 @@ def test_webp_keeps_screenshot_color_profile_and_transparency(tmp_path):
     with Image.open(BytesIO(SITE.encode_webp(source, 'profile-v1', 40))) as decoded:
         assert decoded.info.get('icc_profile') == profile
         assert decoded.getpixel((20, 10))[3] == 120
+
+
+def test_external_results_section_uses_localized_source_screenshots_and_release_details():
+    release = json.loads((SITE.SITE / "release.json").read_text())
+    for code, prefix, label in (("zh", "", "核对外部标注"), ("en", "en-", "Review external annotations")):
+        page = SITE.render_product_home(code, release)
+        assert label in page and 'id="documents"' in page
+        assert 'href="#documents"' in page
+        for kind in ("sr", "gsps"):
+            assert f"{prefix}feature-document-{kind}.png?v=" in page
+        assert "MTF50" in page and "MTF10" in page
+        assert f'/releases/tag/{release["tag"]}' in page

@@ -2394,6 +2394,8 @@
         "analysis.recalculate": "重新计算",
         "analysis.savedHint": "已保存的结果保留原计算参数；重新计算使用当前设置。",
         "report.imageUnavailable": "参考图不可用",
+        "report.analysisNoFingerprint": "结果 {id} 未保存原图像素指纹。请在原图上重新计算，或取消选择此项。",
+        "report.analysisUnavailable": "结果 {id} 的原图缺失、无法读取或与记录不符。请恢复原图、重新计算或取消选择此项。",
         "report.referenceStatus": "参考图状态",
         "report.missingImages": "{value1} 张参考图不可用，原因已写入报告。",
         "report.cancelled": "已取消导出",

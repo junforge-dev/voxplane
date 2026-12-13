@@ -261,7 +261,7 @@ The image-source dialog separates **Favorite folders** and **Recent** on the lef
 
 Open a single-frame source series in 2D, then choose **Import results → Open SR / GSPS**. Navigate between supported measurements or annotations to check each on its original slice. The cyan overlay is temporary. It is excluded from saved workspaces and reports.
 
-CSV and PDF now include recorded MTF50 and MTF10 in both image directions, the method and quality warnings. Reports use lp/mm regardless of the chart unit.
+CSV and PDF now include recorded MTF50 and MTF10 in both image directions, the method and quality warnings. Reports use lp/mm regardless of the chart unit. Keep the source images available for verification when exporting MTF and FWHM. Recalculate older results that lack a pixel fingerprint.
 
 [![Review SR measurements on a synthetic phantom](docs/screenshots/2.10/sr-en-US.png)](docs/screenshots/2.10/sr-en-US.png)
 

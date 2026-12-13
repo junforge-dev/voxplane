@@ -8,6 +8,26 @@ from voxplane.i18n.messages import error_message
 from voxplane.ui.measurement_source import restore_request, frame_identity
 
 
+def _verify_analysis_header(catalog, request, loader):
+    """Compare the decoded frame to the scan, which supplies the renderer's pose and report identity."""
+    from voxplane.core.dicom_scanner import _read_instance
+
+    series = catalog.get_series(request.series_uid)
+    expected = series.instances[request.slice_index]
+    # The worker's bounded cache already holds the requested frame, including
+    # flattened per-frame geometry for Enhanced CT.
+    dataset, _ = loader.read_frame(expected.path, expected.frame_index)
+    actual = _read_instance(expected.path, dataset)
+    fields = ("study_instance_uid", "series_instance_uid", "sop_class_uid", "sop_instance_uid",
+              "frame_index", "rows", "columns", "image_position_patient", "image_orientation_patient",
+              "pixel_spacing", "patient_id", "patient_id_issuer", "patient_name")
+    if actual is None or any(getattr(actual, key) != getattr(expected, key) for key in fields):
+        raise ValueError(_msg("analysis.sourceMismatch"))
+    if any(getattr(actual, key) and getattr(series, key) and getattr(actual, key) != getattr(series, key)
+           for key in ("study_instance_uid", "patient_id", "patient_id_issuer")):
+        raise ValueError(_msg("analysis.sourceMismatch"))
+
+
 def render_references(pictures, catalog, cancelled, progress):
     from voxplane.core.volume_manager import VolumeManager
     from voxplane.ui.workers.dicom_render_worker import DicomRenderWorker
@@ -18,6 +38,9 @@ def render_references(pictures, catalog, cancelled, progress):
     for index, picture in enumerate(pictures):
         if cancelled.is_set():
             raise InterruptedError()
+        analysis = picture.get("analysis", False)
+        if analysis and not picture["source"].get("pixelFingerprint"):
+            raise ValueError(_msg("report.analysisNoFingerprint", id=picture["rows"][0]["id"]))
         received.clear()
         errors.clear()
         try:
@@ -48,21 +71,33 @@ def render_references(pictures, catalog, cancelled, progress):
                 include_source_spacing=picture["source"].get("verifySourceSpacing", False))
             if actual != picture["frame"]:
                 raise ValueError(_msg("analysis.sourceMismatch"))
+            if analysis:
+                if picture["source"]["frameIndex"] != result.frame_meta.instance_meta.frame_index:
+                    raise ValueError(_msg("analysis.sourceMismatch"))
+                _verify_analysis_header(catalog, request, renderer._stack_loader)
             if cpr is None and picture["source"].get("pixelFingerprint"):
                 import hashlib
                 pixels = result.image if result.frame_meta.pixel_value_meta.quantification == "color" else result.modality_pixel
                 actual_hash = hashlib.blake2b(np.ascontiguousarray(pixels).view(np.uint8), digest_size=16).hexdigest()
                 if actual_hash != picture["source"]["pixelFingerprint"]:
                     raise ValueError(_msg("analysis.sourceMismatch"))
-            array = np.ascontiguousarray(result.image, dtype=np.uint8)
-            channels = 1 if array.ndim == 2 else array.shape[2]
-            fmt = {1: QImage.Format_Grayscale8, 3: QImage.Format_RGB888, 4: QImage.Format_RGBA8888}[channels]
-            image = QImage(array.data, array.shape[1], array.shape[0], array.strides[0], fmt).copy()
-            output.append((picture["caption"], image, picture["measurements"], result.frame_meta.geometry.pixel_spacing))
+            if not picture.get("verify_only"):
+                array = np.ascontiguousarray(result.image, dtype=np.uint8)
+                channels = 1 if array.ndim == 2 else array.shape[2]
+                fmt = {1: QImage.Format_Grayscale8, 3: QImage.Format_RGB888, 4: QImage.Format_RGBA8888}[channels]
+                image = QImage(array.data, array.shape[1], array.shape[0], array.strides[0], fmt).copy()
+                output.append((picture["caption"], image, picture["measurements"], result.frame_meta.geometry.pixel_spacing))
         except InterruptedError:
             raise
         except Exception as exc:
-            reason = _msg("report.imageUnavailable") + ": " + error_message(exc)
+            # A missing illustration is recoverable. An unverified quantitative
+            # result must never be written, even to a report without images.
+            if analysis:
+                raise ValueError(_msg("report.analysisUnavailable", id=picture["rows"][0]["id"])) from exc
+            reason = _msg("report.imageUnavailable")
+            # Decoder and OS messages can contain patient names or full paths.
+            if not picture.get("anonymous", True):
+                reason += ": " + error_message(exc)
             warnings.append(reason)
             for row in picture["rows"]:
                 row["reference_status"] = reason

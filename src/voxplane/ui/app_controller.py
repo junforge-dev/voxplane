@@ -62,6 +62,7 @@ class AppController(QObject):
         self._export_controller = self._window_manager.mainWorkspace.exportController
         self._pacs_controller = PacsController(self, config_path=pacs_config_path, import_root=pacs_import_root,
             series_catalog=self._series_catalog, import_blocker=lambda: self._series_import_blocker("pacs"))
+        self._panel_controller.seriesChanged.connect(self._workspace_controller.check_review_sources)
         self._pacs_controller.importStarted.connect(self._panel_controller.preparePacsImport)
         self._pacs_controller.imported.connect(self._panel_controller.acceptPacsImport)
         self._volume_manager = VolumeManager()

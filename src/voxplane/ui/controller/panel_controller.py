@@ -237,8 +237,14 @@ class PanelController(QObject):
             else:
                 self.openImportDialog()
 
+    seriesChanged = Signal(object)
+
     def update_series_session(self, dicom_scan_snapshot:DicomFolderScanSnapshot):
+        changed = [s for s in dicom_scan_snapshot.series
+                   if self._series_catalog.get_series(s.series_instance_uid) is not s]
         self._series_catalog.update(dicom_scan_snapshot)
+        if changed:
+            self.seriesChanged.emit(changed)
 
 
     @Slot(object)

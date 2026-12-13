@@ -26,6 +26,10 @@ ASSETS = ROOT / "src/voxplane/qml/assets"
 HELP = ASSETS / "help"
 SITE = ROOT / "docs/manual-site"
 PRODUCT_SCREENSHOTS = {
+    "feature-document-sr.png": "2.10/sr-zh-CN.png",
+    "en-feature-document-sr.png": "2.10/sr-en-US.png",
+    "feature-document-gsps.png": "2.10/gsps-zh-CN.png",
+    "en-feature-document-gsps.png": "2.10/gsps-en-US.png",
     "hero-mpr.png": "11-mpr-3d-layout-voxplane-2.6.0.png",
     "feature-mr-reading.png": "07-mr-reading-voxplane-2.6.0.png",
     "feature-fusion.png": "05-pet-ct-fusion-voxplane-2.6.0.png",
@@ -478,6 +482,12 @@ PRODUCT_COPY = {
         "viewing_body": "查看原始切片并联动比较多组序列；通过 MPR、手动 CPR 曲面重建和 3D 体绘制查看空间结构，或同步播放 CT 多时相影像。常见彩色 DICOM 支持二维浏览与多帧播放。",
         "fusion_title": "PET/CT 联动融合",
         "fusion_body": "并排查看 CT、PET、融合与 MIP 视图，调整融合比例，并在需要时进行手动刚性配准。",
+        "documents_title": "在原图上核对外部标注",
+        "documents_body": "在 2D 中打开匹配的 DICOM SR 或 GSPS，选择测量或标注即可跳到引用的原始切片。青色叠加只供核对，关闭文档后自动移除，不写入工作区或导出文件。目前支持单帧原图。",
+        "sr_caption": "对照 SR 中的测量值和原图上的测量端点。",
+        "gsps_caption": "查看 GSPS 图形与对应的文字标签。",
+        "documents_action": "核对 SR / GSPS",
+        "version_notes": "版本说明",
         "analysis_title": "测量、分割与结果交换",
         "ai_title": "本地 AI 自动分割 · TotalSegmentator",
         "ai_body": "在设置的 AI 页启用本地 AI，一键安装器官分割工具（仅适用于规则正交、HU 标定的 CT；自动结果需人工核查精修）。器官分割与肾囊肿分析共用本地 TotalSegmentator；在 CT 的 MPR / 4D 中选择器官并在本机离线分割当前时相，支持大权重断点续传与底部全局状态栏「取消任务」中止。结果可用画笔／橡皮及「填充＋轮廓」自动对比边界继续精修、撤销并随工作区保存。",
@@ -486,12 +496,12 @@ PRODUCT_COPY = {
         "viewing_caption": "MR 原始切片阅片", "viewing_4d_caption": "CT 多时相 4D 播放",
         "fusion_caption": "PET/CT 联动融合", "analysis_caption": "画笔、橡皮与撤销重做",
         "quality_title": "CT 图像质量分析",
-        "quality_body": "水模 QA 分组查看 CT 值、均匀性、水中噪声与模体外空气。圆形区域可移动、缩放及撤销重做，编辑后自动计算，失败可重试；PDF 报告含影像与统计表，可自定义署名。点源 MTF、斜坡线 FWHM 与分析记录随工作区保存。",
+        "quality_body": "水模 QA 分组查看 CT 值、均匀性、水中噪声与模体外空气。圆形区域可移动、缩放及撤销重做，编辑后自动计算，失败可重试；PDF 报告含影像与统计表，可自定义署名。点源 MTF 和斜坡线 FWHM 随工作区保存。CSV 和 PDF 报告按原始 X、Y 方向列出 MTF50 和 MTF10，使用 lp/mm。",
         "quality_captions": ("水模 QA · CT 值与均匀性", "点源 MTF · 曲线与指标"),
         "closing_title": "开始使用 VoxPlane", "closing_body": "适用于 macOS Apple Silicon 与 Windows。2.5.0 及更早版本需手动安装一次；已有设置和工作区保留。",
         "mac_download": "下载 DMG", "win_setup": "下载安装版", "win_portable": "下载便携版",
-        "mac_help": "适用于 Apple 芯片（M 系列），不适用于 Intel Mac。打开 DMG 后，将 VoxPlane 拖入应用程序文件夹。",
-        "win_help": "日常使用建议选安装版；便携版无需安装，保存 EXE 后直接运行。两者均适用于 64 位 Windows。",
+        "mac_help": "适用于 Apple 芯片（M 系列），不适用于 Intel Mac。打开 DMG 后，将 VoxPlane 拖入应用程序文件夹。此版本仅有临时签名，未经 Apple 公证。",
+        "win_help": "日常使用建议选安装版；便携版无需安装，保存 EXE 后直接运行。两者均适用于 64 位 Windows，未做 Authenticode 签名。",
         "first_run": "下载后从快速开始入门",
         "releases": "发布记录", "github": "GitHub 仓库", "alt_hero": "VoxPlane 中的 MR 多平面重建与 3D 视图",
         "alt_viewing": "VoxPlane 中的 MR 原始切片视图", "alt_fusion": "VoxPlane 中的 CT、PET 与融合视图",
@@ -551,6 +561,12 @@ PRODUCT_COPY = {
         "viewing_body": "Read original slices and compare linked series. Explore spatial structures with MPR, manual CPR paths, and volume rendering, or play multi-phase CT in sync. Common color DICOM also supports 2D viewing and multi-frame playback.",
         "fusion_title": "Linked PET/CT fusion",
         "fusion_body": "See linked CT, PET, fused, and MIP views, adjust blending, and perform manual rigid registration when needed.",
+        "documents_title": "Review external annotations on the original slice",
+        "documents_body": "Open a matching DICOM SR or GSPS file in the 2D viewer. Select a measurement or annotation to jump to its source slice. The cyan overlay is read-only. It disappears when you close the document and stays out of your workspace and exports. This feature supports single-frame source images.",
+        "sr_caption": "Compare the reported measurement with its endpoints.",
+        "gsps_caption": "Check the annotation and its label on the source image.",
+        "documents_action": "Review SR / GSPS",
+        "version_notes": "Release notes",
         "analysis_title": "Measurement, segmentation, and DICOM results",
         "ai_title": "Local AI segmentation · TotalSegmentator",
         "ai_body": "Enable local AI and install the organ segmentation tool in Settings → AI (for regular orthogonal, HU-calibrated CT only; automatic results require human verification). Organ segmentation and renal cyst analysis share one local TotalSegmentator setup with offline inference, byte-range resumable downloads, and Cancel task in the bottom global status bar. Select organs in CT MPR / 4D, segment the current phase, refine with paint/erase and Fill + outline contrast backing, undo, and save in a workspace.",
@@ -559,12 +575,12 @@ PRODUCT_COPY = {
         "viewing_caption": "MR original-slice viewing", "viewing_4d_caption": "Multi-phase CT 4D playback",
         "fusion_caption": "Linked PET/CT fusion", "analysis_caption": "Paint, erase, undo and redo",
         "quality_title": "CT image-quality analysis",
-        "quality_body": "Separate water CT number, uniformity, noise, and external-air groups. Move or resize circles, undo edits, calculate automatically, and retry failures. Export images and tables as PDF with optional branding. Save point-source MTF, ramp FWHM, and analysis records in workspaces.",
+        "quality_body": "Separate water CT number, uniformity, noise, and external-air groups. Move or resize circles, undo edits, calculate automatically, and retry failures. Export images and tables as PDF with optional branding. Save point-source MTF, ramp FWHM, and analysis records in workspaces. CSV and PDF reports show MTF50 and MTF10 along the original X and Y axes in lp/mm.",
         "quality_captions": ("Water-phantom QA · CT values and uniformity", "Point-source MTF · curve and metrics"),
         "closing_title": "Get started with VoxPlane", "closing_body": "Available for macOS Apple Silicon and Windows. Version 2.5.0 and earlier need a one-time manual installation; settings and workspaces are preserved.",
         "mac_download": "Download DMG", "win_setup": "Download installer", "win_portable": "Download portable",
-        "mac_help": "For Apple silicon (M-series), not Intel Macs. Open the DMG, then drag VoxPlane into Applications.",
-        "win_help": "Choose the installer for everyday use. The portable EXE runs without installation. Both require 64-bit Windows.",
+        "mac_help": "For Apple silicon (M-series), not Intel Macs. Open the DMG, then drag VoxPlane into Applications. This build is ad-hoc signed and has no Apple notarization.",
+        "win_help": "Choose the installer for everyday use. The portable EXE runs without installation. Both require 64-bit Windows and lack an Authenticode signature.",
         "first_run": "After downloading, follow Quick start",
         "releases": "Releases", "github": "GitHub repository", "alt_hero": "MR multiplanar and 3D views in VoxPlane",
         "alt_viewing": "MR original-slice view in VoxPlane", "alt_fusion": "CT, PET, and fused views in VoxPlane",
@@ -654,17 +670,15 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
                             f'<div class="product-feature-copy"><h2>{escape(copy[key + "_title"])}</h2><p>{escape(copy[key + "_body"])}</p></div>'
                             f'<div class="feature-media-grid">{"".join(figures)}</div><div class="ai-details">{extra}'
                                  f'<a href="{prefix}{code}/{guide}">{escape(copy[key + "_link"])}</a></div></section>')
-    for key, image in (("viewing", "feature-mr-reading.png"), ("cpr", media_prefix + "feature-cpr-reference.png"), ("fusion", "feature-fusion.png"), ("analysis", "feature-analysis.gif")):
+    for key, image in (("viewing", "feature-mr-reading.png"), ("cpr", media_prefix + "feature-cpr-reference.png"), ("fusion", "feature-fusion.png"), ("analysis", "feature-analysis.gif"), ("documents", "feature-document-sr.png")):
         title = escape(copy[key + "_title"])
         image_url = localized_image_asset(prefix, image)
-        if key in ("viewing", "analysis"):
-            media = (
-                (("feature-mr-reading.png", copy["viewing_caption"]),
-                 ("feature-4d.gif", copy["viewing_4d_caption"]))
-                if key == "viewing" else
-                (("feature-measurements.png", copy["measurement_caption"]),
-                 (image, copy["analysis_caption"]))
-            )
+        if key in ("viewing", "analysis", "documents"):
+            media = {
+                "viewing": ((image, copy["viewing_caption"]), ("feature-4d.gif", copy["viewing_4d_caption"])),
+                "analysis": (("feature-measurements.png", copy["measurement_caption"]), (image, copy["analysis_caption"])),
+                "documents": ((image, copy["sr_caption"]), ("feature-document-gsps.png", copy["gsps_caption"])),
+            }[key]
             figures = []
             for asset, caption in media:
                 url = localized_image_asset(prefix, asset)
@@ -733,7 +747,7 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
 <link rel="alternate" hreflang="zh-CN" href="{prefix}index.html"><link rel="alternate" hreflang="en-US" href="{prefix}en-us/index.html">
 <script defer src="{site_asset(prefix, 'product.js')}"></script></head>
 <body><a class="skip-link" href="#main">{'跳转到正文' if code == 'zh' else 'Skip to content'}</a>{header}
-<main id="main"><section class="product-hero product-container"><div class="hero-copy"><h1>{heading}</h1><p>{escape(copy["intro"])}</p><a class="ai-highlight" href="#ai">{escape(copy["ai_highlight"])}</a><div class="product-actions"><a class="primary-action" href="#download">{escape(copy["download"])}</a><a class="text-action" href="{prefix}{manual_home}">{escape(copy["explore"])}</a></div></div>
+<main id="main"><section class="product-hero product-container"><div class="hero-copy"><h1>{heading}</h1><p>{escape(copy["intro"])}</p><a class="ai-highlight" href="#ai">{escape(copy["ai_highlight"])}</a><div class="product-actions"><a class="primary-action" href="#download">{escape(copy["download"])}</a><a class="text-action" href="{prefix}{manual_home}">{escape(copy["explore"])}</a><a class="text-action" href="#documents">{escape(copy["documents_action"])}</a></div></div>
 <figure class="hero-visual"><img {localized_image_attributes(prefix, 'hero-mpr.png', 'hero')} {localized_image_size("hero-mpr.png")} alt="{escape(copy["alt_hero"])}" fetchpriority="high">
 <figcaption><a class="play-demo" href="{demo_url}" aria-haspopup="dialog" aria-controls="product-demo">
 <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="14" fill="currentColor"/><path d="M11 8.5v11l9-5.5z" fill="white"/></svg>
@@ -753,7 +767,7 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
 <section class="product-closing product-container" id="download"><h2>{escape(copy["closing_title"])}</h2><p>{escape(copy["closing_body"])}</p>
 <div class="download-platforms"><div class="download-platform"><img src="{prefix}assets/macos.svg" alt=""><h3>macOS</h3><p>Apple Silicon · {version}</p><div class="download-links"><a href="{mac_url}">{escape(copy["mac_download"])}</a></div><p class="download-help">{escape(copy["mac_help"])}</p></div>
 <div class="download-platform"><img src="{prefix}assets/windows.svg" alt=""><h3>Windows</h3><p>x64 · {version}</p><div class="download-links"><a href="{win_setup_url}">{escape(copy["win_setup"])}</a><a href="{win_portable_url}">{escape(copy["win_portable"])}</a></div><p class="download-help">{escape(copy["win_help"])}</p></div></div>
-<a class="closing-manual" href="{prefix}{code}/quick-start.html">{escape(copy["first_run"])}</a></section></main>
+<a class="closing-manual" href="{prefix}{code}/quick-start.html">{escape(copy["first_run"])}</a> · <a class="closing-manual" href="https://github.com/junforge-dev/voxplane/releases/tag/{quote(release['tag'], safe='')}">{version} {escape(copy["version_notes"])}</a></section></main>
 <footer class="product-footer"><div class="product-container"><div><strong>VoxPlane</strong><p>{escape(copy["description"])}</p></div><nav aria-label="{'页脚' if code == 'zh' else 'Footer'}"><a href="https://github.com/junforge-dev/voxplane">{escape(copy["github"])}</a><a href="{prefix}{manual_home}">{escape(copy["manual"])}</a><a href="https://github.com/junforge-dev/voxplane/releases">{escape(copy["releases"])}</a><a href="{prefix}{other_home}">{escape(copy["language"])}</a></nav></div></footer></body></html>'''
 
 

@@ -2394,6 +2394,8 @@
         "analysis.recalculate": "Recalculate",
         "analysis.savedHint": "Saved results retain their calculation parameters. Recalculate to use current settings.",
         "report.imageUnavailable": "Reference image unavailable",
+        "report.analysisNoFingerprint": "Result {id} has no saved pixel fingerprint. Recalculate it on the original image or deselect it.",
+        "report.analysisUnavailable": "The source image for {id} is missing, unreadable or has changed. Restore the original image, recalculate the result or deselect it.",
         "report.referenceStatus": "Reference image status",
         "report.missingImages": "{value1} reference images unavailable; reasons are included in the report.",
         "report.cancelled": "Export cancelled",

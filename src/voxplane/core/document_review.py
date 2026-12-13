@@ -196,6 +196,10 @@ def read_document(path, series, *, ambiguous=(), cancelled=lambda: False):
             or (ds.get("IssuerOfPatientID") and series.patient_id_issuer
                 and ds.IssuerOfPatientID != series.patient_id_issuer)):
         raise DocumentReviewError(_msg("review.noMatch"))
+    # A series can contain inconsistent headers. Check the referenced slice
+    # against both sources, even when one of them has no ID or issuer.
+    patient_id = ds.get("PatientID") or series.patient_id
+    issuer = ds.get("IssuerOfPatientID") or series.patient_id_issuer
     counts = Counter(item.sop_instance_uid for item in series.instances)
     sources = {
         item.sop_instance_uid: (index, item)
@@ -203,6 +207,8 @@ def read_document(path, series, *, ambiguous=(), cancelled=lambda: False):
         if item.sop_instance_uid and counts[item.sop_instance_uid] == 1 and item.sop_instance_uid not in ambiguous
         and item.number_of_frames == 1 and item.frame_index is None and item.rows and item.columns
         and item.study_instance_uid == ds.StudyInstanceUID
+        and (not patient_id or not item.patient_id or item.patient_id == patient_id)
+        and (not issuer or not item.patient_id_issuer or item.patient_id_issuer == issuer)
     }
     if ds.get("SOPClassUID") == GrayscaleSoftcopyPresentationStateStorage:
         kind, items = "GSPS", _gsps_items(ds, sources)

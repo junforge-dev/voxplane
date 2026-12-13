@@ -58,6 +58,28 @@ def test_sr_roundtrip_voxplane_and_numeric(source, tmp_path):
     assert "1.234567891e-10" in tiny.label and "1.234568e-10" in tiny.display_label
 
 
+@pytest.mark.parametrize("kind", ["GSPS", "SR"])
+@pytest.mark.parametrize("field,tag", [("patient_id", "PatientID"), ("patient_id_issuer", "IssuerOfPatientID")])
+@pytest.mark.parametrize("missing", ["series", "document", None])
+def test_review_checks_patient_on_the_referenced_slice(source, tmp_path, kind, field, tag, missing):
+    series, volume = source
+    path = tmp_path / "review.dcm"
+    if kind == "GSPS":
+        ds = make_gsps(path, series.instances[1])
+    else:
+        folder, _ = write_results(tmp_path, [freehand(series, volume)])
+        ds = pydicom.dcmread(folder / "SR-001.dcm")
+    setattr(ds, tag, "" if missing == "document" else "TEST")
+    ds.save_as(path, enforce_file_format=True)
+    images = list(series.instances)
+    images[1] = replace(images[1], **{field: "TEST"})
+    series = replace(series, instances=tuple(images), **{field: "" if missing == "series" else "TEST"})
+    assert [item.index for item in read_document(path, series)] == [1]
+    images[1] = replace(images[1], **{field: "OTHER"})
+    with pytest.raises(ValueError):
+        read_document(path, replace(series, instances=tuple(images)))
+
+
 def test_gsps_multiple_image_scope_and_frame_filter(source, tmp_path):
     series, _ = source
     path = tmp_path / "multi.dcm"
@@ -289,3 +311,37 @@ def test_qml_abandon_pending_document(scene, source, tmp_path, monkeypatch, acti
     assert controller.isError == (action != "cancel")
     assert not view.reviewDocument.count and view.sliceIndex == 0
     assert not scene[2], scene[2]
+
+
+@pytest.mark.parametrize("same_series", [True, False])
+def test_late_duplicate_invalidates_review(scene, source, tmp_path, monkeypatch, same_series):
+    from voxplane.core.dicom_scanner import DicomFolderScanner
+    from voxplane.core.series_import import merge_import_snapshot
+
+    window, controller, view = setup_review(scene, source, tmp_path)
+    original = source[0].instances[2]
+    path = tmp_path / "review.dcm"
+    make_gsps(path, original)
+    monkeypatch.setattr("voxplane.ui.controller.dicom_results_controller.QFileDialog.getOpenFileName",
+                        lambda *args: (str(path), ""))
+    click(window, find(window, "importDocument"))
+    wait_until(lambda: not controller.busy and view.reviewDocument.onSource)
+    assert_pixels(window, tmp_path / "original.png", (1, 2), (8, 6))
+    before = view._modality_pixel.copy()
+    alt = tmp_path / "aaa.dcm"
+    ds = pydicom.dcmread(original.path)
+    ds.PixelData = (ds.pixel_array + 500).tobytes()
+    if not same_series:
+        ds.SeriesInstanceUID = generate_uid()
+    ds.save_as(alt, enforce_file_format=True)
+    scan = list(DicomFolderScanner().scan_files([alt], folder=tmp_path, can_publish=lambda: False))[-1]
+    merged = merge_import_snapshot(scan, controller.catalog.snapshot())
+    scene[1].panelController._handle_scan_process(merged)
+    assert view.reviewDocument.count == 0
+    view.setSliceIndex(0)
+    wait_until(lambda: not view.render_pending and view._frame_meta.slice_index == 0)
+    view.setSliceIndex(2)
+    wait_until(lambda: not view.render_pending and view._frame_meta.slice_index == 2)
+    np.testing.assert_array_equal(view._modality_pixel, before + (500 if same_series else 0))
+    assert not view.reviewDocument.onSource
+    assert_pixels(window, tmp_path / "after-import.png", (1, 2), (8, 6), present=False)

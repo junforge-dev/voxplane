@@ -25,6 +25,16 @@ class DocumentReviewController(QObject):
         self.locate()
         self.changed.emit()
 
+    def check_sources(self, changed):
+        # Adding a file can reorder the stack or make a previously unique SOP
+        # reference ambiguous, even when the current frame has not reloaded.
+        uid = self.parent().viewport_config.series_uid
+        referenced = {item.sop_uid for item in self._items}
+        if any(series.series_instance_uid == uid or
+               any(image.sop_instance_uid in referenced for image in series.instances)
+               for series in changed):
+            self.clear()
+
     @Slot()
     def clear(self):
         self._items = ()

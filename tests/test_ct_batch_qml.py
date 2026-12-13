@@ -9,7 +9,7 @@ from PySide6.QtTest import QTest
 from test_ct_batch import cohort, verify
 from test_dicom_tags import qt_app, wait_until
 from test_series_sidebar import sidebar_scene
-from test_tag_qml import click, find
+from test_tag_qml import click, find, settled_point
 from voxplane.application import ct_batch_queue as queue
 from voxplane.application.ct_batch import write_manifest
 from voxplane.i18n.widgets import QFileDialog
@@ -66,6 +66,7 @@ def test_sidebar_preview_and_export(sidebar_scene, tmp_path, monkeypatch, locale
     verify(output, expected)
     for name in ("batchReveal", "batchLocal", "batchPreflight", "batchRun"):
         item = find(window, name)
+        settled_point(item)
         assert 0 <= item.mapToScene(QPointF()).x() <= window.width() - item.width()
     assert window.grabWindow().save(str(tmp_path / f"complete-{locale}.png"))
     assert not warnings, warnings

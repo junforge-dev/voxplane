@@ -1,0 +1,4 @@
+study_id,series_uid,phase,region_id,mask_revision,ct,mask
+S001,1.2.3.4.1,0,R001,1,ct-1.nrrd,region-1.nrrd
+S001,1.2.3.4.1,0,R002,1,ct-1.nrrd,region-2.nrrd
+S002,1.2.3.4.2,0,R001,1,ct-2.nrrd,region-3.nrrd

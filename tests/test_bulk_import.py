@@ -104,6 +104,17 @@ def task_dialog(window):
     return dialog
 
 
+def dismiss_import_result(window, panel):
+    """Click in the separate popup window if a completed import needs review."""
+    assert not panel.scanning
+    if panel.importTaskOpen:
+        dialog = task_dialog(window)
+        button = dialog.findChild(QObject, "importTaskClose")
+        assert button.isVisible() and button.isEnabled()
+        click(button.window(), button)
+        wait_until(lambda: not panel.importTaskOpen and not dialog.property("visible"))
+
+
 def test_import_task_reports_limit_and_retry_without_restoring_banner(scene, tmp_path):
     window, app, warnings = scene
     panel = app.panelController
@@ -305,6 +316,5 @@ def test_import_feedback_matches_outcome(scene, tmp_path, outcome):
         assert panel.importTaskOpen and dialog.property("visible")
         button = dialog.findChild(QObject, "importTaskClose")
         assert button.property("text") == "确定"
-        click(button.window(), button)
-        wait_until(lambda: not panel.importTaskOpen and not dialog.property("visible"))
+        dismiss_import_result(window, panel)
     assert not warnings, warnings

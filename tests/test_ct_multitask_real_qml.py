@@ -9,6 +9,7 @@ import pytest
 from PySide6.QtCore import QPointF, QRect, Qt
 from PySide6.QtTest import QTest
 
+from test_bulk_import import dismiss_import_result
 from test_dicom_tags import qt_app, wait_until
 from test_mpr_voi_qml import _owner
 from test_pacs_qml import scene
@@ -53,8 +54,8 @@ def test_local_multitask_review_and_reopen(scene, tmp_path, monkeypatch):
     activate(window, "sidebarOpenFolder")
     panel = app.panelController
     wait_until(lambda: not panel.scanning and bool(panel.activeSeriesUid), timeout=120000)
-    if panel.importTaskOpen:
-        activate(window, "importTaskClose")
+    assert not panel.importError, panel.statusMessage
+    dismiss_import_result(window, panel)
     activate(window, "openView-mpr")
     ws = app.workspaceController
     wait_until(lambda: ws.activeTabType == "mpr" and ws.activeLoadState.status == "ready", timeout=120000)

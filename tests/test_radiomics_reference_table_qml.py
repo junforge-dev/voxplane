@@ -11,6 +11,7 @@ from PySide6.QtCore import QLocale, QObject, QPointF
 from qt_pointer import move_pointer
 
 from test_dicom_tags import qt_app, wait_until
+from test_bulk_import import dismiss_import_result
 from test_pacs_qml import scene
 from test_tag_qml import click, descendants, find
 from voxplane.core.nrrd_exchange import read_nrrd
@@ -96,8 +97,8 @@ def test_reference_values_through_local_mpr_ui(scene, tmp_path, monkeypatch, cas
     click(window, find(window, "sidebarOpenFolder"))
     panel = app.panelController
     wait_until(lambda: not panel.scanning and bool(panel.activeSeriesUid), timeout=30000)
-    if panel.importTaskOpen:
-        click(window, find(window, "importTaskClose"))
+    assert not panel.importError, panel.statusMessage
+    dismiss_import_result(window, panel)
     click(window, find(window, "openView-mpr"))
     ws = app.workspaceController
     wait_until(lambda: ws.activeTabType == "mpr" and ws.activeLoadState.status == "ready", timeout=30000)

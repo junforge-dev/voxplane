@@ -53,6 +53,11 @@ Rectangle {
         visible: centerPanel.showTabStrip
 
         RowLayout {
+            id: tabRow
+            // Keep the three most common reading tabs reachable on a narrow screen.
+            readonly property bool compactActions: centerPanel.width < 800
+                && centerPanel.workspaceController.tabs.length >= 3
+            spacing: compactActions ? 3 : 5
             Layout.fillWidth: true
             Layout.preferredHeight: 36
             Layout.minimumHeight: 36
@@ -71,9 +76,10 @@ Rectangle {
                 visible: typeof appController !== "undefined" && !!appController.workspaceResults
                 enabled: !(centerPanel.documentController?.restoring ?? false)
                 compact: true
+                minimumButtonWidth: 32
                 Layout.preferredHeight: 32
                 iconName: "cpr-results"
-                text: qsTrId("inventory.entry")
+                text: tabRow.compactActions ? "" : qsTrId("inventory.entry")
                 Accessible.name: qsTrId("inventory.title")
                 hintText: Accessible.name
                 onClicked: resultsDialog.active = true

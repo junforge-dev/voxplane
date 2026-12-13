@@ -139,9 +139,11 @@ def test_detach_image_during_incremental_page_construction(sidebar_scene, view_t
 
 
 @pytest.mark.parametrize('theme', ['dark', 'light'])
-@pytest.mark.parametrize('language', ['zh-CN', 'en-US'])
+@pytest.mark.parametrize('language', ['zh-CN', 'en-US', 'pt-BR'])
 def test_reorder_menu_and_pointer_actions(sidebar_scene, theme, language):
     window, app, records, warnings = sidebar_scene
+    window.setMinimumWidth(796)
+    window.resize(796, 780)
     app.settingsController.setValue('appearance', 'theme', theme)
     app.languageController.selectLanguage(language)
     tabs = open_tabs(app, records)
@@ -149,6 +151,13 @@ def test_reorder_menu_and_pointer_actions(sidebar_scene, theme, language):
     ids = [tab.tab_config.tab_id for tab in tabs]
     active = session.activeTab
     button = find(window, 'workspaceTab-' + ids[0])
+    # The results action must not push the first drag target out of the strip,
+    # including languages with a longer caption and when the last tab is active.
+    results = find(window, 'openWorkspaceResults')
+    assert results.property('hintText')
+    assert button.mapToScene(QPointF()).x() >= 0
+    last = find(window, 'workspaceTab-' + ids[-1])
+    assert last.mapToScene(QPointF(last.width(), 0)).x() <= results.mapToScene(QPointF()).x()
     right_click(window, button)
     menu = window.findChild(QObject, 'tabContextMenu')
     assert menu.property('visible') and menu.property('tabId') == ids[0]

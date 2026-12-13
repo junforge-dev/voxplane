@@ -85,7 +85,7 @@ Basic.TabBar {
     readonly property real tabWidth: Math.min(
         280,
         Math.max(
-            224,
+            180,
             (workspaceTabs.width - 8
                 - Math.max(0, workspaceTabs.tabCount - 1)
                     * workspaceTabs.spacing)

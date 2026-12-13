@@ -109,13 +109,14 @@ def test_installer_is_per_user_and_does_not_delete_user_data():
     assert 'AppId={{EA2DF9C6-5DC1-4CC3-913B-DB87DB5D0B5E}' in source
 
 
-def test_generated_icons_include_small_and_retina_images(builders, tmp_path):
+def test_generated_icons_include_small_and_retina_images(builders, tmp_path, monkeypatch):
     import shutil
     Image = pytest.importorskip("PIL.Image")
     _, _, utils = builders
     brand = "src/voxplane/qml/assets/brand/voxplane-mark.png"
     (tmp_path / brand).parent.mkdir(parents=True)
     shutil.copyfile(ROOT / brand, tmp_path / brand)
+    monkeypatch.setattr(utils, "prepare_manual", lambda *_: None)
     assets = utils.prepare_assets(tmp_path)
     with Image.open(assets / "app.ico") as icon:
         assert icon.ico.sizes() == {(s, s) for s in (16, 24, 32, 48, 64, 128, 256)}
@@ -127,3 +128,39 @@ def test_generated_icons_include_small_and_retina_images(builders, tmp_path):
         icon.load()
         assert icon.size == (1024, 1024)
         assert icon.convert("RGBA").getextrema()[3] == (0, 255)
+
+
+def test_desktop_builds_ship_deduplicated_manual_at_source_resolution(builders, tmp_path):
+    import json
+    from PySide6.QtGui import QImageReader
+    mac, win, utils = builders
+    source = ROOT / "src/voxplane/qml/assets/help"
+    output = tmp_path / "compact"
+    output.mkdir()
+    (output / "obsolete.webp").touch()
+    utils.prepare_manual(source, output)
+    mapping = json.loads((output / "index.json").read_text(encoding="utf-8"))
+    from voxplane.ui.manual_content import manual_content
+    pngs = {}
+    for chapter in manual_content()['chapters']:
+        for name in chapter.get("examples", []) + [chapter.get("example", "")]:
+            if name.endswith(".png"):
+                for prefix in ("", "en/"):
+                    pngs[prefix + name] = source / (prefix + name)
+        for section in chapter["sections"]:
+            for demo in section["tutorials"]:
+                for name in demo["posters"].values():
+                    pngs[name] = source / name
+    assert mapping.keys() == pngs.keys()
+    assert set(mapping.values()) == {p.name for p in output.glob("*.webp")}
+    assert len(set(mapping.values())) == len({p.read_bytes() for p in pngs.values()})
+    for name, original in pngs.items():
+        reader = QImageReader(str(output / mapping[name]))
+        assert reader.size() == QImageReader(str(original)).size()
+        assert not reader.read().isNull(), name
+    assert sum(p.stat().st_size for p in [*output.iterdir(), *source.rglob("*.json")]) < 10_000_000
+    for command in (mac.pyinstaller_command(ROOT, ROOT / "build/installer-assets"),
+                    win.pyinstaller_command(ROOT, installer=True), win.pyinstaller_command(ROOT)):
+        assert f"{ROOT / 'build/installer-assets/compact'}:voxplane/qml/assets/help/compact" in command
+    script = (ROOT / 'packaging/windows/VoxPlane.iss').read_text()
+    assert r'Type: filesandordirs; Name: "{app}\_internal\voxplane\qml\assets\help"' in script

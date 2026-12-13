@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
+import shutil
 import tomllib
 from pathlib import Path
 
@@ -20,12 +23,44 @@ def app_version(root: Path = PROJECT_ROOT) -> str:
     return version
 
 
+def prepare_manual(source: Path, output: Path) -> None:
+    """Generate only the referenced stills. Crops use the original pixel grid."""
+    from PIL import Image
+
+    def read(name):
+        return json.loads((source / name).read_text(encoding="utf-8"))
+
+    names = set()
+    for category in read("manual.json")["categories"]:
+        for chapter in read(category["file"]):
+            names.update(chapter.get("examples", []))
+            if chapter.get("example", "").endswith(".png"):
+                names.add(chapter["example"])
+    stills = {prefix + name for name in names for prefix in ("", "en/")}
+    for tutorial in read("tutorials.json"):
+        stills.update(tutorial["posters"].values())
+
+    if output.exists():
+        shutil.rmtree(output)
+    output.mkdir(parents=True)
+    index = {}
+    for name in sorted(stills):
+        path = source / name
+        filename = hashlib.sha256(path.read_bytes()).hexdigest()[:24] + ".webp"
+        index[name] = filename
+        if not (output / filename).exists():
+            with Image.open(path) as image:
+                image.save(output / filename, quality=82, method=4, icc_profile=image.info.get("icc_profile", b""))
+    (output / "index.json").write_text(json.dumps(index, sort_keys=True), encoding="utf-8")
+
+
 def prepare_assets(root: Path = PROJECT_ROOT) -> Path:
-    """复用现有品牌图片，只导出操作系统所需的 ICO / ICNS 格式。"""
+    """生成安装图标和离线手册配图，保留官网与源码使用的原始素材。"""
     from PIL import Image
 
     output = root / "build" / "installer-assets"
     output.mkdir(parents=True, exist_ok=True)
+    prepare_manual(root / "src/voxplane/qml/assets/help", output / "compact")
     with Image.open(root / "src/voxplane/qml/assets/brand/voxplane-mark.png") as source:
         icon = source.convert("RGBA")
         if icon.width != icon.height:

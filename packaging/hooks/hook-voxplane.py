@@ -10,7 +10,10 @@ for source in sorted(qml_root.rglob("*")):
     relative = source.relative_to(qml_root)
     if relative.parts[:2] == ("assets", "icons") and source.suffix.lower() == ".png":
         continue
-    if "__pycache__" in relative.parts or source.name.startswith("."):
+    # The desktop builds add compact WebP stills separately. Keep originals for Pages.
+    if relative.parts[:2] == ("assets", "help") and source.suffix.lower() != ".json":
+        continue
+    if "__pycache__" in relative.parts or any(part.startswith(".") for part in relative.parts):
         continue
     datas.append((str(source), str(Path("voxplane/qml") / relative.parent)))
 

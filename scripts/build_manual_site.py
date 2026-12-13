@@ -14,6 +14,7 @@ from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from PIL import Image, ImageSequence
 
@@ -29,6 +30,7 @@ section_records = _index["section_records"]
 ASSETS = ROOT / "src/voxplane/qml/assets"
 HELP = ASSETS / "help"
 SITE = ROOT / "docs/manual-site"
+OFFLINE_ARCHIVE = "VoxPlane-manual.zip"
 PRODUCT_SCREENSHOTS = {
     "feature-document-sr.png": "2.10/sr-zh-CN.png",
     "en-feature-document-sr.png": "2.10/sr-en-US.png",
@@ -250,7 +252,7 @@ def icon(name: str) -> str:
     return f'<img src="../assets/icons/{escape(name)}.svg" alt="" aria-hidden="true">'
 
 
-def site_header(code: str, section: str, chapter_id: str | None = None) -> str:
+def site_header(code: str, section: str, chapter_id: str | None = None, *, offline=False) -> str:
     """Keep navigation identical across the product site and both manual views."""
     prefix = "../" if section == "manual" or code == "en" else ""
     home = prefix + ("index.html" if code == "zh" else "en-us/index.html")
@@ -267,12 +269,16 @@ def site_header(code: str, section: str, chapter_id: str | None = None) -> str:
     menu = (f'<button type="button" class="menu-toggle" aria-label="{labels[4]}" '
             'aria-expanded="false" aria-controls="sidebar"><span></span><span></span><span></span></button>'
             if chapter_id else "")
+    features = f'<a class="site-nav-features" href="{home}#features">{labels[0]}</a>'
+    if offline:
+        home = manual
+        features = ""
     active_manual = ' class="is-active" aria-current="location"' if section == "manual" else ""
     current_brand = ' aria-current="page"' if section == "product" else ""
     return (f'<header class="site-header"><div class="site-header-inner">{menu}'
             f'<a class="site-brand" href="{home}" aria-label="VoxPlane"{current_brand}><img src="{prefix}assets/voxplane-mark.svg" alt=""><span>VoxPlane</span></a>'
             f'<nav class="site-nav" aria-label="{labels[3]}">'
-            f'<a class="site-nav-features" href="{home}#features">{labels[0]}</a>'
+            f'{features}'
             f'<a{active_manual} href="{manual}">{labels[1]}</a>'
             '<a class="site-nav-github" href="https://github.com/junforge-dev/voxplane">GitHub</a>'
             f'<a class="site-nav-language" href="{alternate}" lang="{"en-US" if code == "zh" else "zh-CN"}">{labels[2]}</a>'
@@ -361,7 +367,7 @@ def render_chapter(chapter: dict, messages: dict[str, str], language: dict[str, 
     return "\n".join(content)
 
 
-def render_page(chapter: dict, categories: list[dict], chapters: list[dict], messages: dict[str, str], code: str, aliases: dict) -> str:
+def render_page(chapter: dict, categories: list[dict], chapters: list[dict], messages: dict[str, str], code: str, aliases: dict, *, offline=False) -> str:
     language = LANGUAGES[code]
     titles = {item["id"]: messages[f'manual.{item["id"]}.title'] for item in chapters}
     groups = []
@@ -381,7 +387,7 @@ def render_page(chapter: dict, categories: list[dict], chapters: list[dict], mes
     links = ''.join(f'<a href="{target}.html" rel="{rel}"><span>{escape(messages["manual.reader." + label])}</span><strong>{escape(titles[target])}</strong></a>'
                     for target, rel, label in zip(neighbors, ('prev','next'), ('previous','next')) if target)
     article += '<nav class="chapter-pagination">' + links + '</nav>'
-    header = site_header(code, "manual", chapter["id"])
+    header = site_header(code, "manual", chapter["id"], offline=offline)
     outline_links = []
     for index, section in enumerate(chapter["sections"]):
         key = section.get("messageId", f'manual.{chapter["id"]}.section{index}')
@@ -402,12 +408,19 @@ def render_page(chapter: dict, categories: list[dict], chapters: list[dict], mes
 {search_payload(chapters, messages)}<script src="{site_asset('../', 'manual.js')}" defer></script></body></html>'''
 
 
-def render_landing(categories: list[dict], chapters: list[dict], messages: dict[str, str], code: str) -> str:
+def render_landing(categories: list[dict], chapters: list[dict], messages: dict[str, str], code: str, *, offline=False) -> str:
     language = LANGUAGES[code]
     heading = "操作手册" if code == "zh" else "Manual"
     description = ("从导入影像到测量、分割、本地 AI 病灶与影像组学分析及导出，按任务查找操作步骤。" if code == "zh"
                    else "Find practical steps for importing, viewing, measuring, segmenting, running local AI lesion analysis and radiomics, and exporting medical images.")
-    header = site_header(code, "manual")
+    header = site_header(code, "manual", offline=offline)
+    download = ""
+    if not offline:
+        label, hint = (("下载完整离线手册（ZIP）", "包含中英文操作动画。解压后打开 index.html。")
+                       if code == "zh" else
+                       ("Download offline manual (ZIP)", "Includes demos in English and Chinese. Extract and open index.html."))
+        download = (f'<div id="offline"><a href="../{OFFLINE_ARCHIVE}" download>{label}</a>'
+                    f'<span>{hint}</span></div>')
     routes = load_json(HELP / 'manual.json')['routes']
     cards = []
     for route in routes:
@@ -430,7 +443,7 @@ def render_landing(categories: list[dict], chapters: list[dict], messages: dict[
 <link rel="icon" href="../assets/voxplane-mark.svg" type="image/svg+xml"><link rel="stylesheet" href="{site_asset('../', 'site-shell.css')}"><link rel="stylesheet" href="{site_asset('../', 'manual.css')}">
 <link rel="alternate" hreflang="zh-CN" href="../zh/index.html"><link rel="alternate" hreflang="en-US" href="../en/index.html"></head>
 <body class="home">{header}
-<main class="home-main"><div class="home-hero"><div class="home-copy"><span class="home-eyebrow">{'使用指南' if code == 'zh' else 'Documentation'}</span><h1>{escape(heading)}</h1><p>{escape(description)}</p><div class="home-search"><label class="sr-only" for="landing-search">{escape(language["search"])}</label><input id="landing-search" type="search" placeholder="{escape(language["search"])}" autocomplete="off"></div></div><figure class="home-visual"><img {product_image_attributes('../', ('en-' if code == 'en' else '') + 'hero-mpr.png', 'hero')} {product_image_size('hero-mpr.png')} fetchpriority="high" alt="{'VoxPlane 多平面重建与三维视图' if code == 'zh' else 'VoxPlane multiplanar and 3D views'}" loading="eager"></figure></div>
+<main class="home-main"><div class="home-hero"><div class="home-copy"><span class="home-eyebrow">{'使用指南' if code == 'zh' else 'Documentation'}</span><h1>{escape(heading)}</h1><p>{escape(description)}</p><div class="home-search"><label class="sr-only" for="landing-search">{escape(language["search"])}</label><input id="landing-search" type="search" placeholder="{escape(language["search"])}" autocomplete="off"></div>{download}</div><figure class="home-visual"><img {product_image_attributes('../', ('en-' if code == 'en' else '') + 'hero-mpr.png', 'hero')} {product_image_size('hero-mpr.png')} fetchpriority="high" alt="{'VoxPlane 多平面重建与三维视图' if code == 'zh' else 'VoxPlane multiplanar and 3D views'}" loading="eager"></figure></div>
 {search_results(messages)}{start}<div class="home-directory" aria-label="{escape(language["menu"])}">{"".join(groups)}</div><p class="no-results" hidden>{'没有匹配的章节' if code == 'zh' else 'No matching chapters'}</p>
 <footer>VoxPlane · <a href="https://github.com/junforge-dev/voxplane">GitHub</a></footer></main>{search_payload(chapters, messages)}<script src="{site_asset('../', 'manual.js')}" defer></script></body></html>'''
 
@@ -814,15 +827,24 @@ def build(output: Path) -> None:
     for name in ("site-shell.css", "manual.css", "manual.js", "macos.svg", "windows.svg",
                  "product.css", "product.js", "voxplane-zh.mp4", "voxplane-en.mp4"):
         shutil.copy2(SITE / name, asset_output / name)
+    # Only explicitly referenced manual assets enter the portable guide. The
+    # output directory may also contain product videos or files from older builds.
+    manual_assets = {"site-shell.css", "manual.css", "manual.js", "voxplane-mark.svg"}
+    for hero in ("hero-mpr.png", "en-hero-mpr.png"):
+        manual_assets.update(name for _, name, _ in product_image_variants(hero))
     used_icons = {item["icon"] for item in categories}
     (asset_output / "icons").mkdir(exist_ok=True)
     for name in used_icons:
+        manual_assets.add(f"icons/{name}.svg")
         shutil.copy2(ASSETS / "icons" / f"{name}.svg", asset_output / "icons" / f"{name}.svg")
     used_images = {name for chapter in chapters for name in ([chapter["example"]] if "example" in chapter else chapter.get("examples", []))}
     for name in used_images:
+        if name.endswith(".gif"):
+            continue  # Animated examples are already included by the tutorial catalog.
         for prefix in ("", "en/"):
             destination = asset_output / "help" / prefix / name
             destination.parent.mkdir(parents=True, exist_ok=True)
+            manual_assets.add(destination.relative_to(asset_output).as_posix())
             shutil.copy2(HELP / prefix / name, destination)
     tutorial_output = asset_output / "tutorials"
     tutorial_output.mkdir(exist_ok=True)
@@ -832,19 +854,36 @@ def build(output: Path) -> None:
                    for i, s in enumerate(chapter["sections"])):
             raise ValueError(f'Unknown tutorial section: {item["section"]}')
         for code in LANGUAGES:
+            for ext in ("gif", "png"):
+                manual_assets.add(f'tutorials/{code}-{item["name"]}.{ext}')
             shutil.copy2(HELP / item["sources"][code], tutorial_output / f'{code}-{item["name"]}.gif')
             shutil.copy2(HELP / item["posters"][code], tutorial_output / f'{code}-{item["name"]}.png')
     (output / ".nojekyll").touch()
     (output / "index.html").write_text(render_product_home("zh", release), encoding="utf-8")
     (output / "en-us").mkdir(exist_ok=True)
     (output / "en-us/index.html").write_text(render_product_home("en", release), encoding="utf-8")
-    for code, language in LANGUAGES.items():
-        messages = load_json(ASSETS / "languages" / f'{language["pack"]}.json')["messages"]
-        directory = output / code
-        directory.mkdir(exist_ok=True)
-        for chapter in chapters:
-            (directory / f'{chapter["id"]}.html').write_text(render_page(chapter, categories, chapters, messages, code, aliases), encoding="utf-8")
-        (directory / "index.html").write_text(render_landing(categories, chapters, messages, code), encoding="utf-8")
+    with ZipFile(output / OFFLINE_ARCHIVE, "w", ZIP_DEFLATED, compresslevel=3) as guide:
+        for name in sorted(manual_assets):
+            guide.write(asset_output / name, "assets/" + name)
+        guide.writestr("index.html", """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoxPlane · 操作手册 · Manual</title><link rel="stylesheet" href="assets/site-shell.css">
+<link rel="stylesheet" href="assets/manual.css"></head><body><main class="home-main home-copy">
+<img src="assets/voxplane-mark.svg" width="64" height="64" alt=""><h1>VoxPlane</h1>
+<p><a href="zh/index.html">简体中文 · 操作手册</a></p>
+<p><a href="en/index.html" lang="en">English · Manual</a></p></main></body></html>""")
+        for code, language in LANGUAGES.items():
+            messages = load_json(ASSETS / "languages" / f'{language["pack"]}.json')["messages"]
+            directory = output / code
+            directory.mkdir(exist_ok=True)
+            for chapter in chapters:
+                filename = f'{chapter["id"]}.html'
+                args = chapter, categories, chapters, messages, code, aliases
+                (directory / filename).write_text(render_page(*args), encoding="utf-8")
+                guide.writestr(f"{code}/{filename}", render_page(*args, offline=True))
+            args = categories, chapters, messages, code
+            (directory / "index.html").write_text(render_landing(*args), encoding="utf-8")
+            guide.writestr(f"{code}/index.html", render_landing(*args, offline=True))
     print(f"Built {len(chapters)} chapters in {len(LANGUAGES)} languages at {output}")
 
 

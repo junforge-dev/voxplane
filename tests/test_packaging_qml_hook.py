@@ -62,7 +62,7 @@ def test_runtime_resources_keep_svg_brand_and_all_qml():
 
 def test_gui_hook_keeps_native_platform_and_image_codecs(monkeypatch):
     names = ["libqpdf.dylib", "qpdf.dll", "libqtvirtualkeyboardplugin.so", "qtvirtualkeyboardplugin.dll",
-             "libqcocoa.dylib", "qwindows.dll", "libqoffscreen.so", "qjpeg.dll", "qsvg.dll", "libqgif.dylib"]
+             "libqcocoa.dylib", "qwindows.dll", "libqoffscreen.so", "qjpeg.dll", "qsvg.dll", "libqgif.dylib", "libqwebp.dylib", "qwebp.dll"]
     entries = [(name, "plugins") for name in names]
     monkeypatch.setattr(qt, "add_qt6_dependencies", lambda _: (["PySide6.QtCore"], entries, []))
     hook = runpy.run_path(str(ROOT / "packaging/hooks/hook-PySide6.QtGui.py"))
@@ -105,3 +105,14 @@ def test_hooks_collect_all_dynamic_import_module_targets():
                 if target in platform_skip:
                     continue
                 assert target in collected, f"{py_file} dynamically imports uncollected module {target!r}"
+
+
+@pytest.mark.parametrize('module', ['voxplane.core', 'isotome_core'])
+def test_gdcm_keeps_decoder_and_xml_without_command_line_tools_or_sdk(module):
+    hook = runpy.run_path(str(ROOT / f'packaging/hooks/hook-{module}.pixel_codecs.py'))
+    imports = hook['hiddenimports']
+    assert {'gdcm', '_gdcm.gdcmswig', '_gdcm._gdcmswig'} <= set(imports)
+    assert not any(name.startswith('_gdcm.scripts') for name in imports)
+    files = [Path(path) for path, _ in hook['datas'] + hook['binaries'] if '_gdcm' in Path(path).parts]
+    assert any(path.suffix.lower() == '.xml' for path in files)
+    assert not any(path.suffix.lower() in ('.exe', '.lib', '.cmake', '') for path in files)

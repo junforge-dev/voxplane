@@ -74,27 +74,41 @@ class ManualTabController(UtilityTabController):
 
     @_TextProperty('QVariantMap', notify=_i18n_currentChapter, notify_name='_i18n_currentChapter', source_notify='chapterChanged')
     def currentChapter(self):
-        if self._show_tasks:
-            return dict(title=_msg('manual.reader.tasks'), summary=_msg('manual.reader.routeHelp'),
-                        categoryTitle='', icon='manual', sections=[], relatedChapters=[])
-        chapter = dict(self._chapters[self._chapter])
         from voxplane.i18n import messages
         code = 'en' if messages._active is not None and messages._active.locale != 'zh-CN' else 'zh'
+        base = f'https://junforge-dev.github.io/voxplane/{code}/'
+        links = dict(onlineUrl=base + ('index' if self._show_tasks else self._chapter) + '.html',
+                     offlineUrl=base + 'index.html#offline')
+        if self._show_tasks:
+            return dict(title=_msg('manual.reader.tasks'), summary=_msg('manual.reader.routeHelp'),
+                        categoryTitle='', icon='manual', sections=[], relatedChapters=[], **links)
+        chapter = dict(self._chapters[self._chapter])
+        compact = self._content.get('compactImages')
+        prefix = 'en/' if code == 'en' else ''
+
+        def still(name):
+            return 'compact/' + compact[name] if compact is not None else name
+
+        def tutorial(item, anchor):
+            poster = still(item['posters'][code])
+            return dict(id=item['name'], file=poster if compact is not None else item['sources'][code],
+                        onlineUrl=links['onlineUrl'] + '#' + anchor,
+                        poster=poster, caption=_msg('manual.tutorial.' + item['name'] + '.caption'))
+
         # Animated examples now live next to their relevant instructions.
         if chapter.get('example', '').endswith('.gif'):
             chapter.pop('example')
-        if code == 'en':
-            if chapter.get('example'): chapter['example'] = 'en/' + chapter['example']
-            if chapter.get('examples'): chapter['examples'] = ['en/' + name for name in chapter['examples']]
+        if chapter.get('example'):
+            chapter['example'] = still(prefix + chapter['example'])
+        if chapter.get('examples'):
+            chapter['examples'] = [still(prefix + name) for name in chapter['examples']]
         category = next(c for c in self._content["categories"] if c["id"] == chapter["category"])
         previous, following = chapter_neighbors(self._content['chapters'], self._chapter)
         def neighbor(key):
             return dict(id=key, title=self._chapters[key]['title']) if key else {}
-        return dict(chapter, categoryTitle=category["title"], previous=neighbor(previous), next=neighbor(following),
+        return dict(chapter, **links, categoryTitle=category["title"], previous=neighbor(previous), next=neighbor(following),
                     sections=[dict(section, sectionId=section_id(section, index), bodyHtml=manual_rich_text(section["body"]),
-                                   tutorials=[dict(id=item['name'], file=item['sources'][code],
-                                                   poster=item['posters'][code],
-                                                   caption=_msg('manual.tutorial.' + item['name'] + '.caption'))
+                                   tutorials=[tutorial(item, section_id(section, index))
                                               for item in section.get('tutorials', [])])
                               for index, section in enumerate(chapter["sections"])],
                     relatedChapters=[dict(id=key, title=_msg("manual." + key + ".title"))

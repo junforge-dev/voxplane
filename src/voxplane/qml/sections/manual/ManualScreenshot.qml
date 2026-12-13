@@ -10,6 +10,7 @@ ColumnLayout {
     id: shot
     required property string file
     property string poster: ""
+    property string onlineDemo: ""
     property string caption: ""
     // Source pixel coordinates affect only the inline example; enlargement
     // keeps the complete original screenshot for orientation and inspection.
@@ -102,6 +103,12 @@ ColumnLayout {
         color: Theme.textMuted
         font.pixelSize: 12
         wrapMode: TextEdit.Wrap
+    }
+    Components.AppButton {
+        objectName: "manualOnlineDemo"
+        visible: !shot.animated && shot.onlineDemo !== ""
+        text: qsTrId("manual.tutorial.online") + " ↗"
+        onClicked: Qt.openUrlExternally(shot.onlineDemo)
     }
     Components.AppButton {
         objectName: "manualTutorialPlay"

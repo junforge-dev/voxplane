@@ -573,3 +573,41 @@ def test_manual_detail_crop_keeps_full_original_and_overview(scene, chapter_id, 
     ws.manualController.selectChapter('quick-start')
     wait_until(lambda: example.property('sourceClipRect').isEmpty())
     assert not warnings
+
+
+def test_packaged_manual_uses_stills_and_localized_chapter_links(qt_app, tmp_path, monkeypatch):
+    import json
+    import shutil
+    from voxplane.ui.controller.language_controller import LanguageController
+    from voxplane.ui.controller.settings_controller import SettingsController
+    from voxplane.ui import manual_content as content_module
+    source = QML / 'assets/help'
+    target = tmp_path / 'qml/assets/help'
+    shutil.copytree(source, target, ignore=shutil.ignore_patterns('*.png', '*.gif'))
+    (target / 'compact').mkdir()
+    mapping = {p.relative_to(source).as_posix(): f'{i}.webp' for i, p in enumerate(source.rglob('*.png'))}
+    (target / 'compact/index.json').write_text(json.dumps(mapping), encoding='utf-8')
+    monkeypatch.setattr(content_module, 'files', lambda _: tmp_path)
+    manual_content.cache_clear()
+    language = LanguageController(SettingsController(path=False), root=tmp_path)
+    try:
+        controller = ManualTabController()
+        for locale, code in [('zh-CN', 'zh'), ('en-US', 'en'), ('pt-BR', 'en')]:
+            language.selectLanguage(locale)
+            for chapter in manual_content()['chapters']:
+                controller.selectChapter(chapter['id'])
+                article = controller.currentChapter
+                assert article['onlineUrl'] == f"https://junforge-dev.github.io/voxplane/{code}/{chapter['id']}.html"
+                for key in chapter.get('examples', []) + ([chapter['example']] if chapter.get('example') else []):
+                    if not key.endswith('.gif'):
+                        relative = ('en/' if code == 'en' else '') + key
+                        assert 'compact/' + mapping[relative] in article.get('examples', [article.get('example')])
+                for section in article['sections']:
+                    for demo in section['tutorials']:
+                        assert demo['onlineUrl'] == article['onlineUrl'] + '#' + section['sectionId']
+                        assert demo['file'] == demo['poster'] and demo['file'].endswith('.webp')
+            controller.selectTasks()
+            assert controller.currentChapter['onlineUrl'].endswith(f'/{code}/index.html')
+    finally:
+        language.shutdown()
+        manual_content.cache_clear()

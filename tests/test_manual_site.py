@@ -336,3 +336,28 @@ def test_product_preview_distinguishes_candidate_from_downloadable_release():
             if version == "2.9.0":
                 assert "/releases/download/v2.10.0/" not in page
                 assert label in page.split('id="documents"')[1].split("</section>")[0]
+
+
+def test_downloadable_manual_is_self_contained_without_the_product_site(tmp_path):
+    from zipfile import ZipFile
+    SITE.build(tmp_path)
+    archive = 'VoxPlane-manual.zip'
+    for language in ('zh', 'en'):
+        landing = (tmp_path / language / 'index.html').read_text(encoding='utf-8')
+        assert f'href="../{archive}"' in landing and 'id="offline"' in landing
+    offline = tmp_path / 'offline'
+    with ZipFile(tmp_path / archive) as bundle:
+        assert bundle.testzip() is None
+        assert not any(name.endswith(('.mp4', '.zip')) for name in bundle.namelist())
+        bundle.extractall(offline)
+    assert (offline / 'index.html').is_file()
+    assert len(list(offline.rglob('*.gif'))) == 2 * len(SITE.load_json(SITE.HELP / 'tutorials.json'))
+    assert len(list(offline.rglob('*.html'))) == 1 + sum(len(list((tmp_path / code).glob('*.html'))) for code in ('zh', 'en'))
+    for page in offline.rglob('*.html'):
+        parser = Links()
+        parser.feed(page.read_text(encoding='utf-8'))
+        for ref in parser.references:
+            url = urlsplit(ref)
+            if not url.scheme and url.path:
+                dest = (page.parent / url.path).resolve()
+                assert dest.is_relative_to(offline.resolve()) and dest.is_file(), (page, ref)

@@ -57,6 +57,9 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 [InstallDelete]
 ; Replace the installer-owned Qt runtime so removed plugins do not survive upgrades.
 Type: filesandordirs; Name: "{app}\_internal\PySide6"
+; Refresh only installer-owned help and codec files removed from the new build.
+Type: filesandordirs; Name: "{app}\_internal\voxplane\qml\assets\help"
+Type: filesandordirs; Name: "{app}\_internal\_gdcm"
 ; Retire only the previous brand's executable and installer-owned shortcuts.
 Type: files; Name: "{app}\Voxenra.exe"
 Type: files; Name: "{autoprograms}\Voxenra.lnk"

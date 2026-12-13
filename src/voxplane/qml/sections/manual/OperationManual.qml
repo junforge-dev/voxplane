@@ -151,6 +151,25 @@ Rectangle {
                     font.pixelSize: 14
                     wrapMode: TextEdit.Wrap
                 }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Components.AppButton {
+                        visible: !manual.controller?.showTasks
+                        text: qsTrId("manual.reader.outline") + (manual.outlineExpanded ? " −" : " +")
+                        onClicked: manual.outlineExpanded = !manual.outlineExpanded
+                    }
+                    Components.AppButton {
+                        objectName: "manualOnline"
+                        text: qsTrId("manual.reader.online") + " ↗"
+                        onClicked: Qt.openUrlExternally(manual.article.onlineUrl)
+                    }
+                    Components.AppButton {
+                        objectName: "manualOfflinePack"
+                        text: qsTrId("manual.reader.offlinePack") + " ↗"
+                        onClicked: Qt.openUrlExternally(manual.article.offlineUrl)
+                    }
+                }
                 Repeater {
                     model: manual.controller?.showTasks ? manual.controller.taskRoutes : []
                     delegate: ColumnLayout {
@@ -197,11 +216,6 @@ Rectangle {
                     color: Theme.textSecondary
                     font.pixelSize: 14
                     wrapMode: TextEdit.Wrap
-                }
-                Components.AppButton {
-                    visible: !manual.controller?.showTasks
-                    text: qsTrId("manual.reader.outline") + (manual.outlineExpanded ? " −" : " +")
-                    onClicked: manual.outlineExpanded = !manual.outlineExpanded
                 }
                 Flow {
                     Layout.fillWidth: true
@@ -342,6 +356,7 @@ Rectangle {
                                     maximumPreviewHeight: readingArea.height < 620 ? 180 : 280
                                     file: modelData.file
                                     poster: modelData.poster
+                                    onlineDemo: modelData.onlineUrl
                                     caption: modelData.caption
                                     pageActive: manual.active
                                     readingViewport: readingArea

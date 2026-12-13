@@ -13,6 +13,11 @@ from voxplane.i18n.messages import localize
 def manual_content():
     root = files("voxplane").joinpath("qml/assets/help")
     content = json.loads(root.joinpath("manual.json").read_text(encoding="utf-8"))
+    # Only frozen desktop builds contain this index. Source checkouts retain
+    # the original screenshots and inline GIF playback for authoring.
+    index = root.joinpath("compact/index.json")
+    if index.is_file():
+        content["compactImages"] = json.loads(index.read_text(encoding="utf-8"))
     content["chapters"] = [chapter for category in content["categories"]
                            for chapter in json.loads(root.joinpath(category["file"]).read_text(encoding="utf-8"))]
     tutorials = json.loads(root.joinpath('tutorials.json').read_text(encoding='utf-8'))

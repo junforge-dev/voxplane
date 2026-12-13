@@ -101,7 +101,7 @@ PowerShell 若被组织执行策略阻止，请按组织策略允许脚本，或
 macOS 架构随 runner 而定，以产物文件名为准；Intel 包可在 Intel Mac 本机构建。
 CI 默认也是测试签名/未签名产物；Windows CI 安装当前 Inno Setup 版本，因此编译器版本不由 uv.lock 锁定。
 
-应用现名 VoxPlane，macOS bundle ID 与 Windows AppUserModelID 统一为 `com.junliu.voxplane`，Qt 的组织名及应用名均为 VoxPlane，日志为 `voxplane.log`。安装器 AppId 保持不变以支持原安装升级；安装向导默认使用 `%LOCALAPPDATA%\Programs\VoxPlane`，升级时沿用注册表中的原安装目录，仍可在目录页或 `/DIR` 指定自定义位置。升级时刷新安装器管理的 `_internal\PySide6` 运行库，防止已精简的 Qt 插件残留；清理安装目标内的旧品牌可执行文件和旧快捷方式，启动时复制旧版配置且不覆盖新配置。旧影像与日志不移动或删除。旧名称只在配置迁移、安装升级清理及历史构建记录中保留。Qt 工程与资源清单分别为 `VoxPlane.qmlproject`、`VoxPlane.qrc`。
+应用现名 VoxPlane，macOS bundle ID 与 Windows AppUserModelID 统一为 `com.junliu.voxplane`，Qt 的组织名及应用名均为 VoxPlane，日志为 `voxplane.log`。安装器 AppId 保持不变以支持原安装升级；安装向导默认使用 `%LOCALAPPDATA%\Programs\VoxPlane`，升级时沿用注册表中的原安装目录，仍可在目录页或 `/DIR` 指定自定义位置。升级时刷新安装器管理的 `_internal\PySide6`、`_internal\_gdcm` 和 `_internal\voxplane\qml\assets\help`，避免旧插件、开发工具和教程动画残留；清理安装目标内的旧品牌可执行文件和旧快捷方式，启动时复制旧版配置且不覆盖新配置。旧影像与日志不移动或删除。旧名称只在配置迁移、安装升级清理及历史构建记录中保留。Qt 工程与资源清单分别为 `VoxPlane.qmlproject`、`VoxPlane.qrc`。
 
 ## 验收清单
 
@@ -156,6 +156,9 @@ Windows 与 macOS 共用 `packaging/hooks` 中的资源筛选：
 - QML 依赖分析前筛选实际使用的 QtQml、QtQuick、Basic Controls、Templates、Layouts、Shapes、Window 和 QtCore；不收集未使用的 Qt labs、GraphicalEffects、QML Dialogs、粒子、时间轴和原生 Controls 风格。QWidget 原生窗口、文件对话框、桌面输入、JPEG / SVG 等插件仍由对应 Qt 钩子处理。
 - 不收集 QML 开发期类型描述、静态链接库及构建元数据；保留运行期 `qmldir`、QML/JS、着色器、图片和动态插件。筛选发生在二进制依赖分析前，不在成品中强删依赖库。
 - 应用资源保留全部 QML、JS、SVG、品牌图标和许可文件；已经被 SVG 替换的旧 PNG 图标原稿保留在仓库中，不进入安装包。
+- Windows 和 macOS 构建仅收集手册 JSON 和实际引用的中英文配图。构建脚本以 WebP 质量 82 编码并去重，保持截图像素尺寸和局部裁剪坐标。源文件仍供开发和网站使用。检查 Qt WebP 插件、三语切换、章节搜索、放大与动画跳转。
+- 运行 `.venv/bin/python scripts/build_manual_site.py build/manual-site` 同时生成网站与独立的 `VoxPlane-manual.zip`。在部署目录中保留 ZIP，核对 `zh/index.html#offline`、`en/index.html#offline` 和解压后的离线搜索、动画播放。桌面手册只在主动点击链接时打开浏览器。
+- GDCM 由 SWIG 扩展加载原生依赖，保留 XML 字典和插件元数据。验证实际打包程序的 JPEG、JPEG-LS、JPEG 2000 与 RLE 解码。
 - VTK 三维绘制和 RAR / 7z 原生解包库保留。不使用 UPX 压缩 Qt DLL；macOS 调试符号裁剪实测几乎没有节省，未启用该选项。
 
 macOS DMG 改用 [ULMO / LZMA](https://dmgbuild.readthedocs.io/en/latest/settings.html) 压缩，要求 macOS 10.15+，低于本项目当前 Qt 运行时的系统要求。Windows 安装器改为 [LZMA2 / ultra64](https://jrsoftware.org/ishelp/topic_setup_compression.htm) 整体压缩，独立压缩进程约需 742 MiB 内存，安装解压字典约需 64 MiB；换取更小的下载包，构建时间会增加。

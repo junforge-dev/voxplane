@@ -51,6 +51,7 @@ def pyinstaller_command(root: Path, *, console: bool = False, installer: bool = 
         # hook-voxplane.py preserves package-relative QML/SVG/brand assets
         # and omits superseded PNG icon originals (still kept in the repository).
         "--add-data", f"{root / 'licenses'}:licenses",
+        "--add-data", f"{root / 'build/installer-assets/compact'}:voxplane/qml/assets/help/compact",
         # 这些模块也会由 QML 间接使用，显式触发 Qt 的插件收集钩子。
         "--hidden-import", "PySide6.QtQuick",
         "--hidden-import", "PySide6.QtQuickControls2",

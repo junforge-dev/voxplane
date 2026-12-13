@@ -442,7 +442,8 @@ def test_manual_images_and_language_resources_are_packaged():
         for chapter in manual_content()['chapters']:
             for name in ([chapter['example']] if chapter.get('example') else chapter.get('examples', [])):
                 path = assets/'help'/('en' if locale=='en-US' else '')/name
-                assert path.is_file() and path.as_posix() in qrc and path.resolve() in packaged
+                assert path.is_file() and path.as_posix() in qrc and path.resolve() not in packaged
+    assert not any(p.suffix != '.json' for p in packaged if p.is_relative_to((assets/'help').resolve()))
 
 
 def test_app_confirmation_and_buttons_switch_while_open(qt_app, tmp_path):

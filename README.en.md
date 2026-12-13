@@ -14,7 +14,7 @@ VoxPlane is an open-source desktop DICOM viewer. Browse CT, MR and PET studies, 
 
 [2.13.0 release notes](docs/releases/v2.13.0.md) · [Watch the 60-second demo](https://junforge-dev.github.io/voxplane/assets/voxplane-en.mp4?v=2.13.0)
 
-**Installation and upgrades**  Upgrade directly from 2.10.0. Back up workspaces and keep the source images. The Mac build requires Apple silicon. It is ad hoc signed and not notarized by Apple. macOS may block the first launch.
+**Installation and upgrades**  Upgrade directly from 2.10.0. Back up workspaces and keep the source images. The Mac build requires Apple silicon. It is ad hoc signed and not notarized by Apple. macOS may block the first launch. Some bundled components target macOS 15. Earlier versions are untested. The macOS 14+ requirement below applies only to the optional AI tools.
 
 ![Linked MR planes](docs/screenshots/2.13/reader-dark-en-US.png)
 

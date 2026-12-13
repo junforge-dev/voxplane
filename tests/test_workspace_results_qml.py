@@ -77,12 +77,13 @@ def test_real_panel_selection_preview_export_locate(sidebar_scene, tmp_path, mon
     assert not warnings, warnings
 
 
-def test_unknown_studies_are_separate_in_the_dialog_and_block_a_combined_pdf(sidebar_scene, tmp_path):
+@pytest.mark.parametrize("language", ["zh-CN", "en-US", "pt-BR"])
+def test_unknown_studies_are_separate_in_the_dialog_and_block_a_combined_pdf(sidebar_scene, tmp_path, language):
     from dataclasses import replace
     from voxplane.model import DicomFolderScanSnapshot
 
     window, app, originals, warnings = sidebar_scene
-    app.languageController.selectLanguage("zh-CN")
+    app.languageController.selectLanguage(language)
     records = [replace(r, patient_name="Same^Name", patient_id="", study_instance_uid="")
                for r in originals[:2]]
     snapshot = DicomFolderScanSnapshot(tmp_path, 6, 6, 0, records)
@@ -105,6 +106,9 @@ def test_unknown_studies_are_separate_in_the_dialog_and_block_a_combined_pdf(sid
     wait_until(lambda: scope.property("currentIndex") == 3 and len(ctrl.rows) == 2)
     assert sum(row["closed"] for row in ctrl.rows) == 1
     QTest.keyClick(window, Qt.Key_A, Qt.ControlModifier)
+    # In English, the ComboBox can mistake the shortcut for a search for
+    # "All open tabs" before the dialog gets to select the filtered rows.
+    assert scope.property("currentIndex") == 3
     assert len(ctrl.selectedIds) == 2
     series = find(window, "workspaceResultsSeries")
     series.forceActiveFocus()
@@ -112,8 +116,28 @@ def test_unknown_studies_are_separate_in_the_dialog_and_block_a_combined_pdf(sid
     wait_until(lambda: series.property("currentIndex") == 2)
     remaining, = (r for r in ctrl.rows if r["series"] == series.property("currentText"))
     assert ctrl.selectedIds == [remaining["key"]]
+    QTest.keyClick(window, Qt.Key_A, Qt.ControlModifier)
+    assert series.property("currentIndex") == 2
+    assert ctrl.selectedIds == [remaining["key"]]
     QTest.keyClick(window, Qt.Key_Home)
     assert len(ctrl.selectedIds) == 1
+    click(window, scope)
+    popup = next(obj for obj in scope.children() if obj.inherits("QQuickPopup"))
+    wait_until(lambda: popup.property("opened"))
+    QTest.keyClick(window, Qt.Key_A, Qt.ControlModifier)
+    assert popup.property("visible") and ctrl.selectedIds == [remaining["key"]]
+    QTest.keyClick(window, Qt.Key_Escape)
+    wait_until(lambda: not popup.property("visible"))
+    assert scope.property("currentIndex") == 3 and len(ctrl.rows) == 2
+    for name in ("workspaceResultsKind", "workspaceResultsStatus"):
+        choice = find(window, name)
+        choice.forceActiveFocus()
+        QTest.keyClick(window, Qt.Key_End)
+        wait_until(lambda: choice.property("currentIndex") == 1)
+        QTest.keyClick(window, Qt.Key_A, Qt.ControlModifier)
+        assert choice.property("currentIndex") == 1
+        QTest.keyClick(window, Qt.Key_Home)
+        assert choice.property("currentIndex") == 0
     click(window, find(window, "workspaceResultsSelectAll"))
     assert find(window, "workspaceResultCount").property("text").endswith("2 / 2")
     click(window, find(window, "workspaceResultsPreview"))
@@ -124,7 +148,8 @@ def test_unknown_studies_are_separate_in_the_dialog_and_block_a_combined_pdf(sid
     root = Path("build/workspace-results")
     root.mkdir(parents=True, exist_ok=True)
     QTest.qWait(60)
-    assert window.grabWindow().save(str(root / "mixed-patient.png"))
+    filename = "mixed-patient.png" if language == "zh-CN" else f"mixed-patient-{language}.png"
+    assert window.grabWindow().save(str(root / filename))
     click(window, find(window, "workspaceResultTitle-" + ctrl.selectedIds[0]))
     assert len(ctrl.selectedIds) == 1
     assert feedback.property("text") == localize(message("inventory.privacy"))

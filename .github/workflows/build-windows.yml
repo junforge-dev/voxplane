@@ -230,6 +230,13 @@ jobs:
           VOXPLANE_NATIVE_QA: "1"
         run: uv run --locked --python 3.13 --group dev --group build python tests/run_isolated.py tests/test_new_workspace_qml.py tests/test_toolbar_categories.py tests/test_tab_windows.py --timeout 300 --fail-on-skip --output build/test-results/windows-native-transfers
 
+      - name: Verify native result selection and CT batch workflows
+        env:
+          QT_QPA_PLATFORM: windows
+          QT_QUICK_BACKEND: software
+          VOXPLANE_NATIVE_QA: "1"
+        run: uv run --locked --python 3.13 --group dev --group build python tests/run_isolated.py tests/test_workspace_results_qml.py tests/test_results_to_batch_qml.py tests/test_ct_batch_qml.py --timeout 300 --fail-on-skip --output build/test-results/windows-native-results
+
       - name: Verify Direct3D scalar shader
         env:
           QT_QPA_PLATFORM: windows

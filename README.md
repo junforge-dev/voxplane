@@ -14,7 +14,7 @@ VoxPlane 是开源的桌面 DICOM 工作台。打开 CT、MR 和 PET 影像，�
 
 [2.13.0 发布说明](docs/releases/v2.13.0.md) · [观看 60 秒操作演示](https://junforge-dev.github.io/voxplane/assets/voxplane-zh.mp4?v=2.13.0)
 
-**安装与升级**　可从 2.10.0 直接升级。先备份工作区并保留原始影像。Mac 包仅支持 Apple 芯片，采用临时签名，未经 Apple 公证，首次打开可能被系统拦截。
+**安装与升级**　可从 2.10.0 直接升级。先备份工作区并保留原始影像。Mac 包仅支持 Apple 芯片，采用临时签名，未经 Apple 公证，首次打开可能被系统拦截。部分组件以 macOS 15 为部署目标，更早的系统尚未验证。下文的 macOS 14+ 仅指可选 AI 工具的运行环境。
 
 ![MR 多平面联动](docs/screenshots/2.13/reader-dark-zh-CN.png)
 

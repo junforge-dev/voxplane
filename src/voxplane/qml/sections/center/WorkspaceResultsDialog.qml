@@ -50,6 +50,14 @@ Components.AppDialog {
     function selectEligible() {
         controller.select(eligible.map(r => r.key))
     }
+    function handleSelectionShortcut(event) {
+        if (!event.matches(StandardKey.SelectAll))
+            return
+        event.accepted = true
+        if (dialog.activeFocus && list.visible && list.enabled && !event.isAutoRepeat
+                && !scope.popup.visible && !series.popup.visible && !kind.popup.visible && !status.popup.visible)
+            selectEligible()
+    }
     onOpened: {
         scope.currentIndex = appController.workspaceController.activeViewport ? 0 : 3
         refresh()
@@ -57,7 +65,13 @@ Components.AppDialog {
     }
     onClosed: controller.release()
 
-    component Filter: Components.AppComboBox {
+    component ResultChoice: Components.AppComboBox {
+        // Handle Select All before ComboBox type-ahead can change the scope
+        // or expand a filter to a translated option starting with "A".
+        Keys.priority: Keys.BeforeItem
+        Keys.onPressed: event => dialog.handleSelectionShortcut(event)
+    }
+    component Filter: ResultChoice {
         required property string field
         required property string caption
         Layout.fillWidth: true
@@ -79,14 +93,7 @@ Components.AppDialog {
 
     contentItem: ColumnLayout {
         spacing: 10
-        Keys.onPressed: event => {
-            if (!dialog.activeFocus || !list.visible || !list.enabled || !event.matches(StandardKey.SelectAll)
-                    || scope.popup.visible || series.popup.visible || kind.popup.visible || status.popup.visible)
-                return
-            event.accepted = true
-            if (!event.isAutoRepeat)
-                dialog.selectEligible()
-        }
+        Keys.onPressed: event => dialog.handleSelectionShortcut(event)
         GridLayout {
             visible: !dialog.preview.ready
             enabled: !dialog.report.busy
@@ -94,7 +101,7 @@ Components.AppDialog {
             columns: dialog.narrow ? 2 : 4
             columnSpacing: 8
             rowSpacing: 8
-            Components.AppComboBox {
+            ResultChoice {
                 id: scope
                 objectName: "workspaceResultsScope"
                 Layout.fillWidth: true

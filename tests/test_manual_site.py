@@ -53,7 +53,7 @@ def test_new_workflow_media_are_localized_and_have_reduced_motion_stills(tmp_pat
         links = Links()
         links.feed(source)
         release = json.loads((SITE.SITE / 'release.json').read_text())
-        assert ('development-note' in links.classes) == (release['version'] == '2.1.3')
+        assert ('development-note' in links.classes) == (release['version'] in ('2.1.3', '2.9.0'))
         for ref in links.references:
             if not urlsplit(ref).scheme and not ref.startswith('#'):
                 assert (page.parent / urlsplit(ref).path).exists(), ref
@@ -313,3 +313,15 @@ def test_external_results_section_uses_localized_source_screenshots_and_release_
             assert f"{prefix}feature-document-{kind}.png?v=" in page
         assert "MTF50" in page and "MTF10" in page
         assert f'/releases/tag/{release["tag"]}' in page
+
+def test_product_preview_distinguishes_candidate_from_downloadable_release():
+    release = json.loads((SITE.SITE / "release.json").read_text())
+    for code, label in (("zh", "2.10.0 预览"), ("en", "2.10.0 preview")):
+        for version in ("2.9.0", "2.10.0"):
+            page = SITE.render_product_home(code, {key: value.replace(release["version"], version)
+                                                   for key, value in release.items()})
+            assert (label in page) == (version == "2.9.0")
+            assert f'/releases/download/v{version}/VoxPlane-{version}-macos-arm64.dmg' in page
+            if version == "2.9.0":
+                assert "/releases/download/v2.10.0/" not in page
+                assert label in page.split('id="documents"')[1].split("</section>")[0]

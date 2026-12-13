@@ -496,7 +496,7 @@ PRODUCT_COPY = {
         "viewing_caption": "MR 原始切片阅片", "viewing_4d_caption": "CT 多时相 4D 播放",
         "fusion_caption": "PET/CT 联动融合", "analysis_caption": "画笔、橡皮与撤销重做",
         "quality_title": "CT 图像质量分析",
-        "quality_body": "水模 QA 分组查看 CT 值、均匀性、水中噪声与模体外空气。圆形区域可移动、缩放及撤销重做，编辑后自动计算，失败可重试；PDF 报告含影像与统计表，可自定义署名。点源 MTF 和斜坡线 FWHM 随工作区保存。CSV 和 PDF 报告按原始 X、Y 方向列出 MTF50 和 MTF10，使用 lp/mm。",
+        "quality_body": "水模 QA 分组查看 CT 值、均匀性、水中噪声与模体外空气。圆形区域可移动、缩放及撤销重做，编辑后自动计算，失败可重试；PDF 报告含影像与统计表，可自定义署名。点源 MTF 和斜坡线 FWHM 随工作区保存。从 2.10.0 起，CSV 和 PDF 报告按原始 X、Y 方向列出 MTF50 和 MTF10，使用 lp/mm。导出前会核对原图，缺少像素指纹的旧结果需重新计算。",
         "quality_captions": ("水模 QA · CT 值与均匀性", "点源 MTF · 曲线与指标"),
         "closing_title": "开始使用 VoxPlane", "closing_body": "适用于 macOS Apple Silicon 与 Windows。2.5.0 及更早版本需手动安装一次；已有设置和工作区保留。",
         "mac_download": "下载 DMG", "win_setup": "下载安装版", "win_portable": "下载便携版",
@@ -575,7 +575,7 @@ PRODUCT_COPY = {
         "viewing_caption": "MR original-slice viewing", "viewing_4d_caption": "Multi-phase CT 4D playback",
         "fusion_caption": "Linked PET/CT fusion", "analysis_caption": "Paint, erase, undo and redo",
         "quality_title": "CT image-quality analysis",
-        "quality_body": "Separate water CT number, uniformity, noise, and external-air groups. Move or resize circles, undo edits, calculate automatically, and retry failures. Export images and tables as PDF with optional branding. Save point-source MTF, ramp FWHM, and analysis records in workspaces. CSV and PDF reports show MTF50 and MTF10 along the original X and Y axes in lp/mm.",
+        "quality_body": "Separate water CT number, uniformity, noise, and external-air groups. Move or resize circles, undo edits, calculate automatically, and retry failures. Export images and tables as PDF with optional branding. Save point-source MTF, ramp FWHM, and analysis records in workspaces. Starting with 2.10.0, export verifies the original images. Recalculate older results that lack a pixel fingerprint. CSV and PDF reports show MTF50 and MTF10 along the original X and Y axes in lp/mm.",
         "quality_captions": ("Water-phantom QA · CT values and uniformity", "Point-source MTF · curve and metrics"),
         "closing_title": "Get started with VoxPlane", "closing_body": "Available for macOS Apple Silicon and Windows. Version 2.5.0 and earlier need a one-time manual installation; settings and workspaces are preserved.",
         "mac_download": "Download DMG", "win_setup": "Download installer", "win_portable": "Download portable",
@@ -610,6 +610,17 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
         return product_image_attributes(prefix, localized(name), layout)
 
     copy = PRODUCT_COPY[code]
+    if release["version"] == "2.9.0":
+        # A Page can deploy before the next release has all platform assets.
+        preview = "2.10.0 预览" if code == "zh" else "2.10.0 preview"
+        copy = dict(copy,
+                    documents_title=f'{preview} · {copy["documents_title"]}',
+                    documents_action=f"{preview} · SR / GSPS",
+                    development_note=(
+                        "2.10.0 预览中的 SR / GSPS 核对和 MTF 报告功能尚未包含在下方的 v{version} 下载中。"
+                        if code == "zh" else
+                        "The 2.10.0 preview shows SR / GSPS review and MTF reports. Downloads below are for v{version}, which does not include these features."
+                    ))
     header = site_header(code, "product")
     heading = "让医学影像<br>工作更连贯" if code == "zh" else escape(copy["heading"])
     prefix = "" if code == "zh" else "../"
@@ -622,7 +633,7 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
     win_portable_url = escape(download_base + quote(release["windows_portable"], safe=""))
     version = escape('v' + release["version"])
     development_notice = (f'<p class="development-note product-container">{escape(copy["development_note"].format(version=release["version"]))}</p>'
-                          if release["version"] == "2.1.3" else "")
+                          if release["version"] in ("2.1.3", "2.9.0") else "")
     ai_image = localized_image_asset(prefix, "feature-ai-segmentation.gif")
     ai_still = ", ".join(f"{url} {width}w" for width, url in localized_image_sources(prefix, "feature-ai-segmentation.png"))
     organ_image = localized_image_asset(prefix, "feature-organ-segmentation.png")

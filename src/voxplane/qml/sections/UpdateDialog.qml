@@ -110,7 +110,8 @@ Components.AppDialog {
             objectName: "applicationUpdateAction"
             visible: dialog.controller.hasUpdate
             enabled: !dialog.controller.busy
-            text: dialog.controller.canInstall ? (dialog.controller.state === "ready" ? qsTrId("updates.restart") : qsTrId("updates.install")) : qsTrId("updates.downloadPage")
+            text: !dialog.controller.supportsInstallation ? qsTrId("updates.downloadPage")
+                  : dialog.controller.state === "ready" ? qsTrId("updates.restart") : qsTrId("updates.install")
             checked: true
             onClicked: dialog.controller.canInstall ? dialog.controller.install() : dialog.controller.openDownloads()
         }

@@ -56,6 +56,50 @@ def test_update_settings_badge_dialog_and_cancellation(scene, tmp_path, theme, l
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("locale", ["zh-CN", "en-US", "pt-BR"])
+def test_update_action_keeps_its_destination_during_download(scene, tmp_path, locale, monkeypatch):
+    import json
+    from PySide6.QtCore import QCoreApplication
+    from voxplane.core.app_updates import RELEASE_PAGE
+
+    window, app, warnings = scene
+    app.languageController.selectLanguage(locale)
+    updater = app.updateController
+    updater._cache = tmp_path / "updates"
+    updater._version = "1.6.0"
+    updater._network = Network()
+    target = tmp_path / "VoxPlane.app"
+    target.mkdir()
+    updater._installation = Installation("macos", target)
+    urls = []
+    monkeypatch.setattr("voxplane.ui.controller.update_controller.QDesktopServices.openUrl",
+                        lambda url: urls.append(url.toString()) or True)
+    updater.check()
+    updater._network.last.deliver(json.dumps(release_payload()).encode())
+    action = find(window, "applicationUpdateAction")
+    wait_until(lambda: action.isVisible() and action.isEnabled())
+    caption = QCoreApplication.translate("", "updates.install")
+    assert action.property("text") == caption
+    click(window, action)
+    assert updater.state == "checksum" and not action.isEnabled()
+    assert action.property("text") == caption
+    updater._network.last.deliver(f"{DIGEST}  {updater._release.name}".encode())
+    updater._network.last.deliver(PAYLOAD[:5], complete=False)
+    assert updater.state == "downloading" and not action.isEnabled()
+    assert action.property("text") == caption and not urls
+    click(window, find(window, "applicationUpdateCancel"))
+
+    # A client without in-place installation support still needs the web link.
+    updater._installation = Installation("", None)
+    updater.check()
+    updater._network.last.deliver(json.dumps(release_payload()).encode())
+    wait_until(lambda: action.isVisible() and action.isEnabled())
+    assert action.property("text") == QCoreApplication.translate("", "updates.downloadPage")
+    click(window, action)
+    assert urls == [RELEASE_PAGE]
+    assert not warnings, warnings
+
+
 def test_workspace_cancel_prevents_installer_handoff(scene, tmp_path, monkeypatch):
     """A real Qt Quit event must pass through the existing workspace guard."""
     import json

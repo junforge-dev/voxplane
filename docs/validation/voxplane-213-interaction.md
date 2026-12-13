@@ -27,6 +27,8 @@
 
 轮换拆出和移回 MPR、融合与 4D 页签时，Qt 6.11.1 偶尔在回收旧页面后连接信号时崩溃。打包版本改用带[空指针修复](https://github.com/qt/qtdeclarative/commit/c89b2cf16d3184513d6de4cd07482cde90f7f586)的 [Qt 6.11.3](https://github.com/qt/qtdeclarative/blob/v6.11.3/src/qmlmeta/types/qqmlconnections.cpp#L420-L428)。[窗口回归](../../tests/test_tab_windows.py)在两个窗口交接时触发回收，核对实际加载的页面、活动视口、相位与历史记录。
 
+Windows 原生回归还发现，页签移入新窗口失败并退回后，工具面板有时无法读取自己的 QML 属性。Qt 6.11.3 仍受 [QTBUG-152364](https://github.com/qt/qtdeclarative/commit/7b661c13bacb528f94acbc3159c6f72ef0a11993) 所述回收时序问题影响。应用在创建引擎前仅对 Qt 6.11 默认启用[单次完成回收](https://doc.qt.io/qt-6/qtqml-javascript-memory.html)，保留用户设置的 `QV4_GC_TIMELIMIT`。回收仍然执行，单次停顿可能增加。升级 Qt 时需重测。回归明确检查两个窗口的实际页面、视口、工具控制器、面板和工具名称，并继续将 QML 警告视为失败。
+
 ## 配套说明
 
 [设置与伪彩](../display-settings.md) · [结果的选择与来源](../workspaces.md#工作区结果) · [CT 预检、续跑及本地映射](../ct-batch.md) · [科研 CSV 字段](../workspace-results-v1.md)

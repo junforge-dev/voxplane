@@ -90,9 +90,9 @@ def main() -> None:
 
 
 def bind_controller() -> QQmlApplicationEngine:
-    engine = QQmlApplicationEngine()
     image_provider = DicomImageProvider()
     app_controller = AppController(image_provider)
+    engine = QQmlApplicationEngine()
     from voxplane.ui.svg_icon_provider import SvgIconProvider
     engine.addImageProvider("navigation", SvgIconProvider())
     engine.addImageProvider("dicom", image_provider)

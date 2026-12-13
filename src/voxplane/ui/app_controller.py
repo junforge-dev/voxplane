@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
-from PySide6.QtCore import Property, QObject, Signal, Slot, QCoreApplication
+from PySide6.QtCore import Property, QObject, Signal, Slot, QCoreApplication, qVersion
 from voxplane.ui.controller.settings_controller import SettingsController
 from voxplane.ui.controller.series_export_controller import SeriesExportController
 
@@ -15,6 +16,14 @@ from voxplane.application.series_catalog import SeriesCatalog
 from voxplane.i18n import message as _msg
 
 
+def _configure_qml_gc(version: str) -> None:
+    # QTBUG-152364: transferring a page between incremental GC steps can
+    # lose a live object's QML properties. Finish each collection in one
+    # pass on Qt 6.11. Set this before constructing the first QML engine.
+    if version.startswith("6.11."):
+        os.environ.setdefault("QV4_GC_TIMELIMIT", "0")
+
+
 class AppController(QObject):
     statusMessageChanged = Signal()
     scanningChanged = Signal()
@@ -23,6 +32,7 @@ class AppController(QObject):
 
     def __init__(self, image_provider, *, pacs_config_path=None, pacs_import_root=None, settings_path=None) -> None:
         super().__init__()
+        _configure_qml_gc(qVersion())
         self._native_window_chrome = None
         self._native_window_chromes = {}
         self._file_drop_filter = None

@@ -258,6 +258,7 @@ Rectangle {
             Right.ToolDetailPanel {
                 onRadiomicsRequested: rightPanel.openPage("radiomics")
                 id: toolDetailPanel
+                objectName: "readingToolDetailPanel"
                 paletteHeadingHost: rightPanel.collapsed ? null : paletteHeadingSlot
                 availableHeight: detailFlickable.height
 

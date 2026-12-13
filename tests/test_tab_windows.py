@@ -486,7 +486,24 @@ def test_window_local_shortcuts_bulk_close_and_utility_tabs(sidebar_scene):
     assert not warnings, warnings
 
 
+def test_qml_gc_workaround_is_version_scoped_and_respects_explicit_limit(monkeypatch):
+    import os
+    from voxplane.ui.app_controller import _configure_qml_gc
+
+    key = 'QV4_GC_TIMELIMIT'
+    monkeypatch.setenv(key, '8')
+    _configure_qml_gc('6.11.3')
+    assert os.environ[key] == '8'
+    monkeypatch.delenv(key)
+    _configure_qml_gc('6.12.0')
+    assert key not in os.environ
+    _configure_qml_gc('6.11.3')
+    assert os.environ[key] == '0'
+
+
 def test_failed_presentation_rolls_back_and_preview_does_not_dirty_workspace(sidebar_scene):
+    from PySide6.QtQml import qmlEngine
+
     window, app, records, warnings = sidebar_scene
     tabs = open_tabs(app, records[:2])
     manager, document = app.windowManager, app.workspaceDocumentController
@@ -507,6 +524,18 @@ def test_failed_presentation_rolls_back_and_preview_does_not_dirty_workspace(sid
     assert manager.mainWorkspace._ids == original
     assert manager.owner(source_id) is manager.mainWorkspace
     assert session._ids == [tabs[1].tab_config.tab_id]
+    qmlEngine(window).collectGarbage()
+    for host, workspace, tab in ((window, manager.mainWorkspace, tabs[0]), (other, session, tabs[1])):
+        loader = host.findChild(QObject, 'workspaceLoader')
+        wait_until(lambda: loader.property('loadedTab') is tab)
+        detail = host.findChild(QObject, 'readingToolDetailPanel')
+        assert detail is not None
+        assert detail.property('tabController') is tab
+        assert detail.property('viewportController') is workspace.activeViewport
+        tools = host.property('toolController')
+        assert tools is not None and detail.property('toolController') is tools
+        assert detail.property('activePanel') == tools.activePanel
+        assert detail.property('activeToolLabel') == tools.activeToolLabel
     assert not warnings, warnings
 
 

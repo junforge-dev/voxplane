@@ -51,6 +51,13 @@ ColumnLayout {
     }
     Connections {
         target: root.settingsController
+        function onWindowRetrySaved() {
+            // Leave a newer editor draft alone when retrying a previous write.
+            const saved = root.settingsController.windowTemplates.some(item =>
+                (!root.editingId || item.presetId === root.editingId) && item.label === name.text.trim()
+                && item.width === Number(ww.text) && item.center === Number(wl.text))
+            if (saved) root.clearEditor()
+        }
         function onChanged() {
             if (root.editingId && !root.settingsController.windowTemplates.some(item => item.presetId === root.editingId))
                 root.clearEditor()

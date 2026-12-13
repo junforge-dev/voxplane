@@ -3,6 +3,8 @@
     "locale": "zh-CN",
     "name": "简体中文",
     "messages": {
+        "settings.unsaved": "未保存 · {pages}。请检查配置目录的写入权限。",
+        "settings.discardPending": "放弃重试",
         "settings.deletePreset": "删除这个模板？",
         "settings.deleteWindow": "将从窗模板文件中永久删除“{name}”（WW {width} / WL {center}）。当前视图及其他模板不变。",
         "settings.deleteFavorite": "同时移除此项收藏。",

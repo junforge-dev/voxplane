@@ -311,13 +311,52 @@ Rectangle {
                 page.dragWidth = -1
             }
         }
-        Loader {
-            id: categoryPage
+        ColumnLayout {
             Layout.minimumWidth: 360
             Layout.fillWidth: true
             Layout.fillHeight: true
-            sourceComponent: page.selectedCategory === "sources" ? sourcesComponent
-                : page.selectedCategory === "toolbar" ? toolbarComponent : displayComponent
+            spacing: 0
+            RowLayout {
+                objectName: "settingsUnsaved"
+                visible: page.settingsController.savePending
+                Layout.fillWidth: true
+                Layout.margins: 12
+                Layout.bottomMargin: 0
+                spacing: 8
+                Text {
+                    objectName: "settingsUnsavedMessage"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    text: I18n.format(qsTrId("settings.unsaved"), {
+                        pages: page.settingsController.pendingSections.map(key =>
+                            page.categories.find(item => item.key === key)?.title ?? qsTrId("text.0694")
+                        ).join(" · ")
+                    })
+                    color: Theme.dangerColor
+                    wrapMode: Text.Wrap
+                    font.pixelSize: 13
+                }
+                Components.AppButton {
+                    objectName: "discardSettingsSave"
+                    text: qsTrId("settings.discardPending")
+                    compact: true
+                    onClicked: page.settingsController.discardPending()
+                }
+                Components.AppButton {
+                    objectName: "retrySettingsSave"
+                    text: qsTrId("common.retry")
+                    actionRole: "primary"
+                    compact: true
+                    onClicked: page.settingsController.retrySave()
+                }
+            }
+            Loader {
+                id: categoryPage
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                sourceComponent: page.selectedCategory === "sources" ? sourcesComponent
+                    : page.selectedCategory === "toolbar" ? toolbarComponent : displayComponent
+            }
         }
     }
     Component { id: sourcesComponent; DataSourcesPage { pacsController: page.pacsController } }

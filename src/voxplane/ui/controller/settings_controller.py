@@ -34,11 +34,18 @@ class SettingsController(QObject):
     sectionChanged = Signal(str)
     colorMapDefaultsChanged = Signal(object)
     messageChanged = Signal()
+    saveStatusChanged = Signal()
+    windowRetrySaved = Signal()
 
     def __init__(self, parent=None, *, path=None):
         super().__init__(parent)
         self._path = None if path is False else Path(path) if path else Path(QStandardPaths.writableLocation(QStandardPaths.AppConfigLocation)) / "display-settings.json"
         self._active_category = "sources"
+        # Only failed edits are held in memory. Never replay an old copy of
+        # the whole file over unrelated changes made by another window.
+        self._pending_fields = {}
+        self._pending_window = None
+        self._pending_favorites = False
         self._data = deepcopy(DEFAULTS)
         self._message = ""
         if self._path and self._path.exists():
@@ -199,6 +206,11 @@ class SettingsController(QObject):
         except (OSError, ValueError) as exc:
             return self._error(_msg("windowFile.invalid", value1=str(exc)))
         self._window_entries, self._window_revision = entries, revision
+        # Reload explicitly adopts the external revision. A previous draft
+        # based on a different revision must never overwrite it on retry.
+        self._pending_window = None
+        self._pending_fields.pop(("window", "favorites"), None)
+        self.saveStatusChanged.emit()
         self._window_file_valid = True
         self._data["window"] = self._window_settings(entries)
         self._error(_msg("windowFile.loaded"), is_error=False)
@@ -216,15 +228,24 @@ class SettingsController(QObject):
                     return self._error(_msg("windowFile.changed"))
                 revision = preset_file.write_document(self._window_path, entries)
                 self._window_revision = revision
-        except (OSError, ValueError) as exc:
+        except OSError as exc:
+            self._pending_window = deepcopy((entries, favorites))
+            self.saveStatusChanged.emit()
+            self.changed.emit()
             return self._error(_msg("windowFile.invalid", value1=str(exc)))
+        except ValueError as exc:
+            return self._error(_msg("windowFile.invalid", value1=str(exc)))
+        self._pending_window = None
         self._window_entries = entries
         state = self._window_settings(entries, favorites)
         favorites_changed = state["favorites"] != self._data["window"]["favorites"]
         self._data["window"] = state
         # Presets are already saved atomically. Persist pruned favorites too;
         # startup also prunes stale IDs if this separate settings write fails.
-        saved = not favorites_changed or self._persist_settings(self._data)
+        if favorites_changed or self._pending_favorites:
+            self._pending_favorites = not self._persist_settings(self._data)
+        saved = not self._pending_favorites
+        self.saveStatusChanged.emit()
         if saved:
             self._error("")
         self.changed.emit()
@@ -248,27 +269,90 @@ class SettingsController(QObject):
         self.messageChanged.emit()
         return False
 
-    def _commit(self, section, candidate):
+    @Property(bool, notify=saveStatusChanged)
+    def savePending(self):
+        return bool(self._pending_fields or self._pending_window or self._pending_favorites)
+
+    @Property("QStringList", notify=saveStatusChanged)
+    def pendingSections(self):
+        pages = {"window"} if self._pending_window or self._pending_favorites else set()
+        for (group, field), (section, _) in self._pending_fields.items():
+            if group == "exportPresets":
+                section = field
+            if section == "services" and (field.startswith("segmentation") or field == "aiEnabled"):
+                section = "ai"
+            pages.add({"screenshot": "export", "shortcuts": "input"}.get(section, section))
+        return sorted(pages)
+
+    @Slot()
+    def discardPending(self):
+        self._pending_fields.clear()
+        self._pending_window = None
+        self._pending_favorites = False
+        self.saveStatusChanged.emit()
+        self._error("")
+
+    @Slot(result=bool)
+    def retrySave(self):
+        if self._pending_window is not None:
+            entries, favorites = self._pending_window
+            if not self._save_window_entries(entries, favorites=favorites):
+                return False
+            self.windowRetrySaved.emit()
+        if self._pending_fields or self._pending_favorites:
+            candidate = deepcopy(self._data)
+            sections = set()
+            for (group, key), (section, value) in self._pending_fields.items():
+                if group == "window" and key == "favorites":
+                    value = self._window_settings(self._window_entries, value)["favorites"]
+                candidate[group][key] = value
+                sections.add(section)
+            if self._pending_favorites:
+                sections.add("window")
+            if not self._persist_settings(candidate):
+                return False
+            self._pending_fields.clear()
+            self._publish_settings(candidate, sections)
+        return not self.savePending
+
+    def _commit(self, section, candidate, *, replace_fields=()):
         if section == "window" and any(candidate["window"][key] != self._data["window"][key]
                                        for key in ("hidden", "custom")):
             state = candidate["window"]
             entries = [dict(p, enabled=p["presetId"] not in state["hidden"])
                        for p in self._window_entries if p["presetId"] in preset_file.BUILTIN_IDS]
             return self._save_window_entries(entries + state["custom"], favorites=state["favorites"])
+        changes = {(group, key): (section, value)
+                   for group, options in candidate.items() if options != self._data[group]
+                   for key, value in options.items() if value != self._data[group][key]}
+        # A page reset or complete form supersedes earlier failed edits,
+        # including fields that now match their already persisted value.
+        for field in replace_fields:
+            self._pending_fields.pop(field, None)
         if not self._persist_settings(candidate):
+            self._pending_fields.update(changes)
+            self.saveStatusChanged.emit()
             # Restore controls that optimistically changed before requesting a save.
             self.changed.emit()
             return False
+        for field in changes:
+            self._pending_fields.pop(field, None)
+        self._publish_settings(candidate, {section})
+        return True
+
+    def _publish_settings(self, candidate, sections):
         previous = self._data["colormap"]
         self._data = candidate
-        if section == "colormap":
-            changes = {k: v for k, v in candidate[section].items() if v != previous[k]}
+        self._pending_favorites = False
+        self.saveStatusChanged.emit()
+        if "colormap" in sections:
+            changes = {k: v for k, v in candidate["colormap"].items() if v != previous[k]}
             if changes:
                 self.colorMapDefaultsChanged.emit(changes)
         self._error("")
         self.changed.emit()
-        self.sectionChanged.emit(section)
-        return True
+        for section in sorted(sections):
+            self.sectionChanged.emit(section)
 
     def _persist_settings(self, candidate):
         if self._path:
@@ -306,6 +390,8 @@ class SettingsController(QObject):
         picking_arrow_color = section == "measurement" and key == "annotationColor"
         unlink = picking_arrow_color and self._data["measurement"]["annotationFollowsCompleted"]
         if value == self._data[section][key] and not unlink:
+            if self._pending_fields.pop((section, key), None):
+                self.saveStatusChanged.emit()
             self._error("")
             return True
         candidate = deepcopy(self._data)
@@ -329,7 +415,7 @@ class SettingsController(QObject):
         candidate[kind] = validated
         if kind == 'report':
             candidate['export']['reportSoftwareName'] = validated['softwareName']
-        return self._commit(kind, candidate)
+        return self._commit(kind, candidate, replace_fields=((kind, key) for key in candidate[kind]))
 
     @Slot(str, str, "QVariant", result=bool)
     def saveExportPreset(self, kind, name, options):
@@ -371,7 +457,8 @@ class SettingsController(QObject):
             for key, value in DEFAULTS["services"].items():
                 if (key in ai_keys) == (section == "ai"):
                     candidate["services"][key] = deepcopy(value)
-            return self._commit("services", candidate)
+            return self._commit("services", candidate, replace_fields=(
+                ("services", key) for key in DEFAULTS["services"] if (key in ai_keys) == (section == "ai")))
         if section == "window":
             # User templates and favorites belong to the user, even when
             # restoring the built-in list would exceed the file's size limit.
@@ -386,7 +473,11 @@ class SettingsController(QObject):
                 candidate[kind] = deepcopy(DEFAULTS[kind])
         elif section == 'report':
             candidate['export']['reportSoftwareName'] = ''
-        return self._commit(section, candidate)
+        reset = [section]
+        if section == "export":
+            reset.extend(("screenshot", "report"))
+        return self._commit(section, candidate, replace_fields=(
+            (page, key) for page in reset for key in candidate[page]))
 
     @Slot(str, str, float, float, result=bool)
     def saveWindowTemplate(self, identifier, label, width, center):

@@ -3,6 +3,8 @@
     "locale": "en-US",
     "name": "English",
     "messages": {
+        "settings.unsaved": "Unsaved · {pages}. Check write access to the configuration folder.",
+        "settings.discardPending": "Discard changes",
         "settings.deletePreset": "Delete this preset?",
         "settings.deleteWindow": "Permanently deletes “{name}” (WW {width} / WL {center}) from the preset file. Current views and other presets stay unchanged.",
         "settings.deleteFavorite": "Also removes this favorite.",

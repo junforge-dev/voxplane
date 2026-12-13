@@ -13,6 +13,13 @@ ColumnLayout {
     readonly property var entries: settingsController?.values?.exportPresets?.[kind] ?? []
     readonly property var chosen: chooser.currentIndex > 0 ? entries[chooser.currentIndex - 1] ?? null : null
     spacing: 8
+    DeletePresetDialog {
+        id: deletion
+        onConfirmed: identifier => {
+            if (root.settingsController.deleteExportPreset(root.kind, identifier))
+                chooser.currentIndex = 0
+        }
+    }
     RowLayout {
         visible: root.entries.length > 0
         Layout.fillWidth: true
@@ -28,10 +35,10 @@ ColumnLayout {
             objectName: root.kind + "DeletePreset"
             text: qsTrId("preset.delete")
             enabled: !!root.chosen
-            onClicked: {
-                const id = root.chosen.id
-                if (root.settingsController.deleteExportPreset(root.kind, id)) chooser.currentIndex = 0
-            }
+            onClicked: deletion.request(root.chosen.id, I18n.format(qsTrId("settings.deleteExport"), {
+                name: root.chosen.name,
+                kind: qsTrId(root.kind === "report" ? "settings.reportExport" : "settings.screenshotExport")
+            }))
         }
     }
     RowLayout {

@@ -22,12 +22,17 @@ def capture(window, name, tmp_path):
 
 
 @pytest.mark.parametrize('locale', ['zh-CN', 'en-US'])
-def test_window_reset_requires_confirmation_and_explains_deleted_presets(sidebar_scene, locale, tmp_path):
+def test_window_reset_requires_confirmation_and_preserves_custom_presets(sidebar_scene, locale, tmp_path):
     window, app, records, warnings = sidebar_scene
     settings = app.settingsController
     app.languageController.selectLanguage(locale)
     settings.saveWindowTemplate('', 'Custom A', 900, 100)
     settings.saveWindowTemplate('', 'Custom B', 1200, 50)
+    custom = settings.section("window")["custom"][0]["presetId"]
+    assert settings.enableWindowTemplate(custom, False)
+    assert settings.setWindowTemplateFavorite(custom, True)
+    assert settings.enableWindowTemplate("ct-lung", False)
+    assert settings.setWindowTemplateFavorite("ct-lung", True)
     settings.setValue('measurement', 'fontSize', 18)
     before = deepcopy(settings.values)
     app.workspaceController.openSettings()
@@ -42,10 +47,12 @@ def test_window_reset_requires_confirmation_and_explains_deleted_presets(sidebar
     assert settings.values == before
     click(window, find(window, 'resetDisplaySettings'))
     click(window, find(window, 'confirmSettingsReset'))
-    assert settings.values['window']['custom'] == []
+    assert settings.values['window']['custom'] == before['window']['custom']
+    assert settings.values['window']['favorites'] == before['window']['favorites']
+    assert settings.values['window']['hidden'] == []
     assert settings.values['measurement']['fontSize'] == 18
     restored = SettingsController(path=settings._path)
-    assert restored.values['window']['custom'] == []
+    assert restored.values['window'] == settings.values['window']
     assert restored.values['measurement']['fontSize'] == 18
     assert not warnings, warnings
 

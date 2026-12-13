@@ -154,7 +154,21 @@ def test_window_table_columns_align_and_editor_stays_compact(scene, width, tmp_p
     assert app.settingsController.values['window']['custom'][0]['center'] == -100
     assert window.grabWindow().save(str(tmp_path / f'window-{width}.png'))
     reveal_setting(window, find_any(window, 'windowDelete-' + identifier))
+    assert app.settingsController.setValue("initialDisplay", "ctPreset", identifier)
     click(window, find(window, 'windowDelete-' + identifier))
+    assert app.settingsController.values['window']['custom']
+    impact = find(window, 'deletePresetImpact').property('text')
+    assert 'Review preset' in impact and 'CT' in impact and 'DICOM' in impact
+    assert find(window, 'cancelDeletePreset').hasActiveFocus()
+    QTest.keyClick(window, Qt.Key_Return)
+    assert app.settingsController.values['window']['custom']
+    for key in [Qt.Key_Escape, None]:
+        click(window, find(window, 'windowDelete-' + identifier))
+        if key:
+            QTest.keyClick(window, key)
+            assert app.settingsController.values['window']['custom']
+        else:
+            click(window, find(window, 'confirmDeletePreset'))
     assert not app.settingsController.values['window']['custom']
     assert not warnings, warnings
 

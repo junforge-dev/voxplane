@@ -1,0 +1,231 @@
+{
+  "date": "2026-12-13",
+  "revision": "b2574098b9b91d8901555e54f4d66839358cd0ce",
+  "environment": {
+    "hardware": "Apple M5",
+    "macOS": "27.2.1",
+    "python": "3.13.14",
+    "qt_backend": "offscreen/software",
+    "dependencies": {
+      "PySide6": "6.11.1",
+      "isotome-core": "0.2.0",
+      "pydicom": "3.0.2",
+      "numpy": "2.5.2"
+    },
+    "radiomics_worker": {
+      "PyRadiomics": "3.1.0",
+      "reference_cases": [
+        "lung1",
+        "lung2"
+      ]
+    }
+  },
+  "startup_method": "tests/manual/benchmark_startup.py --runs 5 (source, separate processes, temporary home, QML disk cache enabled, empty workspace to first frameSwapped)",
+  "startup": {
+    "platform": "darwin",
+    "python": "3.13.14",
+    "qt_platform": "offscreen",
+    "qml_disk_cache_disabled": false,
+    "median": {
+      "imports_s": 0.2430185410194099,
+      "controller_s": 0.04218304198002443,
+      "qml_s": 0.40245358302490786,
+      "first_frame_s": 0.7009775830083527,
+      "process_wall_s": 0.7865886249928735
+    },
+    "samples": [
+      {
+        "imports_s": 0.49492279201513156,
+        "controller_s": 0.06355237500974908,
+        "qml_s": 0.6077438749489374,
+        "first_frame_s": 1.180469874991104,
+        "vtk_loaded": false,
+        "highdicom_loaded": false,
+        "process_wall_s": 1.266421124979388
+      },
+      {
+        "imports_s": 0.236923124990426,
+        "controller_s": 0.0412574170040898,
+        "qml_s": 0.39870191598311067,
+        "first_frame_s": 0.6904212919762358,
+        "vtk_loaded": false,
+        "highdicom_loaded": false,
+        "process_wall_s": 0.7805283750058152
+      },
+      {
+        "imports_s": 0.24652749998494983,
+        "controller_s": 0.045109375030733645,
+        "qml_s": 0.40412120800465345,
+        "first_frame_s": 0.7090670000179671,
+        "vtk_loaded": false,
+        "highdicom_loaded": false,
+        "process_wall_s": 0.793954125023447
+      },
+      {
+        "imports_s": 0.23923258302966133,
+        "controller_s": 0.040160292002838105,
+        "qml_s": 0.39854966598795727,
+        "first_frame_s": 0.6917182910256088,
+        "vtk_loaded": false,
+        "highdicom_loaded": false,
+        "process_wall_s": 0.7747215830022469
+      },
+      {
+        "imports_s": 0.2430185410194099,
+        "controller_s": 0.04218304198002443,
+        "qml_s": 0.40245358302490786,
+        "first_frame_s": 0.7009775830083527,
+        "vtk_loaded": false,
+        "highdicom_loaded": false,
+        "process_wall_s": 0.7865886249928735
+      }
+    ]
+  },
+  "stack_method": "tests/manual/benchmark_stack_import.py stack.json (synthetic 512 x 512 CT, warm filesystem, scanning and per-frame decoding with default window, no UI presentation)",
+  "stack": {
+    "slices": 1000,
+    "runs": [
+      {
+        "scan_ms": 257.93700001668185,
+        "decode_first_ms": 6.4352910267189145,
+        "frame_p50_ms": 0.9153334831353277,
+        "frame_p95_ms": 0.9984191303374246,
+        "cache_mib": 12.0,
+        "sha256": "42499af2abf44e04c13545196dc0262bf4196f37c1385ae0c1e19817d82c4507"
+      },
+      {
+        "scan_ms": 256.70383300166577,
+        "decode_first_ms": 1.0019170003943145,
+        "frame_p50_ms": 0.9069789957720786,
+        "frame_p95_ms": 0.9804062370676547,
+        "cache_mib": 12.0,
+        "sha256": "42499af2abf44e04c13545196dc0262bf4196f37c1385ae0c1e19817d82c4507"
+      },
+      {
+        "scan_ms": 257.0002499851398,
+        "decode_first_ms": 1.0283750016242266,
+        "frame_p50_ms": 0.9090210078284144,
+        "frame_p95_ms": 0.9690247185062616,
+        "cache_mib": 12.0,
+        "sha256": "42499af2abf44e04c13545196dc0262bf4196f37c1385ae0c1e19817d82c4507"
+      }
+    ],
+    "medians": {
+      "scan_ms": 257.0002499851398,
+      "decode_first_ms": 1.0283750016242266,
+      "frame_p50_ms": 0.9090210078284144,
+      "frame_p95_ms": 0.9804062370676547
+    }
+  },
+  "test_method": "tests/run_isolated.py --workers 2 --timeout 300 --fail-on-skip (existing tests only, with VOXPLANE_RADIOMICS_PYTHON and VOXPLANE_PYRADIOMICS_REFERENCE_DATA set)",
+  "targeted_regression": {
+    "files": [
+      {
+        "file": "tests/test_scroll_operation.py",
+        "exit_code": 0,
+        "counts": {
+          "tests": 2,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        }
+      },
+      {
+        "file": "tests/test_segmentation_render_cache.py",
+        "exit_code": 0,
+        "counts": {
+          "tests": 10,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        }
+      },
+      {
+        "file": "tests/test_settings_effects.py",
+        "exit_code": 0,
+        "counts": {
+          "tests": 18,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        }
+      },
+      {
+        "file": "tests/test_settings_keyboard_reset.py",
+        "exit_code": 0,
+        "counts": {
+          "tests": 6,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        }
+      },
+      {
+        "file": "tests/test_display_settings_qml.py",
+        "exit_code": 0,
+        "counts": {
+          "tests": 17,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        }
+      },
+      {
+        "file": "tests/test_measurement_report_phases.py",
+        "exit_code": 0,
+        "counts": {
+          "tests": 5,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        }
+      },
+      {
+        "file": "tests/test_report_dialog_qml.py",
+        "exit_code": 0,
+        "counts": {
+          "tests": 13,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        }
+      },
+      {
+        "file": "tests/test_workspace_retained_tabs.py",
+        "exit_code": 0,
+        "counts": {
+          "tests": 9,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        }
+      },
+      {
+        "file": "tests/test_ct_analysis_source_ownership.py",
+        "exit_code": 0,
+        "counts": {
+          "tests": 11,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        }
+      },
+      {
+        "file": "tests/test_ct_radiomics.py",
+        "exit_code": 0,
+        "counts": {
+          "tests": 15,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        }
+      }
+    ],
+    "totals": {
+      "tests": 106,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  }
+}

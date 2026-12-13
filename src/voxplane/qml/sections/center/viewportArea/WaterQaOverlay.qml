@@ -9,7 +9,7 @@ Item {
     required property var controller
     property bool showHandles: true
     readonly property var settingsController: controller?.settingsController ?? null
-    readonly property int decimalPlaces: settingsController?.values.measurement.decimalPlaces ?? 2
+    readonly property int decimalPlaces: settingsController?.canvasPreferences.measurement.decimalPlaces ?? 2
     function metric(value) {
         return settingsController ? settingsController.formatMeasurement(value, decimalPlaces) : "—"
     }

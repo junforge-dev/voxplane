@@ -357,7 +357,7 @@ Rectangle {
         id: measurementOverlay
         reservedRegions: imageCanvasRoot.reservedRegions
         instructionBottomMargin: imageCanvasRoot.instructionBottomMargin
-        preferences: imageCanvasRoot.viewportController?.settingsController.values ?? ({})
+        preferences: imageCanvasRoot.viewportController?.settingsController.canvasPreferences ?? ({})
         anchors.fill: parent
         coordinateMapper: imageCanvasRoot
         transformState: imageCanvasRoot.measurementTransformState
@@ -417,7 +417,7 @@ Rectangle {
         id: mtfOverlay
         reservedRegions: imageCanvasRoot.reservedRegions
         instructionBottomMargin: imageCanvasRoot.instructionBottomMargin
-        preferences: imageCanvasRoot.viewportController?.settingsController.values ?? ({})
+        preferences: imageCanvasRoot.viewportController?.settingsController.canvasPreferences ?? ({})
         objectName: "mtfOverlay"
         anchors.fill: parent
         coordinateMapper: imageCanvasRoot

@@ -14,7 +14,7 @@ Flickable {
     required property var toolController
     required property var viewportController
     property var tabController: null
-    readonly property bool showToolLabels: toolController?.settingsController?.values.appearance.toolLabels ?? false
+    readonly property bool showToolLabels: toolController?.settingsController?.toolLabelsVisible ?? false
     property string expandedTool: ""
     readonly property var visiblePalette: palettePopup.opened ? palette : null
     readonly property bool paletteUsesToolPanel: !!viewportController?.reconstructionController

@@ -10,9 +10,9 @@ Rectangle {
     property Item hoverSource: null
     property var visibleMetrics: ({})
     property var settingsController: null
-    readonly property int decimalPlaces: settingsController?.values.measurement.decimalPlaces ?? 2
-    property int metricFontSize: settingsController?.values.measurement.fontSize ?? 13
-    readonly property real cardAlpha: 1 - (settingsController?.values.measurement.cardTransparency ?? 8) / 100
+    readonly property int decimalPlaces: settingsController?.canvasPreferences.measurement.decimalPlaces ?? 2
+    property int metricFontSize: settingsController?.canvasPreferences.measurement.fontSize ?? 13
+    readonly property real cardAlpha: 1 - (settingsController?.canvasPreferences.measurement.cardTransparency ?? 8) / 100
     required property var measurement
     required property color accentColor
     readonly property var metrics: measurement?.metrics ?? ({})

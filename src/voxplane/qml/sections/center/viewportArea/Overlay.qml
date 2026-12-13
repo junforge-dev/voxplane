@@ -60,7 +60,7 @@ Item {
     }
     readonly property var overlay: viewportController ? viewportController.overlayInfo : ({})
     readonly property var cursorInfo: viewportController ? viewportController.cursorController.cursorInfo : ({})
-    readonly property var options: viewportController?.settingsController.values.corners ?? ({})
+    readonly property var options: viewportController?.settingsController.canvasPreferences.corners ?? ({})
     readonly property bool petWorkspace: !!overlay.viewRole
     readonly property bool cprWorkspace: !!overlay.cprRole
     readonly property real bottomTextHeight: Math.max(bottomLeft.visible ? bottomLeft.height : 0,

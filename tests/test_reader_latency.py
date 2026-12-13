@@ -56,11 +56,19 @@ def test_speculative_read_does_not_delay_or_publish_a_frame(qt_app, paired_serie
 
 def test_toolbar_does_not_rebuild_all_shortcut_bindings_per_button(sidebar_scene, monkeypatch):
     from test_tag_qml import find
+    from voxplane.ui.controller import settings_controller
 
     window, app, records, warnings = sidebar_scene
     settings = app.settingsController
     reads = []
     section = settings.section
+    snapshots = []
+    copy = settings_controller.deepcopy
+
+    def counted_copy(obj):
+        if obj is settings._data:
+            snapshots.append(True)
+        return copy(obj)
 
     def counted(key):
         if key == "shortcuts":
@@ -68,12 +76,15 @@ def test_toolbar_does_not_rebuild_all_shortcut_bindings_per_button(sidebar_scene
         return section(key)
 
     monkeypatch.setattr(settings, "section", counted)
+    monkeypatch.setattr(settings_controller, "deepcopy", counted_copy)
     app.workspaceController.createTab(records[0].series_instance_uid, "CT", "2d")
     wait_until(lambda: app.workspaceController.activeLoadState.status == "ready")
     assert find(window, "primaryTool-window").isEnabled()
     # Opening a series should not serialize the entire preferences list for
     # each of the normal and compact toolbar delegates.
     assert len(reads) <= 1
+    # Canvas bindings may read preferences, individual toolbar items must not.
+    assert len(snapshots) < 20
     assert not warnings
 
 

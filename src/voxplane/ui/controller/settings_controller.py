@@ -90,6 +90,17 @@ class SettingsController(QObject):
         from voxplane.settings.toolbar import navigation_order
         return navigation_order(self._data['toolbar']['leftViews'])
 
+    @Property(bool, notify=changed)
+    def toolLabelsVisible(self):
+        # Avoid copying and translating the entire settings tree per button.
+        return self._data["appearance"]["toolLabels"]
+
+    @Property('QVariantMap', notify=changed)
+    def canvasPreferences(self):
+        # The canvas consumes field IDs and styling values, never template
+        # names or other translated settings. Keep caller edits isolated.
+        return deepcopy({key: self._data[key] for key in ("corners", "scale", "measurement", "roi", "input")})
+
     def save_toolbar_preferences(self, draft, baseline):
         """Merge edited fields into current preferences; each profile is atomic.
 

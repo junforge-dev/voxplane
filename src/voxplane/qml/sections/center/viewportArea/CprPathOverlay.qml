@@ -45,7 +45,7 @@ Canvas {
         style: Text.Outline
         styleColor: Theme.imageBlack
     }
-    readonly property var styleSettings: controller?.settingsController?.values.measurement ?? ({})
+    readonly property var styleSettings: controller?.settingsController?.canvasPreferences.measurement ?? ({})
     readonly property bool editing: controller?.cprEditing ?? false
     onStyleSettingsChanged: requestPaint()
     onEditingChanged: requestPaint()

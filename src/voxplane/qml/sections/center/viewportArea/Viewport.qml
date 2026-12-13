@@ -272,7 +272,7 @@ Item {
         visible: viewportRoot.captureScale && viewportRoot.viewportController?.showScaleBar === true
             && lengthMm > 0 && !overlapsLabels
         calibrated: viewportRoot.viewportController?.hasPhysicalSpacing ?? false
-        options: viewportRoot.viewportController?.settingsController?.values?.scale ?? ({})
+        options: viewportRoot.viewportController?.settingsController?.canvasPreferences?.scale ?? ({})
     }
 
     DirectionOverlay {
@@ -333,7 +333,7 @@ Item {
         avoidanceRegions: imageCanvas.measurementLabelRegions
         reservedRegions: viewportRoot.labelReservedRegions.concat(imageCanvas.instructionRegions)
         hideText: viewportRoot.anonymousExport || !viewportRoot.captureMeasurements
-        preferences: viewportRoot.viewportController?.settingsController.values ?? ({})
+        preferences: viewportRoot.viewportController?.settingsController.canvasPreferences ?? ({})
         anchors.fill: parent
         z: 14
         annotationController: viewportRoot.viewportController
@@ -427,7 +427,7 @@ Item {
         }
         opacity: viewportRoot.capturingPng ? 0 : 1
         cprPathInput: viewportRoot.viewportController?.cprPathInput ?? false
-        mousePreferences: viewportRoot.viewportController?.settingsController?.values.input ?? null
+        mousePreferences: viewportRoot.viewportController?.settingsController?.canvasPreferences.input ?? null
         brushDiameterPixels: viewportRoot.viewportController?.voiController?.brushRelative
             ? Math.min(width, height) * (viewportRoot.viewportController.voiController.brushPercent / 100)
             : (viewportRoot.viewportController?.voiController?.brushDiameter ?? 5) * imageCanvas.pixelsPerMillimeter
@@ -448,7 +448,7 @@ Item {
             y: interactionLayer.placementPosition.y - radius
             color: "transparent"
             border.width: 2
-            border.color: Theme.drawingLineColor(viewportRoot.viewportController?.settingsController?.values.measurement ?? ({}), true)
+            border.color: Theme.drawingLineColor(viewportRoot.viewportController?.settingsController?.canvasPreferences.measurement ?? ({}), true)
         }
         onPointerPressedAt: (position, buttons) => {
             viewportRoot.rightClickPending = buttons === Qt.RightButton

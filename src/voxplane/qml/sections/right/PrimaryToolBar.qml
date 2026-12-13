@@ -13,7 +13,7 @@ Rectangle {
     readonly property var volumeController: viewportController && viewportController.viewportType === "volume" ? viewportController : null
     property bool playbackActive: false
     property var tabController: null
-    readonly property bool showToolLabels: toolController?.settingsController?.values.appearance.toolLabels ?? false
+    readonly property bool showToolLabels: toolController?.settingsController?.toolLabelsVisible ?? false
     readonly property real toolHeight: showToolLabels ? 54 : 36
     readonly property var tools: (toolController?.orderedToolbarTools ?? []).filter(t =>
         t.toolType !== "service" || !viewportController?.workspaceTab?.twoDLayout || viewportController.viewportType === "stack")

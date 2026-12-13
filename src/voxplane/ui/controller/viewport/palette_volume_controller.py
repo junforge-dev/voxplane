@@ -18,6 +18,7 @@ class PaletteVolumeController(VolumeViewportController):
         self._palette = self._tools.settingsController.section("colormap")[self._palette_key]
         self.paletteChanged.emit()
 
+    @Slot(object)
     def _palette_defaults_changed(self, changes):
         if self._follow_palette and self._palette_key in changes and not self._disposed:
             self._palette = changes[self._palette_key]

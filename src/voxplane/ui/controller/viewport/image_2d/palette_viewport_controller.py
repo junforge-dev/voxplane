@@ -36,6 +36,7 @@ class PaletteViewportController(ViewportController):
             self._follow_palette = follow
             self.paletteSourceChanged.emit()
 
+    @Slot(object)
     def _palette_defaults_changed(self, changes):
         if self._follow_palette and self._palette_key in changes:
             self._update_palette(self._default_style())

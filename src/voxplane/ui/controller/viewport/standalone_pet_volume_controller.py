@@ -72,6 +72,7 @@ class StandalonePetVolumeController(PaletteVolumeController):
     @_TextProperty('QVariantList', notify=_i18n_colorMapOptions, notify_name='_i18n_colorMapOptions')
     def colorMapOptions(self): return color_map_options()
 
+    @Slot()
     def _display_changed(self):
         self.petDisplayChanged.emit()
         self.displayStateChanged.emit()

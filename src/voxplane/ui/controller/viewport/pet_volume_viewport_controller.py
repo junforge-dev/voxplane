@@ -109,6 +109,7 @@ class PetVolumeViewportController(PaletteVolumeController):
                 window=VOLUME_PRESET_BY_ID[value].default_window or self.scene.ct_window))
             self._scene_changed()
 
+    @Slot()
     def _scene_changed(self):
         self.sceneChanged.emit()
         self.displayStateChanged.emit()
@@ -123,6 +124,7 @@ class PetVolumeViewportController(PaletteVolumeController):
         source.sourceClosed.connect(self._detach_source)
         self.accept_snapshot(source._last_result)
 
+    @Slot()
     def _detach_source(self):
         if self.source_workspace is not None:
             self.source_workspace.snapshotCommitted.disconnect(self.accept_snapshot)

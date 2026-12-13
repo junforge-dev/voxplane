@@ -10,6 +10,7 @@ from voxplane.model import MprPlane, TwoDViewType
 from voxplane.ui.controller.tab.two_d_tab_controller import PlaneViewportController
 from voxplane.ui.controller.viewport.image_2d.stack_viewport_controller import StackViewportController
 from test_compare_2d import comparison
+from test_pet_fusion import paired_series
 from test_dicom_tags import qt_app
 from test_two_d_layout import open_scene
 
@@ -52,3 +53,30 @@ def test_replaced_viewports_keep_qml_properties_and_resize_slot(comparison):
             gc.collect()
     finally:
         delete(engine)
+
+
+def test_palette_signal_connections_keep_declared_pet_interfaces(qt_app, paired_series):
+    from voxplane.core.pet_reconstruction import PetReconstructor
+    from voxplane.core.volume_manager import VolumeManager
+    from voxplane.ui.controller.workspace_controller import WorkspaceController
+    from voxplane.ui.dicom_image_provider import DicomImageProvider
+
+    catalog, ct, pet = paired_series
+    workspace = WorkspaceController(catalog, DicomImageProvider())
+    requests = []
+    workspace.renderRequested.connect(requests.append)
+    try:
+        workspace.createTab(pet.series_instance_uid, "PT", "3d")
+        pet_view = workspace.activeViewport
+        workspace.createFusionTab(ct.series_instance_uid, pet.series_instance_uid)
+        source = workspace.activeTab
+        source.handleRenderResult(PetReconstructor(catalog, VolumeManager()).render(requests[-1]))
+        source.openVolumeView()
+        assert workspace.activeViewport.isFusionVolume
+        for obj in (pet_view, workspace.activeViewport, source, *source.viewports_by_id.values()):
+            meta = obj.metaObject()
+            declared = type(obj).staticMetaObject
+            extra = [bytes(meta.method(i).methodSignature()) for i in range(declared.methodCount(), meta.methodCount())]
+            assert getCppPointer(meta) == getCppPointer(declared), (type(obj).__name__, extra)
+    finally:
+        workspace.shutdown()

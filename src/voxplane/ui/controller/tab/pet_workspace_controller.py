@@ -90,6 +90,7 @@ class PetWorkspaceController(TabController):
         self._pet_color = self._palette_defaults["pet"]
         self._fusion_color = self._palette_defaults["fusion"]
 
+    @Slot(object)
     def _palette_defaults_changed(self, changes):
         self._palette_defaults.update(changes)
         previous = self._pet_color, self._fusion_color

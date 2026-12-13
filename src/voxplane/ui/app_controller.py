@@ -86,6 +86,7 @@ class AppController(QObject):
         self._ct_analysis_controller.resultsChanged.connect(self._workspace_document_controller.mark_dirty)
         from voxplane.ui.controller.workspace_results_controller import WorkspaceResultsController
         self._workspace_results = WorkspaceResultsController(self)
+        self._workspace_results.batchRequested.connect(self._prepare_result_batch)
         from voxplane.ui.controller.update_controller import UpdateController
         self._update_controller = UpdateController(self._settings_controller, self,
             cache=Path(settings_path).parent / "updates" if settings_path else None)
@@ -94,6 +95,15 @@ class AppController(QObject):
         # The workspace document event filter handles save/discard/cancel for all
         # windows before accepting this normal Qt quit request.
         self._update_controller.exitRequested.connect(QCoreApplication.quit)
+
+    @Slot(object)
+    def _prepare_result_batch(self, selected):
+        from functools import partial
+        from voxplane.ui.ct_batch_selection import write_selection
+
+        batch = self._ct_batch_controller
+        catalog = self._series_catalog.snapshot()
+        batch.prepareSelection(partial(write_selection, batch.root, catalog, selected))
 
     def _series_import_blocker(self, source):
         document = getattr(self, "_workspace_document_controller", None)

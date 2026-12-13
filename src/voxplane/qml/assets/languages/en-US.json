@@ -3603,7 +3603,7 @@
         "manual.shortcuts.prerequisites": "These are defaults; after customization use button labels and tooltips.",
         "manual.shortcuts.outcome": "Find shortcuts by task and distinguish tools, dialogs and text input.",
         "manual.shortcuts.section0.title": "Basic controls",
-        "manual.shortcuts.section0.body": "In **Settings → Mouse and shortcuts**, configure wheel slice direction, right- and middle-button dragging, and windowing/zoom sensitivity. Defaults: W window/level, S scroll, P pan, Z zoom, M measure, Space play/pause. In the open segmentation panel, B selects paint and E selects erase. Only tools available in the current view respond.",
+        "manual.shortcuts.section0.body": "Open Settings at the lower left or press **⌘, / Ctrl+,**. Press **F1** to open the manual.\n\nIn **Settings → Mouse and shortcuts**, configure wheel slice direction, right- and middle-button dragging, and windowing/zoom sensitivity. Defaults: W window/level, S scroll, P pan, Z zoom, M measure, Space play/pause. In the open segmentation panel, B selects paint and E selects erase. Only tools available in the current view respond.",
         "manual.shortcuts.section1.title": "Active tool menus",
         "manual.shortcuts.section1.body": "With a submenu open, J / K step to the previous or next slice in Scroll, or sample in CPR. In Measure, press L for length, A for angle, R for rectangle, E for ellipse, V for curve and F for freehand ROI. Press **R** on the active tool to restore its state, such as pan, color map or fusion opacity. In Settings, **R** activates the Restore defaults button marked with the key. Change this shared binding here. Use the Clear buttons to remove measurements, annotations, crops or analysis results. Switching or closing the menu releases its keys. The button shows its name and shortcut on one line when they fit. Hover for the full hint if the sidebar is collapsed or the key combination is too long.",
         "manual.shortcuts.section2.title": "Bindings and scope",
@@ -3730,7 +3730,7 @@
         "export.directoryHint": "Screenshot and report save dialogs start in this folder. You can choose another location when saving.",
         "screenshot.privacyAndSave": "Privacy and saving",
         "initialDisplay.previewHint": "Example image only; the current view is unchanged. Actual window values come from the opened image or selected template.",
-        "manual.ai-setup.caption": "Settings → AI environment and model manager: inspect compatible platforms, compute devices, download status, and local install controls by task.",
+        "manual.ai-setup.caption": "Enable local AI and install the tools you need in Settings → AI. Radiomics can run independently.",
         "manual.tutorial.organ-segmentation.caption": "Select organs to segment liver, spleen, and kidneys locally and inspect overlays in three planes (data: Jakob Wasserthal et al., TotalSegmentator reference CT example_ct.nii.gz).",
         "manual.tutorial.lung-nodule.caption": "Run MONAI lung nodule candidate detection and jump to the top-scored candidate (image: Armato SG III et al., LIDC-IDRI, TCIA 2015, CC BY 3.0).",
         "manual.tutorial.lung-radiomics.caption": "Confirm the 3D lesion mask and extract 14 PyRadiomics shape, intensity, and texture features (data: LIDC-IDRI & Fedorov A et al., DICOM-LIDC-IDRI-Nodules, TCIA 2018, CC BY 3.0)."

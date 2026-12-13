@@ -263,7 +263,7 @@
       "faq",
       "export"
     ],
-    "example": "ai-settings-voxplane-2.8.0.png",
+    "example": "ai-settings-voxplane-2.13.0.png",
     "prerequisites": "需要支持重建且具有 HU 标定的 CT。首次安装缺少的组件时需要联网。",
     "outcome": "完成本地 AI 环境准备，运行 CT 器官或病灶分析与 14 项组学计算，并核对与保存结果。",
     "references": [

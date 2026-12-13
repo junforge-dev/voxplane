@@ -6,15 +6,17 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-[产品主页](https://junforge-dev.github.io/voxplane/) · [在线操作手册](https://junforge-dev.github.io/voxplane/zh/)
+[产品主页](https://junforge-dev.github.io/voxplane/) · [在线操作手册](https://junforge-dev.github.io/voxplane/zh/) · [完整离线手册（ZIP）](https://junforge-dev.github.io/voxplane/VoxPlane-manual.zip)
 
-面向 CT、MR 与 PET 的跨平台 DICOM 工作台，集阅片、三维重建、影像融合与测量分割于一体。支持 **本地 AI 多器官与肾囊肿分割（TotalSegmentator）、肺结节检测（MONAI）与 14 项病灶影像组学（PyRadiomics）**，结果可直接核查、精修、导出和保存。
+VoxPlane 是开源的桌面 DICOM 工作台。打开 CT、MR 和 PET 影像，可以逐层阅片、做多平面重建和融合，也可以测量、修改分割轮廓、把选中的结果导出为 PDF 或科研 CSV。普通阅片无需配置 AI。
 
-[macOS · Apple Silicon](https://github.com/junforge-dev/voxplane/releases/download/v2.10.0/VoxPlane-2.10.0-macos-arm64.dmg) · [Windows · 安装版](https://github.com/junforge-dev/voxplane/releases/download/v2.10.0/VoxPlane-2.10.0-windows-x64-setup.exe) · [Windows · 便携版](https://github.com/junforge-dev/voxplane/releases/download/v2.10.0/VoxPlane-2.10.0-windows-x64-portable.exe) · [版本记录](https://github.com/junforge-dev/voxplane/releases)
+[macOS · Apple Silicon](https://github.com/junforge-dev/voxplane/releases/download/v2.13.0/VoxPlane-2.13.0-macos-arm64.dmg) · [Windows · 安装版](https://github.com/junforge-dev/voxplane/releases/download/v2.13.0/VoxPlane-2.13.0-windows-x64-setup.exe) · [Windows · 便携版](https://github.com/junforge-dev/voxplane/releases/download/v2.13.0/VoxPlane-2.13.0-windows-x64-portable.exe) · [版本记录](https://github.com/junforge-dev/voxplane/releases)
 
-[2.10.0 发布说明](docs/releases/v2.10.0.md) · [观看 60 秒操作演示](docs/manual-site/voxplane-zh.mp4)
+[2.13.0 发布说明](docs/releases/v2.13.0.md) · [观看 60 秒操作演示](https://junforge-dev.github.io/voxplane/assets/voxplane-zh.mp4?v=2.13.0)
 
-**Mac 安装须知**　2.10.0 仅支持 Apple 芯片，使用临时签名，未经 Apple 公证。升级前请备份工作区并保留原始影像。
+**安装与升级**　可从 2.10.0 直接升级。先备份工作区并保留原始影像。Mac 包仅支持 Apple 芯片，采用临时签名，未经 Apple 公证，首次打开可能被系统拦截。
+
+![MR 多平面联动](docs/screenshots/2.13/reader-dark-zh-CN.png)
 
 ## 架构与生态
 
@@ -58,13 +60,19 @@
 | 分析与导出 | CT 水模 QA／圆形 ROI、点源 MTF、斜坡线 FWHM 与层厚；PNG、DICOM（匿名导出保留 `StackID`/`ConvolutionKernel`）、统一范围 CSV / PDF、SEG / SR、NRRD。 |
 | 工作区与偏好 | 多页签、独立窗口、新建／保存／恢复、关闭页签结果保留；主题、简中／英／巴西葡语三语切换、输入与显示设置、离线手册。支持工具栏排序、“更多”激活指示、窗模板收藏与视图区最大化。 |
 
-## 本地开发版的阅片与研究工具
+## 从阅片到 CT 批量统计
 
-以下功能已在本地合并，尚未发布。版本顺序见[产品路线图](docs/roadmap.md)。
+2.13.0 一次交付[路线图](docs/roadmap.md)中的三个里程碑。只想看图时，拖入文件夹或 ZIP，双击序列即可。需要整理测量时，再打开页签栏右侧的 **结果**。
 
-- **2.11 阅片**　在[设置](docs/display-settings.md)中搜索窗宽、PET、匿名或小数位可直达控件。手选色表独立保留，可恢复跟随默认。恢复窗模板默认值会保留自定义项，保存失败可重试。
-- **2.12 工作区结果**　从页签栏的[结果](docs/workspaces.md#工作区结果)查看测量、分割、VOI 和已有 CT 分析，找回关闭页签中的记录，定位原图。选择有效记录后预览 PDF 或导出[科研 CSV](docs/workspace-results-v1.md)。
-- **2.13 CT 批处理**　从结果中勾选已复核的 CT 分割或 VOI，也可以导入[示例清单](docs/examples/ct-batch/manifest.csv)。[预检并运行](docs/ct-batch.md)后得到统计表、字段字典、运行清单和失败记录。可选 14 项组学特征，支持中断续跑。研究编号可在本机回查。
+1. **设置阅片习惯**　按 **⌘,** 或 **Ctrl+,** 打开[设置](docs/display-settings.md)。搜索窗宽、PET、匿名或小数位。手选色表独立保留，点击 **恢复跟随默认** 可重新联动。重置窗模板会保留自定义项。
+2. **找回结果**　切换到 **整个工作区（含已关闭）**，点 **定位** 回到原图。单击行可选择，**⌘A / Ctrl+A** 仅选当前筛选范围内可用的结果。可以为一位患者预览 PDF，或跨患者导出[科研 CSV](docs/workspace-results-v1.md)。
+3. **汇总 CT 区域**　确认分割和 VOI 后，点 **只选 CT 区域 → CT 批量统计**。核对预检的病例数、区域数和样表，再选择目录并点 **运行统计**。也可以直接在左侧导入[样例清单](docs/examples/ct-batch/manifest.csv)。
+
+| [工作区结果](docs/workspaces.md#工作区结果) | [CT 批量统计与续跑](docs/ct-batch.md) |
+| --- | --- |
+| ![筛选 CT 区域](docs/screenshots/2.13/results-zh-CN.png) | ![预检样表](docs/screenshots/2.13/batch-zh-CN.png) |
+
+基础统计无需模型，14 项影像组学单独启用。从工作区启动批量统计会在本机保留 CT、掩膜和编号映射。研究编号仍能在本机回查，导出文件须按敏感数据管理。[查看完整步骤](https://junforge-dev.github.io/voxplane/zh/workspace.html#step-10)
 
 ## 显示与导出预设
 
@@ -93,7 +101,7 @@
 
 | 设置 → AI 环境与模型管理 | CT 多器官分割实景演示（TotalSegmentator 示例 CT） |
 | --- | --- |
-| [![设置 → AI 环境与模型管理](docs/screenshots/local-ai/zh-CN/ai-settings.png)](docs/screenshots/local-ai/zh-CN/ai-settings.png) | [![CT 多器官分割演示](docs/screenshots/local-ai/zh-CN/organ-segmentation.gif)](docs/screenshots/local-ai/zh-CN/organ-segmentation.png) |
+| [![设置 → AI 环境与模型管理](docs/screenshots/2.13/ai-settings-zh-CN.png)](docs/screenshots/2.13/ai-settings-zh-CN.png) | [![CT 多器官分割演示](docs/screenshots/local-ai/zh-CN/organ-segmentation.gif)](docs/screenshots/local-ai/zh-CN/organ-segmentation.png) |
 
 在 **设置 → AI** 打开 **启用本地 AI**，在 **CT 器官与病灶分割** 旁点击 **一键安装**。器官分割和肾囊肿分析共用同一份 TotalSegmentator（3 mm 快速模型）；兼容已有环境或缺失模型自动补齐，新装依赖隔离于应用目录。多器官分割示例数据来自 Jakob Wasserthal et al., [TotalSegmentator reference CT](https://github.com/wasserth/TotalSegmentator/blob/master/tests/reference_files/example_ct.nii.gz)（[TotalSegmentator 许可](https://github.com/wasserth/TotalSegmentator#license)）。
 
@@ -248,9 +256,9 @@ CT、PET、融合切面与全体积 MIP 联动显示；可切换三向切面、�
 
 多页签可拖出成为独立窗口；工作区保存影像引用、布局、测量、分割掩膜与分析结果，并恢复之前选择的工具和精修参数。从序列列表打开影像时，若同一序列已有同类页签则直接切换并保留阅片状态，否则新建页签。误关时可在页签栏右键菜单选择 **撤销关闭页签**，或按 Ctrl+Shift+T／⇧⌘T。会话保留最近关闭的 20 个已就绪且无编辑的阅片页签，已完成的编辑结果随工作区保存。工作区保存影像引用和结果，仍需保留原始文件；未完成草稿与撤销历史不保存。支持自动恢复、跟随系统或固定主题、本地 JSON 语言包与窗模板、离线手册、反馈和可关闭的启动更新检查。
 
-开发版内置手册保留离线搜索、操作步骤、快捷键和可放大的静态配图。点击「在线观看演示」可在浏览器中打开[在线手册](https://junforge-dev.github.io/voxplane/zh/)的对应步骤。含动画的中英文完整离线包目前可[本地生成](docs/manual.md#阅读方式)，解压后用浏览器打开 `index.html`。公开下载入口随下次发布上线。
+按 **F1** 打开内置手册，离线搜索操作步骤、快捷键和可放大的静态配图。点击 **在线观看演示** 可在浏览器中打开对应步骤。无网络时可先[下载带动画的完整中英文手册](https://junforge-dev.github.io/voxplane/VoxPlane-manual.zip)，解压后打开 `index.html`。
 
-![离线操作手册与操作演示](docs/screenshots/78-manual-tasks-voxplane-2.7.0.png)
+![内置手册与在线演示入口](docs/screenshots/2.13/manual-zh-CN.png)
 
 <table>
 <tr>
@@ -267,7 +275,7 @@ CT、PET、融合切面与全体积 MIP 联动显示；可切换三向切面、�
 
 ![收藏目录快捷切换](docs/screenshots/66-image-sources-voxplane-2.6.0.png)
 
-### 在 2.10.0 中核对外部文档
+### 核对外部文档
 
 在 2D 打开单帧原图序列，选择右侧 **导入结果 → 打开 SR / GSPS**。按项目切换，可在对应切片上查看支持的测量与标注。青色叠加仅用于核对，关闭文档即移除，不写入工作区或报告。
 
@@ -281,17 +289,17 @@ CSV 和 PDF 现在也会列出 MTF50、MTF10 双向结果、实际算法及质�
 
 在 **设置 → 外观与语言** 中选择 **跟随系统**，界面会随系统切换深浅色。也可固定为深色、中性深灰或浅色。中性深灰采用石墨灰面板与低饱和青色强调，保持影像区域突出。主题即时生效并在重启后保留，影像窗宽窗位与色表独立设置。
 
-![中性深灰主题下的 MR 阅片](docs/screenshots/37-theme-graphite-voxplane-2.6.0.png)
+![中性深灰主题下的 MR 阅片](docs/screenshots/2.13/reader-graphite-zh-CN.png)
 
-[深色主题](docs/screenshots/25-theme-dark-voxplane-2.6.0.png) · [浅色主题](docs/screenshots/26-theme-light-voxplane-2.6.0.png)
+[深色主题](docs/screenshots/2.13/reader-dark-zh-CN.png) · [浅色主题](docs/screenshots/2.13/reader-light-zh-CN.png)
 
 可设置界面大小、鼠标拖动、滚轮方向与工具快捷键，按钮标签会显示当前快捷键。支持数字键的菜单打开时，按数字可选取对应项。重复或保留按键会被拦截。四角信息直接显示示例，支持角内排序、跨角拖动、添加和删除，松手自动保存。十字线、比例尺、测量样式和 ROI 指标也可配置。内置中文、英文与巴西葡萄牙语，并支持添加本地 JSON 语言包。左侧栏操作与右侧工具说明文字可独立开关。隐私设置支持新视图隐藏身份叠加、清除最近工作区记录。
 
-![主题、语言与独立按钮说明文字设置](docs/screenshots/62-appearance-voxplane-2.6.0.png)
+![主题、语言和按钮文字设置](docs/screenshots/2.13/settings-zh-CN.png)
 
 ![四角信息直接编辑与跨角移动](docs/screenshots/58-corner-editor-voxplane-2.6.0.gif)
 
-[鼠标操作与工具快捷键设置](docs/screenshots/40-input-settings-voxplane-2.6.0.png)
+[鼠标操作与工具快捷键设置](docs/screenshots/2.13/input-zh-CN.png)
 
 ### 按阅片任务组织工具栏
 
@@ -313,7 +321,7 @@ CSV 和 PDF 现在也会列出 MTF50、MTF10 双向结果、实际算法及质�
 - 常见 RGB、YBR 与 PALETTE COLOR DICOM 支持二维、平铺、多帧播放及 PNG 导出；物理尺寸测量需要有效像素间距，不开放彩色 MPR / 3D 或 HU 分析。
 - 界面完整支持简体中文、English 与 Português (Brasil) 三语切换。
 - NRRD 支持当前时相体数据导出，以及匹配原始网格的分割导入导出；暂不提供独立 NRRD 影像浏览或自动重采样。
-- 暂不支持 NIfTI、动态／门控／Enhanced PET、MR 4D、fMRI / DTI 分析，以及 SR / RTSTRUCT 导入。
+- 暂不支持 NIfTI、动态／门控／Enhanced PET、MR 4D、fMRI / DTI 分析，以及将 SR / RTSTRUCT 导入为可编辑对象。
 - SEG / SR 保留源身份与影像引用，不使用 PNG / 普通 DICOM 导出的匿名选项；匿名导出也不会擦除像素内烧录文字。
 
 ## 文档与运行

@@ -2,7 +2,19 @@
 
 VoxPlane 的实际应用界面：当前界面截图与操作动画。[中文首页](../../README.md) · [English README](../../README.en.md)
 
-## 2.10.0 的 2D 结果核对
+## 2.13.0 阅片、结果与研究
+
+| 任务 | 简体中文 | English |
+| --- | --- | --- |
+| MR 多平面联动 | [当前外观](2.13/reader-dark-zh-CN.png) | [Linked MR views](2.13/reader-dark-en-US.png) |
+| 工作区结果 | [选择 CT 区域](2.13/results-zh-CN.png) | [Select CT regions](2.13/results-en-US.png) |
+| CT 批量统计 | [预检样表](2.13/batch-zh-CN.png) | [Sample table](2.13/batch-en-US.png) |
+| 鼠标与快捷键 | [设置](2.13/input-zh-CN.png) | [Preferences](2.13/input-en-US.png) |
+| 内置手册 | [快速开始](2.13/manual-zh-CN.png) | [Quick start](2.13/manual-en-US.png) |
+
+[主页视频的素材和许可](2.13/README.md)。下方保留了以往版本的任务演示，旧画面的按钮位置可能不同。
+
+## 2D 结果核对
 
 合成模体演示。青色标注只用于核对外部文档，原图不变。
 
@@ -17,7 +29,7 @@ VoxPlane 的实际应用界面：当前界面截图与操作动画。[中文首�
 
 <table>
 <tr>
-<td width="50%"><b>设置 → AI 环境与模型管理</b><br><a href="local-ai/zh-CN/ai-settings.png"><img src="local-ai/zh-CN/ai-settings.png" alt="设置 → AI 环境与模型管理" width="100%"></a></td>
+<td width="50%"><b>设置 → AI 环境与模型管理</b><br><a href="2.13/ai-settings-zh-CN.png"><img src="2.13/ai-settings-zh-CN.png" alt="设置 → AI 环境与模型管理" width="100%"></a></td>
 <td width="50%"><b>CT 多器官分割（TotalSegmentator）</b><br><a href="local-ai/zh-CN/organ-segmentation.gif"><img src="local-ai/zh-CN/organ-segmentation.png" alt="CT 多器官分割" width="100%"></a></td>
 </tr>
 <tr>
@@ -160,12 +172,12 @@ VoxPlane 的实际应用界面：当前界面截图与操作动画。[中文首�
 <td width="50%"><b>阅片工具栏</b><br><a href="24-compact-sidebars-voxplane-2.6.0.png"><img src="24-compact-sidebars-voxplane-2.6.0.png" alt="阅片工具栏" width="100%"></a></td>
 </tr>
 <tr>
-<td width="50%"><b>深色主题</b><br><a href="25-theme-dark-voxplane-2.6.0.png"><img src="25-theme-dark-voxplane-2.6.0.png" alt="深色主题" width="100%"></a></td>
-<td width="50%"><b>浅色主题</b><br><a href="26-theme-light-voxplane-2.6.0.png"><img src="26-theme-light-voxplane-2.6.0.png" alt="浅色主题" width="100%"></a></td>
+<td width="50%"><b>深色主题</b><br><a href="2.13/reader-dark-zh-CN.png"><img src="2.13/reader-dark-zh-CN.png" alt="深色主题" width="100%"></a></td>
+<td width="50%"><b>浅色主题</b><br><a href="2.13/reader-light-zh-CN.png"><img src="2.13/reader-light-zh-CN.png" alt="浅色主题" width="100%"></a></td>
 </tr>
 <tr>
 <td width="50%"><b>显示设置</b><br><a href="22-display-settings-voxplane-2.6.0.png"><img src="22-display-settings-voxplane-2.6.0.png" alt="显示设置" width="100%"></a></td>
-<td width="50%"><b>离线手册</b><br><a href="78-manual-tasks-voxplane-2.7.0.png"><img src="78-manual-tasks-voxplane-2.7.0.png" alt="离线手册" width="100%"></a></td>
+<td width="50%"><b>离线手册</b><br><a href="2.13/manual-zh-CN.png"><img src="2.13/manual-zh-CN.png" alt="离线手册" width="100%"></a></td>
 </tr>
 </table>
 
@@ -173,21 +185,21 @@ VoxPlane 的实际应用界面：当前界面截图与操作动画。[中文首�
 
 在 **设置 → 外观与语言** 选择跟随系统，也可固定为深色、中性深灰或浅色。下图为中性深灰主题的完整 MR 阅片界面，主题偏好会在重启后保留。
 
-![中性深灰主题下的 MR 阅片](37-theme-graphite-voxplane-2.6.0.png)
+![中性深灰主题下的 MR 阅片](2.13/reader-graphite-zh-CN.png)
 
-- [跟随系统主题（中文）](62-appearance-voxplane-2.6.0.png) · [Follow system (English)](en/62-appearance-voxplane-2.6.0.png)
+- [跟随系统主题（中文）](2.13/settings-zh-CN.png) · [Follow system (English)](2.13/settings-en-US.png)
 - [本地 JSON 窗模板](39-window-presets-voxplane-2.6.0.png)
 
 ## 设置与开始页面
 
-- [鼠标与工具快捷键](40-input-settings-voxplane-2.6.0.png)
+- [鼠标与工具快捷键](2.13/input-zh-CN.png)
 - [隐私设置](41-privacy-settings-voxplane-2.6.0.png)
 - [导入后工作区入口](69-workspace-home-voxplane-2.6.0.png) · [English](en/69-workspace-home-voxplane-2.6.0.png)
 - [导出完成与再次导出](46-export-complete-voxplane-2.6.0.png) · [English](en/46-export-complete-voxplane-2.6.0.png)
 - [自动分割失败与重试](47-ai-error-voxplane-2.6.0.png) · [English](en/47-ai-error-voxplane-2.6.0.png)
 - [自动分割成功导入](48-ai-complete-voxplane-2.6.0.png) · [English](en/48-ai-complete-voxplane-2.6.0.png)
 
-CPR、外观与语言使用 2.3.0 的中英文界面。其他示例沿用相应版本的界面，按钮文字及快捷键提示可能不同。自动分割为合成模体及模拟推理输出的流程演示，不表示模型精度或耗时。
+其他示例沿用相应版本的界面，按钮文字及快捷键提示可能不同。自动分割为合成模体及模拟推理输出的流程演示，不表示模型精度或耗时。
 
 - [更新摘要（中文）](43-update-settings-voxplane-2.6.0.png) · [Update summary (English)](en/43-update-settings-voxplane-2.6.0.png)
 

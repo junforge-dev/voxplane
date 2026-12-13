@@ -64,7 +64,7 @@ def test_new_workflow_media_are_localized_and_have_reduced_motion_stills(tmp_pat
         links = Links()
         links.feed(source)
         release = json.loads((SITE.SITE / 'release.json').read_text())
-        assert ('development-note' in links.classes) == (release['version'] in ('2.1.3', '2.9.0'))
+        assert ('development-note' in links.classes) == (release['version'] in SITE.PRE_RESULTS_RELEASES)
         for ref in links.references:
             if not urlsplit(ref).scheme and not ref.startswith('#'):
                 assert (page.parent / urlsplit(ref).path).exists(), ref
@@ -113,8 +113,8 @@ def test_product_home_is_bilingual_and_keeps_manual_urls(tmp_path):
     SITE.build(tmp_path)
     release = json.loads((SITE.SITE / "release.json").read_text(encoding="utf-8"))
     for page, heading, manual in (
-        (tmp_path / "index.html", "让医学影像工作更连贯", "zh/index.html"),
-        (tmp_path / "en-us/index.html", "A connected workspace for medical imaging", "en/index.html"),
+        (tmp_path / "index.html", "在本机阅片、测量和分析", "zh/index.html"),
+        (tmp_path / "en-us/index.html", "View and measure DICOM images locally", "en/index.html"),
     ):
         source = page.read_text(encoding="utf-8")
         assert heading in source.replace("<br>", "")
@@ -167,7 +167,7 @@ def test_product_home_is_bilingual_and_keeps_manual_urls(tmp_path):
         landing = (tmp_path / f"{code}/index.html").read_text()
         assert ("影像组学" if code == "zh" else "radiomics") in landing
         ai_setup_page = (tmp_path / f"{code}/ai-setup.html").read_text()
-        assert "ai-settings-voxplane-2.8.0.png" in ai_setup_page
+        assert "ai-settings-voxplane-2.13.0.png" in ai_setup_page
         assert f"../assets/tutorials/{code}-organ-segmentation.gif" in ai_setup_page
         assert "https://creativecommons.org/licenses/by/3.0/" in ai_setup_page
         seg_page = (tmp_path / f"{code}/segmentation.html").read_text()
@@ -325,6 +325,25 @@ def test_external_results_section_uses_localized_source_screenshots_and_release_
         assert "MTF50" in page and "MTF10" in page
         assert f'/releases/tag/{release["tag"]}' in page
 
+def test_home_connects_workspace_results_to_the_guide_and_current_downloads():
+    release = json.loads((SITE.SITE / "release.json").read_text())
+    for lang, prefix, label in (("zh", "", "CT 批量统计"), ("en", "../", "CT batch")):
+        for version in ("2.10.0", "2.13.0"):
+            page = SITE.render_product_home(lang, {k: v.replace(release["version"], version)
+                                                    for k, v in release.items()})
+            assert 'href="#research"' in page and 'id="research"' in page
+            assert ('class="development-note' in page) == (version == "2.10.0")
+            assert label in page.split('id="research"')[1].split("</section>")[0]
+            assert f'href="{prefix}{lang}/workspace.html#step-10"' in page
+            assert f'href="{prefix}{SITE.OFFLINE_ARCHIVE}" download' in page
+            assert f'/releases/download/v{version}/VoxPlane-{version}-macos-arm64.dmg' in page
+            for image in ("feature-results.png", "feature-batch.png", "hero-mpr.png"):
+                name = ("en-" if lang == "en" else "") + image
+                assert SITE.PRODUCT_SCREENSHOTS[name].startswith("2.13/")
+                assert SITE.PRODUCT_SCREENSHOTS[name].endswith(f"{SITE.LANGUAGES[lang]['pack']}.png")
+            assert ("未经 Apple 公证" if lang == "zh" else "not notarized") in page
+
+
 def test_product_preview_distinguishes_candidate_from_downloadable_release():
     release = json.loads((SITE.SITE / "release.json").read_text())
     for code, label in (("zh", "2.10.0 预览"), ("en", "2.10.0 preview")):
@@ -348,6 +367,7 @@ def test_downloadable_manual_is_self_contained_without_the_product_site(tmp_path
     offline = tmp_path / 'offline'
     with ZipFile(tmp_path / archive) as bundle:
         assert bundle.testzip() is None
+        assert b"Chris Rorden" in bundle.read("assets/dcm_qa_mprage-LICENSE.txt")
         assert not any(name.endswith(('.mp4', '.zip')) for name in bundle.namelist())
         bundle.extractall(offline)
     assert (offline / 'index.html').is_file()

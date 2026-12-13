@@ -311,7 +311,7 @@
     <file>src/voxplane/qml/sections/settings/InputSettingsPage.qml</file>
     <file>src/voxplane/qml/sections/settings/PrivacySettingsPage.qml</file>
     <file>src/voxplane/qml/assets/help/tutorials.json</file>
-    <file>src/voxplane/qml/assets/help/ai-settings-voxplane-2.8.0.png</file>
+    <file>src/voxplane/qml/assets/help/ai-settings-voxplane-2.13.0.png</file>
     <file>src/voxplane/qml/assets/help/ai-workflow-voxplane-2.6.0.gif</file>
     <file>src/voxplane/qml/assets/help/annotation-voxplane-2.6.0.png</file>
     <file>src/voxplane/qml/assets/help/appearance-voxplane-2.6.0.png</file>
@@ -319,7 +319,7 @@
     <file>src/voxplane/qml/assets/help/corners-voxplane-2.6.0.png</file>
     <file>src/voxplane/qml/assets/help/cpr-reference-voxplane-2.6.0.png</file>
     <file>src/voxplane/qml/assets/help/directory-favorites-voxplane-2.6.0.png</file>
-    <file>src/voxplane/qml/assets/help/en/ai-settings-voxplane-2.8.0.png</file>
+    <file>src/voxplane/qml/assets/help/en/ai-settings-voxplane-2.13.0.png</file>
     <file>src/voxplane/qml/assets/help/en/ai-workflow-voxplane-2.6.0.gif</file>
     <file>src/voxplane/qml/assets/help/en/annotation-voxplane-2.6.0.png</file>
     <file>src/voxplane/qml/assets/help/en/appearance-voxplane-2.6.0.png</file>

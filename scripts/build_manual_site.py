@@ -36,16 +36,12 @@ PRODUCT_SCREENSHOTS = {
     "en-feature-document-sr.png": "2.10/sr-en-US.png",
     "feature-document-gsps.png": "2.10/gsps-zh-CN.png",
     "en-feature-document-gsps.png": "2.10/gsps-en-US.png",
-    "hero-mpr.png": "11-mpr-3d-layout-voxplane-2.6.0.png",
     "feature-mr-reading.png": "07-mr-reading-voxplane-2.6.0.png",
     "feature-fusion.png": "05-pet-ct-fusion-voxplane-2.6.0.png",
     "feature-analysis.gif": "38-segmentation-refinement-voxplane-2.6.0.gif",
     "feature-ai-segmentation.gif": "49-ai-workflow-voxplane-2.6.0.gif",
     "feature-ai-segmentation.png": "48-ai-complete-voxplane-2.6.0.png",
     "feature-measurements.png": "63-measurement-voxplane-2.6.0.png",
-    "feature-theme-graphite.png": "37-theme-graphite-voxplane-2.6.0.png",
-    "feature-theme-dark.png": "25-theme-dark-voxplane-2.6.0.png",
-    "feature-theme-light.png": "26-theme-light-voxplane-2.6.0.png",
     "feature-pacs.png": "16-pacs-browser-voxplane-2.6.0.png",
     "feature-zip-drop.png": "35-zip-drop-voxplane-2.6.0.png",
     "feature-zip-drag.gif": "06-zip-drag-voxplane-2.6.0.gif",
@@ -73,7 +69,6 @@ for media, rel_path in {
     'feature-organ-segmentation.png': 'organ-segmentation.png',
     'feature-lung-nodule.png': 'lung-nodule.png',
     'feature-lung-radiomics.png': 'lung-radiomics.png',
-    'feature-ai-settings.png': 'ai-settings.png',
 }.items():
     PRODUCT_SCREENSHOTS[media] = 'local-ai/zh-CN/' + rel_path
     PRODUCT_SCREENSHOTS['en-' + media] = 'local-ai/en-US/' + rel_path
@@ -81,6 +76,17 @@ for media, rel_path in {
 for media, source in list(PRODUCT_SCREENSHOTS.items()):
     if not media.startswith('en-') and (ROOT / 'docs/screenshots/en' / source).is_file():
         PRODUCT_SCREENSHOTS['en-' + media] = 'en/' + source
+for media, capture in {
+    "hero-mpr.png": "reader-dark",
+    "feature-theme-dark.png": "reader-dark",
+    "feature-theme-graphite.png": "reader-graphite",
+    "feature-theme-light.png": "reader-light",
+    "feature-ai-settings.png": "ai-settings",
+    "feature-results.png": "results",
+    "feature-batch.png": "batch",
+}.items():
+    PRODUCT_SCREENSHOTS[media] = f"2.13/{capture}-zh-CN.png"
+    PRODUCT_SCREENSHOTS["en-" + media] = f"2.13/{capture}-en-US.png"
 PRODUCT_IMAGE_WIDTHS = (320, 480, 640, 960, 1600)
 PRODUCT_IMAGE_SIZES = {
     "hero": "(max-width: 940px) calc(100vw - 48px), (max-width: 1536px) 54vw, 800px",
@@ -448,43 +454,51 @@ def render_landing(categories: list[dict], chapters: list[dict], messages: dict[
 <footer>VoxPlane · <a href="https://github.com/junforge-dev/voxplane">GitHub</a></footer></main>{search_payload(chapters, messages)}<script src="{site_asset('../', 'manual.js')}" defer></script></body></html>'''
 
 
+PRE_RESULTS_RELEASES = ("2.1.3", "2.9.0", "2.10.0")
 PRODUCT_COPY = {
     "zh": {
         'demo_play': '观看演示',
         'demo_title': 'VoxPlane 操作演示',
-        'demo_note': '无声实录，部分等待时间已缩短。',
+        "demo_note": "无声演示，含放大细节和合成样例。",
         'demo_credits': '示例数据与许可',
         'demo_close': '关闭演示',
         'demo_fallback': '无法播放？下载 MP4',
         'development_note': '本页包含当前开发版新增功能：DIMSE、工具栏自定义、窗模板收藏与视图区最大化。下方下载仍为正式版 v{version}，这些新增功能将在后续版本提供。',
         'pacs_title': '连接 DICOMweb 或传统 DICOM PACS',
-        'pacs_body': '按服务器选择连接方式，查询检查、勾选序列并导入。DIMSE 使用 C-ECHO 测试连接、C-FIND 查询、C-MOVE 回传；请管理员先登记本机接收 AE、IP 和端口。连接测试成功后，仍需实际导入一个序列验证回传。',
+        "pacs_body": "选择服务器，查找检查，再勾选需要的序列。使用 DIMSE 时请先登记本机的接收信息，并实际导入一个序列，确认影像能回传。",
         'pacs_captions': ('DIMSE 连接配置 · 合成数据演示', '本机 DIMSE 实际查询、选择与导入'),
         'pacs_link': '查看 PACS 配置与故障排查',
         'controls_title': '让常用工具更顺手',
-        'controls_body': '按六类视图选择配置，直接拖动图标调整顺序或移入“更多”，并在展开状态高亮显示当前激活工具；保存后在重启时保留，对比模式与图像类型保持独立配置。左侧序列列表以“当前阅片”标出正在查看的序列。收藏窗模板可优先显示，列表单独滚动。空闲绘图工具按 Esc 直接退出返回浏览，按 Q 整体重置前弹出二次确认；点击最大化按钮或按 F12，收起两侧工具专注影像。',
+        "controls_body": "把最常用的工具拖到前面，收藏常用窗模板。按 F12 可收起两侧面板，再按一次恢复。按 F1 打开手册，用 ⌘, 或 Ctrl+, 打开设置。",
         'controls_captions': ('可视化拖拽工具栏 · 选择、拖动与保存', '最大化视图区 · 隐藏两侧并恢复原布局'),
         'controls_link': '查看工具栏设置教程',
         'favorites_link': '查看窗模板收藏示例',
         "lang": "zh-CN", "title": "VoxPlane · DICOM 医学影像工作台",
-        "description": "跨平台 DICOM 影像工作台：CT/MR/PET 阅片、MPR / CPR 与 3D、融合、测量分割和导出。支持本地 AI 多器官与肾囊肿分割、肺结节检测及 14 项病灶影像组学。",
+        "description": "VoxPlane 是开源桌面 DICOM 工作台，支持阅片、重建、PET/CT 融合、测量分割和 CT 批量统计。",
         "features": "功能", "manual": "操作手册", "language": "English",
-        "heading": "让医学影像工作更连贯", "intro": "导入 CT、MR 与 PET 影像，在同一工作区中完成阅片、重建、融合与分析。",
+        "heading": "在本机阅片、测量和分析",
+        "intro": "打开 CT、MR 或 PET 影像，联动查看多个切面。保存工作区，下次打开时可以接着改轮廓、核对测量值。",
         "download": "下载应用", "explore": "阅读操作手册",
-        "ai_highlight": "本地 AI 分割与病灶分析 · TotalSegmentator · MONAI · PyRadiomics",
+        "eyebrow": "开源 DICOM 工作台",
+        "research_action": "查看工作区结果与 CT 批量统计",
+        "research_title": "从工作区结果到 CT 批量统计",
+        "research_body": "关闭页签后，也能从“结果”找到已完成的测量。点“定位”回到原图。可以为一位患者预览 PDF，或汇总多位患者的科研 CSV。只选已复核的 CT 分割和 VOI，核对预检样表后再运行统计。",
+        "research_link": "学习筛选结果、预检与导出",
+        "research_captions": ("工作区结果 · 筛选和定位已保存的区域", "CT 批量统计 · 先核对数量与样表，再选择输出目录"),
+        "offline": "下载完整离线手册（ZIP）",
         "ai_caption": "合成模体流程演示：失败重试与成功导入；模拟推理输出，不表示模型精度或耗时。",
         "organ_caption": "CT 多器官分割实景（TotalSegmentator 示例 CT · Jakob Wasserthal et al.）",
         "ai_settings_link": "查看设置 → AI 环境与模型管理",
-        "ai_scope": "仅安装/补齐模型时联网（支持清华镜像重试与慢网断点续传），安装后全程离线本机运行、影像不离机；器官与肾囊肿共用 TotalSegmentator（3 mm，Windows x64 / macOS 14+ Apple Silicon，10 GiB，CPU / MPS），MONAI 肺结节使用 CPU / CUDA（4 GiB），PyRadiomics 组学关闭 AI 时也可用（支持 macOS 11+ Intel，2 GiB）。运行中可通过底部全局状态栏「取消任务」随时中止。",
+        "ai_scope": "模型单独下载，安装后可离线运行。器官和肾囊肿分割共用 TotalSegmentator，要求规则正交且 HU 标定有效的 CT。自动结果须人工复核。",
         "lesion_title": "CT 病灶分析与 14 项影像组学",
         "lesion_body": "在规则正交、HU 标定的 CT MPR / 4D 中运行 MONAI 肺结节检测（输出三维候选框与置信度评分；可定位、标记复核状态并点击「编辑病灶」手绘三维掩膜）与 TotalSegmentator 肾囊肿分割（直接输出可精修三维掩膜）。病灶组学以固定预设 CT-native-25HU-v1（25 HU 分箱、GLCM 距离 1 个体素、要求三维掩膜每轴至少 2 个体素）提取 4 项形状、8 项灰度与 2 项纹理共 14 项 PyRadiomics 指标并导出 CSV；关闭 AI 时也支持手绘、导入或 2D→MPR 掩膜，修改掩膜自动标记旧报告过期。",
         "lesion_nodule_caption": "MONAI 肺结节检测候选框与评分",
         "lesion_radiomics_caption": "PyRadiomics 14 项 CT 病灶影像组学分析",
         "lesion_link": "查看病灶分析与组学教程",
         "lesion_attribution": "肺结节与影像组学演示数据来源：Armato SG III et al., LIDC-IDRI (TCIA, 2015) 与 Fedorov A et al., DICOM-LIDC-IDRI-Nodules (TCIA, 2018)（CC BY 3.0）。",
-        "topics": (("导入与工作区", "workflow"), ("PACS 连接", "pacs"), ("AI 分割与组学", "ai"), ("阅片与重建", "viewing"), ("PET/CT 融合", "fusion"), ("测量与导出", "analysis"), ("阅片效率", "controls"), ("图像质量分析", "quality")),
+        "topics": (("导入与工作区", "workflow"), ("PACS 连接", "pacs"), ("AI 分割与组学", "ai"), ("阅片与重建", "viewing"), ("PET/CT 融合", "fusion"), ("测量与导出", "analysis"), ("工作区结果与批量统计", "research"), ("图像质量分析", "quality")),
         "workflow_title": "导入与工作区",
-        "workflow_intro": "从获取影像到恢复工作状态，常用流程都在同一工作台中完成。",
+        "workflow_intro": "拖入文件、文件夹或压缩包，也可以连接 PACS。保存工作区后，请同时保留原始影像。",
         "workflow_cards": (
             ("本地导入", "文件、文件夹和压缩包可混合选择，也可拖入窗口。"),
             ("PACS 查询", "支持 DICOMweb 与传统 DICOM（DIMSE），查询检查并选择序列导入。"),
@@ -507,7 +521,7 @@ PRODUCT_COPY = {
         "version_notes": "版本说明",
         "analysis_title": "测量、分割与结果交换",
         "ai_title": "本地 AI 自动分割 · TotalSegmentator",
-        "ai_body": "在设置的 AI 页启用本地 AI，一键安装器官分割工具（仅适用于规则正交、HU 标定的 CT；自动结果需人工核查精修）。器官分割与肾囊肿分析共用本地 TotalSegmentator；在 CT 的 MPR / 4D 中选择器官并在本机离线分割当前时相，支持大权重断点续传与底部全局状态栏「取消任务」中止。结果可用画笔／橡皮及「填充＋轮廓」自动对比边界继续精修、撤销并随工作区保存。",
+        "ai_body": "在设置的 AI 页一键安装器官分割工具。在符合条件的 CT 上选择器官，运行本地分割，再逐层核查和修改轮廓。结果可以随工作区保存。",
         "ai_link": "配置与使用教程",
         "analysis_body": "通过可见预览设置截图与统一范围的报告预设，选择图像大小、叠加、匿名及报告版式；匿名 DICOM 导出保留 StackID 与 ConvolutionKernel；截图保存前核对实际输出。复制粘贴选中的测量与标注，管理长度、角度、曲线与 ROI 测量并导出附参考图的 PDF；支持 2D→MPR 定向分割导入、阈值分割、画笔／橡皮精修、「填充＋轮廓」内侧对比边界显示、连通区域处理及 VOI 分析，通过带 AUTOMATIC 元数据的 DICOM SEG 或 NRRD 与 Slicer 交换分割，并可导出 DICOM SR。",
         "viewing_caption": "MR 原始切片阅片", "viewing_4d_caption": "CT 多时相 4D 播放",
@@ -515,55 +529,62 @@ PRODUCT_COPY = {
         "quality_title": "CT 图像质量分析",
         "quality_body": "水模 QA 分组查看 CT 值、均匀性、水中噪声与模体外空气。圆形区域可移动、缩放及撤销重做，编辑后自动计算，失败可重试；PDF 报告含影像与统计表，可自定义署名。点源 MTF 和斜坡线 FWHM 随工作区保存。从 2.10.0 起，CSV 和 PDF 报告按原始 X、Y 方向列出 MTF50 和 MTF10，使用 lp/mm。导出前会核对原图，缺少像素指纹的旧结果需重新计算。",
         "quality_captions": ("水模 QA · CT 值与均匀性", "点源 MTF · 曲线与指标"),
-        "closing_title": "开始使用 VoxPlane", "closing_body": "适用于 macOS Apple Silicon 与 Windows。2.5.0 及更早版本需手动安装一次；已有设置和工作区保留。",
+        "closing_title": "开始使用 VoxPlane", "closing_body": "更新前请备份工作区并保留原始影像。2.5.0 及更早版本需手动安装一次。",
         "mac_download": "下载 DMG", "win_setup": "下载安装版", "win_portable": "下载便携版",
-        "mac_help": "适用于 Apple 芯片（M 系列），不适用于 Intel Mac。打开 DMG 后，将 VoxPlane 拖入应用程序文件夹。此版本仅有临时签名，未经 Apple 公证。",
+        "mac_help": "仅支持 Apple 芯片。打开 DMG，拖入“应用程序”。此版本使用临时签名，未经 Apple 公证，系统可能拦截首次打开。",
         "win_help": "日常使用建议选安装版；便携版无需安装，保存 EXE 后直接运行。两者均适用于 64 位 Windows，未做 Authenticode 签名。",
         "first_run": "下载后从快速开始入门",
-        "releases": "发布记录", "github": "GitHub 仓库", "alt_hero": "VoxPlane 中的 MR 多平面重建与 3D 视图",
+        "releases": "发布记录", "github": "GitHub 仓库", "alt_hero": "VoxPlane 中联动的 MR 轴位、冠状位和矢状位",
         "alt_viewing": "VoxPlane 中的 MR 原始切片视图", "alt_fusion": "VoxPlane 中的 CT、PET 与融合视图",
         "alt_analysis": "VoxPlane 中的 MPR 分割与统计面板",
         "measurement_caption": "ROI 统计与测量结果列表",
         "appearance_title": "适合你的外观与操作习惯",
-        "appearance_body": "界面可跟随系统切换深浅色，也可固定为深色、中性深灰或浅色；提供简体中文、English 与 Português (Brasil) 三语界面。可调整界面大小、鼠标操作和工具快捷键。四角信息支持全局默认与视口覆盖；正方形视口可自动调整应用窗口。",
+        "appearance_body": "选择深色、中性深灰、浅色或跟随系统。可调整界面大小、四角信息、鼠标操作和快捷键。界面支持简体中文、英语和巴西葡萄牙语。",
         "appearance_captions": ("深色", "中性深灰", "浅色"),
     },
     "en": {
         'demo_play': 'Watch demo',
         'demo_title': 'VoxPlane demo',
-        'demo_note': 'Silent recording with shorter wait times.',
+        "demo_note": "Silent tour with close-ups and synthetic examples.",
         'demo_credits': 'Sample data and licenses',
         'demo_close': 'Close demo',
         'demo_fallback': 'Having trouble playing? Download MP4',
         'development_note': 'This page includes current development features: DIMSE, customizable toolbars, favorite window presets and image-area maximization. Downloads below are still the stable v{version}; these additions will arrive in a later release.',
         'pacs_title': 'Connect to DICOMweb or traditional DICOM PACS',
-        'pacs_body': 'Choose the server protocol, find a study, select series and import them. DIMSE uses C-ECHO to test the connection, C-FIND to query and C-MOVE for retrieval. Ask the administrator to register your receiver AE, IP and port. Import a small series after testing to verify the return route.',
+        "pacs_body": "Choose a server, find a study and import the series you need. For DIMSE, register the receiving workstation and import a series to check the return path.",
         'pacs_captions': ('DIMSE connection settings · synthetic-data demonstration', 'Real query, selection and import with a local DIMSE peer'),
         'pacs_link': 'PACS setup and troubleshooting',
         'controls_title': 'Keep your reading tools within reach',
-        'controls_body': 'Choose one of six view categories, drag icons to reorder or move them into More while keeping active tools highlighted inside More, and save the arrangement for future sessions. Comparison modes and image types retain independent configurations. The sidebar highlights active series with a Viewing badge. Favorite window presets appear first and scroll independently. Press Esc to exit idle drawing tools, or Q for confirmation before clearing measurements; use the maximize button or F12 to hide sidebars.',
+        "controls_body": "Drag tools into place and save favorite window presets. Press F12 to hide or restore the side panels, F1 for the manual, and ⌘, or Ctrl+, for settings.",
         'controls_captions': ('Visual toolbar editing · choose, drag and save', 'Maximize the image area and restore the previous layout'),
         'controls_link': 'Toolbar settings guide',
         'favorites_link': 'View favorite window presets',
         "lang": "en-US", "title": "VoxPlane · DICOM imaging workspace",
-        "description": "A cross-platform DICOM workspace for CT/MR/PET, MPR, 3D, fusion, segmentation and export. Supports local AI multi-organ & renal cyst segmentation, lung nodule detection, and 14-feature CT lesion radiomics.",
+        "description": "VoxPlane is an open-source desktop DICOM viewer for reconstruction, PET/CT fusion, measurement, segmentation and CT batch statistics.",
         "features": "Features", "manual": "Manual", "language": "简体中文",
-        "heading": "A connected workspace for medical imaging", "intro": "Import CT, MR, and PET studies, then view, reconstruct, fuse, and analyze them in one workspace.",
+        "heading": "View and measure DICOM images locally",
+        "intro": "Open CT, MR or PET studies and explore linked views. Save a workspace to revisit your measurements and refine contours later.",
         "download": "Download", "explore": "Read the manual",
-        "ai_highlight": "Local AI segmentation & lesion analysis · TotalSegmentator · MONAI · PyRadiomics",
+        "eyebrow": "Open-source DICOM viewer",
+        "research_action": "Explore workspace results and CT batch statistics",
+        "research_title": "From workspace results to CT batch statistics",
+        "research_body": "Find measurements even after closing a tab. Jump back to the source image, preview a PDF for one patient or export research CSV across patients. For batch statistics, select reviewed CT masks and VOIs, then check the sample table before running.",
+        "research_link": "Learn how to select results, check inputs and export",
+        "research_captions": ("Workspace results · Filter saved regions and locate them on the image", "CT batch · Check the counts and sample table before choosing an output folder"),
+        "offline": "Download the offline manual (ZIP)",
         "ai_caption": "Synthetic phantom workflow demo: failure, retry and successful import. Simulated inference output; not model accuracy or runtime.",
         "organ_caption": "Live CT multi-organ segmentation (TotalSegmentator reference CT · Jakob Wasserthal et al.)",
         "ai_settings_link": "View Settings → AI environment and model manager",
-        "ai_scope": "Network access is only for setup (PyPI mirror fallback & byte-range resumption); inference runs locally offline so images stay on your machine. Organ/renal cyst analysis shares TotalSegmentator (3 mm, Windows x64 / macOS 14+ Apple Silicon, 10 GiB, CPU / MPS), MONAI lung nodules run on CPU / CUDA (4 GiB), and PyRadiomics radiomics (Windows x64 / macOS 11+ Intel or Apple Silicon, 2 GiB) works even with AI switched off. Stop tasks anytime via Cancel task in the bottom global status bar.",
+        "ai_scope": "Download models separately for offline use. Organ and kidney cyst segmentation share TotalSegmentator and require a regular, orthogonal CT volume with calibrated HU values. Review every automated result.",
         "lesion_title": "CT lesion analysis and 14-feature radiomics",
         "lesion_body": "On regular orthogonal HU-calibrated CT MPR / 4D views, run MONAI lung nodule detection (outputs 3D boxes and confidence scores; locate, record review status, and click Edit lesion to outline a 3D mask before radiomics) and TotalSegmentator renal cyst segmentation (outputs editable 3D masks). Using fixed preset CT-native-25HU-v1 (native voxels, 25 HU bins, 1-voxel GLCM distance; requires >= 2 voxels on every axis), PyRadiomics extracts 14 features (4 shape, 8 intensity, 2 GLCM) with CSV export—also supporting manual or 2D→MPR masks with AI off, flagging stale reports after edits.",
         "lesion_nodule_caption": "MONAI lung nodule candidate detection and scores",
         "lesion_radiomics_caption": "PyRadiomics 14-feature CT lesion radiomics",
         "lesion_link": "CT lesion & radiomics tutorial",
         "lesion_attribution": "Lung nodule and radiomics demo imagery: Armato SG III et al., LIDC-IDRI (TCIA, 2015) and Fedorov A et al., DICOM-LIDC-IDRI-Nodules (TCIA, 2018) (CC BY 3.0).",
-        "topics": (("Import & workspace", "workflow"), ("PACS connections", "pacs"), ("AI & radiomics", "ai"), ("Viewing & reconstruction", "viewing"), ("PET/CT fusion", "fusion"), ("Measurement & export", "analysis"), ("Reading controls", "controls"), ("Image-quality analysis", "quality")),
+        "topics": (("Import & workspace", "workflow"), ("PACS connections", "pacs"), ("AI & radiomics", "ai"), ("Viewing & reconstruction", "viewing"), ("PET/CT fusion", "fusion"), ("Measurement & export", "analysis"), ("Results & CT batch", "research"), ("Image-quality analysis", "quality")),
         "workflow_title": "Import and workspace",
-        "workflow_intro": "Bring images in, then pick up your work where you left off.",
+        "workflow_intro": "Drop files, folders or archives into VoxPlane, or connect to PACS. Keep the source images alongside your workspace.",
         "workflow_cards": (
             ("Local import", "Select files, folders, and archives together, or drag them into the window."),
             ("PACS query", "Use DICOMweb or traditional DICOM (DIMSE) to find studies and import selected series."),
@@ -586,7 +607,7 @@ PRODUCT_COPY = {
         "version_notes": "Release notes",
         "analysis_title": "Measurement, segmentation, and DICOM results",
         "ai_title": "Local AI segmentation · TotalSegmentator",
-        "ai_body": "Enable local AI and install the organ segmentation tool in Settings → AI (for regular orthogonal, HU-calibrated CT only; automatic results require human verification). Organ segmentation and renal cyst analysis share one local TotalSegmentator setup with offline inference, byte-range resumable downloads, and Cancel task in the bottom global status bar. Select organs in CT MPR / 4D, segment the current phase, refine with paint/erase and Fill + outline contrast backing, undo, and save in a workspace.",
+        "ai_body": "To get started, install the organ segmentation tool in Settings → AI. Choose organs on a compatible CT, run local segmentation and check the contours slice by slice. Save your edits in the workspace.",
         "ai_link": "Setup and workflow guide",
         "analysis_body": "Configure screenshot and unified-scope report presets with visible previews for image size, overlays, privacy, and page layout; anonymized DICOM export preserves StackID and ConvolutionKernel. Copy and paste selected measurements or annotations; manage length, angle, curve, and ROI measurements and export PDF reports with matching reference images. Support directed 2D→MPR segment import, thresholding, paint/erase, 1-pixel contrast outline backing in Fill + outline mode, connected-region tools, and VOI analysis; exchange segments via NRRD or DICOM SEG (with AUTOMATIC algorithm metadata), and export DICOM SR.",
         "viewing_caption": "MR original-slice viewing", "viewing_4d_caption": "Multi-phase CT 4D playback",
@@ -594,17 +615,17 @@ PRODUCT_COPY = {
         "quality_title": "CT image-quality analysis",
         "quality_body": "Separate water CT number, uniformity, noise, and external-air groups. Move or resize circles, undo edits, calculate automatically, and retry failures. Export images and tables as PDF with optional branding. Save point-source MTF, ramp FWHM, and analysis records in workspaces. Starting with 2.10.0, export verifies the original images. Recalculate older results that lack a pixel fingerprint. CSV and PDF reports show MTF50 and MTF10 along the original X and Y axes in lp/mm.",
         "quality_captions": ("Water-phantom QA · CT values and uniformity", "Point-source MTF · curve and metrics"),
-        "closing_title": "Get started with VoxPlane", "closing_body": "Available for macOS Apple Silicon and Windows. Version 2.5.0 and earlier need a one-time manual installation; settings and workspaces are preserved.",
+        "closing_title": "Get started with VoxPlane", "closing_body": "Back up your workspaces and keep the source images. Version 2.5.0 and earlier require a one-time manual installation.",
         "mac_download": "Download DMG", "win_setup": "Download installer", "win_portable": "Download portable",
-        "mac_help": "For Apple silicon (M-series), not Intel Macs. Open the DMG, then drag VoxPlane into Applications. This build is ad-hoc signed and has no Apple notarization.",
+        "mac_help": "For Apple silicon only. Open the DMG and drag VoxPlane to Applications. This build is ad hoc signed and not notarized by Apple. macOS may block the first launch.",
         "win_help": "Choose the installer for everyday use. The portable EXE runs without installation. Both require 64-bit Windows and lack an Authenticode signature.",
         "first_run": "After downloading, follow Quick start",
-        "releases": "Releases", "github": "GitHub repository", "alt_hero": "MR multiplanar and 3D views in VoxPlane",
+        "releases": "Releases", "github": "GitHub repository", "alt_hero": "Linked axial, coronal and sagittal MR views in VoxPlane",
         "alt_viewing": "MR original-slice view in VoxPlane", "alt_fusion": "CT, PET, and fused views in VoxPlane",
         "alt_analysis": "MPR segmentation and statistics panel in VoxPlane",
         "measurement_caption": "ROI statistics and measurement list",
         "appearance_title": "Appearance and controls",
-        "appearance_body": "Follow the system appearance or choose a fixed dark, neutral gray, or light theme, with full Simplified Chinese, English, and Brazilian Portuguese UI localization. Customize interface size, mouse bindings, and tool shortcuts. Corner overlays use a global default with viewport overrides; a square viewport can resize the application window.",
+        "appearance_body": "Follow the system or choose dark, neutral gray or light. Adjust interface size, overlays, mouse controls and shortcuts. The app supports Simplified Chinese, English and Brazilian Portuguese.",
         "appearance_captions": ("Dark", "Neutral gray", "Light"),
     },
 }
@@ -638,8 +659,17 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
                         if code == "zh" else
                         "The 2.10.0 preview shows SR / GSPS review and MTF reports. Downloads below are for v{version}, which does not include these features."
                     ))
+    if release["version"] in PRE_RESULTS_RELEASES:
+        preview = "2.13.0 预览" if code == "zh" else "2.13.0 preview"
+        warning = (
+            "演示中的工作区结果和 CT 批量统计属于 2.13.0 预览，不包含在下方的 v{version} 下载中。"
+            if code == "zh" else
+            "Workspace results and CT batch statistics are a 2.13.0 preview. Downloads below are for v{version} and do not include these features."
+        )
+        copy = dict(copy, research_title=f'{preview} · {copy["research_title"]}',
+                    development_note=warning if release["version"] == "2.10.0" else copy["development_note"] + " " + warning)
     header = site_header(code, "product")
-    heading = "让医学影像<br>工作更连贯" if code == "zh" else escape(copy["heading"])
+    heading = escape(copy["heading"]).replace("、", "、<br>", 1) if code == "zh" else escape(copy["heading"])
     prefix = "" if code == "zh" else "../"
     other_home = "en-us/index.html" if code == "zh" else "index.html"
     demo_url = site_asset(prefix, f"voxplane-{code}.mp4")
@@ -650,7 +680,7 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
     win_portable_url = escape(download_base + quote(release["windows_portable"], safe=""))
     version = escape('v' + release["version"])
     development_notice = (f'<p class="development-note product-container">{escape(copy["development_note"].format(version=release["version"]))}</p>'
-                          if release["version"] in ("2.1.3", "2.9.0") else "")
+                          if release["version"] in PRE_RESULTS_RELEASES else "")
     ai_image = localized_image_asset(prefix, "feature-ai-segmentation.gif")
     ai_still = ", ".join(f"{url} {width}w" for width, url in localized_image_sources(prefix, "feature-ai-segmentation.png"))
     organ_image = localized_image_asset(prefix, "feature-organ-segmentation.png")
@@ -679,6 +709,7 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
     media_prefix = 'en-' if code == 'en' else ''
     workflow_features = {}
     for key, media, guide in (
+        ('research', ('feature-results.png', 'feature-batch.png'), 'workspace.html#step-10'),
         ('pacs', ('feature-dimse-settings.png', 'feature-dimse-import.gif'), 'pacs.html'),
         ('controls', ('feature-toolbar.gif', 'feature-focus.gif'), 'settings.html'),
     ):
@@ -694,6 +725,8 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
                            f'alt="{escape(caption)}" loading="lazy"></picture></a><figcaption>{escape(caption)}</figcaption></figure>')
         extra = (f'<a href="{localized_image_asset(prefix, media_prefix + "feature-window-favorites.png")}" target="_blank" rel="noopener">'
                  f'{escape(copy["favorites_link"])}</a> · ' if key == 'controls' else '')
+        if key == 'research':
+            extra = f'<a href="#documents">{escape(copy["documents_action"])}</a> · '
         workflow_features[key] = (f'<section class="product-feature product-feature-wide" id="{key}">'
                             f'<div class="product-feature-copy"><h2>{escape(copy[key + "_title"])}</h2><p>{escape(copy[key + "_body"])}</p></div>'
                             f'<div class="feature-media-grid">{"".join(figures)}</div><div class="ai-details">{extra}'
@@ -718,7 +751,8 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
         feature_rows.append(f'''<section class="product-feature" id="{key}">
 <div class="product-feature-copy"><h2>{title}</h2><p>{escape(copy[key + "_body"])}</p></div>
 <figure><a href="{image_url}" target="_blank" rel="noopener"><img {localized_image_attributes(prefix, image, "hero")} {localized_image_size(image)} alt="{escape(copy["alt_" + key])}" loading="lazy"></a><figcaption>{escape(copy[key + "_caption"])}</figcaption></figure></section>''')
-    feature_rows.insert(0, workflow_features['pacs'])
+    feature_rows.insert(0, workflow_features['research'])
+    feature_rows.insert(1, workflow_features['pacs'])
     feature_rows.append(workflow_features['controls'])
     topics = "".join(f'<a href="#{anchor}">{escape(label)}</a>' for label, anchor in copy["topics"])
     workflow_cards = []
@@ -775,7 +809,7 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
 <link rel="alternate" hreflang="zh-CN" href="{prefix}index.html"><link rel="alternate" hreflang="en-US" href="{prefix}en-us/index.html">
 <script defer src="{site_asset(prefix, 'product.js')}"></script></head>
 <body><a class="skip-link" href="#main">{'跳转到正文' if code == 'zh' else 'Skip to content'}</a>{header}
-<main id="main"><section class="product-hero product-container"><div class="hero-copy"><h1>{heading}</h1><p>{escape(copy["intro"])}</p><a class="ai-highlight" href="#ai">{escape(copy["ai_highlight"])}</a><div class="product-actions"><a class="primary-action" href="#download">{escape(copy["download"])}</a><a class="text-action" href="{prefix}{manual_home}">{escape(copy["explore"])}</a><a class="text-action" href="#documents">{escape(copy["documents_action"])}</a></div></div>
+<main id="main"><section class="product-hero product-container"><div class="hero-copy"><span class="hero-eyebrow">{escape(copy["eyebrow"])}</span><h1>{heading}</h1><p>{escape(copy["intro"])}</p><a class="research-link" href="#research">{escape(copy["research_action"])} <span aria-hidden="true">→</span></a><div class="product-actions"><a class="primary-action" href="#download">{escape(copy["download"])}</a><a class="text-action" href="{prefix}{manual_home}">{escape(copy["explore"])}</a></div></div>
 <figure class="hero-visual"><img {localized_image_attributes(prefix, 'hero-mpr.png', 'hero')} {localized_image_size("hero-mpr.png")} alt="{escape(copy["alt_hero"])}" fetchpriority="high">
 <figcaption><a class="play-demo" href="{demo_url}" aria-haspopup="dialog" aria-controls="product-demo">
 <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="14" fill="currentColor"/><path d="M11 8.5v11l9-5.5z" fill="white"/></svg>
@@ -783,19 +817,19 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
 <dialog id="product-demo" aria-labelledby="demo-title">
 <header><h2 id="demo-title">{escape(copy["demo_title"])}</h2><form method="dialog"><button aria-label="{escape(copy["demo_close"])}" autofocus>×</button></form></header>
 <video controls playsinline preload="none" aria-labelledby="demo-title"></video>
-<footer><span>{escape(copy['demo_note'])}</span><a href="https://github.com/junforge-dev/voxplane/tree/main/docs/screenshots/local-ai" target="_blank" rel="noopener">{escape(copy['demo_credits'])}</a>
+<footer><span>{escape(copy['demo_note'])}</span><a href="https://github.com/junforge-dev/voxplane/tree/main/docs/screenshots/2.13" target="_blank" rel="noopener">{escape(copy['demo_credits'])}</a>
 <a href="{demo_url}" download hidden>{escape(copy['demo_fallback'])}</a></footer></dialog>
 <nav class="product-topics product-container" aria-label="{escape(copy["features"])}">{topics}</nav>
 {development_notice}
 <div id="features"><section class="product-workflow product-container" id="workflow"><div class="workflow-heading"><h2>{escape(copy["workflow_title"])}</h2><p>{escape(copy["workflow_intro"])}</p></div><div class="workflow-grid">{"".join(workflow_cards)}</div></section>
 <div class="product-features product-container">{"".join(feature_rows)}</div>
 <section class="product-quality product-container" id="quality"><div class="product-feature-copy"><h2>{escape(copy["quality_title"])}</h2><p>{escape(copy["quality_body"])}</p></div><div class="feature-media-grid">{"".join(quality_images)}</div>{quality_links}</section>
-<section class="product-appearance product-container" id="appearance"><div class="product-feature-copy"><h2>{escape(copy["appearance_title"])}</h2><p>{escape(copy["appearance_body"])}</p></div>
+<section class="product-appearance product-container" id="appearance"><div class="product-feature-copy"><h2>{escape(copy["appearance_title"])}</h2><p>{escape(copy["appearance_body"])}</p><a class="research-link" href="#controls">{escape(copy["controls_title"])} ↑</a></div>
 <div class="theme-media-grid">{"".join(theme_images)}</div></section></div>
 <section class="product-closing product-container" id="download"><h2>{escape(copy["closing_title"])}</h2><p>{escape(copy["closing_body"])}</p>
 <div class="download-platforms"><div class="download-platform"><img src="{prefix}assets/macos.svg" alt=""><h3>macOS</h3><p>Apple Silicon · {version}</p><div class="download-links"><a href="{mac_url}">{escape(copy["mac_download"])}</a></div><p class="download-help">{escape(copy["mac_help"])}</p></div>
 <div class="download-platform"><img src="{prefix}assets/windows.svg" alt=""><h3>Windows</h3><p>x64 · {version}</p><div class="download-links"><a href="{win_setup_url}">{escape(copy["win_setup"])}</a><a href="{win_portable_url}">{escape(copy["win_portable"])}</a></div><p class="download-help">{escape(copy["win_help"])}</p></div></div>
-<a class="closing-manual" href="{prefix}{code}/quick-start.html">{escape(copy["first_run"])}</a> · <a class="closing-manual" href="https://github.com/junforge-dev/voxplane/releases/tag/{quote(release['tag'], safe='')}">{version} {escape(copy["version_notes"])}</a></section></main>
+<nav class="download-guides"><a class="closing-manual" href="{prefix}{code}/quick-start.html">{escape(copy["first_run"])}</a><a class="closing-manual" href="{prefix}{OFFLINE_ARCHIVE}" download>{escape(copy["offline"])}</a><a class="closing-manual" href="https://github.com/junforge-dev/voxplane/releases/tag/{quote(release['tag'], safe='')}">{version} {escape(copy["version_notes"])}</a></nav></section></main>
 <footer class="product-footer"><div class="product-container"><div><strong>VoxPlane</strong><p>{escape(copy["description"])}</p></div><nav aria-label="{'页脚' if code == 'zh' else 'Footer'}"><a href="https://github.com/junforge-dev/voxplane">{escape(copy["github"])}</a><a href="{prefix}{manual_home}">{escape(copy["manual"])}</a><a href="https://github.com/junforge-dev/voxplane/releases">{escape(copy["releases"])}</a><a href="{prefix}{other_home}">{escape(copy["language"])}</a></nav></div></footer></body></html>'''
 
 
@@ -830,6 +864,9 @@ def build(output: Path) -> None:
     # Only explicitly referenced manual assets enter the portable guide. The
     # output directory may also contain product videos or files from older builds.
     manual_assets = {"site-shell.css", "manual.css", "manual.js", "voxplane-mark.svg"}
+    license_name = "dcm_qa_mprage-LICENSE.txt"
+    shutil.copy2(ROOT / "docs/screenshots/2.13" / license_name, asset_output / license_name)
+    manual_assets.add(license_name)
     for hero in ("hero-mpr.png", "en-hero-mpr.png"):
         manual_assets.update(name for _, name, _ in product_image_variants(hero))
     used_icons = {item["icon"] for item in categories}

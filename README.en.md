@@ -6,15 +6,17 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-[Product website](https://junforge-dev.github.io/voxplane/en-us/) · [Online manual](https://junforge-dev.github.io/voxplane/en/)
+[Product website](https://junforge-dev.github.io/voxplane/en-us/) · [Online manual](https://junforge-dev.github.io/voxplane/en/) · [Offline manual (ZIP)](https://junforge-dev.github.io/voxplane/VoxPlane-manual.zip)
 
-A cross-platform DICOM workspace for CT, MR, and PET viewing, reconstruction, fusion, measurement, and segmentation. Includes **local AI multi-organ and renal cyst segmentation (TotalSegmentator), lung nodule detection (MONAI), and 14-feature CT lesion radiomics (PyRadiomics)**, with results ready to review, refine, export, and save.
+VoxPlane is an open-source desktop DICOM viewer. Browse CT, MR and PET studies, reconstruct and fuse images, measure regions and refine masks. Export selected results to PDF or research CSV. No AI setup is required for viewing.
 
-[macOS · Apple Silicon](https://github.com/junforge-dev/voxplane/releases/download/v2.10.0/VoxPlane-2.10.0-macos-arm64.dmg) · [Windows · Installer](https://github.com/junforge-dev/voxplane/releases/download/v2.10.0/VoxPlane-2.10.0-windows-x64-setup.exe) · [Windows · Portable](https://github.com/junforge-dev/voxplane/releases/download/v2.10.0/VoxPlane-2.10.0-windows-x64-portable.exe) · [Releases](https://github.com/junforge-dev/voxplane/releases)
+[macOS · Apple Silicon](https://github.com/junforge-dev/voxplane/releases/download/v2.13.0/VoxPlane-2.13.0-macos-arm64.dmg) · [Windows · Installer](https://github.com/junforge-dev/voxplane/releases/download/v2.13.0/VoxPlane-2.13.0-windows-x64-setup.exe) · [Windows · Portable](https://github.com/junforge-dev/voxplane/releases/download/v2.13.0/VoxPlane-2.13.0-windows-x64-portable.exe) · [Releases](https://github.com/junforge-dev/voxplane/releases)
 
-[2.10.0 release notes](docs/releases/v2.10.0.md) · [Watch the 60-second demo](docs/manual-site/voxplane-en.mp4)
+[2.13.0 release notes](docs/releases/v2.13.0.md) · [Watch the 60-second demo](https://junforge-dev.github.io/voxplane/assets/voxplane-en.mp4?v=2.13.0)
 
-**Before installing on macOS**  The 2.10.0 build requires Apple silicon. It is ad-hoc signed and has no Apple notarization. Back up workspaces and keep the original images before upgrading.
+**Installation and upgrades**  Upgrade directly from 2.10.0. Back up workspaces and keep the source images. The Mac build requires Apple silicon. It is ad hoc signed and not notarized by Apple. macOS may block the first launch.
+
+![Linked MR planes](docs/screenshots/2.13/reader-dark-en-US.png)
 
 ## Architecture and Ecosystem
 
@@ -58,13 +60,19 @@ Thank you to everyone who contributes to and supports VoxPlane.
 | Analysis and export | CT water phantom QA/circular ROIs, point-source MTF, ramp FWHM and slice thickness; PNG, DICOM (preserving `StackID`/`ConvolutionKernel` when anonymized), unified-scope CSV/PDF, SEG/SR, and NRRD. |
 | Workspaces and preferences | Tabs, detached windows, create/save/recover, retained results from closed tabs, themes, full zh-CN / en-US / pt-BR localization, input/display settings, and an offline manual. Supports toolbar ordering, active indicators inside "More", preset favorites, and reading-area maximization. |
 
-## Reading and research tools in the development build
+## From reading images to CT batch statistics
 
-These changes have been integrated locally and are awaiting release. See the [roadmap](docs/roadmap.md) for the planned sequence.
+Version 2.13.0 brings together three [roadmap milestones](docs/roadmap.md). To view images, drop a folder or ZIP into the window and double-click a series. Open **Results** on the right of the tab bar when you want to collect measurements.
 
-- **2.11 Reading** — Search [Settings](docs/display-settings.md) for window width, PET, privacy or decimal places. A manually chosen palette stays in place until you opt back into defaults. Resetting window presets keeps custom entries. Failed saves can be retried.
-- **2.12 Workspace results** — Open [Results](docs/workspaces.md#工作区结果) on the tab bar to find measurements, segmentations, VOIs and existing CT analyses, including records in closed tabs. Locate the source image, preview a PDF or export selected records as [research CSV](docs/workspace-results-v1.md).
-- **2.13 CT batch statistics** — Select reviewed CT segmentations or VOIs, or import the [sample manifest](docs/examples/ct-batch/manifest.csv). [Check inputs and run](docs/ct-batch.md) to create a table, field dictionary, run manifest and failure list. Interrupted runs can resume. Fourteen radiomics features are optional. Study codes remain linkable locally.
+1. **Set your reading preferences.** Press **⌘,** or **Ctrl+,** to open [Settings](docs/display-settings.md). Search for window width, PET, privacy or decimal places. A manual color map stays in place until you choose to follow defaults. Resetting window presets preserves custom entries.
+2. **Find previous results.** Select **Workspace including closed tabs** and use **Locate** to check the original image. Click a row to select it. **⌘A / Ctrl+A** selects eligible results matching the current filters. Preview a PDF for one patient or export a [research CSV](docs/workspace-results-v1.md) across patients.
+3. **Summarize CT regions.** Review the masks and VOIs. Use **Select CT regions** in a mixed list and open **CT batch**. Check the counts and sample row, choose a folder and click **Run statistics**. You can also import the [sample manifest](docs/examples/ct-batch/manifest.csv) from the sidebar.
+
+| [Workspace results](docs/workspaces.md#工作区结果) | [CT batch and recovery](docs/ct-batch.md) |
+| --- | --- |
+| ![Selecting CT regions](docs/screenshots/2.13/results-en-US.png) | ![Sample table before running](docs/screenshots/2.13/batch-en-US.png) |
+
+Basic statistics need no model. The 14 radiomics features are optional. Starting a batch from the workspace stores CT and mask copies and a local lookup table. Study codes can be linked back locally. Treat the exports as sensitive data. [Follow the steps](https://junforge-dev.github.io/voxplane/en/workspace.html#step-10)
 
 ## Display and export presets
 
@@ -93,7 +101,7 @@ Go from CT viewing to editable organ segmentation in the same workspace (applies
 
 | Settings → AI Environment & Models | Live CT Multi-Organ Segmentation (TotalSegmentator Reference CT) |
 | --- | --- |
-| [![Settings → AI environment and models](docs/screenshots/local-ai/en-US/ai-settings.png)](docs/screenshots/local-ai/en-US/ai-settings.png) | [![CT multi-organ segmentation demo](docs/screenshots/local-ai/en-US/organ-segmentation.gif)](docs/screenshots/local-ai/en-US/organ-segmentation.png) |
+| [![Settings → AI environment and models](docs/screenshots/2.13/ai-settings-en-US.png)](docs/screenshots/2.13/ai-settings-en-US.png) | [![CT multi-organ segmentation demo](docs/screenshots/local-ai/en-US/organ-segmentation.gif)](docs/screenshots/local-ai/en-US/organ-segmentation.png) |
 
 In **Settings → AI**, enable local AI and click **Install** next to **CT organ and lesion segmentation**. Organ segmentation and kidney cyst analysis share one TotalSegmentator (3 mm fast) installation: compatible environments are reused, missing models are added on demand, and fresh installs isolate dependencies in an app-specific environment. Multi-organ demo imagery uses Jakob Wasserthal et al., [TotalSegmentator reference CT](https://github.com/wasserth/TotalSegmentator/blob/master/tests/reference_files/example_ct.nii.gz) ([TotalSegmentator license](https://github.com/wasserth/TotalSegmentator#license)).
 
@@ -248,9 +256,9 @@ Import source DICOM images on the left and associated SEG / NRRD masks through *
 
 Drag tabs into detached windows or move them between windows. Workspaces preserve image references, layouts, measurements, segmentation masks, analysis results, selected tools, and refinement settings, with automatic recovery. Opening a series activates an existing tab of the same view type and preserves its reading state, or creates a tab if none matches. If you close a tab accidentally, choose **Reopen closed tab** from the tab-bar context menu, or press Ctrl+Shift+T / ⇧⌘T. The session remembers the last 20 closed, fully loaded reading tabs without edits. Workspace files retain completed editing results from closed tabs. Exiting prompts to save workspace changes. Keep source files available: workspaces store references and results, not source pixels, unfinished drafts, or undo history. Choose a fixed theme or follow the system appearance. Use local JSON language packs and window presets, an offline manual, feedback, and optional startup update checks.
 
-The development build keeps search, instructions, shortcuts and zoomable screenshots available offline. Choose **Watch demo online** to open the matching step in the [online manual](https://junforge-dev.github.io/voxplane/en/). For offline animations, [build the bilingual ZIP locally](docs/manual.md#阅读方式), extract it and open `index.html` in a browser. The public download is planned for the next release.
+Press **F1** to open the built-in guide. Search steps, shortcuts and zoomable images offline. **Watch demo online** opens the corresponding step in your browser. For offline animations, [download the bilingual manual](https://junforge-dev.github.io/voxplane/VoxPlane-manual.zip), unzip it and open `index.html`.
 
-![Offline manual and workflow demos](docs/screenshots/en/78-manual-tasks-voxplane-2.7.0.png)
+![Built-in guide and online demo link](docs/screenshots/2.13/manual-en-US.png)
 
 <table>
 <tr>
@@ -267,7 +275,7 @@ The image-source dialog separates **Favorite folders** and **Recent** on the lef
 
 ![Quick access to favorite folders](docs/screenshots/en/66-image-sources-voxplane-2.6.0.png)
 
-### Review external documents in 2.10.0
+### Review external documents
 
 Open a single-frame source series in 2D, then choose **Import results → Open SR / GSPS**. Navigate between supported measurements or annotations to check each on its original slice. The cyan overlay is temporary. It is excluded from saved workspaces and reports.
 
@@ -281,17 +289,17 @@ CSV and PDF now include recorded MTF50 and MTF10 in both image directions, the m
 
 Choose **Follow system** in **Settings → Theme & language** to follow the operating system’s light or dark appearance. You can also select a fixed dark, neutral gray, or light theme. Neutral gray combines graphite panels with restrained cyan accents. Theme changes apply immediately and persist after restart; image windowing and color maps remain independent.
 
-![MR viewing in the neutral gray theme](docs/screenshots/37-theme-graphite-voxplane-2.6.0.png)
+![MR viewing in the neutral gray theme](docs/screenshots/2.13/reader-graphite-en-US.png)
 
-[Dark theme](docs/screenshots/25-theme-dark-voxplane-2.6.0.png) · [Light theme](docs/screenshots/26-theme-light-voxplane-2.6.0.png)
+[Dark theme](docs/screenshots/2.13/reader-dark-en-US.png) · [Light theme](docs/screenshots/2.13/reader-light-en-US.png)
 
 Adjust interface size, mouse bindings, wheel direction, and tool shortcuts in Settings. Button labels show the current shortcuts. Number keys select items in supported menus. Conflicting or reserved shortcuts are rejected. Edit corner information directly with sample values, drag within or between corners, and add or remove fields; changes save on release. Crosshairs, scales, measurement styles, and ROI metrics remain configurable. Chinese, English, and Brazilian Portuguese are built in, with support for additional local JSON language packs. Independent switches show labels for sidebar actions and right-side tools. Privacy options control identity overlays in new views and let you clear recent workspace entries.
 
-![Theme, language and independent button labels](docs/screenshots/en/62-appearance-voxplane-2.6.0.png)
+![Appearance, language and button labels](docs/screenshots/2.13/settings-en-US.png)
 
 ![Direct corner editing and moves between corners](docs/screenshots/en/58-corner-editor-voxplane-2.6.0.gif)
 
-[Mouse bindings and tool shortcuts](docs/screenshots/40-input-settings-voxplane-2.6.0.png)
+[Mouse bindings and tool shortcuts](docs/screenshots/2.13/input-en-US.png)
 
 ### Arrange tools for each viewing task
 
@@ -313,7 +321,7 @@ Published packages support verified downloads and in-app updates. Update prompts
 - Common RGB, YBR, and PALETTE COLOR DICOM support 2D viewing, montage, multi-frame playback, and PNG export. Physical measurements require valid pixel spacing; color MPR / 3D and HU analysis are unavailable.
 - Full UI localization for Simplified Chinese (`zh-CN`), English (`en-US`), and Brazilian Portuguese (`pt-BR`).
 - NRRD supports current-phase volume export and segmentation import/export on the matching source grid. Standalone NRRD image viewing and automatic resampling are unavailable.
-- NIfTI, dynamic/gated/Enhanced PET, MR 4D, fMRI/DTI analysis, and SR/RTSTRUCT import are not currently supported.
+- NIfTI, dynamic/gated/Enhanced PET, MR 4D, fMRI/DTI analysis, and importing SR or RTSTRUCT as editable objects are not currently supported.
 - SEG/SR keep source identity and image references; PNG/plain DICOM anonymization options do not apply to them. Anonymized exports do not erase text burned into pixels.
 
 ## Documentation and running from source

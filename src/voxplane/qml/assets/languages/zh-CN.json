@@ -3603,7 +3603,7 @@
         "manual.shortcuts.prerequisites": "以下为默认按键；自定义后以界面按钮及悬停提示为准。",
         "manual.shortcuts.outcome": "按当前任务查快捷键，区分工具、弹窗和输入状态。",
         "manual.shortcuts.section0.title": "基本操作",
-        "manual.shortcuts.section0.body": "在 **设置 → 鼠标与快捷键** 调整滚轮翻层方向、右键与中键拖动，以及窗宽窗位和缩放灵敏度。默认 W 调窗、S 翻层、P 平移、Z 缩放、M 测量、空格播放／暂停。打开分割面板后，B 选择画笔、E 选择橡皮；仅对当前视口支持的功能生效。",
+        "manual.shortcuts.section0.body": "从左下角或按 **⌘, / Ctrl+,** 打开设置。按 **F1** 打开操作手册。\n\n在 **设置 → 鼠标与快捷键** 调整滚轮翻层方向、右键与中键拖动，以及窗宽窗位和缩放灵敏度。默认 W 调窗、S 翻层、P 平移、Z 缩放、M 测量、空格播放／暂停。打开分割面板后，B 选择画笔、E 选择橡皮；仅对当前视口支持的功能生效。",
         "manual.shortcuts.section1.title": "当前工具菜单",
         "manual.shortcuts.section1.body": "二级菜单打开时：翻页用 J / K 上一张／下一张，CPR 用同一对键前后移动一个采样位置；测量菜单用 L 选长度、A 选角度、R 选矩形、E 选椭圆、V 选曲线、F 选勾画。当前工具的重置按钮共用 **R**。它恢复按钮所指的状态，例如平移、伪彩或融合比例。在设置分类中，**R** 调用带该键提示的“恢复默认”按钮。可在此统一改键。清除测量、标注、裁剪和分析结果仍需点击对应的清除按钮。关闭或切换菜单就会释放对应按键。空间足够时，按钮名称和快捷键在同一行。收起右栏或组合键过长时，悬停在按钮上可查看完整提示。",
         "manual.shortcuts.section2.title": "修改绑定与生效范围",
@@ -3730,7 +3730,7 @@
         "export.directoryHint": "截图与报告的保存对话框默认打开此目录，保存时可以更改位置。",
         "screenshot.privacyAndSave": "隐私与保存",
         "initialDisplay.previewHint": "示例影像，不改变当前视图。实际窗值以打开的影像或所选模板为准。",
-        "manual.ai-setup.caption": "设置 → AI 环境与模型管理：按任务查看兼容平台、计算设备、下载状态与本地安装入口。",
+        "manual.ai-setup.caption": "在设置的 AI 页启用本地 AI，按任务安装所需工具。影像组学可独立使用。",
         "manual.tutorial.organ-segmentation.caption": "选择器官并本机分割肝、脾和双肾，在三切面核查轮廓（数据来源：Jakob Wasserthal et al., TotalSegmentator reference CT example_ct.nii.gz）。",
         "manual.tutorial.lung-nodule.caption": "运行 MONAI 肺结节候选检测并定位评分最高的候选框（影像来源：Armato SG III et al., LIDC-IDRI, TCIA 2015, CC BY 3.0）。",
         "manual.tutorial.lung-radiomics.caption": "确认三维病灶掩膜并计算 14 项 PyRadiomics 形状、灰度与纹理指标（数据来源：LIDC-IDRI & Fedorov A et al., DICOM-LIDC-IDRI-Nodules, TCIA 2018, CC BY 3.0）。"

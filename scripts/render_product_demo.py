@@ -1,21 +1,24 @@
-"""Render the two 60-second product tours from the published screen recordings.
+"""Render two 60-second silent tours from real VoxPlane application captures.
 
-Authoring only. On a Mac with the project environment and FFmpeg (libx264):
-    .venv/bin/python scripts/render_product_demo.py
-Pass --ffmpeg /path/to/ffmpeg when it is not on PATH. The Pages build uses the
-checked-in MP4s, never Qt or FFmpeg. Review both cuts after changing a recording.
-See docs/screenshots/local-ai/README.md for data credits and licensing.
+Use tests/manual/capture_reader_film.py for the MR frame directory and
+tests/manual/capture_results.py for the bilingual application screenshots.
+Copy reviewed screenshots into docs/screenshots/2.13, then run
+.venv/bin/python scripts/render_product_demo.py --frames build/reader-captures/frames
+Pass --ffmpeg /path/to/ffmpeg if needed. Pages uses only the reviewed MP4s.
+See docs/screenshots/2.13/README.md for credits and license details.
 """
 from __future__ import annotations
 
 import argparse
-import subprocess
+from functools import lru_cache
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
-    QColor, QFont, QGuiApplication, QImage, QImageReader, QPainter, QPainterPath, QRadialGradient,
+    QColor, QFont, QGuiApplication, QImage, QImageReader, QLinearGradient, QPainter,
+    QPainterPath, QPen, QRadialGradient,
 )
 from PySide6.QtSvg import QSvgRenderer
 
@@ -23,141 +26,237 @@ ROOT = Path(__file__).resolve().parents[1]
 MEDIA = ROOT / "docs/screenshots"
 FPS = 24
 WIDTH, HEIGHT = 1280, 720
-
-# Times in the finished film, followed by the region of the original capture.
-# Each shot retains the source aspect ratio. The three AI cuts use public
-# reference volumes. Lung radiomics uses a separate, imported DICOM SEG.
-SHOTS = [
-    (4, "04-volume-presets", (.47, .54, .48), "VoxPlane", "VoxPlane",
-     "本地 DICOM 影像工作台", "A local DICOM workspace"),
-    (4, "06-zip-drag", (.55, .52, .70), "导入影像", "Open a study",
-     "拖入压缩包，\n直接查看 MR 序列。", "Drop a ZIP archive to\nopen an MR series."),
-    (6, "11-mpr-layouts", (.58, .52, .81), "多平面重建", "Explore in 3D",
-     "切换布局，从三个切面\n和三维视图观察结构。", "Switch between linked\nplanes and a 3D view."),
-    (6, "38-segmentation-refinement", (.46, .53, .64), "精修轮廓", "Refine a mask",
-     "用画笔调整边界，\n在另外两个切面核对。", "Edit the boundary, then\ncheck the other planes."),
-    (4, "03-4d-playback", (.47, .54, .615), "动态 CT", "CT in motion",
-     "逐期播放，\n对照三个切面的变化。", "Compare CT phases\nacross three planes."),
-    (6, "05-pet-ct-fusion", (.57, .52, .818), "PET/CT 融合", "PET/CT fusion",
-     "调整 PET 叠加比例，\n对照同一位置的 CT。", "Adjust the PET overlay\nand compare it with CT."),
-    (8, "organ-segmentation", (.608, .52, .78), "本地分割", "Organ masks",
-     "用 TotalSegmentator\n分割肝、脾和双肾。", "Use TotalSegmentator\nto outline the liver,\nspleen and kidneys."),
-    (7, "lung-nodule", (.608, .52, .78), "复核候选", "Review a finding",
-     "在局部 CT 上复核\nMONAI 标出的候选框。", "Check a MONAI nodule\ncandidate in a cropped\nchest CT."),
-    (8, "lung-radiomics", (.608, .52, .78), "影像组学", "Radiomics",
-     "导入 DICOM SEG 轮廓，\n提取 14 项指标，\n可导出为 CSV。", "Import a DICOM SEG\nmask and extract 14\nfeatures for CSV export."),
-    (4, "72-workspace", (.5, .5, 1.), "保存进度", "Save your work",
-     "保留原始影像，\n下次打开工作区继续。", "Keep the source files\nand reopen your saved\nworkspace later."),
-    (3, None, None, "VoxPlane", "VoxPlane", "macOS   /   Windows", "macOS   /   Windows"),
-]
+# Only a single headline per cut. The full workflow and data credits are next
+# to the player so the video stays legible when embedded on a phone.
+SHOTS = (
+    (4, "volume", "VoxPlane", "VoxPlane"),
+    (6, "mr", "逐层阅片", "Read MR\nslices"),
+    (7, "mpr", "多平面\n联动", "Linked\nplanes"),
+    (4, "phases", "动态 CT", "4D CT"),
+    (5, "fusion", "PET/CT\n融合", "PET/CT\nfusion"),
+    (5, "edit", "精修轮廓", "Refine\nmasks"),
+    (5, "organs", "本地 AI\n分割", "Local AI\nmasks"),
+    (5, "review", "复核候选", "Review\ncandidates"),
+    (7, "results", "筛选工作区结果", "Select results"),
+    (8, "batch", "CT 批量统计", "CT batch statistics"),
+    (4, "end", "VoxPlane", "VoxPlane"),
+)
 
 
-def frames(key, language, count):
-    if key is None:
-        for _ in range(count):
-            yield None
-        return
-    if key in {"organ-segmentation", "lung-nodule", "lung-radiomics"}:
-        directory = "zh-CN" if language == "zh" else "en-US"
-        path = MEDIA / "local-ai" / directory / f"{key}.gif"
-    else:
-        ext = "png" if key == "72-workspace" else "gif"
-        path = MEDIA / ("en" if language == "en" else "") / f"{key}-voxplane-2.6.0.{ext}"
-    reader = QImageReader(str(path))
-    source = []
-    time = 0
-    for frame in range(reader.imageCount()):
-        image = reader.read()
-        if image.isNull():
-            raise ValueError(f"{path} frame {frame}: {reader.errorString()}")
-        if key == "04-volume-presets" and frame < 4:
-            continue  # Start with the rotation.
-        time += max(1, reader.nextImageDelay())
-        source.append((time, image))
-    if not source:
+def smooth(t):
+    t = max(0., min(1., t))
+    return t*t*(3 - 2*t)
+
+
+@lru_cache(maxsize=10)
+def photo(path: Path):
+    image = QImage(str(path))
+    if image.isNull():
         raise ValueError(path)
-    if key == "03-4d-playback":
-        source += [(time + t, image) for t, image in source]
-    index = 0
-    for n in range(count):
-        while n * source[-1][0] >= count * source[index][0]:
-            index += 1
-        yield source[index][1]
+    return image
 
 
-def label(p, x, y, text, size, color, weight=QFont.Medium, *, center=False):
-    font = QFont("PingFang SC" if not text.isascii() else "Avenir Next")
-    font.setPixelSize(size)
-    font.setWeight(weight)
-    p.setFont(font)
+def movie(path: Path):
+    decoder = QImageReader(str(path))
+    frames = []
+    for i in range(decoder.imageCount()):
+        frame = decoder.read()
+        if frame.isNull():
+            raise ValueError(f"{path}, frame {i}: {decoder.errorString()}")
+        frames.append(frame)
+    if not frames:
+        raise ValueError(path)
+    return frames
+
+
+def images(key, locale, motion, count):
+    """Yield source images and clip rectangles, always in source pixels."""
+    if key in ("mr", "mpr"):
+        length = 96 if key == "mr" else 120
+        for i in range(count):
+            index = round((length - 1) * min(1., max(0., (i - 10) / (count - 21))))
+            source = photo(motion / f"{key}-{index:03d}.png")
+            if key == "mr":
+                yield source, QRectF(50, 67, 758, 725)
+            else:
+                yield source, QRectF(source.rect())
+    elif key in ("organs", "review"):
+        name = "organ-segmentation" if key == "organs" else "lung-nodule"
+        frame = photo(MEDIA / "local-ai" / locale / f"{name}.png")
+        # Show the verified overlay from two planes. Do not imply inference time.
+        assert (frame.width(), frame.height()) == (1440, 900)
+        cuts = ([(335, 150, 327, 275), (690, 328, 338, 307)] if key == "organs"
+                else [(355, 157, 290, 257), (693, 362, 335, 246)])
+        for i in range(count):
+            yield frame, QRectF(*cuts[int(i >= count * .56)])
+    else:
+        name, region = {
+            "volume": ("04-volume-presets", (285, 143, 452, 452)),
+            "phases": ("03-4d-playback", (205, 229, 292, 284)),
+            "fusion": ("05-pet-ct-fusion", (239, 429, 193, 196)),
+            "edit": ("38-segmentation-refinement", (266, 225, 249, 319)),
+        }[key]
+        folder = MEDIA / ("en" if locale == "en-US" else "")
+        frames = movie(folder / f"{name}-voxplane-2.6.0.gif")
+        if frames[0].width() != 1100:
+            raise ValueError(f"Review crop of {name}")
+        if key == "volume":
+            frames = frames[4:]  # The rotation after applying the bone preset.
+        elif key == "phases":
+            frames *= 2
+        elif key == "fusion":
+            frames = [frames[i] for i in (0, 1, 2, 5)]  # Same coronal plane.
+        for i in range(count):
+            yield frames[i * len(frames) // count], QRectF(*region)
+
+
+def headline(p, text, x, y, size, *, centered=False, limit=1130, color="#f6fbff"):
+    font = QFont("Avenir Next" if text.isascii() else "PingFang SC")
+    font.setWeight(QFont.Bold if text.isascii() else QFont.DemiBold)
     p.setPen(QColor(color))
-    for line in text.splitlines():
-        width = p.fontMetrics().horizontalAdvance(line)
-        if not center and x + width > 453:
-            raise ValueError(f"Line too long: {line}")
-        p.drawText(round(x - width / 2) if center else x, y, line)
-        y += round(size * 1.48)
+    lines = text.splitlines()
+    while size >= 60:
+        font.setPixelSize(size)
+        p.setFont(font)
+        metrics = p.fontMetrics()
+        if max(metrics.horizontalAdvance(line) for line in lines) <= limit:
+            break
+        size -= 1
+    else:
+        raise ValueError(f"Headline no longer fits: {text!r}")
+    baseline = y - .5 * ((len(lines)-1)*size*1.17) + (metrics.ascent()-metrics.descent())/2
+    for line in lines:
+        width = metrics.horizontalAdvance(line)
+        p.drawText(QPointF(x - width / 2 if centered else x, baseline), line)
+        baseline += 1.17*size
 
 
-def render(language, ffmpeg, output):
+def frame_box(p, image, crop, box, *, radius=0):
+    if not QRectF(image.rect()).contains(crop):
+        raise ValueError((image.size(), crop))
+    scale = min(box.width()/crop.width(), box.height()/crop.height())
+    dest = QRectF(0, 0, scale*crop.width(), scale*crop.height())
+    dest.moveCenter(box.center())
+    p.save()
+    if radius:
+        path = QPainterPath()
+        path.addRoundedRect(dest, radius, radius)
+        p.setClipPath(path)
+    p.drawImage(dest, image, crop)
+    p.restore()
+    return dest, scale
+
+
+def indicator(p, point, elapsed):
+    if 0 <= elapsed <= .6:
+        p.save()
+        radius = 8 + 43*smooth(elapsed/.6)
+        p.setOpacity(p.opacity() * (1 - elapsed/.6))
+        p.setPen(QPen(QColor("#83ffee"), 5))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(point, radius, radius)
+        p.restore()
+
+
+def result_scene(p, locale, key, text, seconds):
+    """Enlarge real controls and measurements instead of shrinking a whole dialog."""
+    source = MEDIA / "2.13"
+    zh = locale == "zh-CN"
+    headline(p, text, 640, 124, 84, centered=True)
+    if key == "results":
+        step = "review" if seconds < 1.1 else "pick" if seconds < 3.55 else "results"
+        screen = photo(source / f"{step}-{locale}.png")
+        assert (screen.width(), screen.height()) == (1940, 1500)
+        # Logical bounds of a result row, the selection toolbar and the export
+        # actions. Keep each separate so a phone never has to show a whole list.
+        stages = [
+            ((12, 155, 363, 86 if zh else 79), (1.1, 37, 198 if zh else 195)),
+            ((8, 111, 262 if zh else 369, 45), (3.55, 145 if zh else 199, 134)),
+            ((670 if zh else 632, 695, 292 if zh else 329, 48), (6.15, 723 if zh else 682, 718)),
+        ]
+        index = 0 if seconds < 2.35 else 1 if seconds < 4.7 else 2
+        bounds, (sec, x, y) = stages[index]
+        crop = QRectF(*(v*2 for v in bounds))
+        box, scale = frame_box(p, screen, crop, QRectF(58, 237, 1164, 315), radius=22)
+        indicator(p, box.topLeft() + QPointF(2*x - crop.x(), 2*y - crop.y())*scale, seconds - sec)
+        for slot in range(3):
+            p.fillRect(QRectF(531 + slot*76, 588, 66, 7), QColor("#78ebd9" if slot == index else "#304a59"))
+    else:
+        screen = photo(source / f"batch-{locale}.png")
+        assert (screen.width(), screen.height()) == (1540, 1280)
+        # Switch whole pairs so values never scroll through a cropped number.
+        x = 41 if seconds < 4 else 757
+        crop = QRectF(x, 768, 703, 111)
+        p.save()
+        p.setOpacity(.18 + .82*smooth(abs(seconds-4)/.18))
+        frame_box(p, screen, crop, QRectF(58, 305, 1164, 202), radius=22)
+        p.restore()
+        p.fillRect(QRectF(500, 580, 280, 7), QColor("#304a59"))
+        p.fillRect(QRectF(500 + 140*smooth((seconds-3.8)/.4), 580, 140, 7), QColor("#78ebd9"))
+
+
+def draw_clip(p, frame, crop, key, title, logo, t, sec):
+    # Black picture surround and a soft edge leave the native image colors alone.
+    region = QRectF(508, 0, 772, 720)
+    if key in ("organs", "review"):
+        local = t/.56 if t < .56 else (t-.56)/.44
+        inset = smooth(local) * .026
+        crop = crop.adjusted(inset*crop.width(), inset*crop.height(), -inset*crop.width(), -inset*crop.height())
+    elif key == "volume":
+        inset = smooth(t) * 25
+        crop = crop.adjusted(inset, inset, -inset, -inset)
+    frame_box(p, frame, crop, region)
+    fade = QLinearGradient(425, 0, 593, 0)
+    fade.setColorAt(0, QColor("#02060a"))
+    fade.setColorAt(1, QColor("#00000000"))
+    p.fillRect(QRectF(425, 0, 168, HEIGHT), fade)
+    offset = 20 * (1-smooth(sec/.45))
+    if key == "volume":
+        logo.render(p, QRectF(61, 205 + offset, 140, 140))
+        headline(p, title, 65, 420 + offset, 100, limit=477)
+    else:
+        line_y = 224 if "\n" in title else 263
+        p.fillRect(QRectF(71, line_y + offset, 54 + 51*smooth(sec/.6), 8), QColor("#6ce8da"))
+        headline(p, title, 65, 367 + offset, 89, limit=432)
+
+
+def render(language, ffmpeg, output, motion):
+    locale = "zh-CN" if language == "zh" else "en-US"
     logo = QSvgRenderer(str(ROOT / "src/voxplane/qml/assets/brand/voxplane-mark.svg"))
-    bg = QRadialGradient(1140, 50, 1180)
-    bg.setColorAt(0, QColor("#153f50"))
-    bg.setColorAt(1, QColor("#071320"))
+    bg = QRadialGradient(30, 390, 530)
+    bg.setColorAt(0, QColor("#0a2934"))
+    bg.setColorAt(1, QColor("#02060a"))
+    end = QRadialGradient(640, 126, 820)
+    end.setColorAt(0, QColor("#103644"))
+    end.setColorAt(1, QColor("#040e18"))
     canvas = QImage(WIDTH, HEIGHT, QImage.Format_RGB32)
-    zh = language == "zh"
     args = [ffmpeg, "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgra",
             "-s", f"{WIDTH}x{HEIGHT}", "-r", str(FPS), "-i", "-", "-an", "-c:v", "libx264",
-            "-threads", "4", "-preset", "slow", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+            "-threads", "4", "-preset", "slow", "-crf", "22", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
             "-metadata", "title=VoxPlane", "-metadata", "comment=Image credits: https://github.com/junforge-dev/voxplane/tree/main/docs/screenshots/local-ai",
             str(output)]
     with subprocess.Popen(args, stdin=subprocess.PIPE) as movie:
-        for number, (seconds, key, region, cn, en, cn_detail, en_detail) in enumerate(SHOTS):
+        for seconds, key, cn, en in SHOTS:
             count = seconds * FPS
-            print(output.name, key or "outro", flush=True)
-            for i, frame in enumerate(frames(key, language, count)):
+            title = cn if language == "zh" else en
+            print(output.name, key, flush=True)
+            source = None if key in ("end", "results", "batch") else iter(images(key, locale, motion, count))
+            for i in range(count):
                 t = i / (count - 1)
-                ease = t*t*(3 - 2*t)
                 p = QPainter(canvas)
                 try:
                     p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-                    p.fillRect(canvas.rect(), bg)
-                    p.setOpacity(min(1, (i+1)/7, (count-i)/7) if key else min(1, (i+1)/9))
-                    if key is None:
-                        logo.render(p, QRectF(553, 133, 174, 174))
-                        label(p, 640, 390, "VoxPlane", 76, "white", QFont.Bold, center=True)
-                        label(p, 640, 467, en_detail, 30, "#85e6e1", center=True)
-                        label(p, 640, 585, "junforge-dev.github.io/voxplane", 24, "#c3dae2", center=True)
+                    p.fillRect(canvas.rect(), bg if source else end)
+                    p.setOpacity(min(1., (i+1)/6 if key != "volume" else 1., (count-i)/6 if key != "end" else 1.))
+                    if key == "end":
+                        logo.render(p, QRectF(552, 129, 176, 176))
+                        headline(p, "VoxPlane", 640, 391, 112, centered=True)
+                        headline(p, "macOS  /  Windows", 640, 524, 60, centered=True, color="#7be6d9")
+                    elif source is None:
+                        result_scene(p, locale, key, title, i/FPS)
                     else:
-                        if number:
-                            logo.render(p, QRectF(46, 53, 54, 54))
-                            label(p, 108, 90, "VoxPlane", 25, "white", QFont.DemiBold)
-                            label(p, 52, 247, f"{number:02}   /   09", 22, "#77e1d8")
-                        else:
-                            logo.render(p, QRectF(40, 135, 125, 125))
-                        label(p, 50, 328, cn if zh else en, 68 if not number else 46, "white", QFont.Bold)
-                        label(p, 53, 402, cn_detail if zh else en_detail, 27, "#c3dae2")
-                        if 6 <= number <= 8:
-                            label(p, 53, 581, "演示已缩短等待时间" if zh else "Wait times shortened", 20, "#77e1d8")
-                        cx, cy, w = region
-                        scale = frame.width() * w
-                        # Keep tool positions steady and avoid re-encoding moving UI text.
-                        w = scale if number else scale * (1 - .13 * ease)
-                        h = min(frame.height(), scale * .79) * w / scale
-                        source = QRectF(max(0, min(frame.width() - w, frame.width()*cx - w/2)),
-                                        max(0, min(frame.height() - h, frame.height()*cy - h/2)), w, h)
-                        dest = QRectF(457, 360 - 390*h/w, 780, 780*h/w)
-                        clip = QPainterPath()
-                        clip.addRoundedRect(dest, 12, 12)
-                        p.setClipPath(clip)
-                        p.drawImage(dest, frame, source)
-                        p.setClipping(False)
-                        if number:
-                            for marker in range(9):
-                                x = 54 + marker*39
-                                p.fillRect(x, 650, 32, 4, QColor("#355567"))
-                                fill = min(1, max(0, number-1 + t - marker))
-                                p.fillRect(x, 650, round(32*fill), 4, QColor("#73e6d4"))
+                        frame, crop = next(source)
+                        draw_clip(p, frame, crop, key, title, logo, t, i/FPS)
                 finally:
                     p.end()
                 movie.stdin.write(canvas.constBits())
@@ -168,12 +267,14 @@ def render(language, ffmpeg, output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ffmpeg", default="ffmpeg")
+    parser.add_argument("--frames", type=Path, default=ROOT / "build/reader-captures/frames")
+    parser.add_argument("--output", type=Path, default=ROOT / "docs/manual-site")
     args = parser.parse_args()
     app = QGuiApplication([])
     assert sum(shot[0] for shot in SHOTS) == 60
-    site = ROOT / "docs/manual-site"
-    with TemporaryDirectory(dir=site) as temp:
+    args.output.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=args.output) as temp:
         for code in ("zh", "en"):
-            render(code, args.ffmpeg, Path(temp) / f"voxplane-{code}.mp4")
+            render(code, args.ffmpeg, Path(temp) / f"voxplane-{code}.mp4", args.frames)
         for movie in Path(temp).glob("*.mp4"):
-            movie.replace(site / movie.name)
+            movie.replace(args.output / movie.name)

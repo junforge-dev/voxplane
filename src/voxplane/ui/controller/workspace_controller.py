@@ -65,6 +65,7 @@ class WorkspaceController(QObject):
         self._tag_read_service = TagReadService(self)
         self._window_manager = None
         self._closed_tab_snapshots = {}
+        self._unresolved_tabs = {}
         self._session_only_closed = []
         self._identity_views = WeakKeyDictionary()
         self.tabPresentationChanged.connect(self._i18n_tabs.emit)

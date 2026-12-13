@@ -331,6 +331,10 @@ class WorkspaceDocumentController(QObject):
                     "layout": dict(self.app.settingsController.values["layout"]),
                     "sidebarLayout": dict(self._sidebar_layout)}
         available = {record.series_instance_uid for record in records}
+        if any(missing & available for missing in self.workspace._unresolved_tabs.values()):
+            # The manifest has only one slot per UID. An ordinary import must not
+            # replace missing source signatures, even if an incoming UID matches.
+            raise ValueError(_msg("results.changedSource"))
         document["series"] = [dict(self._retained_source_manifests[uid], sources=[
             dict(source, relative="") for source in self._retained_source_manifests[uid]["sources"]])
             for uid in sorted(ids-available) if uid in self._retained_source_manifests]
@@ -465,6 +469,7 @@ class WorkspaceDocumentController(QObject):
             self.app.windowManager.restore_to_main()
             self._wired.clear()
             self.workspace._closed_tab_snapshots.clear()
+            self.workspace._unresolved_tabs.clear()
             self.workspace._session_only_closed.clear()
             self._retained_source_manifests.clear()
             self.app._series_catalog.replace(None)
@@ -672,17 +677,20 @@ class WorkspaceDocumentController(QObject):
         for key, value in doc.get("layout", {}).items():
             self.app.settingsController.setValue("layout", key, value)
         self.workspace._session_only_closed.clear()
-        self.workspace._closed_tab_snapshots = {
-            tab["closedId"]: dumps({k: v for k, v in tab.items() if k != "closedId"})
-            for tab in doc["tabs"] if "closedId" in tab}
+        self.workspace._closed_tab_snapshots.clear()
+        self.workspace._unresolved_tabs.clear()
         for tab in doc["tabs"]:
-            # Partial restore keeps committed results with their original references.
-            # Never attach them to a different series to make a result appear usable.
+            # A partial restore keeps committed results with their original references.
+            missing = set(tab["series"]) - available.keys()
             edits = tab.get("edits", {})
             retained = (tab["type"] == "cpr" or tab.get("ctAnalysis") or edits.get("voi")
+                        or any(g["edits"].get("voi") for g in tab.get("mprCompare", {}).get("groups", []))
                         or any(v.get("measurements") or v.get("annotations") for v in edits.get("views", {}).values()))
-            if retained and "closedId" not in tab and any(uid not in available for uid in tab["series"]):
-                self.workspace._closed_tab_snapshots[str(uuid4())] = dumps(tab)
+            if "closedId" in tab or (retained and missing):
+                key = tab.get("closedId") or str(uuid4())
+                self.workspace._closed_tab_snapshots[key] = dumps({k: v for k, v in tab.items() if k != "closedId"})
+                if missing:
+                    self.workspace._unresolved_tabs[key] = missing
         self._load_queue = [(index, tab) for index, tab in enumerate(doc["tabs"])
                             if "closedId" not in tab and all(uid in available for uid in tab["series"])]
         self._load_queue.sort(key=lambda item: 0 if "fusionSource" in item[1] else 1)
@@ -713,7 +721,8 @@ class WorkspaceDocumentController(QObject):
             self._message, self._error = error_message(error), True
             self.changed.emit()
             return False
-        if any(self.app._series_catalog.get_series(uid) is None for uid in record["series"]):
+        if key in self.workspace._unresolved_tabs or any(
+                self.app._series_catalog.get_series(uid) is None for uid in record["series"]):
             self._message, self._error = _msg("cpr.missingSource" if record["type"] == "cpr" else "text.0430"), True
             self.changed.emit()
             return False

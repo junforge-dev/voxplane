@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from test_compare_2d import comparison
 from test_dicom_tags import qt_app, wait_until
 from test_workspace_persistence import populated_app, draw_length
 from voxplane.ui.workspace_results import collect_results
@@ -136,3 +137,209 @@ def test_batch_requires_only_ct_masks_and_uses_frozen_selection(results):
     row, = received[0]
     assert row["type"] == "segmentation" and row["_record"]["id"] == row["_mask_id"]
     assert row["_volume_fingerprint"] and row["pixel_count"] == 24
+
+
+def test_skipped_missing_sources_survive_save_and_relocation(results, tmp_path):
+    app, series = results
+    ws, doc = app.workspaceController, app.workspaceDocumentController
+    before = collect_results(ws, app._series_catalog)
+    original = tmp_path / "original.voxworkspace"
+    assert doc.save_to(original)
+    wait_until(lambda: not doc.busy)
+    moved = tmp_path / "relocated"
+    moved.mkdir()
+    for item in series.instances:
+        item.path.rename(moved / item.path.name)
+    assert doc.restore_from(original)
+    wait_until(lambda: not doc.busy)
+    assert doc.hasMissingSources
+    doc.skipMissing()
+    wait_until(lambda: not doc.busy)
+    assert doc.closedTabCount == 2
+    c = app.workspaceResults
+    c.refresh("workspace")
+    assert len(c.rows) == 2 and all(row["state"] == "missing" for row in c.rows)
+    c.select([row["key"] for row in c.rows])
+    assert not c.selectedIds
+    assert not c.export_to(tmp_path / "wrong.csv")
+    replacement = tmp_path / "partial.voxworkspace"
+    assert doc.save_to(replacement)
+    wait_until(lambda: not doc.busy)
+    assert not doc.isError, doc.message
+    # A same-UID ordinary import is not a validated relocation.
+    from dataclasses import replace
+    imported = replace(series, instances=tuple(replace(i, path=moved / i.path.name) for i in series.instances))
+    app._series_catalog._series_by_uid[series.series_instance_uid] = imported
+    assert all(r["status"] == "missing" for r in collect_results(ws, app._series_catalog))
+    assert not doc.reopenLastClosed()
+    previous = replacement.read_bytes()
+    assert not doc.save_to(replacement)
+    assert replacement.read_bytes() == previous
+    assert doc.restore_from(replacement, extra_paths=[moved])
+    wait_until(lambda: not doc.busy)
+    assert not doc.isError, doc.message
+    after = collect_results(ws, app._series_catalog)
+    assert [r["result_id"] for r in before] == [r["result_id"] for r in after]
+    assert [r["status"] for r in after] == ["ready", "stale"]
+    c.refresh("workspace")
+    assert c.locate(after[-1]["result_id"])
+    wait_until(lambda: not doc.busy)
+    assert not doc.isError, doc.message
+    assert ws.activeTab.voiController.selectedId == after[-1]["_mask_id"]
+    assert collect_results(ws, app._series_catalog, "tab")[0]["status"] == "ready"
+
+
+def test_ai_review_history_and_mask_change(results, tmp_path):
+    from voxplane.core.ct_analysis_state import group_key
+    from voxplane.ui.workspace_results import mask_source
+    import csv
+
+    app, _ = results
+    ws, doc = app.workspaceController, app.workspaceDocumentController
+    tab = ws.activeTab
+    volume = tab.activeViewport._voi_volume
+    voi = tab.voiController
+    r = voi.records[0]
+    common = dict(series=volume.series_uid, phase=None, fingerprint=volume.fingerprint, completed="2026-12-03")
+    source = dict(series_uid=volume.series_uid, phase=None, segmentation_id=r["id"], run_id="sample",
+                  source_fingerprint=volume.fingerprint, **mask_source(r["mask"], r["mask_offset"]))
+    report = dict(**common, maskId=r["id"], maskName="PRIVATE MASK", version="3.1.0", engine="PyRadiomics",
+                  source=source, features=[dict(name="original_firstorder_Mean", value=4.123456789123, unit="HU")],
+                  settings={}, simpleitk_version="2.0.1", numpy_version="2.1.1", limitations="", preset="CT-native-25HU-v1",
+                  completed_at="2026-12-03")
+    lesion = dict(id=r["id"], number=1, side="left", center_lps_mm=list(r["region"].center),
+                  volume_ml=.6789, review="pending")
+    run = dict(**common, model="total", version="2.18.0", runId="run1", batchId="batch", lesions=[lesion])
+    r["analysis_run_id"] = "run1"
+    tab._ct_analysis = {group_key(volume, None): dict(runs={"renalCysts": [run]}, radiomics={r["id"]: report})}
+    rows = collect_results(ws, app._series_catalog, "tab")
+    assert [row["type"] for row in rows] == ["segmentation", "radiomics", "renalCysts"]
+    assert all(row["status"] == "pending" for row in rows)
+    ai = app.ctAnalysisController
+    ai.reviewLesion(tab, "renalCysts", 0, "accepted")
+    c = app.workspaceResults
+    c.refresh("tab")
+    c.select([row["key"] for row in c.rows])
+    assert len(c.selectedIds) == 3
+    path = tmp_path / "ai.csv"
+    assert c.export_to(path)
+    wait_until(lambda: not c.report.busy)
+    assert not c.report.isError, c.report.message
+    values = list(csv.DictReader(path.read_text("utf-8-sig").splitlines()))
+    assert values[1]["original_firstorder_Mean"] == "4.123456789123"
+    assert values[0]["result_id"] == values[1]["region_id"]
+    assert values[0]["mask_revision"] == values[1]["mask_revision"]
+    assert values[2]["review"] == "accepted"
+    destination = tmp_path / "ai.voxworkspace"
+    assert doc.save_to(destination)
+    wait_until(lambda: not doc.busy)
+    assert not doc.isError, doc.message
+    before = c.selectedIds
+    assert doc.restore_from(destination)
+    wait_until(lambda: not doc.busy)
+    assert not doc.isError, doc.message
+    c.refresh("tab")
+    assert [row["key"] for row in c.rows] == before
+    c.select(before)
+    tab = ws.activeTab
+    voi = tab.voiController
+    tab.historyController.capture()
+    new = dict(voi.records[0], mask=voi.records[0]["mask"].copy())
+    new["mask"][0, 0, 0] = False
+    voi.records[0] = new
+    voi.evaluations.pop(new["id"])
+    voi._commit()
+    tab.historyController.capture()
+    wait_until(lambda: not voi.busy)
+    assert not c.export_to(tmp_path / "stale.csv")
+    c.refresh("tab")
+    assert [r["state"] for r in c.rows] == ["ready", "stale", "ready"]
+    tab.historyController.undo()
+    wait_until(lambda: not voi.busy)
+    c.refresh("tab")
+    assert all(r["state"] == "ready" for r in c.rows)
+    assert [r["key"] for r in c.rows] == before
+
+
+def test_4d_inactive_phases_are_not_replaced_by_current_pixels(qt_app, tmp_path):
+    import csv
+    from test_four_d import _cross_series_four_d
+    from voxplane.model import DicomFolderScanSnapshot
+    from voxplane.ui.app_controller import AppController
+    from voxplane.ui.dicom_image_provider import DicomImageProvider
+    app = AppController(DicomImageProvider(), settings_path=False)
+    try:
+        records = _cross_series_four_d(tmp_path)
+        app.panelController.update_series_session(DicomFolderScanSnapshot(tmp_path, 6, 6, 0, records))
+        ws = app.workspaceController
+        ws.createTab(records[0].series_instance_uid, '4D', '4d')
+        tab = ws.activeTab
+        voi = tab.voiController
+        ids = []
+        for phase in (0, 1):
+            if phase:
+                tab.setPhaseIndex(phase)
+            wait_until(lambda: ws.activeLoadState.status == "ready" and voi._phase_ready
+                       and voi._phase == phase and not tab._active_mpr_requests)
+            record, result = mask_record(tab.activeViewport._voi_volume, np.ones((1, 1, 1), bool),
+                                         (0, 0, 0), phase=phase, name="private")
+            voi.add_masks([record], {record["id"]: result})
+            ids.append(record["id"])
+        c = app.workspaceResults
+        c.refresh("tab")
+        c.select([r["key"] for r in c.rows])
+        assert len(c.selectedIds) == 2
+        path = tmp_path / "phases.csv"
+        assert c.export_to(path)
+        wait_until(lambda: not c.report.busy)
+        assert not c.report.isError, c.report.message
+        rows = list(csv.DictReader(path.read_text("utf-8-sig").splitlines()))
+        assert [(int(r["phase"]), float(r["mean"])) for r in rows] == [(1, 10), (2, 20)]
+        assert tab.currentPhaseIndex == 1
+        assert c.locate(c.selectedIds[0])
+        wait_until(lambda: voi.selectedId == ids[0] and not tab._active_mpr_requests)
+        assert tab.currentPhaseIndex == 0
+    finally:
+        app.shutdown()
+
+
+def test_unfinished_object_only_excludes_its_own_row(results):
+    from voxplane.model import MeasurementKind
+    from test_measurement_controller import _position
+    app, _ = results
+    ws, c = app.workspaceController, app.workspaceResults
+    assert ws.closeTab(ws.activeTabId)
+    view = ws.activeViewport
+    context = view._measurement_context(3, 2, kind=MeasurementKind.LENGTH)
+    view.measurementController.begin(_position(40, 40), context)
+    c.refresh("tab")
+    assert sorted(r["state"] for r in c.rows) == ["draft", "ready"]
+    c.select([r["key"] for r in c.rows])
+    assert len(c.selectedIds) == 1
+    assert c.exclusions
+    view.measurementController.cancel_transaction()
+
+
+def test_mpr_comparison_groups_are_distinct_and_close_without_duplicate_rows(comparison):
+    from test_compare_mpr import open_pair
+    app, records = comparison
+    ws, c = app.workspaceController, app.workspaceResults
+    tab = open_pair(app, records)
+    for group in tab.groups:
+        draw_length(group.activeViewport)
+        record, result = mask_record(group.activeViewport._voi_volume, np.ones((1, 2, 2), bool),
+                                     (0, 10, 10), name="paired")
+        group.voiController.add_masks([record], {record["id"]: result})
+    inventory = collect_results(ws, app._series_catalog)
+    assert len(inventory) == 4
+    assert len({r["result_id"] for r in inventory}) == 4
+    assert len(collect_results(ws, app._series_catalog, "study")) == 2
+    assert ws.closeTab(ws.activeTabId)
+    c.refresh("workspace")
+    assert [r["key"] for r in c.rows] == [r["result_id"] for r in inventory]
+    assert c.locate(c.rows[-1]["key"])
+    wait_until(lambda: not app.workspaceDocumentController.busy)
+    assert not app.workspaceDocumentController.isError, app.workspaceDocumentController.message
+    second = ws.activeTab.groups[1]
+    assert ws.activeViewport is second.activeViewport
+    assert second.voiController.selectedId == record["id"]

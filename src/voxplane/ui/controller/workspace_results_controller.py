@@ -135,7 +135,9 @@ class WorkspaceResultsController(QObject):
         if not self._selected or self.document.restoring:
             raise ValueError(message("inventory.changed"))
         before = {row["result_id"]: row for row in self._rows}
-        current = {row["result_id"]: row for row in collect_results(self.workspace, self.catalog, self._scope)}
+        targets = [before[key] for key in self._selected]
+        current = {row["result_id"]: row for row in collect_results(
+            self.workspace, self.catalog, self._scope, selection=targets)}
         selected = []
         for key in self._selected:
             row, frozen = current.get(key), before[key]
@@ -261,6 +263,9 @@ class WorkspaceResultsController(QObject):
             tab.measurementResults.locate(view.viewportId + ":" + row["_measurement_id"])
             self._target = None
             return not tab.measurementResults.message
+        if row["_group_index"] is not None:
+            group = tab.groups[row["_group_index"]]
+            tab.activateViewport(group.activeViewport.viewportId)
         phase = row["_phase_index"]
         if phase is not None:
             tab.setPhaseIndex(phase)
@@ -274,6 +279,8 @@ class WorkspaceResultsController(QObject):
         if (not row or not tab or tab.tab_config.tab_id != row["_tab_id"]
                 or time.monotonic() > self._deadline):
             return self._failed()
+        if row["_group_index"] is not None:
+            tab = tab.groups[row["_group_index"]]
         voi = tab.voiController
         if (not voi._phase_ready or voi._phase != row["_phase_index"]
                 or tab._active_mpr_requests or tab._dirty_mpr_viewport_ids):

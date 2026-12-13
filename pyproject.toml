@@ -11,7 +11,7 @@ dependencies = [
     "isotome-core",
     "isotome-pacs",
     "isotome-ai",
-    "PySide6>=6.9.0",
+    "PySide6>=6.11.3",
     "vtk==9.5.2",
 ]
 

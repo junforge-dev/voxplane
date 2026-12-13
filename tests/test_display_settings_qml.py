@@ -132,9 +132,13 @@ def test_real_image_color_map_window_templates_and_mpr(scene, tmp_path):
     workspace = app.workspaceController
     wait_until(lambda: workspace.activeViewport is not None and bool(workspace.activeViewport.imageSource))
     viewport = workspace.activeViewport
+    first_revision = viewport._image_revision
     viewport.applyColorMap('cardiac')
-    wait_until(lambda: viewport.loadState == 'ready')
-    QTest.qWait(100)
+    # A second render keeps the first frame ready until its replacement arrives.
+    wait_until(lambda: viewport.loadState == 'ready' and not viewport.render_pending
+               and viewport._image_revision > first_revision, 10000)
+    manual = app._image_provider._images[viewport.viewportId].copy()
+    assert any(manual.pixelColor(x, 60).red() != manual.pixelColor(x, 60).blue() for x in range(64))
     canvas = find(window, 'dicomPixelLayer').parentItem().parentItem().parentItem()
     # The image keeps its LUT; only the letterbox outside it stays black.
     assert viewport._state.display_style.no_data_color != '#000000'
@@ -144,6 +148,7 @@ def test_real_image_color_map_window_templates_and_mpr(scene, tmp_path):
     ratio = screenshot.width() / window.width()
     assert screenshot.pixelColor(round(corner.x()*ratio), round(corner.y()*ratio)).name() == '#000000'
     previous_revision = viewport._image_revision
+    requests = QSignalSpy(viewport.renderRequested)
     app.workspaceController.openSettings()
     QTest.qWait(50)
     click(window, find(window, 'settingsCategory-colormap'))
@@ -153,10 +158,13 @@ def test_real_image_color_map_window_templates_and_mpr(scene, tmp_path):
     assert button.property('checked')
     # Explicit choices survive even a same-modality change until the view opts in.
     assert viewport.activeColorMap == 'cardiac' and viewport._image_revision == previous_revision
+    assert requests.count() == 0
+    assert app._image_provider._images[viewport.viewportId] == manual
     viewport.followColorMap()
-    wait_until(lambda: viewport._image_revision > previous_revision)
+    wait_until(lambda: not viewport.render_pending and viewport._image_revision > previous_revision, 10000)
     assert viewport.activeColorMap == 'hotIron'
     image = app._image_provider._images[viewport.viewportId]
+    assert image != manual
     assert any(image.pixelColor(x, 60).red() != image.pixelColor(x, 60).blue() for x in range(64))
     app.settingsController.saveWindowTemplate('', 'Custom', 1234, -456)
     assert viewport._tool_controller.windowPresets[-1]['width'] == 1234

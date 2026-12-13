@@ -572,6 +572,52 @@ def test_reconstructed_pages_keep_volume_and_phase(sidebar_scene, paired_series,
     assert not warnings, warnings
 
 
+def test_repeated_window_moves_during_qml_collection(sidebar_scene, paired_series, tmp_path, monkeypatch):
+    """Retiring pages may lose a QML connection while a new window activates."""
+    import gc
+    from PySide6.QtQml import qmlEngine
+    from test_four_d import _cross_series_four_d
+    from voxplane.model import DicomFolderScanSnapshot
+
+    window, app, _, warnings = sidebar_scene
+    _, ct, pet = paired_series
+    phases = _cross_series_four_d(tmp_path / 'phases')
+    app._series_catalog.update(DicomFolderScanSnapshot(tmp_path, 6, 6, 0, [*phases, ct, pet]))
+    registry, manager = app.workspaceController, app.windowManager
+    tabs = []
+    for series, kind in ((pet, 'mpr'), (ct, 'fusion'), (phases[0], '4d')):
+        if kind == 'fusion':
+            registry.createFusionTab(ct.series_instance_uid, pet.series_instance_uid)
+        else:
+            registry.createTab(series.series_instance_uid, kind, kind)
+        wait_until(lambda: registry.activeLoadState.status == 'ready')
+        tabs.append(registry.activeTab)
+
+    activate = manager.activate_tab
+    engine = qmlEngine(window)
+
+    def collect_before_activation(tab_id, **kwargs):
+        # After the source has released its page, before the target binds it.
+        if tab_id in manager._transfers and manager.owner(tab_id).detached:
+            engine.collectGarbage()
+            gc.collect()
+        return activate(tab_id, **kwargs)
+
+    monkeypatch.setattr(manager, 'activate_tab', collect_before_activation)
+    main_loader = window.findChild(QObject, 'workspaceLoader')
+    for tab in tabs * 2:
+        key = tab.tab_config.tab_id
+        activate(key)
+        wait_until(lambda: main_loader.property('loadedTab') is tab)
+        session, other = detached(app, tab)
+        assert session.activeTab is tab and session.activeViewport is tab.activeViewport
+        assert other.findChild(QObject, 'workspaceLoader').property('loadedTab') is tab
+        manager.moveToMain(key)
+        wait_until(lambda: len(manager.sessions) == 1 and main_loader.property('loadedTab') is tab)
+        assert manager.mainWorkspace.activeTab is tab
+    assert not warnings, warnings
+
+
 @pytest.mark.parametrize("mode", ["Windowed", "Maximized", "FullScreen"])
 def test_opening_tabs_preserves_window_size_and_state(sidebar_scene, mode):
     from PySide6.QtGui import QWindow

@@ -202,6 +202,7 @@ ColumnLayout {
                 }
                 Components.AppTextField {
                     id: ww; objectName: "windowTemplateWidth"; Layout.fillWidth: true; Layout.minimumWidth: 0; text: "400"
+                    Layout.maximumWidth: root.width >= 420 ? 100 : Infinity
                     onAccepted: root.saveEditor()
                     Keys.onEscapePressed: event => { root.clearEditor(); event.accepted = true }
                 }
@@ -221,6 +222,7 @@ ColumnLayout {
                 }
                 Components.AppTextField {
                     id: wl; objectName: "windowTemplateCenter"; Layout.fillWidth: true; Layout.minimumWidth: 0; text: "40"
+                    Layout.maximumWidth: root.width >= 420 ? 100 : Infinity
                     onAccepted: root.saveEditor()
                     Keys.onEscapePressed: event => { root.clearEditor(); event.accepted = true }
                 }

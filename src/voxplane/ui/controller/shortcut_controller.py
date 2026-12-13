@@ -11,6 +11,7 @@ class ShortcutController(QObject):
     def __init__(self, settings, parent=None):
         super().__init__(parent)
         self.settings = settings
+        self._bindings = None
         self._recording = ''
         self._recording_window = None
         if isinstance(QCoreApplication.instance(), QGuiApplication):
@@ -19,18 +20,25 @@ class ShortcutController(QObject):
 
     @Slot(str)
     def _settings_changed(self, section):
-        if section == 'shortcuts': self.changed.emit()
+        if section == 'shortcuts':
+            self._bindings = None
+            self.changed.emit()
 
     @Property('QVariantList', notify=changed)
     def bindings(self):
+        # Rebuild native key labels once per settings revision. QML consumes
+        # these rows as values, including when it indexes a sequential model.
+        if self._bindings is not None:
+            return self._bindings
         values = dict(DEFAULT_BINDINGS, **self.settings.section('shortcuts')['bindings'])
-        return [dict(action=action, labelId=label, menu=menu, menus=list(menu_scopes(menu)),
+        self._bindings = [dict(action=action, labelId=label, menu=menu, menus=list(menu_scopes(menu)),
                      group='open-views' if action.startswith('open-view-') else menu,
                      menuLabelId='input.openViews' if action.startswith('open-view-') else MENU_LABELS[menu],
                      viewType=action.removeprefix('open-view-') if action.startswith('open-view-') else '',
                      listIndex=int(action.split('-')[1]) - 1 if menu == 'preset-lists' else -1,
                      sequence=values[action], display=QKeySequence(values[action]).toString(QKeySequence.NativeText))
                 for action, (menu, _, label) in BINDINGS.items()]
+        return self._bindings
 
     @Property('QVariantList', constant=True)
     def fixedBindings(self):

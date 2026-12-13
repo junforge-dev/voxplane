@@ -3,6 +3,7 @@ from threading import Event
 
 from test_dicom_tags import qt_app, wait_until
 from test_pet_fusion import paired_series
+from test_series_sidebar import sidebar_scene
 from voxplane.core.volume_manager import VolumeManager
 from voxplane.model import StackRenderRequest
 from voxplane.service.render_serivce import RenderService
@@ -50,3 +51,26 @@ def test_speculative_read_does_not_delay_or_publish_a_frame(qt_app, paired_serie
     finally:
         release.set()
         service.shutdown()
+
+
+def test_toolbar_does_not_rebuild_all_shortcut_bindings_per_button(sidebar_scene, monkeypatch):
+    from test_tag_qml import find
+
+    window, app, records, warnings = sidebar_scene
+    settings = app.settingsController
+    reads = []
+    section = settings.section
+
+    def counted(key):
+        if key == "shortcuts":
+            reads.append(key)
+        return section(key)
+
+    monkeypatch.setattr(settings, "section", counted)
+    app.workspaceController.createTab(records[0].series_instance_uid, "CT", "2d")
+    wait_until(lambda: app.workspaceController.activeLoadState.status == "ready")
+    assert find(window, "primaryTool-window").isEnabled()
+    # Opening a series should not serialize the entire preferences list for
+    # each of the normal and compact toolbar delegates.
+    assert len(reads) <= 1
+    assert not warnings

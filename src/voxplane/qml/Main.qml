@@ -21,6 +21,9 @@ ApplicationWindow {
     readonly property var editHistory: workspaceController.activeTab?.historyController ?? null
     readonly property bool editingText: !!activeFocusItem && activeFocusItem.selectByMouse !== undefined
     readonly property var shortcuts: appController.shortcutController ?? null
+    // Share a JS array across button captions. Searching a QObject-backed
+    // QVariantList separately for each button repeatedly calls its getter.
+    readonly property var shortcutCaptions: Array.from(shortcuts?.bindings ?? [])
     readonly property alias shortcutPopupRegistry: nativePopupRegistry
     Item { id: nativePopupRegistry; visible: false }
     // All popup contents (including non-modal menus) own their keyboard input.

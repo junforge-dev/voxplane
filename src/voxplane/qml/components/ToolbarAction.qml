@@ -34,7 +34,9 @@ Item {
     property string shortcutAction: ""
     property string fixedShortcutAction: ""
     readonly property string shortcutHint: fixedShortcutAction ? shortcutOwner?.hint(fixedShortcutAction) ?? ""
-        : KeysText.hint(shortcutAction, shortcutOwner?.bindings ?? [], action.Window.window?.readingMenuSequences)
+        : shortcutAction ? KeysText.hint(shortcutAction,
+            action.Window.window?.shortcutCaptions ?? shortcutOwner?.bindings ?? [],
+            action.Window.window?.readingMenuSequences) : ""
     property string explanation: ""
     readonly property string tooltipBody: explanation
         ? (caption.visible && !caption.truncated ? explanation : label + " · " + explanation) : label

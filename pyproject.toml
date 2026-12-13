@@ -1,6 +1,6 @@
 [project]
 name = "voxplane"
-version = "2.10.0"
+version = "2.13.0"
 description = "VoxPlane — DICOM viewing, MPR, PET/CT fusion and volume rendering."
 readme = "README.md"
 authors = [
@@ -33,9 +33,9 @@ dev = [
 build = { requires-python = ">=3.13,<3.14" }
 
 [tool.uv.sources]
-isotome-core = { git = "https://github.com/junforge-dev/isotome.git", subdirectory = "packages/isotome-core", rev = "17cc5d91987b4c8578941d5e3e3d7f24460292b4" }
-isotome-pacs = { git = "https://github.com/junforge-dev/isotome.git", subdirectory = "packages/isotome-pacs", rev = "17cc5d91987b4c8578941d5e3e3d7f24460292b4" }
-isotome-ai = { git = "https://github.com/junforge-dev/isotome.git", subdirectory = "packages/isotome-ai", rev = "17cc5d91987b4c8578941d5e3e3d7f24460292b4" }
+isotome-core = { git = "https://github.com/junforge-dev/isotome.git", subdirectory = "packages/isotome-core", rev = "181e52947bff2e677d3cd462c6b0e4cc523ee42b" }
+isotome-pacs = { git = "https://github.com/junforge-dev/isotome.git", subdirectory = "packages/isotome-pacs", rev = "181e52947bff2e677d3cd462c6b0e4cc523ee42b" }
+isotome-ai = { git = "https://github.com/junforge-dev/isotome.git", subdirectory = "packages/isotome-ai", rev = "181e52947bff2e677d3cd462c6b0e4cc523ee42b" }
 
 [build-system]
 requires = ["uv_build>=0.11.26,<0.12.0"]

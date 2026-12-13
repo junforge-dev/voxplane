@@ -159,6 +159,44 @@ def test_mr_mpr_preserves_valid_source_window(tmp_path, valid_frame):
     assert volume.representative_instance_meta.voi_lut_function == ("SIGMOID" if valid_frame is not None else "LINEAR_EXACT")
 
 
+def test_mr_central_source_voi_prevents_whiteout_without_replacing_manual_windows(tmp_path, qt_app):
+    def change(ds, i):
+        # InstanceNumber runs opposite to spatial order. The two central
+        # slices and the peripheral frames have different valid source VOIs.
+        ds.WindowWidth = [42, 448, 454, 56][i]
+        ds.WindowCenter = [21, 196, 200, 28][i]
+        y, x = np.indices((64, 64))
+        ds.PixelData = (2 * y + 3 * x + i).astype("<i2").tobytes()
+
+    series = write_mr_series(tmp_path, change=change)
+    catalog = SeriesCatalog()
+    catalog.update(DicomFolderScanSnapshot(tmp_path, 4, 4, 0, [series]))
+    volumes = VolumeManager()
+    worker = DicomRenderWorker(catalog, volumes)
+    results, failures = [], []
+    worker.render_finished.connect(results.append)
+    worker.render_failed.connect(failures.append)
+    request = dict(request_id="mpr-voi", viewport_id="v", series_uid=series.series_instance_uid,
+                   inverted=False, window=None)
+    for plane in MprPlane:
+        worker.handleRenderRequest(MprRenderRequest(**request, plane=plane, mpr_frame=None))
+        assert not failures
+        assert results[-1].frame_meta.window == WindowLevel(200, 454)
+        assert np.unique(results[-1].image).size > 8
+        assert results[-1].image.max() < 255
+    for index, expected in [(0, WindowLevel(21, 42)), (2, WindowLevel(200, 454))]:
+        worker.handleRenderRequest(StackRenderRequest(**request, slice_index=index))
+        assert not failures and results[-1].frame_meta.window == expected
+    manual = WindowLevel(115, 223)
+    request["window"] = manual
+    worker.handleRenderRequest(MprRenderRequest(**request, plane=MprPlane.AXIAL, mpr_frame=None))
+    assert not failures and results[-1].frame_meta.window == manual
+    volume = volumes.get_or_build(series)
+    assert volume.default_window == WindowLevel(200, 454)
+    for i, instance in enumerate(series.instances):
+        np.testing.assert_array_equal(volume.modality_pixels[i], pydicom.dcmread(instance.path).pixel_array)
+
+
 @pytest.mark.parametrize('kind', ['echo','bvalue','time','component','position','orientation','spacing','localizer','frames','enhanced','color','mosaic'])
 def test_mr_eligibility_rejects_ambiguous_volumes_and_unsupported_formats(tmp_path,kind):
     def change(ds,i):

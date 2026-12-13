@@ -48,7 +48,7 @@ class ToolbarSettingsController(QObject):
 
     @Slot(str)
     def _settings_changed(self, section):
-        if section == 'toolbar' and not self.dirty:
+        if section == 'toolbar' and (not self.dirty or self._draft == self._settings.section('toolbar')):
             self.beginEdit()
 
     @Property(str, notify=changed)

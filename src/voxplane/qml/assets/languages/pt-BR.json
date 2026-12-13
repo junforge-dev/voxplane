@@ -3,6 +3,8 @@
     "locale": "pt-BR",
     "name": "Português (Brasil)",
     "messages": {
+        "settings.unsaved": "Não salvo · {pages}. Verifique a permissão de gravação na pasta de configuração.",
+        "settings.discardPending": "Descartar alterações",
         "settings.deletePreset": "Excluir esta predefinição?",
         "settings.deleteWindow": "Exclui permanentemente “{name}” (WW {width} / WL {center}) do arquivo de predefinições. As vistas atuais e as outras predefinições são mantidas.",
         "settings.deleteFavorite": "Também remove este favorito.",

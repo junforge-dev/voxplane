@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
 
 from voxplane.core.pet_reconstruction import PetReconstructor
@@ -132,6 +132,20 @@ def test_ct_visible_pixels_and_revision_survive_pet_change(sidebar_scene, tmp_pa
     assert view.activeColorMap == "hotIron"
     before = app._image_provider._images[view.viewportId].copy()
     revision = view._image_revision
+
+    def visible_hot_iron():
+        frame = window.grabWindow()
+        # The phantom's orange body occupies the center of the real pixel layer.
+        # A restored tab can have a ready provider while its canvas is still empty.
+        layer = find(window, "dicomPixelLayer")
+        point = layer.mapToScene(QPointF(layer.width() / 2, layer.height() / 2))
+        x, y = (round(v * frame.devicePixelRatio()) for v in (point.x(), point.y()))
+        if not frame.valid(x, y):
+            return False
+        color = frame.pixelColor(x, y)
+        return color.red() > 180 and color.blue() < 75
+
+    wait_until(visible_hot_iron)
     assert window.grabWindow().save(str(tmp_path / "ct-hotIron.png"))
     app.workspaceController.openSettings()
     app.settingsController.selectCategory("colormap")
@@ -143,6 +157,7 @@ def test_ct_visible_pixels_and_revision_survive_pet_change(sidebar_scene, tmp_pa
     assert view.activeColorMap == "hotIron" and view._image_revision == revision
     assert before == app._image_provider._images[view.viewportId]
     assert find(window, "colorMap-hotIron").property("checked")
+    wait_until(visible_hot_iron)
     assert window.grabWindow().save(str(tmp_path / "ct-after.png"))
     click(window, find(window, "colorMap-follow"))
     assert view.colorMapFollowsDefault and view.activeColorMap == "grayscale"

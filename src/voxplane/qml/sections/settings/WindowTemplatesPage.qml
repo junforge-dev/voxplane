@@ -188,19 +188,39 @@ ColumnLayout {
                 }
             }
             ColumnLayout {
-                Layout.fillWidth: true; Layout.minimumWidth: root.width >= 420 ? 100 : 0; Layout.maximumWidth: root.width >= 420 ? 100 : Infinity
-                Text { text: qsTrId("text.0780"); color: Theme.textMuted; font.pixelSize: 11 }
+                Layout.fillWidth: true
+                Layout.minimumWidth: root.width >= 420 ? 100 : 0
+                Layout.maximumWidth: root.width >= 420 ? 132 : Infinity
+                Layout.alignment: Qt.AlignBottom
+                Text {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    wrapMode: Text.Wrap
+                    text: qsTrId("text.0780")
+                    color: Theme.textMuted
+                    font.pixelSize: 11
+                }
                 Components.AppTextField {
-                    id: ww; objectName: "windowTemplateWidth"; Layout.fillWidth: true; text: "400"
+                    id: ww; objectName: "windowTemplateWidth"; Layout.fillWidth: true; Layout.minimumWidth: 0; text: "400"
                     onAccepted: root.saveEditor()
                     Keys.onEscapePressed: event => { root.clearEditor(); event.accepted = true }
                 }
             }
             ColumnLayout {
-                Layout.fillWidth: true; Layout.minimumWidth: root.width >= 420 ? 100 : 0; Layout.maximumWidth: root.width >= 420 ? 100 : Infinity
-                Text { text: qsTrId("text.0781"); color: Theme.textMuted; font.pixelSize: 11 }
+                Layout.fillWidth: true
+                Layout.minimumWidth: root.width >= 420 ? 100 : 0
+                Layout.maximumWidth: root.width >= 420 ? 132 : Infinity
+                Layout.alignment: Qt.AlignBottom
+                Text {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    wrapMode: Text.Wrap
+                    text: qsTrId("text.0781")
+                    color: Theme.textMuted
+                    font.pixelSize: 11
+                }
                 Components.AppTextField {
-                    id: wl; objectName: "windowTemplateCenter"; Layout.fillWidth: true; text: "40"
+                    id: wl; objectName: "windowTemplateCenter"; Layout.fillWidth: true; Layout.minimumWidth: 0; text: "40"
                     onAccepted: root.saveEditor()
                     Keys.onEscapePressed: event => { root.clearEditor(); event.accepted = true }
                 }

@@ -91,6 +91,7 @@
         <file>src/voxplane/qml/sections/CompactSeriesRail.qml</file>
         <file>src/voxplane/qml/sections/RightPanel.qml</file>
         <file>src/voxplane/qml/sections/center/CenterPanel.qml</file>
+        <file>src/voxplane/qml/sections/center/WorkspaceResultsDialog.qml</file>
         <file>src/voxplane/qml/sections/center/TagPanel.qml</file>
         <file>src/voxplane/qml/sections/center/TabBarSection.qml</file>
         <file>src/voxplane/qml/sections/center/WorkspaceEmptyState.qml</file>

@@ -165,6 +165,9 @@ def tab_snapshot(tab):
         if getattr(tab, "_ct_analysis", None):
             from copy import deepcopy
             record["ctAnalysis"] = deepcopy(tab._ct_analysis)
+        from voxplane.ui.workspace_results import region_summaries
+        if summaries := region_summaries(tab.voiController):
+            record["regionResults"] = summaries
         record["segmentationTool"] = tab.voiController.persistent_selection()
     if tab.mprLayout is not None:
         record["mprLayout"] = tab.mprLayout.snapshot()
@@ -343,6 +346,7 @@ def _apply_tab_snapshot(tab, record):
     if voi is not None:
         from voxplane.core.ct_analysis_state import selected_run
 
+        voi._region_summaries = record.get("regionResults", {})
         tab._ct_analysis = record.get("ctAnalysis", {})
         for group in tab._ct_analysis.values():
             # Older workspaces stored only the visible nodule box.

@@ -80,6 +80,8 @@ class AppController(QObject):
         from voxplane.ui.controller.workspace_document_controller import WorkspaceDocumentController
         self._workspace_document_controller = WorkspaceDocumentController(self, settings_path=settings_path)
         self._ct_analysis_controller.resultsChanged.connect(self._workspace_document_controller.mark_dirty)
+        from voxplane.ui.controller.workspace_results_controller import WorkspaceResultsController
+        self._workspace_results = WorkspaceResultsController(self)
         from voxplane.ui.controller.update_controller import UpdateController
         self._update_controller = UpdateController(self._settings_controller, self,
             cache=Path(settings_path).parent / "updates" if settings_path else None)
@@ -200,6 +202,10 @@ class AppController(QObject):
         return self._export_controller
 
     @Property(QObject, constant=True)
+    def workspaceResults(self):
+        return self._workspace_results
+
+    @Property(QObject, constant=True)
     def workspaceDocumentController(self):
         return self._workspace_document_controller
 
@@ -211,6 +217,7 @@ class AppController(QObject):
         self._feedback_controller.shutdown()
         self._update_controller.shutdown()
         self._dialog_locations.deactivate()
+        self._workspace_results.shutdown()
         self._workspace_document_controller.shutdown()
         self._series_export_controller.shutdown()
         self._window_manager.shutdown()

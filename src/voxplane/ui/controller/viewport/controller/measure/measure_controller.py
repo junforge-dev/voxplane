@@ -3,6 +3,7 @@ from voxplane.i18n import message as _msg
 from voxplane.i18n.qt import translated_property as _TextProperty
 
 import math
+from voxplane import __version__
 from dataclasses import asdict, replace
 
 from PySide6.QtCore import QObject, Property, Signal, Slot
@@ -687,6 +688,7 @@ class MeasurementController(QObject):
         if measurement.measurement_id not in self._measurements:
             self._presentation[measurement.measurement_id] = dict(name="", hidden=False, locked=False,
                 ordinal=1 + max((v.get("ordinal", 0) for v in self._presentation.values()), default=0))
+        self._presentation.setdefault(measurement.measurement_id, {})["version"] = __version__
         self._measurements[measurement.measurement_id] = measurement
         self._measurement_frames[measurement.measurement_id] = self._frame_key
         self._sources[measurement.measurement_id] = dict(self.current_source)
@@ -752,6 +754,7 @@ class MeasurementController(QObject):
         if measurement.measurement_id not in self._measurements:
             self._presentation[measurement.measurement_id] = dict(name="", hidden=False, locked=False,
                 ordinal=1 + max((v.get("ordinal", 0) for v in self._presentation.values()), default=0))
+        self._presentation.setdefault(measurement.measurement_id, {})["version"] = __version__
         self._measurements[measurement.measurement_id] = measurement
         self._measurement_frames[measurement.measurement_id] = self._frame_key
         self._sources[measurement.measurement_id] = dict(self.current_source)

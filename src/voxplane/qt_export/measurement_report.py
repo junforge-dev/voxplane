@@ -147,6 +147,15 @@ def pdf_bytes(rows, *, anonymous=True, images=(), created=None, translations=Non
                 lines.append(row["actual_method"])
                 for warning in row["profile_warnings"]:
                     lines.extend(str(warning).splitlines())
+            if row.get("research"):
+                lines.append("ID  " + row["result_id"] + "    ·    " + row["algorithm"] + " " + row["version"])
+                lines.append("Rev  " + row["revision"])
+                for key in ("score", "estimate_ml"):
+                    if row.get(key) is not None:
+                        label = localize(_msg("ctAi.score" if key == "score" else "inventory.estimate"), translations)
+                        lines.append(f"{label}  {format_measurement(row[key], decimal_places)}")
+                for key, value in row["features"].items():
+                    lines.append(f"{key}  {format_measurement(value, decimal_places)} {row['feature_units'][key]}")
             if row.get("reference_status"):
                 lines.append(row["reference_status"])
             if row.get("text"):

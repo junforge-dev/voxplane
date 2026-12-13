@@ -55,7 +55,9 @@ ColumnLayout {
             property point shapeStart
             property point cardStart
             anchors.fill: parent
-            cursorShape: Qt.SizeAllCursor
+            // Match the other draggable settings. The Cocoa conversion of
+            // SizeAllCursor can abort the process on the first mouse press.
+            cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
             onPressed: mouse => {
                 start = mapToItem(stage, mouse.x, mouse.y)
                 shapeStart = Qt.point(shape.x, shape.y)

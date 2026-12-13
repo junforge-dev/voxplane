@@ -305,27 +305,40 @@ def test_ramp_angle_selector_updates_and_resets(scene, tmp_path):
 
 def test_metric_card_settings_have_live_interactive_preview(scene, tmp_path):
     from test_measurement_qml import _mouse_drag
+    from test_tag_qml import settled_point
     from PySide6.QtCore import QPoint
     window, app, warnings = open_page(scene,'measurement',1600)
+    window.requestActivate()
+    assert QTest.qWaitForWindowActive(window)
     settings=app.settingsController
     card=find(window,'measurementPreviewCard')
     shape=find(window,'measurementPreviewShape')
+    # A SizeAllCursor can crash Cocoa on mouse press. Check both drag
+    # targets even in offscreen runs where native cursors are not created.
+    for target in (shape, card):
+        area = next(child for child in target.childItems() if child.inherits('QQuickMouseArea'))
+        assert area.cursor().shape() == Qt.OpenHandCursor
     type_text(window,find(window,'settingInput-measurement-fontSize'),'18')
     QTest.keyClick(window,Qt.Key_Tab)
     type_text(window,find(window,'settingInput-measurement-cardTransparency'),'60')
     QTest.keyClick(window,Qt.Key_Tab)
     assert card.property('metricFontSize')==18
     assert card.property('color').alphaF()==pytest.approx(.4,abs=.005)
-    click(window,find(window,'setting-measurement-linkLabelToShape'))
+    checkbox = find(window, 'setting-measurement-linkLabelToShape')
+    reveal_setting(window, checkbox)
+    click(window, checkbox)
+    assert checkbox.property('checked')
     assert settings.values['measurement']['linkLabelToShape']
     sy,cy=shape.y(),card.y()
-    start=shape.mapToScene(QPointF(shape.width()/2,shape.height()/2)).toPoint()
+    start=settled_point(shape)
     _mouse_drag(window,start,start+QPoint(0,12))
     assert shape.y()==pytest.approx(sy+12,abs=1)
     assert card.y()==pytest.approx(cy+12,abs=1)
-    click(window,find(window,'setting-measurement-linkLabelToShape'))
+    click(window, checkbox)
+    assert not checkbox.property('checked')
+    assert not settings.values['measurement']['linkLabelToShape']
     sy,cy=shape.y(),card.y()
-    start=card.mapToScene(QPointF(card.width()/2,card.height()/2)).toPoint()
+    start=settled_point(card)
     _mouse_drag(window,start,start+QPoint(0,10))
     assert shape.y()==sy
     assert card.y()==pytest.approx(cy+10,abs=1)

@@ -351,3 +351,48 @@ def test_mpr_comparison_groups_are_distinct_and_close_without_duplicate_rows(com
     second = ws.activeTab.groups[1]
     assert ws.activeViewport is second.activeViewport
     assert second.voiController.selectedId == record["id"]
+
+
+@pytest.mark.parametrize("studies,patients,grouped,pdf_allowed", [
+    (("", ""), ("ID1", "ID2"), False, False),
+    (("", ""), ("ID1", "ID1"), False, True),
+    (("1.2.3", "1.2.3"), ("ID1", "ID2"), False, False),
+    (("1.2.3", "1.2.4"), ("", ""), False, False),
+    (("1.2.3", "1.2.3"), ("ID1", "ID1"), True, True),
+])
+def test_current_study_never_joins_unknown_or_conflicting_owners(
+        comparison, tmp_path, studies, patients, grouped, pdf_allowed):
+    from dataclasses import replace
+    from voxplane.model import DicomFolderScanSnapshot
+
+    app, original = comparison
+    ws = app.workspaceController
+    records = [replace(record, study_instance_uid=study, patient_id=patient, patient_name="Same^Name")
+               for record, study, patient in zip(original[:2], studies, patients)]
+    snapshot = DicomFolderScanSnapshot(tmp_path, 5, 5, 0, records)
+    app.panelController.update_series_session(snapshot)
+    app.panelController._update_series_record(snapshot)
+    for record in records:
+        ws.createTab(record.series_instance_uid, "CT", "2d")
+        wait_until(lambda: ws.activeViewport.loadState == "ready")
+        draw_length(ws.activeViewport)
+    ctrl = app.workspaceResults
+    ctrl.refresh("study")
+    assert {r["_series_uid"] for r in ctrl._rows} == {
+        r.series_instance_uid for r in (records if grouped else records[-1:])}
+    ctrl.refresh("workspace")
+    assert len(ctrl.rows) == 2
+    assert len({r["study"] for r in ctrl._rows}) == (1 if grouped else 2)
+    ctrl.select([row["key"] for row in ctrl.rows])
+    assert len(ctrl.selected_results()) == 2
+    legacy = app.exportController.measurementReport
+    assert len(legacy.availableResults(True, True)) == (2 if grouped else 1)
+    choices = legacy.availableResults(True)
+    assert len(choices) == 2
+    if not pdf_allowed:
+        assert not ctrl.preview(False)
+        assert ctrl.error and not ctrl.report.busy
+        assert not legacy.previewReport(True, {}, {}, [r["id"] for r in choices])
+        assert legacy.isError and not legacy.busy
+    else:
+        assert len({r["_patient_key"] for r in ctrl.selected_results()}) == 1

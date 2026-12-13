@@ -22,6 +22,17 @@ def result_id(kind, *ids):
     return fingerprint((kind, *ids)).hex()[:32]
 
 
+def study_owner(series):
+    """Local grouping only. A name cannot establish identity across studies."""
+    study = (("study", series.study_instance_uid) if series.study_instance_uid
+             else ("series", series.series_instance_uid))
+    # Preserve the additional name consistency check when IDs collide.
+    patient = (series.patient_id_issuer, series.patient_id, series.patient_name)
+    if not series.patient_id:
+        patient += (study,)
+    return patient, study
+
+
 def evaluate_region(volume, record):
     """Evaluate a frozen VOI on its native source in the record's unit."""
     if "mask" in record:
@@ -128,9 +139,8 @@ class _Inventory:
     def add(self, uid, kind, ids, content, *, status="ready", phase=None, identifier=None, **data):
         series = self.catalog.get_series(uid)
         study = getattr(series, "study_instance_uid", "")
-        patient = (series.patient_id_issuer, series.patient_id, series.patient_name) if series else ()
-        if not any(patient):
-            patient = (study or uid,)
+        owner = study_owner(series) if series else (("unresolved", uid), ("series", uid))
+        patient = owner[0]
         if phase is not None:
             if not 0 <= phase < len(self.identifiers):
                 status = "stale"
@@ -152,10 +162,10 @@ class _Inventory:
         row = dict(result_id=result_id(kind, *ids), type=kind, status=status,
                    revision=fingerprint((uid, study, patient, identifier, content)).hex(),
                    patient=self.patients.setdefault(patient, f"P{len(self.patients) + 1:03d}"),
-                   study=self.studies.setdefault(study, f"E{len(self.studies) + 1:03d}"),
+                   study=self.studies.setdefault(owner, f"E{len(self.studies) + 1:03d}"),
                    series=self.series.setdefault(uid, f"S{len(self.series) + 1:03d}"),
                    modality=getattr(series, "modality", ""), phase=phase_number, slice=None, unit="",
-                   _series_uid=uid, _study_uid=study, _patient_key=patient, _phase_identifier=identifier,
+                   _series_uid=uid, _study_uid=study, _study_owner=owner, _patient_key=patient, _phase_identifier=identifier,
                    _phase_index=phase, _tab_id=self.tab_id, _closed_key=self.closed_key, _mask_id="",
                    _sop_uid="", _volume_fingerprint="", features={}, feature_units={}, _group_index=self.group)
         row.update(data)
@@ -347,5 +357,6 @@ def collect_results(workspace, catalog, scope="workspace", *, selection=None):
     if scope == "study":
         uid = getattr(getattr(workspace.activeViewport, "viewport_config", None), "series_uid", None)
         series = catalog.get_series(uid) if uid else None
-        return [row for row in inventory.rows if series and row["_study_uid"] == series.study_instance_uid]
+        owner = study_owner(series) if series else None
+        return [row for row in inventory.rows if row["_study_owner"] == owner]
     return inventory.rows

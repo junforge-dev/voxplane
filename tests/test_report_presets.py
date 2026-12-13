@@ -95,10 +95,14 @@ def test_current_study_filter_and_changed_selection_rejected(qt_app, monkeypatch
     from types import SimpleNamespace
     from voxplane.ui.controller import measurement_report_controller as module
     workspace = SimpleNamespace(activeViewport=SimpleNamespace(viewport_config=SimpleNamespace(series_uid='S1')))
-    catalog = SimpleNamespace(get_series=lambda uid: SimpleNamespace(study_instance_uid='study1'))
+    series = SimpleNamespace(study_instance_uid='study1', patient_id_issuer='', patient_id='P1', patient_name='')
+    catalog = SimpleNamespace(get_series=lambda uid: series)
     controller = module.MeasurementReportController(workspace, catalog)
-    rows = [dict(id='M001', _study_uid='study1', _patient_key=('P1',), patient='P1', series='S1', kind='ROI', view='2D'),
-            dict(id='M002', _study_uid='study2', _patient_key=('P1',), patient='P1', series='S2', kind='ROI', view='2D')]
+    patient = ('', 'P1', '')
+    rows = [dict(id='M001', _study_owner=(patient, ('study', 'study1')), _patient_key=patient,
+                 patient='P1', series='S1', kind='ROI', view='2D'),
+            dict(id='M002', _study_owner=(patient, ('study', 'study2')), _patient_key=patient,
+                 patient='P1', series='S2', kind='ROI', view='2D')]
     monkeypatch.setattr(module, 'capture_results', lambda *a, **kw: (rows, [], set()))
     try:
         assert [r['id'] for r in controller.availableResults(True, True)] == ['M001']

@@ -97,7 +97,7 @@ def test_stale_or_mixed_selection_cannot_create_snapshot(selection):
     assert not batch.busy and not batch.stateSnapshot["manifest"]
 
 
-@pytest.mark.parametrize("cause", ["cancel", "revision", "phase", "source", "changed-pixels"])
+@pytest.mark.parametrize("cause", ["cancel", "revision", "phase", "source", "owner", "changed-pixels"])
 def test_selection_failure_does_not_keep_partial_studies(selection, tmp_path, cause):
     from voxplane.ui.ct_batch_selection import write_selection
     app, series, selected = selection
@@ -112,6 +112,8 @@ def test_selection_failure_does_not_keep_partial_studies(selection, tmp_path, ca
         changed["_record"]["mask"][0, 0, 0] = False
     elif cause == "source":
         catalog[series.series_instance_uid] = replace(series, study_instance_uid="2.3.4.5")
+    elif cause == "owner":
+        catalog[series.series_instance_uid] = replace(series, patient_id="REASSIGNED")
     elif cause == "changed-pixels":
         changed["_volume_fingerprint"] = "b" * 64
     root = tmp_path / "private"

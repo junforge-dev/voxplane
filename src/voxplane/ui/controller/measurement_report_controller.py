@@ -18,7 +18,7 @@ from voxplane.core.mtf_quality import actual_method_text
 from voxplane.core.ramp_fwhm import ramp_slice_thickness
 from voxplane.ui.controller.settings_controller import resolve_settings
 from voxplane.core.workspace_state import atomic_write, fingerprint
-from voxplane.ui.workspace_results import evaluate_region, region_metrics, result_id
+from voxplane.ui.workspace_results import evaluate_region, region_metrics, result_id, study_owner
 from voxplane.model.measure import LengthMeasurement, AngleMeasurement, RoiMeasurement
 from voxplane.ui.file_location import reveal_path
 from voxplane.i18n.widgets import QFileDialog
@@ -40,12 +40,14 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
         series = catalog.get_series(uid)
         if series is None:
             raise ValueError(_msg('text.0380'))
-        patient_key = (series.patient_id_issuer, series.patient_id, series.patient_name)
+        owner = study_owner(series)
+        patient_key = owner[0]
         patient = patients.setdefault(patient_key, _msg('text.0381', value1=len(patients) + 1))
         label = series_names.setdefault(uid, _msg('text.0382', value1=len(series_names) + 1))
         phase = next((i+1 for i, p in enumerate(series.phases)
                       if any(instance.sop_instance_uid == sop for instance in p.instances)), None)
-        row = dict(_study_uid=series.study_instance_uid, _patient_key=patient_key, _source=(uid, sop, repr(frame)), patient=patient if anonymous else series.patient_name,
+        row = dict(_study_owner=owner, _patient_key=patient_key, _source=(uid, sop, repr(frame)),
+                   patient=patient if anonymous else series.patient_name,
                    patient_id="" if anonymous else series.patient_id,
                    series=label if anonymous else series.series_description,
                    modality=series.modality, view=view, id=f"M{len(rows)+1:03}",
@@ -291,7 +293,8 @@ class MeasurementReportController(QObject):
         uid = view.viewport_config.series_uid if view is not None else None
         series = self.catalog.get_series(uid) if uid else None
         if series is None: raise ValueError('No current study')
-        return [r for r in rows if r['_study_uid'] == series.study_instance_uid]
+        owner = study_owner(series)
+        return [r for r in rows if r['_study_owner'] == owner]
 
     @Slot(bool, result='QVariantList')
     @Slot(bool, bool, result='QVariantList')
@@ -412,7 +415,7 @@ class MeasurementReportController(QObject):
                 sources = {path for p in pictures for path in p.get('source_paths', ())}
                 region_jobs = [j for j in region_jobs if j[0]['id'] in selected]
             if format == 'pdf' and len({row['_patient_key'] for row in rows}) > 1:
-                raise ValueError('Select results from a single patient for each report')
+                raise ValueError(_msg("inventory.patient"))
         except ValueError as error:
             self._finish(error_message(error), True)
             return False

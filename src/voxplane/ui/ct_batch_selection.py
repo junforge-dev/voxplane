@@ -14,7 +14,7 @@ from isotome_core.volume_manager import VolumeManager
 from voxplane.application.ct_batch import InputError, digest, write_manifest, write_region
 
 
-def _aliases(root, catalog, selected):
+def _aliases(root, selected):
     """Codes are stable within the local profile, independent of selection order."""
     path = root / "aliases-v1.json"
     lock = QLockFile(str(path) + ".lock")
@@ -28,10 +28,8 @@ def _aliases(root, catalog, selected):
                 raise InputError("selection")
         result = {}
         for row in selected:
-            series = catalog[row["_series_uid"]]
             # Only digests and ordinal numbers enter the private codebook.
-            study = digest(series.study_instance_uid or series.series_instance_uid,
-                           series.patient_id_issuer, series.patient_id)
+            study = digest(row["_study_owner"])
             identity = row["result_id"]
             number = studies.setdefault(study, len(studies) + 1)
             region = regions.setdefault(identity, len(regions) + 1)
@@ -44,7 +42,7 @@ def _aliases(root, catalog, selected):
 
 def write_selection(root, catalog, selected, cancel):
     """Worker thread only. No live controllers, shared volume cache or UI paths."""
-    from voxplane.ui.workspace_results import evaluate_region, mask_source, region_metrics, region_revision
+    from voxplane.ui.workspace_results import evaluate_region, mask_source, region_metrics, region_revision, study_owner
 
     groups = defaultdict(list)
     identities = set()
@@ -53,7 +51,7 @@ def write_selection(root, catalog, selected, cancel):
         series = catalog.get(uid)
         if (key in identities or row["status"] != "ready" or row["type"] not in ("voi", "segmentation")
                 or series is None or series.modality.upper() != "CT"
-                or series.study_instance_uid != row["_study_uid"] or not row["_volume_fingerprint"]):
+                or study_owner(series) != row["_study_owner"] or not row["_volume_fingerprint"]):
             raise InputError("changed")
         identities.add(key)
         groups[uid, row["_phase_identifier"]].append(row)
@@ -64,7 +62,7 @@ def write_selection(root, catalog, selected, cancel):
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if cancel.is_set():
         raise InterruptedError()
-    aliases = _aliases(root, catalog, selected)
+    aliases = _aliases(root, selected)
     root = root / "selections"
     root.mkdir(mode=0o700, exist_ok=True)
     destination = root / uuid4().hex

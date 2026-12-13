@@ -63,3 +63,45 @@ def test_real_panel_selection_preview_export_locate(sidebar_scene, tmp_path, mon
     QTest.qWait(60)
     assert window.grabWindow().save(str(root / f"{theme}-{width}-located.png"))
     assert not warnings, warnings
+
+
+def test_unknown_studies_are_separate_in_the_dialog_and_block_a_combined_pdf(sidebar_scene, tmp_path):
+    from dataclasses import replace
+    from PySide6.QtCore import Qt
+    from voxplane.model import DicomFolderScanSnapshot
+
+    window, app, originals, warnings = sidebar_scene
+    app.languageController.selectLanguage("zh-CN")
+    records = [replace(r, patient_name="Same^Name", patient_id="", study_instance_uid="")
+               for r in originals[:2]]
+    snapshot = DicomFolderScanSnapshot(tmp_path, 6, 6, 0, records)
+    app.panelController.update_series_session(snapshot)
+    app.panelController._update_series_record(snapshot)
+    ws = app.workspaceController
+    for index, record in enumerate(records):
+        ws.createTab(record.series_instance_uid, "CT", "2d")
+        wait_until(lambda: ws.activeLoadState.status == "ready")
+        draw_length(ws.activeViewport)
+        if index == 0:
+            assert ws.closeTab(ws.activeTabId)
+    ctrl = app.workspaceResults
+    click(window, find(window, "openWorkspaceResults"))
+    assert len(ctrl.rows) == 1 and not ctrl.rows[0]["closed"]
+    assert find(window, "workspaceResultCount").property("text").endswith("0 / 1")
+    scope = find(window, "workspaceResultsScope")
+    scope.forceActiveFocus()
+    QTest.keyClick(window, Qt.Key_End)
+    wait_until(lambda: scope.property("currentIndex") == 3 and len(ctrl.rows) == 2)
+    assert sum(row["closed"] for row in ctrl.rows) == 1
+    click(window, find(window, "workspaceResultsSelectAll"))
+    assert find(window, "workspaceResultCount").property("text").endswith("2 / 2")
+    click(window, find(window, "workspaceResultsPreview"))
+    feedback = find(window, "workspaceResultFeedback")
+    assert feedback.property("text") == localize(message("inventory.patient"))
+    assert not ctrl.report.previewController.ready and not ctrl.report.busy
+    assert find(window, "workspaceResultsCsv").isEnabled()
+    root = Path("build/workspace-results")
+    root.mkdir(parents=True, exist_ok=True)
+    QTest.qWait(60)
+    assert window.grabWindow().save(str(root / "mixed-patient.png"))
+    assert not warnings, warnings

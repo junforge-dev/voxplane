@@ -188,7 +188,7 @@ def _attached(path):
     # A detached NRRD can name a second file which is absent from the manifest.
     with path.open("rb") as stream:
         for line in iter(lambda: stream.readline(1024**2 + 1), b""):
-            if stream.tell() > 1024**2 or line.lower().startswith((b"data file:", b"datafile:")):
+            if stream.tell() > 1024**2 or line.lstrip().lower().startswith((b"data file:", b"datafile:")):
                 raise InputError("format")
             if not line.strip():
                 break

@@ -291,10 +291,17 @@ def test_preset_picker_only_appears_after_saving_and_hides_after_last_delete(sce
     QTest.keyClick(window,Qt.Key_Home);QTest.keyClick(window,Qt.Key_Down);QTest.keyClick(window,Qt.Key_Return)
     assert chooser.property('currentText')=='First'
     click(window,delete)
+    assert 'First' in find(window, 'deletePresetImpact').property('text')
+    QTest.keyClick(window, Qt.Key_Escape)
+    assert len(settings.section('exportPresets')[kind]) == 2
+    click(window,delete)
+    click(window,find(window,'confirmDeletePreset'))
     assert chooser.isVisible() and not delete.isEnabled()
     open_combo(window,chooser);QTest.keyClick(window,Qt.Key_End);QTest.keyClick(window,Qt.Key_Return)
     assert chooser.property('currentText')=='Second'
     click(window,delete)
+    assert 'Second' in find(window, 'deletePresetImpact').property('text')
+    click(window,find(window,'confirmDeletePreset'))
     wait_until(lambda: not chooser.isVisible() and not delete.isVisible())
     assert name.isVisible() and save.isVisible()
     assert settings.section(kind)==options

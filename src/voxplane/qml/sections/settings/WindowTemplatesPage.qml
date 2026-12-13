@@ -9,6 +9,23 @@ ColumnLayout {
     property string editingId: ""
     signal revealEditor(var item)
     spacing: 24
+    DeletePresetDialog {
+        id: deletion
+        onConfirmed: identifier => root.settingsController.deleteWindowTemplate(identifier)
+    }
+    function requestDeletion(entry) {
+        const initial = settingsController.values.initialDisplay
+        const references = []
+        if (initial.ctPreset === entry.presetId) references.push("CT")
+        if (initial.mrPreset === entry.presetId) references.push("MR")
+        let impact = I18n.format(qsTrId("settings.deleteWindow"), {
+            name: entry.label, width: entry.width, center: entry.center
+        })
+        if (entry.favorite) impact += "\n" + qsTrId("settings.deleteFavorite")
+        if (references.length)
+            impact += "\n" + I18n.format(qsTrId("settings.deleteWindowReference"), {views: references.join(" / ")})
+        deletion.request(entry.presetId, impact)
+    }
     function editTemplate(template) {
         editingId = template.presetId
         name.text = template.label
@@ -136,7 +153,7 @@ ColumnLayout {
                             objectName: "windowDelete-" + entry.modelData.presetId
                             visible: !entry.modelData.builtin; text: qsTrId("text.0761"); compact: true; actionRole: "danger"
                             Layout.preferredWidth: 46; Layout.preferredHeight: 28
-                            onClicked: { root.settingsController.deleteWindowTemplate(entry.modelData.presetId); if (root.editingId === entry.modelData.presetId) root.clearEditor() }
+                            onClicked: root.requestDeletion(entry.modelData)
                         }
                         Text { visible: entry.modelData.builtin; Layout.fillWidth: true; text: qsTrId("text.0783"); horizontalAlignment: Text.AlignHCenter; color: Theme.textSubtle; font.pixelSize: 11 }
                     }

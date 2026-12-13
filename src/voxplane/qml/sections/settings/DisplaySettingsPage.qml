@@ -128,7 +128,7 @@ Item {
                 id: confirmReset
                 objectName: "confirmSettingsReset"
                 text: qsTrId("settings.reset.confirm")
-                actionRole: resetDialog.section === "window" ? "danger" : "primary"
+                actionRole: "primary"
                 onClicked: {
                     if (page.settingsController.resetSection(resetDialog.section)) resetDialog.accept()
                     else resetDialog.reject()

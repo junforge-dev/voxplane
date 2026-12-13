@@ -373,8 +373,11 @@ class SettingsController(QObject):
                     candidate["services"][key] = deepcopy(value)
             return self._commit("services", candidate)
         if section == "window":
-            return self._save_window_entries(preset_file.from_legacy(DEFAULTS["window"]), favorites=[])
-        if section not in DEFAULTS:
+            # User templates and favorites belong to the user, even when
+            # restoring the built-in list would exceed the file's size limit.
+            return self._save_window_entries(preset_file.from_legacy({
+                "hidden": [], "custom": self._data["window"]["custom"]}))
+        if section == "exportPresets" or section not in DEFAULTS:
             return self._error(_msg('text.0524'))
         candidate = deepcopy(self._data)
         candidate[section] = deepcopy(DEFAULTS[section])

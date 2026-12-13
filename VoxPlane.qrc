@@ -471,6 +471,7 @@
         <file>src/voxplane/qml/sections/right/panels/ScreenshotPreviewDialog.qml</file>
         <file>src/voxplane/qml/sections/right/panels/SegmentationDisplaySettings.qml</file>
         <file>src/voxplane/qml/sections/settings/AiSettingsPage.qml</file>
+        <file>src/voxplane/qml/sections/settings/DeletePresetDialog.qml</file>
         <file>src/voxplane/qml/sections/settings/ExportPresetPicker.qml</file>
         <file>src/voxplane/qml/sections/settings/InitialDisplaySettings.qml</file>
         <file>src/voxplane/qml/sections/settings/MeasurementCardPreview.qml</file>

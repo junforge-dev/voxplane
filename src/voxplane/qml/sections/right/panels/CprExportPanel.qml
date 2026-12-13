@@ -48,6 +48,14 @@ ColumnLayout {
         enabled: panel.exportController?.canExportPng ?? false
         onClicked: panel.exportController.previewScreenshot(panel.exportItem, panel.tabExportItem, panel.screenshotDraft)
     }
+    Text {
+        Layout.fillWidth: true
+        visible: !!panel.exportController && !panel.exportController.busy && !panel.exportController.canExportPng
+        text: qsTrId("export.waitForImage")
+        color: Theme.textMuted
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
+    }
     Components.AppButton {
         objectName: "cprExportMeasurementPdf"
         Layout.fillWidth: true

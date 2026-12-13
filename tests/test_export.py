@@ -89,8 +89,20 @@ def test_real_export_buttons_save_viewport_png_and_original_dicom(sidebar_scene,
     assert item is not None and item.width() < window.width()
     checkbox = find(window, 'viewportExportAnonymous')
     assert checkbox.property('checked')  # A newly opened export panel starts anonymous.
+    image_scope = find(window, 'exportActualScope')
+    report_scope = find(window, 'exportReportIdentity')
+    masked = (image_scope.property('text'), report_scope.property('text'))
+    assert 'DICOM' in masked[0] and 'PNG' in masked[0]
+    assert 'CSV' in masked[1] and 'PDF' in masked[1]
+    app.settingsController.setValue('privacy', 'hideIdentity', True)
+    assert checkbox.property('checked')
     if not anonymous:
         click(window, checkbox)
+        assert masked[0] != image_scope.property('text')
+        assert masked[1] != report_scope.property('text')
+    assert app.settingsController.values['privacy']['hideIdentity']
+    app.settingsController.setValue('privacy', 'hideIdentity', False)
+    assert checkbox.property('checked') == anonymous
     png = tmp_path / 'frame.png'
     monkeypatch.setattr('voxplane.ui.controller.export_controller.QFileDialog.getSaveFileName', lambda *args: (str(png), 'PNG'))
     wait_until(lambda: find(window, 'exportPng').isEnabled())

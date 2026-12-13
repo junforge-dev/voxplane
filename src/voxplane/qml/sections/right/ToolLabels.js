@@ -16,6 +16,13 @@ function explanation(tool) {
     return ids[tool] ? qsTrId(ids[tool]) : ""
 }
 
+function unavailable(playing, playback, phase, volumeBusy) {
+    if (playing) return qsTrId("tools.pauseFirst")
+    if (playback) return qsTrId(phase ? "tools.needPhases" : "tools.needSlices")
+    if (volumeBusy) return qsTrId("tools.waitVolume")
+    return qsTrId("tools.needVolume")
+}
+
 // Name the window entry for the editor it actually opens in this viewport.
 function label(tool, editor, short) {
     if (tool.toolType !== "window")

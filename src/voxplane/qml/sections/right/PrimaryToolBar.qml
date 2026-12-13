@@ -73,7 +73,8 @@ Rectangle {
         explanation: ToolLabels.explanation(modelData.toolType)
         tooltipText: tooltipBody + (shortcutHint && actionEnabled && !placeholder ? " (" + shortcutHint + ")" : "")
             + (placeholder ? qsTrId("text.0710")
-            : !actionEnabled ? (toolBar.playbackActive ? qsTrId("text.0743") : toolBar.volumeController && toolBar.volumeController.editBusy ? qsTrId("text.0744") : qsTrId("text.0745"))
+            : !actionEnabled ? " · " + ToolLabels.unavailable(toolBar.playbackActive, playback,
+                    playMode === "phase", toolBar.volumeController?.editBusy)
             : directionFace !== "" ? " · " + directionFace : "")
         onTriggered: {
             if (modelData.behavior === "command") {

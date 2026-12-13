@@ -12,7 +12,7 @@ from test_dicom_tags import qt_app, wait_until
 from test_series_sidebar import sidebar_scene
 from test_settings_redesign import reveal_setting
 from test_pet_fusion import paired_series
-from test_tag_qml import click, find, descendants
+from test_tag_qml import click, find, descendants, settled_point
 
 
 def capture(window, name, tmp_path):
@@ -57,6 +57,8 @@ def test_settings_navigation_exposes_scroll_and_reaches_last_category(sidebar_sc
     app.workspaceController.openSettings()
     app.settingsController.selectCategory('appearance')
     entry = find(window, 'settingsCategory-appearance')
+    # On Cocoa the delegate can be visible before the navigation layout has sized it.
+    settled_point(entry)
     assert entry.width() >= 100
     assert entry.property('contentItem').property('lineCount') <= 2
     bar = find(window, 'settingsNavigationScrollBar')

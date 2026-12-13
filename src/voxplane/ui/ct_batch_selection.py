@@ -44,7 +44,7 @@ def _aliases(root, catalog, selected):
 
 def write_selection(root, catalog, selected, cancel):
     """Worker thread only. No live controllers, shared volume cache or UI paths."""
-    from voxplane.ui.workspace_results import region_revision
+    from voxplane.ui.workspace_results import evaluate_region, mask_source, region_metrics, region_revision
 
     groups = defaultdict(list)
     identities = set()
@@ -86,16 +86,23 @@ def write_selection(root, catalog, selected, cancel):
                 check_render_cancelled()
                 record = deepcopy(row["_record"])
                 if (volume.fingerprint != row["_volume_fingerprint"]
-                        or record["id"] != row["_mask_id"] or record["kind"] != row["type"]
-                        or region_revision(record) != row["mask_revision"]):
+                        or record["id"] != row["_mask_id"] or record["kind"] != row["type"]):
+                    raise InputError("changed")
+                native = volume.in_unit(record["unit"])
+                evaluated = evaluate_region(native, record)
+                source = mask_source(evaluated.mask, evaluated.offset)
+                if (source != row["_mask_source"] or region_revision(record, source) != row["mask_revision"]
+                        or any(row.get(k) != v for k, v in region_metrics(evaluated).items())):
                     raise InputError("changed")
                 alias, region = aliases[row["result_id"]]
                 manifest.append(write_region(
-                    folder, alias, region, row["mask_revision"], volume.in_unit(record["unit"]),
-                    dict(record, phase=phase), phase, cancelled=cancel.is_set))
+                    folder, alias, region, row["mask_revision"], native,
+                    dict(record, phase=phase, mask=evaluated.mask, mask_offset=evaluated.offset,
+                         mask_affine=evaluated.geometry.voxel_to_patient),
+                    phase, cancelled=cancel.is_set))
                 origins.append(dict(study_id=alias, region_id=region, result_id=row["result_id"],
                                     revision=row["revision"], mask_revision=row["mask_revision"]))
-                del record
+                del record, native, evaluated
             del volume
         check_render_cancelled()
         write_manifest(folder / "manifest.csv", manifest)

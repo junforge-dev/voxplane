@@ -295,6 +295,14 @@ def test_4d_inactive_phases_are_not_replaced_by_current_pixels(qt_app, tmp_path)
         assert not c.report.isError, c.report.message
         rows = list(csv.DictReader(path.read_text("utf-8-sig").splitlines()))
         assert [(int(r["phase"]), float(r["mean"])) for r in rows] == [(1, 10), (2, 20)]
+        from threading import Event
+        from voxplane.ui.ct_batch_selection import write_selection
+        from voxplane.application.ct_batch_queue import execute, preflight
+        private = tmp_path / "batch"
+        manifest = write_selection(private, app._series_catalog.snapshot(), c.selected_results(), Event())
+        batch = execute(preflight(manifest), private, tmp_path)
+        assert not batch.failures
+        assert [(r["phase"], r["mean_hu"]) for r in batch.rows] == [(0, 10), (1, 20)]
         assert tab.currentPhaseIndex == 1
         assert c.locate(c.selectedIds[0])
         wait_until(lambda: voi.selectedId == ids[0] and not tab._active_mpr_requests)

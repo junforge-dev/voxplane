@@ -172,7 +172,7 @@ Item {
         Text {
             objectName: "settingsError"
             Layout.fillWidth: true
-            visible: text.length > 0
+            visible: text.length > 0 && !(page.settingsController.savePending && text === qsTrId("text.0523"))
             text: page.settingsController.message
             color: page.settingsController.messageIsError ? Theme.dangerColor : Theme.textSecondary
             wrapMode: Text.Wrap

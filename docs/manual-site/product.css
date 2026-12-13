@@ -22,7 +22,7 @@ a { color: inherit; }
 .play-demo:hover, .play-demo:focus-visible { background: var(--accent-soft); }
 .play-demo:focus-visible { outline-color: white; }
 html:has(#product-demo[open]) { overflow: hidden; }
-#product-demo { width: min(1152px, 96vw); max-width: none; padding: 0; border: 0; border-radius: 12px; background: #0c2030; color: white; }
+#product-demo { --demo-width: min(1152px, 96vw); width: var(--demo-width); max-width: none; padding: 0; border: 0; border-radius: 12px; background: #0c2030; color: white; }
 #product-demo:not([open]) { display: none; }
 #product-demo::backdrop { background: #071320dc; }
 #product-demo header, #product-demo footer { display: flex; align-items: center; justify-content: space-between; }
@@ -32,6 +32,18 @@ html:has(#product-demo[open]) { overflow: hidden; }
 #product-demo button:hover { background: #ffffff18; }
 #product-demo button:focus-visible { outline-offset: -4px; }
 #product-demo video { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: calc(95vh - 115px); max-height: calc(95dvh - 115px); background: black; }
+@media (max-width: 720px) and (orientation: portrait) {
+  /* Keep the 16:9 picture full width, with 44px above and below for native controls. */
+  #product-demo video:not(:fullscreen) {
+    height: calc(var(--demo-width) * 9 / 16 + 88px);
+    object-fit: contain;
+    background: #061421;
+  }
+}
+@media (max-width: 640px) and (orientation: landscape) {
+  /* On short screens put more of the side margin under the volume slider. */
+  #product-demo video:not(:fullscreen) { object-fit: contain; object-position: 33% center; background: #061421; }
+}
 #product-demo footer { flex-wrap: wrap; gap: 6px 16px; padding: 12px 18px; font-size: 13px; color: #c3dae2; }
 #product-demo a { color: #8be9e3; text-underline-offset: 3px; }
 

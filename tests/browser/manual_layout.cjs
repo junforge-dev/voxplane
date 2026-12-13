@@ -68,6 +68,30 @@ async function productDemo(page, language, width) {
   else await trigger.press('Enter');
   await dialog.waitFor({state: 'visible'});
   assert.equal(new URL(await video.getAttribute('src')).pathname, path.join(site, 'assets', `voxplane-${language}.mp4`));
+  const viewport = page.viewportSize();
+  if (width <= 720) {
+    for (const size of [{width: 320, height: 568}, {width: 568, height: 320}, viewport]) {
+      await page.setViewportSize(size);
+      const frame = await video.boundingBox();
+      const modal = await dialog.boundingBox();
+      const style = await video.evaluate(v => ({
+        fit: getComputedStyle(v).objectFit, position: getComputedStyle(v).objectPosition,
+      }));
+      assert.equal(style.fit, 'contain');
+      assert.ok(modal.y >= 0 && modal.y + modal.height <= size.height + 1);
+      assert.ok(frame.width >= size.width * 0.95, 'Keep the full player width on phones');
+      if (size.height >= size.width) {
+        assert.ok((frame.height - frame.width * 9 / 16) / 2 >= 43,
+          'Keep native controls clear of titles above and numbers below');
+      } else {
+        // The English CT title ends 78% across the frame. WebKit's volume bar uses 190px.
+        const picture = frame.height * 16 / 9;
+        const left = (frame.width - picture) * parseFloat(style.position) / 100;
+        assert.ok(left >= 0 && left + picture * 0.78 < frame.width - 190,
+          'Keep the end of the title clear of the volume slider');
+      }
+    }
+  }
   // Playwright's open-source Chromium builds may omit the H.264 decoder.
   if (await video.evaluate(v => v.canPlayType('video/mp4; codecs="avc1.64001f"'))) {
     await page.waitForFunction(() => document.querySelector('#product-demo video').currentTime > 0);

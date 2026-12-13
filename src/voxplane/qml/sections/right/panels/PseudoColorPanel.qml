@@ -45,6 +45,7 @@ ColumnLayout {
         }
     }
     signal colorSelected()
+    property string localScope: qsTrId("palette.local")
     property string description: qsTrId("text.1068")
     spacing: 6
 
@@ -61,6 +62,21 @@ ColumnLayout {
             objectName: "PseudoColorPanelHeading"
             title: qsTrId("text.0309")
             explanation: pseudoColorPanel.description
+        }
+    }
+
+    Components.AppButton {
+        objectName: pseudoColorPanel.buttonPrefix + "follow"
+        visible: pseudoColorPanel.viewportController?.colorMapFollowsDefault !== undefined
+        Layout.fillWidth: true
+        compact: true
+        checked: pseudoColorPanel.viewportController?.colorMapFollowsDefault ?? true
+        text: checked ? qsTrId("palette.following") : qsTrId("palette.follow")
+        hintText: checked ? qsTrId("palette.following") : pseudoColorPanel.localScope
+        Accessible.description: hintText
+        onClicked: {
+            pseudoColorPanel.viewportController.followColorMap()
+            pseudoColorPanel.colorSelected()
         }
     }
 

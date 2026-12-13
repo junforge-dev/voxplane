@@ -186,6 +186,8 @@ def tab_snapshot(tab):
             state["sliceFrame"] = view.slice_frame
         if hasattr(view, "_state"):
             state["image"] = view._state
+            if hasattr(view, "colorMapFollowsDefault"):
+                state["colorMapFollowsDefault"] = view.colorMapFollowsDefault
             if hasattr(view, "prefer_voi_lut"):
                 state["preferVoiLut"] = view.prefer_voi_lut
         if hasattr(view, "state"):
@@ -203,6 +205,8 @@ def tab_snapshot(tab):
                     "_ct_opacity", "_pet_opacity", "_ct_preset"):
             if hasattr(view, key):
                 state[key] = getattr(view, key)
+        if hasattr(view, "restore_volume_palette"):
+            state["colorMapFollowsDefault"] = view.colorMapFollowsDefault
         display = getattr(view, "_pet_display", None)
         if display is not None:
             state["petDisplay"] = display.target
@@ -216,7 +220,8 @@ def tab_snapshot(tab):
         record["pet"] = {key: getattr(tab, key) for key in (
             "_plane", "_ct_window", "_ct_inverted", "_opacity", "_pet_color", "_fusion_color",
             "_compact_crosshair", "_compact_overlay")}
-        record["pet"]["display"] = tab.pet_display.target
+        record["pet"].update(display=tab.pet_display.target, petFollowsDefault=tab.petFollowsDefault,
+                             fusionFollowsDefault=tab.fusionFollowsDefault)
     return record
 
 
@@ -279,7 +284,8 @@ def _apply_tab_snapshot(tab, record):
     tab.toolController.mprProjectionChanged.emit()
     if "pet" in record:
         pet = record["pet"]
-        for key in ("_plane", "_ct_window", "_ct_inverted", "_opacity", "_pet_color", "_fusion_color",
+        tab.restore_palettes(pet)
+        for key in ("_plane", "_ct_window", "_ct_inverted", "_opacity",
                     "_compact_crosshair", "_compact_overlay"):
             setattr(tab, key, pet[key])
         tab.pet_display.target = pet["display"]
@@ -309,6 +315,8 @@ def _apply_tab_snapshot(tab, record):
                 view.prefer_voi_lut = state.get("preferVoiLut", False) is True
             view._state = replace(saved, width=view._state.width, height=view._state.height,
                                   slice_count=view._state.slice_count)
+            if hasattr(view, "restore_palette"):
+                view.restore_palette(state)
             # A reopened view can already be visible before restoration. The
             # ensuing render has the same index, so it will not emit this signal.
             if hasattr(view, "sliceChanged"):
@@ -322,10 +330,12 @@ def _apply_tab_snapshot(tab, record):
             view._set_state(state["volume"])
             view._set_display_state(state["display"])
         for key in ("_column_count", "_details_expanded", "_unit", "_upper",
-                    "_threshold_fraction", "_opacity", "_palette", "_mode",
+                    "_threshold_fraction", "_opacity", "_mode",
                     "_ct_opacity", "_pet_opacity", "_ct_preset"):
             if key in state and hasattr(view, key):
                 setattr(view, key, state[key])
+        if hasattr(view, "restore_volume_palette"):
+            view.restore_volume_palette(state)
         if "petDisplay" in state:
             view._pet_display.target = state["petDisplay"]
         if hasattr(view, "restore_pet_display"):
@@ -380,7 +390,8 @@ def apply_fusion_source(tab, state):
     """Rebuild a detached 3D scene through the normal PET worker, without pixels in the file."""
     tab._target_mpr_state, tab._plane = state["mpr"], state["plane"]
     tab._ct_window, tab._ct_inverted = state["ctWindow"], state["ctInverted"]
-    tab._opacity, tab._pet_color, tab._fusion_color = state["opacity"], state["petColor"], state["fusionColor"]
+    tab._opacity = state["opacity"]
+    tab.restore_palettes({"_pet_color": state["petColor"], "_fusion_color": state["fusionColor"]})
     tab.matrix = state["matrix"].copy()
     tab.pet_display.target = replace(tab.pet_display.target, meta=state["petMeta"],
         upper=state["petUpper"], control=max(tab.pet_display.target.control, state["petUpper"]))

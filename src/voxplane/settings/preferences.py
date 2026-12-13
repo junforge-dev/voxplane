@@ -44,7 +44,7 @@ DEFAULTS = {
                "rememberedMprLayout": "", "rememberedFourDLayout": "", "settingsCollapsedGroups": []},
     "export": {"directory": "", "reportSoftwareName": ""},
     "paletteList": {"favorites": []},
-    "colormap": {"gray": "grayscale", "pet": "grayscale"},
+    "colormap": {"gray": "grayscale", "pet": "grayscale", "fusion": "hotIron"},
     "window": {"hidden": [], "custom": [], "favorites": []},
     "crosshair": {"axialColor": "#ff0000", "coronalColor": "#008000", "sagittalColor": "#0000ff",
                   "axialWidth": 1.0, "coronalWidth": 1.0, "sagittalWidth": 1.0},

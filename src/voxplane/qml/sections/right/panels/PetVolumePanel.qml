@@ -70,6 +70,14 @@ ColumnLayout {
             from: 0; to: 1; value: panel.display.petOpacity
             onMoved: panel.controller.setPetOpacity(value)
         }
+        Components.AppButton {
+            objectName: "fusionVolumePaletteFollow"
+            Layout.fillWidth: true
+            compact: true
+            checked: panel.controller?.colorMapFollowsDefault ?? true
+            text: checked ? qsTrId("palette.following") : qsTrId("palette.follow")
+            onClicked: panel.controller.followColorMap()
+        }
         Components.AppComboBox {
             objectName: "fusionVolumePetPalette"
             Layout.fillWidth: true

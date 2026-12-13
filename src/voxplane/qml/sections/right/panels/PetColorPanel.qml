@@ -42,7 +42,11 @@ ColumnLayout {
         description: panel.fusionTarget
             ? qsTrId("text.1043")
             : qsTrId("text.1044")
+        localScope: qsTrId("palette.layer")
         viewportController: QtObject {
+            readonly property bool colorMapFollowsDefault: panel.fusionTarget
+                ? panel.controller.fusionFollowsDefault : panel.controller.petFollowsDefault
+            function followColorMap() { panel.controller.followColorMap(panel.fusionTarget) }
             readonly property var colorMapOptions: panel.controller.petController.colorMapOptions.filter(
                 entry => panel.showAllPalettes || panel.commonPalettes.includes(entry.colorMap) || palette.favorites.includes(entry.colorMap)
                     || entry.colorMap === activeColorMap)

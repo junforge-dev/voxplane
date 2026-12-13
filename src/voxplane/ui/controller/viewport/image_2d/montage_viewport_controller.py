@@ -67,13 +67,8 @@ from voxplane.ui.controller.viewport.operation.window_level_operation import (
 from voxplane.ui.controller.viewport.operation.zoom_operation import (
     ZoomOperation,
 )
-from voxplane.ui.controller.viewport.viewport_controller import (
-    ViewportController,
-)
-
-from voxplane.core.color_maps import COLOR_MAPS
+from .palette_viewport_controller import PaletteViewportController
 from voxplane.core.pseudocolor import color_map_options
-from voxplane.model import DisplayStyle
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +157,7 @@ class MontageSliceModel(QAbstractListModel):
         return source
 
 
-class MontageViewportController(ViewportController):
+class MontageViewportController(PaletteViewportController):
     exportReadinessChanged = Signal()
 
     @Property(bool, notify=exportReadinessChanged)
@@ -206,8 +201,7 @@ class MontageViewportController(ViewportController):
         self._slice_model.dataChanged.connect(self.exportReadinessChanged)
         self._tool_controller = tool_controller
         self._state = replace(self._state, display_settings=ViewportDisplaySettings(hide_sensitive_info=self.settingsController.section("privacy")["hideIdentity"]))
-        self._set_default_color_map()
-        self.settingsController.sectionChanged.connect(self._preferences_changed)
+        self._init_palette()
         self._column_count = 4
         self._details_expanded = True
         self._baseline_window: WindowLevel | None = None
@@ -241,19 +235,8 @@ class MontageViewportController(ViewportController):
             self.activeInteractionChanged.emit
         )
 
-    def _set_default_color_map(self):
-        category = "pet" if self.modality.upper() in ("PT", "PET") else "gray"
-        name = self.settingsController.section("colormap")[category]
-        self._state = replace(self._state, display_style=DisplayStyle(name, COLOR_MAPS[name][1][0]))
-
-    @Slot(str)
-    def _preferences_changed(self, section):
-        if section == "colormap":
-            before = self._state.display_style
-            self._set_default_color_map()
-            if before != self._state.display_style:
-                self.displayStateChanged.emit()
-                self.request_render()
+    def _notify_palette(self):
+        self.displayStateChanged.emit()
 
     @_TextProperty('QVariantList', notify=_i18n_colorMapOptions, notify_name='_i18n_colorMapOptions')
     def colorMapOptions(self):
@@ -262,14 +245,6 @@ class MontageViewportController(ViewportController):
     @Property(str, notify=displayStateChanged)
     def activeColorMap(self):
         return self._state.display_style.color_map
-
-    @Slot(str)
-    def applyColorMap(self, name):
-        if name not in COLOR_MAPS or self._disposed or name == self.activeColorMap:
-            return
-        self._state = replace(self._state, display_style=DisplayStyle(name, COLOR_MAPS[name][1][0]))
-        self.displayStateChanged.emit()
-        self.request_render()
 
     @Property(bool, constant=True)
     def supportsCtWindow(self):
@@ -944,10 +919,7 @@ class MontageViewportController(ViewportController):
                         self.displayStateChanged.emit()
                         self.request_render()
             case ToolType.PSEUDOCOLOR:
-                self._set_default_color_map()
-                if self._state.display_style != state.display_style:
-                    self.displayStateChanged.emit()
-                    self.request_render()
+                self.followColorMap()
             case ToolType.PAN:
                 if state.pan_x or state.pan_y:
                     self._state = replace(state, pan_x=0.0, pan_y=0.0)
@@ -982,8 +954,8 @@ class MontageViewportController(ViewportController):
         )
         window_changed = window_changed or state.inverted or mapping_changed or not self.prefer_voi_lut
         self.prefer_voi_lut = True
-        self._set_default_color_map()
-        default_style = self._state.display_style
+        self._set_palette_source(True)
+        default_style = self._default_style()
         window_changed = window_changed or default_style != state.display_style
         transform_changed = any((
             state.pan_x,

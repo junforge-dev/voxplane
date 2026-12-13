@@ -6,13 +6,13 @@ import numpy as np
 from voxplane.volume_presets import VOLUME_PRESET_BY_ID
 from PySide6.QtCore import Property, Signal, Slot
 
-from voxplane.core.pseudocolor import color_map_options, COLOR_MAP_SPECS
+from voxplane.core.pseudocolor import color_map_options
 from voxplane.core.volume_view import VolumeViewState
 from voxplane.model import ToolType
-from .volume_viewport_controller import VolumeViewportController
+from .palette_volume_controller import PaletteVolumeController
 
 
-class PetVolumeViewportController(VolumeViewportController):
+class PetVolumeViewportController(PaletteVolumeController):
     _i18n_colorMapOptions = Signal()
     _i18n_petUnit = Signal()
     _i18n_sceneLabel = Signal()
@@ -26,9 +26,10 @@ class PetVolumeViewportController(VolumeViewportController):
         self._ct_opacity, self._pet_opacity = .25, .8
         self._threshold_fraction = .1
         self._ct_preset = "bone"
-        self._palette = "hotIron"
         self._source_open = False
         super().__init__(config, tools, parent)
+        self._init_palette("fusion")
+        self.paletteChanged.connect(self._scene_changed)
         self.attach_source(source)
 
     @Property(bool, constant=True)
@@ -108,12 +109,6 @@ class PetVolumeViewportController(VolumeViewportController):
                 window=VOLUME_PRESET_BY_ID[value].default_window or self.scene.ct_window))
             self._scene_changed()
 
-    @Slot(str)
-    def setPetPalette(self, value):
-        if not self._disposed and value in COLOR_MAP_SPECS:
-            self._palette = value
-            self._scene_changed()
-
     def _scene_changed(self):
         self.sceneChanged.emit()
         self.displayStateChanged.emit()
@@ -174,7 +169,8 @@ class PetVolumeViewportController(VolumeViewportController):
         if self._disposed:
             return
         self._ct_opacity, self._pet_opacity = .25, .8
-        self._threshold_fraction, self._ct_preset, self._palette = .1, "bone", "hotIron"
+        self._threshold_fraction, self._ct_preset = .1, "bone"
+        self._reset_palette()
         self._reset_ct_window()
         self._scene_changed()
 

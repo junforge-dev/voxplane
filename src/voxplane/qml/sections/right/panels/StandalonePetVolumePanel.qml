@@ -49,6 +49,14 @@ ColumnLayout {
         onMoved: panel.controller.setPetOpacity(value)
     }
     Text { text: qsTrId("text.1101"); color: Theme.textSecondary }
+    Components.AppButton {
+        objectName: "pet3dPaletteFollow"
+        Layout.fillWidth: true
+        compact: true
+        checked: panel.controller?.colorMapFollowsDefault ?? true
+        text: checked ? qsTrId("palette.following") : qsTrId("palette.follow")
+        onClicked: panel.controller.followColorMap()
+    }
     Components.AppComboBox {
         objectName: "pet3dPalette"
         Layout.fillWidth: true

@@ -127,6 +127,7 @@ execute(preflight(root / 'study.csv'), root / 'recovery', root, progress=kill)
 @pytest.mark.parametrize("case,reason", [
     ("phase", "source"), ("series_uid", "source"), ("region_id", "source"), ("mask_revision", "source"),
     ("binary", "binary"), ("nan", "samples"), ("escape", "path"), ("free_text", "identity"),
+    ("detached", "format"),
 ])
 def test_reject_unsafe_and_ambiguous_inputs(tmp_path, case, reason):
     rows, _ = cohort(tmp_path, 2)
@@ -137,6 +138,11 @@ def test_reject_unsafe_and_ambiguous_inputs(tmp_path, case, reason):
         change_file(tmp_path / row["ct"], modify=lambda a: np.full_like(a, np.nan))
     elif case == "escape":
         row["mask"] = "../private.nrrd"
+    elif case == "detached":
+        path = tmp_path / row["ct"]
+        header, payload = path.read_bytes().split(b"\n\n", 1)
+        path.write_bytes(header + b"\n  data file: unlisted.raw\n\n")
+        (tmp_path / "unlisted.raw").write_bytes(payload)
     elif case == "free_text":
         row["study_id"] = "=password()"
     else:

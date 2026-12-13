@@ -5,6 +5,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from urllib.parse import urlsplit
 import json
+import sys
 from io import BytesIO
 
 from PIL import Image, ImageCms
@@ -14,6 +15,16 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = spec_from_file_location("build_manual_site", ROOT / "scripts/build_manual_site.py")
 SITE = module_from_spec(SPEC)
 SPEC.loader.exec_module(SITE)
+
+
+def test_site_index_works_without_desktop_packages(monkeypatch):
+    # A developer checkout may already have the desktop application installed.
+    for name in ("voxplane", "voxplane.core.manual_index", "isotome_core"):
+        monkeypatch.setitem(sys.modules, name, None)
+    site = module_from_spec(SPEC)
+    SPEC.loader.exec_module(site)
+    assert site.section_id({"id": "import"}, 0) == "import"
+    assert site.section_id({}, 1) == "step-2"
 
 
 class Links(HTMLParser):

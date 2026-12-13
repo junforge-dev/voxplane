@@ -7,9 +7,9 @@ import hashlib
 import html
 import json
 import re
+import runpy
 import shutil
 import struct
-import sys
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -19,8 +19,12 @@ from PIL import Image, ImageSequence
 
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-from voxplane.core.manual_index import chapter_neighbors, section_id, section_records
+# Pages uses the same pure index as the desktop manual. Importing the desktop
+# package would also register translations and require the imaging kernel.
+_index = runpy.run_path(str(ROOT / "src/voxplane/core/manual_index.py"))
+chapter_neighbors = _index["chapter_neighbors"]
+section_id = _index["section_id"]
+section_records = _index["section_records"]
 
 ASSETS = ROOT / "src/voxplane/qml/assets"
 HELP = ASSETS / "help"

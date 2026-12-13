@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/manual-pages.yml"
       - "scripts/build_manual_site.py"
+      - "src/voxplane/core/manual_index.py"
       - "docs/manual-site/**"
       - "src/voxplane/qml/assets/help/**"
       - "src/voxplane/qml/assets/languages/**"

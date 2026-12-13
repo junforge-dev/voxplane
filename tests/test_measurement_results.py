@@ -466,6 +466,7 @@ def test_report_verifies_offscreen_analyses_before_writing(
     import numpy as np
     import pydicom
     from PySide6.QtPdf import QPdfDocument
+    from shiboken6 import delete
     from voxplane.core.dicom_loader import DicomLoader
 
     app, series = point_source_app
@@ -507,10 +508,14 @@ def test_report_verifies_offscreen_analyses_before_writing(
         text = target.read_text('utf-8-sig')
     else:
         doc = QPdfDocument()
-        assert doc.load(str(target)) == QPdfDocument.Error.None_
-        assert doc.pageCount() == (3 if include_images else 1)
-        text = " ".join(doc.getAllText(i).text() for i in range(doc.pageCount()))
-        doc.close()
+        try:
+            assert doc.load(str(target)) == QPdfDocument.Error.None_
+            assert doc.pageCount() == (3 if include_images else 1)
+            text = " ".join(doc.getAllText(i).text() for i in range(doc.pageCount()))
+        finally:
+            # Qt can keep the file locked on Windows until the reader is destroyed.
+            doc.close()
+            delete(doc)
     assert 'MTF50' in text and 'FWHM' in text and 'PRIVATE-ID' not in text
     before = target.read_bytes()
 

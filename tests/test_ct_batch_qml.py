@@ -98,15 +98,17 @@ def test_workspace_prepare_pause_cancel_restore_retry(sidebar_scene, tmp_path, m
     rows, expected = cohort(tmp_path, 3)
     manifest = tmp_path / "batch.csv"
     write_manifest(manifest, rows)
-    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path))
+    output = tmp_path / "export"
+    output.mkdir()
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(output))
     (ctl.root / "selections").mkdir(parents=True)
     assert ctl.prepareSelection(lambda cancel: manifest)
     wait_until(lambda: not ctl.busy and ctl.stateSnapshot["manifest"] == str(manifest))
     opened = []
     monkeypatch.setattr("voxplane.ui.controller.ct_batch_controller.QDesktopServices.openUrl",
-                        lambda url: opened.append(url.toLocalFile()) or True)
+                        lambda url: opened.append(Path(url.toLocalFile())) or True)
     click(window, find(window, "batchCopies"))
-    assert opened == [str(ctl.root / "selections")]
+    assert opened == [ctl.root / "selections"]
     click(window, find(window, "batchOutput"))
     click(window, find(window, "batchPreflight"))
     wait_until(lambda: ctl.stateSnapshot["canRun"])
@@ -126,7 +128,7 @@ def test_workspace_prepare_pause_cancel_restore_retry(sidebar_scene, tmp_path, m
     assert "1/3" in find(window, "batchStatus").property("text")
     click(window, find(window, "batchCancel"))
     wait_until(lambda: ctl.stateSnapshot["status"] == "cancelled")
-    assert not list(tmp_path.glob("CT-*"))
+    assert not list(output.iterdir())
     monkeypatch.setattr(queue, "statistics", stats)
     click(window, find(window, "batchRecover"))
     wait_until(lambda: ctl.stateSnapshot["canRun"])

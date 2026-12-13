@@ -83,6 +83,8 @@ def test_ten_against_single_region_and_export_privacy(tmp_path):
 
 
 def test_hundred_force_exit_resume_and_compare(tmp_path):
+    output = tmp_path / "export"
+    output.mkdir()
     rows, expected = cohort(tmp_path, 100)
     expected = {key: value for key, value in expected.items() if int(key[0][1:]) <= 90}
     extra = [r for r in rows if int(r["study_id"][1:]) > 90 and r["region_id"] == "R001" and r["phase"] == "0"]
@@ -110,14 +112,14 @@ root = Path(sys.argv[1])
 def kill(event):
     if event.get('done') == 47:
         os._exit(77)
-execute(preflight(root / 'study.csv'), root / 'recovery', root, progress=kill)
+execute(preflight(root / 'study.csv'), root / 'recovery', root / 'export', progress=kill)
 """
     assert subprocess.run([sys.executable, "-c", code, str(tmp_path)], timeout=60).returncode == 77
-    assert not list(tmp_path.glob("CT-*"))
+    assert not list(output.iterdir())
     assert len(list((tmp_path / "recovery/tasks").glob("*.json"))) == 47
-    resumed = queue.execute(queue.preflight(manifest), tmp_path / "recovery", tmp_path)
+    resumed = queue.execute(queue.preflight(manifest), tmp_path / "recovery", output)
     assert resumed.reused == 47
-    uninterrupted = queue.execute(plan, tmp_path / "fresh", tmp_path)
+    uninterrupted = queue.execute(plan, tmp_path / "fresh", output)
     assert resumed.rows == uninterrupted.rows and resumed.failures == uninterrupted.failures
     verify(resumed.output, expected)
     for name in ("statistics.csv", "failures.csv", "dictionary.csv"):
@@ -158,6 +160,8 @@ def test_reject_unsafe_and_ambiguous_inputs(tmp_path, case, reason):
 
 
 def test_pause_cancel_recover_and_retry_only_failure(tmp_path, monkeypatch):
+    output = tmp_path / "export"
+    output.mkdir()
     rows, expected = cohort(tmp_path, 3)
     manifest, root = tmp_path / "a.csv", tmp_path / "local"
     write_manifest(manifest, rows)
@@ -174,9 +178,9 @@ def test_pause_cancel_recover_and_retry_only_failure(tmp_path, monkeypatch):
     thread = Thread(target=stop)
     thread.start()
     with pytest.raises(InterruptedError):
-        queue.execute(plan, root, tmp_path, progress=progress, cancel=cancel, pause=pause)
+        queue.execute(plan, root, output, progress=progress, cancel=cancel, pause=pause)
     thread.join()
-    assert stopped.is_set() and not list(tmp_path.glob("CT-*"))
+    assert stopped.is_set() and not list(output.iterdir())
 
     original = queue.statistics
     def flaky(inputs):
@@ -184,7 +188,7 @@ def test_pause_cancel_recover_and_retry_only_failure(tmp_path, monkeypatch):
             raise RuntimeError("SENSITIVE_NAME")
         return original(inputs)
     monkeypatch.setattr(queue, "statistics", flaky)
-    partial = queue.execute(plan, root, tmp_path)
+    partial = queue.execute(plan, root, output)
     assert len(partial.rows) == 2 and partial.reused == 1
     assert [f.reason for f in partial.failures] == ["calculation"]
     assert "SENSITIVE_NAME" not in (partial.output / "failures.csv").read_text()
@@ -193,7 +197,7 @@ def test_pause_cancel_recover_and_retry_only_failure(tmp_path, monkeypatch):
         called.append(inputs.volume.series_uid)
         return original(inputs)
     monkeypatch.setattr(queue, "statistics", track)
-    retried = queue.execute(plan, root, tmp_path, retry=partial)
+    retried = queue.execute(plan, root, output, retry=partial)
     assert retried.reused == 2 and called == ["1.2.840.55555.2"]
     verify(retried.output, expected)
 
@@ -336,6 +340,8 @@ def test_conflicts_do_not_fall_back_to_first_row(tmp_path):
 
 
 def test_failed_checkpoint_and_failed_export_recover_without_partial_table(tmp_path, monkeypatch):
+    output = tmp_path / "export"
+    output.mkdir()
     rows, expected = cohort(tmp_path, 3)
     manifest, root = tmp_path / "a.csv", tmp_path / "local"
     write_manifest(manifest, rows)
@@ -351,7 +357,7 @@ def test_failed_checkpoint_and_failed_export_recover_without_partial_table(tmp_p
             raise OSError("out of space")
         atomic_write(path, data)
     monkeypatch.setattr(queue, "atomic_write", fail_once)
-    partial = queue.execute(plan, root, tmp_path)
+    partial = queue.execute(plan, root, output)
     assert [f.reason for f in partial.failures] == ["calculation"] and len(partial.rows) == 2
     def fail_export(path, data):
         if path.name == "statistics.csv":
@@ -359,12 +365,11 @@ def test_failed_checkpoint_and_failed_export_recover_without_partial_table(tmp_p
         atomic_write(path, data)
     monkeypatch.setattr(queue, "atomic_write", fail_export)
     with pytest.raises(PermissionError):
-        queue.execute(plan, root, tmp_path, retry=partial)
-    assert list(tmp_path.glob("CT-*")) == [partial.output]
-    assert not list(tmp_path.glob(".vp-ct-*"))
+        queue.execute(plan, root, output, retry=partial)
+    assert list(output.iterdir()) == [partial.output]
     monkeypatch.setattr(queue, "atomic_write", atomic_write)
     monkeypatch.setattr(queue, "statistics", lambda _: pytest.fail("unexpected recompute"))
-    run = queue.execute(queue.preflight(manifest, root=root), root, tmp_path)
+    run = queue.execute(queue.preflight(manifest, root=root), root, output)
     assert run.reused == 3 and not run.failures
     verify(run.output, expected)
 

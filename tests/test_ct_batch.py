@@ -127,7 +127,7 @@ execute(preflight(root / 'study.csv'), root / 'recovery', root, progress=kill)
 @pytest.mark.parametrize("case,reason", [
     ("phase", "source"), ("series_uid", "source"), ("region_id", "source"), ("mask_revision", "source"),
     ("binary", "binary"), ("nan", "samples"), ("escape", "path"), ("free_text", "identity"),
-    ("detached", "format"),
+    ("detached", "format"), ("indented_detached", "format"),
 ])
 def test_reject_unsafe_and_ambiguous_inputs(tmp_path, case, reason):
     rows, _ = cohort(tmp_path, 2)
@@ -138,10 +138,11 @@ def test_reject_unsafe_and_ambiguous_inputs(tmp_path, case, reason):
         change_file(tmp_path / row["ct"], modify=lambda a: np.full_like(a, np.nan))
     elif case == "escape":
         row["mask"] = "../private.nrrd"
-    elif case == "detached":
+    elif case in ("detached", "indented_detached"):
         path = tmp_path / row["ct"]
         header, payload = path.read_bytes().split(b"\n\n", 1)
-        path.write_bytes(header + b"\n  data file: unlisted.raw\n\n")
+        indent = "  " if case == "detached" else "\u00a0"
+        path.write_bytes(header + f"\n{indent}data file: unlisted.raw\n\n".encode())
         (tmp_path / "unlisted.raw").write_bytes(payload)
     elif case == "free_text":
         row["study_id"] = "=password()"
@@ -219,6 +220,81 @@ def test_revalidate_frozen_inputs_receipts_versions_and_manifest(tmp_path, monke
     assert queue.execute(queue.preflight(manifest), root, tmp_path).reused == 1
     monkeypatch.setattr(queue, "STATISTICS", "v2")
     assert queue.execute(queue.preflight(manifest), root, tmp_path).reused == 0
+
+
+def test_adjacent_masks_share_only_the_ct_decode_within_each_pass(tmp_path, monkeypatch):
+    from voxplane.application import ct_batch
+    rows, expected = cohort(tmp_path, 5)
+    manifest = tmp_path / "study.csv"
+    write_manifest(manifest, rows)
+    reads = []
+
+    def track(path):
+        reads.append(path.name)
+        return read_nrrd(path)
+
+    monkeypatch.setattr(ct_batch, "read_nrrd", track)
+    plan = queue.preflight(manifest)
+    shared = rows[-3]["ct"]
+    assert shared == rows[-2]["ct"] and shared != rows[-1]["ct"]
+    assert reads.count(shared) == 1
+    run = queue.execute(plan, tmp_path / "local", tmp_path)
+    verify(run.output, expected)
+    assert reads.count(shared) == 2
+    assert all(reads.count(row["mask"]) == 2 for row in rows)
+    assert reads.count(rows[-1]["ct"]) == 2
+
+
+def test_recheck_shared_ct_bytes_even_with_same_path_size_and_timestamp(tmp_path):
+    rows, _ = cohort(tmp_path, 5)
+    manifest = tmp_path / "study.csv"
+    write_manifest(manifest, rows[-3:-1])
+    plan = queue.preflight(manifest)
+    root = tmp_path / "local"
+    assert len(queue.execute(plan, root, tmp_path).rows) == 2
+    path = tmp_path / rows[-3]["ct"]
+    before = path.stat()
+    content = path.read_bytes()
+    changed = content.replace(b"1.2.840.55555.5", b"1.2.840.55555.6", 1)
+    assert changed != content and len(changed) == len(content)
+
+    def replace_after_first(event):
+        if event.get("done") == 1:
+            path.write_bytes(changed)
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    run = queue.execute(plan, root, tmp_path, progress=replace_after_first)
+    assert run.reused == 1
+    assert [row["region_id"] for row in run.rows] == ["R001"]
+    assert [(f.line, f.reason) for f in run.failures] == [(3, "source")]
+
+
+def test_ct_changed_while_decoding_does_not_enter_the_cache(tmp_path, monkeypatch):
+    from voxplane.application import ct_batch
+    rows, _ = cohort(tmp_path, 5)
+    manifest = tmp_path / "study.csv"
+    write_manifest(manifest, rows[-3:-1])
+    shared = tmp_path / rows[-3]["ct"]
+    original = shared.read_bytes()
+    calls = []
+
+    def mutate_once(path):
+        result = read_nrrd(path)
+        if path == shared:
+            calls.append(path)
+            if len(calls) == 1:
+                shared.write_bytes(original[:-1])
+        return result
+
+    def restore(event):
+        if event["checked"] == 1:
+            shared.write_bytes(original)
+
+    monkeypatch.setattr(ct_batch, "read_nrrd", mutate_once)
+    plan = queue.preflight(manifest, progress=restore)
+    assert [(i.line, i.reason) for i in plan.issues] == [(2, "changed")]
+    assert [job.region.region_id for job in plan.jobs] == ["R002"]
+    assert len(calls) == 2
 
 
 def test_real_radiomics_independent_feature_failure_and_reuse(tmp_path):

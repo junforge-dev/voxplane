@@ -21,7 +21,7 @@ from isotome_ai.radiomics_bridge import FEATURES, PRESET, SETTINGS
 from isotome_core.utils import atomic_write
 
 from voxplane import __version__
-from .ct_batch import (InputError, Inputs, Issue, Region, csv_bytes, digest, load_region,
+from .ct_batch import (CtReader, InputError, Inputs, Issue, Region, csv_bytes, digest, load_region,
                        read_manifest, statistics)
 
 STATISTICS = "native-mask-v1"
@@ -156,10 +156,11 @@ def preflight(manifest, *, features=False, tools_root=None, python=None, root=No
             raise
         except Exception:
             pass  # Explicitly block execution until installed or deselected.
+    reader = CtReader(rows)
     for index, row in enumerate(rows):
         _check(cancel)
         try:
-            data = load_region(row, cancel.is_set)
+            data = load_region(row, cancel.is_set, reader=reader)
             if not sample:
                 key = digest(data.fingerprint, "statistics", _stats_parameters())
                 cached = _checkpoint(Path(root) / "tasks" / f"{key}.json", key, "statistics") if root else None
@@ -287,6 +288,7 @@ def execute(plan: Plan, root, output, *, cancel=None, pause=None, progress=lambd
     params = plan.parameters
     done = cases = reused = 0
     requested = {(f.line, f.task) for f in retry.failures} if retry else set()
+    reader = CtReader(job.region for job in plan.jobs)
     for job in plan.jobs:
         region = job.region
         data = None
@@ -303,7 +305,7 @@ def execute(plan: Plan, root, output, *, cancel=None, pause=None, progress=lambd
             progress(dict(study=region.study_id, task=task))
             if data is None and not error:
                 try:
-                    data = load_region(region, cancel.is_set)
+                    data = load_region(region, cancel.is_set, reader=reader)
                     if data.fingerprint != job.fingerprint:
                         error = "changed"
                 except InterruptedError:

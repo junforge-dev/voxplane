@@ -10,6 +10,7 @@ import csv
 from dataclasses import dataclass
 from hashlib import sha256
 import io
+from itertools import pairwise
 import json
 import math
 from pathlib import Path
@@ -20,7 +21,7 @@ import numpy as np
 from isotome_ai import ct_radiomics
 from isotome_ai.local_segmentation import same_grid
 from isotome_core.mpr_voi import evaluate_voi
-from isotome_core.nrrd_exchange import read_nrrd, write_nrrd
+from isotome_core.nrrd_exchange import DEFAULT_EXCHANGE_LIMITS, read_nrrd, write_nrrd
 from isotome_core.segmentation_masks import evaluate_mask
 from isotome_core.utils import atomic_write
 
@@ -188,11 +189,67 @@ def _attached(path):
     # A detached NRRD can name a second file which is absent from the manifest.
     with path.open("rb") as stream:
         for line in iter(lambda: stream.readline(1024**2 + 1), b""):
-            if stream.tell() > 1024**2 or line.lstrip().lower().startswith((b"data file:", b"datafile:")):
+            # Match the decoder's Unicode whitespace handling.
+            field = line.decode("utf-8").strip()
+            if stream.tell() > 1024**2 or field.lower().startswith(("data file:", "datafile:")):
                 raise InputError("format")
-            if not line.strip():
+            if not field:
                 break
     return read_nrrd(path)
+
+
+class CtReader:
+    """Keep at most one decoded CT, for adjacent masks in a single pass."""
+
+    def __init__(self, regions):
+        self._shared = {a.ct for a, b in pairwise(regions) if a.ct == b.ct}
+        self._key = self._cached = None
+
+    @staticmethod
+    def _stamp(path):
+        s = path.stat()
+        return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+
+    @staticmethod
+    def _decode(path):
+        image, affine, header = _attached(path)
+        # The decoder returns a read-only view of an immutable pixel buffer.
+        return image, affine, header, _array_digest(image)
+
+    def read(self, path, cancelled):
+        if self._key is not None and self._key[0] != path:
+            self._key = self._cached = None
+        if path not in self._shared:
+            return self._decode(path)
+        if not path.is_file():
+            raise InputError("missing")
+        # Do not trust a timestamp or a previous receipt. Hash the whole
+        # attached file again, including its header, before reusing pixels.
+        before = self._stamp(path)
+        if before[2] > DEFAULT_EXCHANGE_LIMITS.max_uncompressed_bytes:
+            self._key = self._cached = None
+            return self._decode(path)
+        checksum = sha256()
+        with path.open("rb") as stream:
+            remaining = before[2]
+            while remaining:
+                if cancelled():
+                    raise InterruptedError()
+                block = stream.read(min(remaining, 1024**2))
+                if not block:
+                    raise InputError("changed")
+                checksum.update(block)
+                remaining -= len(block)
+        key = (path, checksum.digest())
+        if key != self._key:
+            self._key = self._cached = None
+            decoded = self._decode(path)
+        else:
+            decoded = self._cached
+        if self._stamp(path) != before:
+            raise InputError("changed")
+        self._key, self._cached = key, decoded
+        return decoded
 
 
 @dataclass
@@ -202,8 +259,8 @@ class Inputs:
     fingerprint: str
 
 
-def load_region(row: Region, cancelled=lambda: False):
-    image, affine, source = _attached(row.ct)
+def load_region(row: Region, cancelled=lambda: False, *, reader=None):
+    image, affine, source, image_digest = (reader or CtReader(())).read(row.ct, cancelled)
     if cancelled():
         raise InterruptedError()
     labels, mask_affine, mask_info = _attached(row.mask)
@@ -228,7 +285,7 @@ def load_region(row: Region, cancelled=lambda: False):
     if not np.isfinite(image[selected][mask]).all():
         raise InputError("samples")
     identity = digest(row.public(), row.mask_revision, image.dtype.str, image.shape, affine.tolist(),
-                      mask_affine.tolist(), _array_digest(image), _array_digest(labels))
+                      mask_affine.tolist(), image_digest, _array_digest(labels))
     volume = SimpleNamespace(series_uid=row.series_uid, modality_pixels=image,
                              geometry=SimpleNamespace(voxel_to_patient=affine),
                              pixel_value_meta=SimpleNamespace(unit="HU"), fingerprint=identity)

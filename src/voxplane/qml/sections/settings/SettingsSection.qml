@@ -70,7 +70,7 @@ Rectangle {
         }
         Text {
             Layout.fillWidth: true
-            visible: !root.collapsed && root.description.length > 0
+            visible: !root.collapsed && root.description.length > 0 && (root.Window.window?.height ?? 900) >= 720
             text: root.description.split("\n")[0]
             textFormat: Text.PlainText
             wrapMode: Text.Wrap

@@ -15,7 +15,11 @@ Rectangle {
     readonly property bool ready: previewImage.status === Image.Ready
     readonly property int contentMargin: 8
     readonly property real imageRatio: previewImage.sourceSize.width > 0 ? previewImage.sourceSize.height / previewImage.sourceSize.width : .6
-    implicitHeight: kind === "report" ? Math.max(360, Math.min(860, (Window.window?.height ?? 900)-300))
+    readonly property bool compact: (Window.window?.height ?? 900) < 720
+    property bool expanded: false
+    readonly property bool collapsed: compact && !expanded
+    implicitHeight: collapsed ? previewHeader.implicitHeight + 2 * contentMargin
+        : kind === "report" ? Math.max(360, Math.min(860, (Window.window?.height ?? 900)-300))
         : Math.max(0, width - 2 * contentMargin) * imageRatio
           + previewHeader.implicitHeight + previewCaption.implicitHeight + previewHint.implicitHeight + 24 + 2 * contentMargin
     color: Theme.panelBackgroundStrong
@@ -71,7 +75,22 @@ Rectangle {
         RowLayout {
             id: previewHeader
             Layout.fillWidth: true
-            Text { Layout.fillWidth: true; text: qsTrId("presetPreview.title"); color: Theme.textPrimary; font.bold: true }
+            Text {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: qsTrId("presetPreview.title")
+                wrapMode: Text.Wrap
+                color: Theme.textPrimary
+                font.bold: true
+            }
+            Components.AppButton {
+                objectName: "togglePresetPreview-" + root.kind
+                visible: root.compact
+                compact: true
+                iconName: root.collapsed ? "chevron-down" : "chevron-up"
+                Accessible.name: qsTrId(root.collapsed ? "common.expand" : "common.collapse")
+                onClicked: root.expanded = !root.expanded
+            }
             Components.AppButton {
                 objectName: "presetPreviewEnlarge-" + root.kind
                 text: qsTrId("presetPreview.enlarge")
@@ -80,13 +99,14 @@ Rectangle {
                 onClicked: enlarged.open()
             }
             Components.AppComboBox {
-                visible: root.kind === "initialDisplay"
+                visible: !root.collapsed && root.kind === "initialDisplay"
                 Layout.preferredWidth: 90
                 model: ["CT", "MR"]
                 onActivated: root.controller.setModality(currentText)
             }
         }
         Item {
+            visible: !root.collapsed
             Layout.fillWidth: true
             Layout.fillHeight: true
             Basic.ScrollView {
@@ -117,7 +137,7 @@ Rectangle {
             }
         }
         RowLayout {
-            visible: root.controller.pages.length > 1
+            visible: !root.collapsed && root.controller.pages.length > 1
             Layout.alignment: Qt.AlignHCenter
             Components.AppButton { text: "‹"; Accessible.name: qsTrId("presetPreview.previous"); enabled: root.pageIndex > 0; onClicked: root.pageIndex-- }
             Text { text: (root.pageIndex+1) + " / " + root.controller.pages.length; color: Theme.textPrimary }
@@ -125,6 +145,7 @@ Rectangle {
         }
         Text {
             id: previewCaption
+            visible: !root.collapsed
             Layout.fillWidth: true
             text: root.controller.caption
             textFormat: Text.PlainText
@@ -133,6 +154,7 @@ Rectangle {
         }
         Text {
             id: previewHint
+            visible: !root.collapsed
             Layout.fillWidth: true
             text: qsTrId(root.kind === "report" ? "presetPreview.reportHint" : root.kind === "initialDisplay" ? "initialDisplay.previewHint" : "presetPreview.imageHint")
             color: Theme.textMuted

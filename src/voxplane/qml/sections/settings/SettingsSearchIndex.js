@@ -1,4 +1,37 @@
 .pragma library
+
+// Stable local object names, independent of the current language pack.
+var tasks = [
+    { terms: ["ww", "窗宽", "窗宽窗位", "window width", "largura da janela", "largura de janela"],
+      category: "window", control: "windowTemplateWidth", label: "text.0780" },
+    { terms: ["wl", "窗位", "window level", "nível da janela", "nível de janela"],
+      category: "window", control: "windowTemplateCenter", label: "text.0781" },
+    { terms: ["小数位", "小数位数", "精度", "测量精度", "decimal", "decimal places", "precision", "casas decimais", "precisão"],
+      category: "measurement", control: "setting-measurement-decimalPlaces", label: "measurement.precision" },
+    { terms: ["pet", "pet 色表", "pet 伪彩", "pet lut", "pet color map", "mapa de cores pet"],
+      category: "colormap", control: "colorMapModality-pet", label: "text.0776" },
+    { terms: ["lut", "色表", "伪彩", "color map", "mapa de cores"],
+      category: "colormap", control: "colorMapModality-gray", label: "text.0775" },
+    { terms: ["融合层", "fusion layer", "camada de fusão"],
+      category: "colormap", control: "colorMapModality-fusion", label: "palette.fusion" },
+    { terms: ["姓名", "隐藏姓名", "屏幕", "patient name", "name", "nome", "nome do paciente"],
+      category: "privacy", control: "privacyHideIdentity", label: "privacy.hideIdentity" },
+    { terms: ["mtf"], category: "services", control: "setting-services-mtfFrequencyUnit", label: "mtf.frequencyUnit" },
+    { terms: ["fwhm"], category: "services", control: "setting-services-rampThicknessAngle", label: "ramp.conversion" }
+]
+var privacyTerms = ["匿名", "脱敏", "匿名化", "匿名导出", "anonymize", "anonymous", "anonymization",
+                    "anonimizar", "anônimo", "anonimização", "anônima"]
+var identityTerms = ["姓名", "patient name", "name", "nome", "nome do paciente"]
+tasks.push({terms: privacyTerms.concat(identityTerms), category: "export",
+            control: "viewportExportAnonymous", label: "screenshot.anonymous"})
+tasks.push({terms: privacyTerms.concat(identityTerms), category: "report",
+            control: "reportOption_anonymous", label: "report.anonymous"})
+
+function results(query) {
+    if (!query) return []
+    return tasks.filter(task => task.terms.includes(query))
+}
+
 // Searchable translated settings labels, including controls in nested pages.
 var labels = {
     "initialDisplay": ["initialDisplay.title", "initialDisplay.zoom", "initialDisplay.pixel", "initialDisplay.fit", "initialDisplay.windowMode", "initialDisplay.ctPreset", "initialDisplay.mrPreset"],
@@ -148,6 +181,7 @@ var labels = {
         "text.0893"
     ],
     "export": [
+        "screenshot.anonymous", "screenshot.scope", "screenshot.overlays",
         "screenshot.settingsTitle", "preset.choose", "preset.saveAs", "preset.defaultsHint",
         "export.defaultLocation",
         "text.0653",

@@ -14,6 +14,9 @@ Rectangle {
     property var pacsController: null
     property var documentController: null
     property var settingsController: null
+    // Loader recreates utility pages on every tab switch. Keep UI navigation
+    // local to this window and out of the preference/workspace documents.
+    readonly property var settingsNavigation: ({ positions: {}, query: "" })
     required property var viewportController
     required property var currentTabAllViewports
     property bool canMaximizeViewport: false
@@ -157,6 +160,7 @@ Rectangle {
                     // dependencies until that page is actually opened.
                     if (type === "settings") {
                         setSource(Qt.resolvedUrl("../settings/SettingsPage.qml"), {
+                            navigation: centerPanel.settingsNavigation,
                             pacsController: Qt.binding(() => centerPanel.pacsController),
                             settingsController: Qt.binding(() => centerPanel.settingsController),
                             workspaceController: Qt.binding(() => centerPanel.workspaceController)

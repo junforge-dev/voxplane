@@ -67,12 +67,12 @@ def test_settings_navigation_exposes_scroll_and_reaches_last_category(sidebar_sc
     for _ in range(4):
         QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, track)
         QTest.qWait(30)
-    entry = find(window, 'settingsCategory-ai')
+    entry = find(window, 'settingsCategory-services')
     nav = find(window, 'settingsCategoryScroll')
     point = entry.mapToItem(nav, QPointF(entry.width() / 2, entry.height() / 2))
     assert 0 <= point.y() <= nav.height()
     click(window, entry)
-    assert app.settingsController.activeCategory == 'ai'
+    assert app.settingsController.activeCategory == 'services'
     assert not warnings, warnings
 
 

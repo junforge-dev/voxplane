@@ -13,7 +13,69 @@ Item {
     property string resetHint: ""
     property string shortcutFilter: ""
     readonly property var resetButton: content.item?.focusedResetButton ?? categoryReset
-    onCategoryChanged: resetDialog.close()
+    property var positions: ({})
+    property string pendingControl: ""
+    property string scrollCategory: ""
+    readonly property string scopeText: ({
+        appearance: qsTrId("settings.scope.appearance"),
+        initialDisplay: qsTrId("settings.scope.next"),
+        window: qsTrId("settings.scope.window"),
+        colormap: qsTrId("settings.scope.palette"),
+        privacy: qsTrId("settings.scope.privacy"),
+        export: qsTrId("settings.scope.nextExport"),
+        report: qsTrId("settings.scope.nextExport"),
+        services: qsTrId("settings.scope.calculate"),
+        workspace: qsTrId("settings.scope.workspace"),
+        ai: qsTrId("settings.scope.ai")
+    })[category] ?? qsTrId("settings.scope.immediate")
+
+    onCategoryChanged: {
+        pendingControl = ""
+        resetDialog.close()
+    }
+
+    function findControl(item, name) {
+        if (!item) return null
+        if (item.objectName === name) return item
+        for (const child of item.children) {
+            const result = findControl(child, name)
+            if (result) return result
+        }
+        return null
+    }
+
+    function revealControl(name) {
+        pendingControl = name
+        if (category === "colormap" && content.item)
+            content.item.modality = name.split("-")[1]
+        const control = findControl(content.item, name)
+        for (let p = control?.parent; p && p !== content; p = p.parent)
+            if (p instanceof SettingsSection) p.expand()
+        restore.restart()
+    }
+
+    // Wait for the new Loader and any expanded section to have real bounds.
+    Timer {
+        id: restore
+        interval: 35
+        onTriggered: {
+            const flick = scroll.contentItem
+            const control = page.pendingControl ? page.findControl(content.item, page.pendingControl) : null
+            const y = control ? control.mapToItem(flick.contentItem, 0, 0).y - (flick.height - control.height) / 2
+                              : page.positions[page.category] ?? 0
+            flick.contentY = Math.max(0, Math.min(y, flick.contentHeight - flick.height))
+            page.scrollCategory = page.category
+            if (control?.visible) control.forceActiveFocus(Qt.TabFocusReason)
+            page.pendingControl = ""
+        }
+    }
+    Connections {
+        target: scroll.contentItem
+        function onContentYChanged() {
+            if (page.visible && page.scrollCategory === page.category && !restore.running)
+                page.positions[page.category] = Math.max(0, scroll.contentItem.contentY)
+        }
+    }
     function requestReset(section, title) {
         resetDialog.section = section
         resetDialog.sectionTitle = title
@@ -81,8 +143,15 @@ Item {
         spacing: 10
         RowLayout {
             Layout.fillWidth: true
-            Text { Layout.fillWidth: true; text: page.title; color: Theme.textPrimary; font.pixelSize: 18; font.bold: true }
-            Text { text: qsTrId("text.0842"); color: Theme.textSubtle; font.pixelSize: 11 }
+            Text {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: page.title
+                wrapMode: Text.Wrap
+                color: Theme.textPrimary
+                font.pixelSize: 18
+                font.bold: true
+            }
             Components.AppButton {
                 id: categoryReset
                 objectName: "resetDisplaySettings"
@@ -92,7 +161,14 @@ Item {
                 onClicked: page.requestReset(page.category === "export" ? "screenshot" : page.category, page.title)
             }
         }
-        Item { Layout.fillWidth: true; Layout.preferredHeight: 2 }
+        Text {
+            objectName: "settingsScope"
+            Layout.fillWidth: true
+            text: page.scopeText
+            color: Theme.textSecondary
+            wrapMode: Text.Wrap
+            font.pixelSize: 12
+        }
         Text {
             objectName: "settingsError"
             Layout.fillWidth: true
@@ -114,6 +190,13 @@ Item {
             Loader {
                 id: content
                 objectName: "settingsCategoryContent"
+                onLoaded: {
+                    restore.stop()
+                    page.scrollCategory = ""
+                    scroll.contentItem.contentY = 0
+                    if (page.positions[page.category] > 0) restore.restart()
+                    else page.scrollCategory = page.category
+                }
                 width: Math.min(scroll.availableWidth, ["export", "report", "initialDisplay"].includes(page.category) ? 1500 : ["window", "services", "ai"].includes(page.category) ? 760 : 1000)
                 sourceComponent: ({initialDisplay: initialDisplayPage, input: inputPage, privacy: privacyPage, colormap: colorsPage, window: windowsPage, crosshair: crosshairPage,
                     corners: cornersPage, scale: scalePage, measurement: measurementPage, roi: roiPage,

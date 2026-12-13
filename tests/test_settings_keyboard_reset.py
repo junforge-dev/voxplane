@@ -45,12 +45,13 @@ def test_navigation_reveals_keyboard_focus_and_external_selection(sidebar_scene,
     assert any(category['key'] == 'initialDisplay' for category in categories)
     for _ in range(steps):
         QTest.keyClick(window, Qt.Key_Tab)
-    last = find(window, 'settingsCategory-ai')
+    assert len(set(item["group"] for item in categories if "group" in item)) == 7
+    last = find(window, 'settingsCategory-services')
     scroll = find(window, 'settingsCategoryScroll')
     assert last.hasActiveFocus()
     wait_until(lambda: fully_visible(last, scroll))
     QTest.keyClick(window, Qt.Key_Space)
-    assert app.settingsController.activeCategory == 'ai'
+    assert app.settingsController.activeCategory == 'services'
     assert window.grabWindow().save(str(tmp_path / 'keyboard-last-category.png'))
     for _ in range(steps):
         QTest.keyClick(window, Qt.Key_Backtab)
@@ -58,8 +59,8 @@ def test_navigation_reveals_keyboard_focus_and_external_selection(sidebar_scene,
     wait_until(lambda: fully_visible(first, scroll))
     # A settings link may select a category while focus remains elsewhere.
     find(window, 'settingsSearch').forceActiveFocus()
-    app.settingsController.selectCategory('services')
-    selected = find(window, 'settingsCategory-services')
+    app.settingsController.selectCategory('ai')
+    selected = find(window, 'settingsCategory-ai')
     wait_until(lambda: fully_visible(selected, scroll))
     window.resize(1150, 650)
     wait_until(lambda: fully_visible(selected, scroll))

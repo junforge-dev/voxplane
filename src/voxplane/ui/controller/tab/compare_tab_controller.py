@@ -54,7 +54,7 @@ class CompareStackViewportController(StackViewportController):
         return dict(scroll=state.slice_index, window=window, pan=(state.pan_x, state.pan_y),
                     zoom=state.zoom, rotate=state.rotation_degrees,
                     flip=(state.horizontal_flip, state.vertical_flip),
-                    pseudocolor=state.display_style, invert=state.inverted,
+                    pseudocolor=(state.display_style, self.colorMapFollowsDefault), invert=state.inverted,
                     viewport=state.display_settings)
 
     @Property(str, constant=True)
@@ -85,6 +85,7 @@ class CompareStackViewportController(StackViewportController):
     reset_all_view_state = display_command(StackViewportController.reset_all_view_state)
     applyTransformAction = Slot(str)(display_command(StackViewportController.applyTransformAction))
     applyColorMap = Slot(str)(display_command(StackViewportController.applyColorMap))
+    followColorMap = Slot()(display_command(StackViewportController.followColorMap))
     setViewportSetting = Slot(str, bool)(display_command(StackViewportController.setViewportSetting))
     setPetDisplayUpper = Slot(float)(display_command(StackViewportController.setPetDisplayUpper))
     setPetControlUpper = Slot(float)(display_command(StackViewportController.setPetControlUpper))
@@ -279,7 +280,11 @@ class CompareTabController(TabController):
                     target._state = replace(target._state, display_settings=values["viewport"])
                     target.viewportSettingsChanged.emit()
                 if "pseudocolor" in operations:
-                    target.applyColorMap(values["pseudocolor"].color_map)
+                    style, following = values["pseudocolor"]
+                    if following:
+                        target.followColorMap()
+                    else:
+                        target.applyColorMap(style.color_map)
                 if "window" in operations or "invert" in operations:
                     window = values["window"] if "window" in operations else target.display_values()["window"]
                     inverted = values["invert"] if "invert" in operations else target.inverted

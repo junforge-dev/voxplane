@@ -32,6 +32,7 @@ class SettingsController(QObject):
     categoryChanged = Signal()
     changed = Signal()
     sectionChanged = Signal(str)
+    colorMapDefaultsChanged = Signal(object)
     messageChanged = Signal()
 
     def __init__(self, parent=None, *, path=None):
@@ -258,7 +259,12 @@ class SettingsController(QObject):
             # Restore controls that optimistically changed before requesting a save.
             self.changed.emit()
             return False
+        previous = self._data["colormap"]
         self._data = candidate
+        if section == "colormap":
+            changes = {k: v for k, v in candidate[section].items() if v != previous[k]}
+            if changes:
+                self.colorMapDefaultsChanged.emit(changes)
         self._error("")
         self.changed.emit()
         self.sectionChanged.emit(section)

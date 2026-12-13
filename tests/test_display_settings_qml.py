@@ -151,7 +151,11 @@ def test_real_image_color_map_window_templates_and_mpr(scene, tmp_path):
     click(window, button)
     click(window, button)
     assert button.property('checked')
+    # Explicit choices survive even a same-modality change until the view opts in.
+    assert viewport.activeColorMap == 'cardiac' and viewport._image_revision == previous_revision
+    viewport.followColorMap()
     wait_until(lambda: viewport._image_revision > previous_revision)
+    assert viewport.activeColorMap == 'hotIron'
     image = app._image_provider._images[viewport.viewportId]
     assert any(image.pixelColor(x, 60).red() != image.pixelColor(x, 60).blue() for x in range(64))
     app.settingsController.saveWindowTemplate('', 'Custom', 1234, -456)

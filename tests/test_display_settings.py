@@ -199,7 +199,7 @@ def test_every_preference_survives_process_restart(tmp_path):
                    'rememberedFourDLayout': 'rows', 'settingsCollapsedGroups': ['measurement-cards', 'appearance-theme']},
         'export': {'directory': str(tmp_path), 'reportSoftwareName': 'QA Workstation'},
         'paletteList': {'favorites': ['hotIron', 'blackBody']},
-        'colormap': {'gray': 'bwInverse', 'pet': 'hotIron'},
+        'colormap': {'gray': 'bwInverse', 'pet': 'hotIron', 'fusion': 'cardiac'},
         'window': {'hidden': ['ct-lung'], 'custom': [dict(presetId='custom-restart', label='Restart',
                                                        width=900.0, center=-400.0, enabled=False)],
                    'favorites': ['ct-brain', 'custom-restart']},

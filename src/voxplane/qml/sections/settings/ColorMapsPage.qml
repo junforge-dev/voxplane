@@ -12,7 +12,8 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: 6
         Repeater {
-            model: [{key: "gray", title: qsTrId("text.0774")}, {key: "pet", title: "PET"}]
+            model: [{key: "gray", title: qsTrId("text.0774")}, {key: "pet", title: "PET"},
+                    {key: "fusion", title: qsTrId("palette.fusion")}]
             delegate: Components.AppButton {
                 required property var modelData
                 objectName: "colorMapModality-" + modelData.key
@@ -25,7 +26,8 @@ ColumnLayout {
         Item { Layout.fillWidth: true }
     }
     Repeater {
-        model: [{key: "gray", title: qsTrId("text.0775")}, {key: "pet", title: qsTrId("text.0776")}]
+        model: [{key: "gray", title: qsTrId("text.0775")}, {key: "pet", title: qsTrId("text.0776")},
+                {key: "fusion", title: qsTrId("palette.fusion")}]
         delegate: SettingsSection {
             id: group
             required property var modelData

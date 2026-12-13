@@ -368,7 +368,8 @@ class MprLayoutController(QObject):
                 if "_threshold_fraction" in record and offset:
                     threshold = source_upper * record["_threshold_fraction"] * ratio + offset
                     record["_threshold_fraction"] = min(max(threshold / upper, 0.), np.nextafter(1., 0.))
-        for key in ("_upper", "_threshold_fraction", "_opacity", "_palette"):
+        view.restore_volume_palette(record)
+        for key in ("_upper", "_threshold_fraction", "_opacity"):
             if key in record and hasattr(view, key):
                 setattr(view, key, record[key])
         self._pending_pet = {}
@@ -428,6 +429,7 @@ class MprLayoutController(QObject):
                if hasattr(view, key)} if view.volume is not None else {}
         if pet:
             meta = view.volume.pixel_value_meta
+            pet["colorMapFollowsDefault"] = view.colorMapFollowsDefault
             pet["scale"] = meta.scale_from_source
             if offset := getattr(meta, "offset_from_source", 0.0):
                 pet["offset"] = offset

@@ -47,6 +47,8 @@ class PetWorkspaceController(TabController):
         self._opacity = 0.5
         self._pet_color = "grayscale"
         self._fusion_color = "hotIron"
+        self._follow_pet = self._follow_fusion = True
+        self._committed_sources = (True, True)
         self._registration_active = False
         self._registration_changed = False
         self._latest = None
@@ -75,17 +77,39 @@ class PetWorkspaceController(TabController):
         self._locator_timer.setTimerType(Qt.PreciseTimer)
         self._locator_timer.timeout.connect(self._submit_locator)
         settings = self._tool_controller.settingsController
-        self._pet_color = "grayscale-inverted" if self.isFusion else settings.section("colormap")["pet"]
-        self._default_pet_color = self._pet_color
-        settings.sectionChanged.connect(self._preferences_changed)
+        self._palette_defaults = settings.section("colormap")
+        # Retain the legacy white PET/MIP background for the initial fusion
+        # layout. Subsequent explicit PET preference changes take precedence.
+        if self.isFusion and self._palette_defaults["pet"] == "grayscale":
+            self._palette_defaults["pet"] = "grayscale-inverted"
+        self._reset_palettes()
+        settings.colorMapDefaultsChanged.connect(self._palette_defaults_changed)
 
-    @Slot(str)
-    def _preferences_changed(self, section):
-        if section == "colormap":
-            self._pet_color = self._tool_controller.settingsController.section("colormap")["pet"]
-            self._default_pet_color = self._pet_color
+    def _reset_palettes(self):
+        self._follow_pet = self._follow_fusion = True
+        self._pet_color = self._palette_defaults["pet"]
+        self._fusion_color = self._palette_defaults["fusion"]
+
+    def _palette_defaults_changed(self, changes):
+        self._palette_defaults.update(changes)
+        previous = self._pet_color, self._fusion_color
+        if self._follow_pet and "pet" in changes:
+            self._pet_color = changes["pet"]
+        if self.isFusion and self._follow_fusion and "fusion" in changes:
+            self._fusion_color = changes["fusion"]
+        if previous != (self._pet_color, self._fusion_color):
             self.settingsChanged.emit()
             self.request_render()
+
+    def restore_palettes(self, record):
+        self._follow_pet = record.get("petFollowsDefault", "_pet_color" not in record) is True
+        self._follow_fusion = record.get("fusionFollowsDefault", "_fusion_color" not in record) is True
+        # A saved grayscale choice following a live PET change supersedes the
+        # inverted initialization of a newly created fusion layout.
+        if self.isFusion and self._follow_pet and record.get("_pet_color") == "grayscale":
+            self._palette_defaults["pet"] = self._tool_controller.settingsController.section("colormap")["pet"]
+        self._pet_color = self._palette_defaults["pet"] if self._follow_pet else record["_pet_color"]
+        self._fusion_color = self._palette_defaults["fusion"] if self._follow_fusion else record["_fusion_color"]
 
     def _create_tool_controller(self):
         self.pet_display = PetDisplayController(self)
@@ -295,6 +319,7 @@ class PetWorkspaceController(TabController):
             if not intermediate:
                 self._last_result = result
                 self._committed_request = request
+                self._committed_sources = self._follow_pet, self._follow_fusion
                 self._target_mpr_state = result.state
                 if self._mpr_layout is not None:
                     self._mpr_layout.accept_volume(result.pet_volume)
@@ -341,6 +366,7 @@ class PetWorkspaceController(TabController):
             self._opacity = request.opacity
             self._pet_color = request.pet_color_map
             self._fusion_color = request.fusion_color_map
+            self._follow_pet, self._follow_fusion = self._committed_sources
             for frame in self._last_result.frames:
                 v = self._viewport_dict[frame.viewport_id]
                 if isinstance(v, LinkedPetViewport):
@@ -505,21 +531,40 @@ class PetWorkspaceController(TabController):
             self.settingsChanged.emit()
             self.request_render()
 
+    @Property(bool, notify=settingsChanged)
+    def petFollowsDefault(self):
+        return self._follow_pet
+
+    @Property(bool, notify=settingsChanged)
+    def fusionFollowsDefault(self):
+        return self._follow_fusion
+
+    def _select_palette(self, fusion, value, follow):
+        from voxplane.core.color_maps import COLOR_MAPS
+        if value not in COLOR_MAPS or self._closed:
+            return
+        previous = self._fusion_color if fusion else self._pet_color
+        if fusion:
+            self._fusion_color, self._follow_fusion = value, follow
+        else:
+            self._pet_color, self._follow_pet = value, follow
+        self.settingsChanged.emit()
+        if value != previous:
+            self.request_render()
+        elif self._requested == self._committed_request:
+            self._committed_sources = self._follow_pet, self._follow_fusion
+
     @Slot(str)
     def setPetColorMap(self, value):
-        from voxplane.core.color_maps import COLOR_MAPS
-        if value in COLOR_MAPS and value != self._pet_color:
-            self._pet_color = value
-            self.settingsChanged.emit()
-            self.request_render()
+        self._select_palette(False, value, False)
 
     @Slot(str)
     def setFusionColorMap(self, value):
-        from voxplane.core.color_maps import COLOR_MAPS
-        if value in COLOR_MAPS and value != self._fusion_color:
-            self._fusion_color = value
-            self.settingsChanged.emit()
-            self.request_render()
+        self._select_palette(True, value, False)
+
+    @Slot(bool)
+    def followColorMap(self, fusion):
+        self._select_palette(fusion, self._palette_defaults["fusion" if fusion else "pet"], True)
 
     def synchronize_view(self, origin):
         if not self.isFusion or self._syncing or self._applying or origin.viewportRole == "mip":
@@ -672,6 +717,7 @@ class PetWorkspaceController(TabController):
 
     def _handle_tool_command(self, command):
         if command == "viewport:reset":
+            self._reset_palettes()
             self._target_mpr_state = self._initial_mpr_state
             self._ct_inverted = False
             if self._last_result and self._last_result.ct_volume:
@@ -698,8 +744,7 @@ class PetWorkspaceController(TabController):
         elif value == "window":
             self.pet_display.reset()
         elif value == "pseudocolor":
-            self._pet_color = self._default_pet_color
-            self._fusion_color = "hotIron"
+            self._reset_palettes()
             self.settingsChanged.emit()
             self.request_render()
         elif value == "fusion-blend":

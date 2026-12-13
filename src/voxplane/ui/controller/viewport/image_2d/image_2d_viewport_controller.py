@@ -12,13 +12,13 @@ from PySide6.QtCore import QObject, Signal, Slot, Property, QPointF, Qt
 from voxplane.ui.controller.viewport.point_click import PendingPointClick
 from voxplane.ui.controller.viewport.mouse_bindings import drag_interaction
 
-from voxplane.core.color_maps import COLOR_MAPS, apply_color_map
+from voxplane.core.color_maps import apply_color_map
 from voxplane.core.patient_orientation import (
     displayed_image_edge_labels,
 )
 from voxplane.model import TwoDViewType, ViewportState, ViewportConfig, RenderRequest, RenderResult, \
     WindowLevel, FrameDisplayMeta, InteractionType, Point, Offset, DragUpdateEvent, \
-    DisplayStyle, ViewportDisplaySettings, ViewportTransformAction, PointerPosition, ImagePoint, MeasurementKind, OperationStartContext, ToolType, \
+    ViewportDisplaySettings, ViewportTransformAction, PointerPosition, ImagePoint, MeasurementKind, OperationStartContext, ToolType, \
     PointerHoverContext
 from voxplane.model.interaction import InteractionResult, SliceIndexChange, WindowLevelChange, PanChange, \
     ZoomChange, WindowLevelContext, ScrollContext, PanContext, ZoomContext, MeasureContext
@@ -30,10 +30,7 @@ from voxplane.ui.controller.viewport.controller.overlay_presenter import Overlay
 from voxplane.ui.controller.viewport.controller.text_annotation_controller import (
     TextAnnotationController,
 )
-from voxplane.core.pseudocolor import (
-    COLOR_MAP_SPECS,
-    color_map_options,
-)
+from voxplane.core.pseudocolor import color_map_options
 from voxplane.ui.controller.viewport.operation.drag_operation import DragOperation
 from voxplane.ui.controller.viewport.operation.pan_operation import PanOperation
 from voxplane.ui.controller.viewport.operation.scroll_operation import ScrollOperation
@@ -44,7 +41,7 @@ from voxplane.ui.controller.viewport.operation.window_level_operation import (
 )
 from voxplane.ui.controller.viewport.operation.zoom_operation import ZoomOperation
 from voxplane.ui.controller.viewport.operation.rotation_operation import RotationOperation
-from voxplane.ui.controller.viewport.viewport_controller import ViewportController
+from .palette_viewport_controller import PaletteViewportController
 
 from voxplane.ui.controller.viewport.controller.pet_display_controller import PetDisplayController
 
@@ -58,14 +55,6 @@ MEASUREMENT_KINDS = {
     InteractionType.MEASURE_ELLIPSE: MeasurementKind.ELLIPSE,
     InteractionType.MEASURE_CURVE: MeasurementKind.CURVE,
     InteractionType.MEASURE_FREEHAND: MeasurementKind.FREEHAND,
-}
-
-DISPLAY_STYLES = {
-    color_map: DisplayStyle(
-        color_map=color_map,
-        no_data_color="#{:02x}{:02x}{:02x}".format(*stops[0][1]),
-    )
-    for color_map, (_, stops) in COLOR_MAP_SPECS.items()
 }
 
 COLOR_MAP_OPTIONS = color_map_options()
@@ -129,7 +118,7 @@ def _make_pointer_position(
     )
 
 
-class Image2DViewportController(ViewportController):
+class Image2DViewportController(PaletteViewportController):
     scalarDisplayUpdateRequested = Signal(str, object)
     scalarDisplayChanged = Signal()
     _i18n_colorMapOptions = Signal()
@@ -201,7 +190,7 @@ class Image2DViewportController(ViewportController):
         self._mtf_controller = None
         self._fwhm_controller = None
         self._qa_controller = None
-        self._set_default_color_map()
+        self._init_palette()
         self._annotation_style_defaults = self._annotation_defaults()
         self._text_annotation_controller.applyStyleDefaults(**self._annotation_style_defaults)
         self._settings_controller.sectionChanged.connect(self._preferences_changed)
@@ -276,10 +265,9 @@ class Image2DViewportController(ViewportController):
     def colorMap(self):
         return self._state.display_style.color_map
 
-    def _set_default_color_map(self):
-        category = "pet" if self.viewport_config.series_meta.modality.upper() in ("PT", "PET") else "gray"
-        name = self._settings_controller.section("colormap")[category]
-        self._state = replace(self._state, display_style=DisplayStyle(name, COLOR_MAPS[name][1][0]))
+    def _notify_palette(self):
+        self.displayStyleChanged.emit()
+        self.overlayChanged.emit()
 
     def _annotation_defaults(self):
         style = self._settings_controller.section("measurement")
@@ -294,11 +282,7 @@ class Image2DViewportController(ViewportController):
             self._text_annotation_controller.applyStyleDefaults(**changed)
             self._annotation_style_defaults = defaults
         if section == "colormap":
-            before = self._state.display_style
-            self._set_default_color_map()
-            if before != self._state.display_style:
-                self.displayStyleChanged.emit()
-                self.request_render()
+            return
         self.viewportSettingsChanged.emit()
         self.preferencesChanged.emit()
         self.overlayChanged.emit()
@@ -1563,7 +1547,7 @@ class Image2DViewportController(ViewportController):
                 self._text_annotation_controller.clearAll()
                 self._measure_controller.clear_kind(arrows=True)
             case ToolType.PSEUDOCOLOR:
-                self.applyColorMap("grayscale")
+                self.followColorMap()
             case ToolType.VIEWPORT_SETTINGS:
                 settings = self._default_display_settings()
                 if state.display_settings == settings:
@@ -1622,7 +1606,9 @@ class Image2DViewportController(ViewportController):
             or state.horizontal_flip
             or state.vertical_flip
         )
-        display_style_changed = state.display_style != DisplayStyle()
+        self._set_palette_source(True)
+        default_style = self._default_style()
+        display_style_changed = state.display_style != default_style
         display_settings_changed = (
             state.display_settings != self._default_display_settings()
         )
@@ -1637,7 +1623,7 @@ class Image2DViewportController(ViewportController):
             rotation_degrees=0.0,
             horizontal_flip=False,
             vertical_flip=False,
-            display_style=DisplayStyle(),
+            display_style=default_style,
             display_settings=self._default_display_settings(),
         )
         self._measure_controller.clear_all()
@@ -1792,19 +1778,6 @@ class Image2DViewportController(ViewportController):
     def displayRangeMaximum(self) -> float:
         window = self._state.window
         return 255.0 if window is None else window.center + window.width / 2.0
-
-    @Slot(str)
-    def applyColorMap(self, color_map: str) -> None:
-        style = DISPLAY_STYLES.get(color_map)
-        if style is None:
-            logger.warning("Unknown color map: %s", color_map)
-            return
-        if style == self._state.display_style:
-            return
-        self._state = replace(self._state, display_style=style)
-        self.displayStyleChanged.emit()
-        if self._frame_meta is not None:
-            self.request_render()
 
     @Slot(str, bool)
     def setViewportSetting(self, setting: str, enabled: bool) -> None:

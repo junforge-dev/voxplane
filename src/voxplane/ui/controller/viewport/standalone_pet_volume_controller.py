@@ -4,13 +4,13 @@ from voxplane.i18n.qt import translated_property as _TextProperty
 import uuid
 import numpy as np
 from PySide6.QtCore import Property, Signal, Slot
-from voxplane.core.pseudocolor import COLOR_MAP_SPECS, color_map_options
+from voxplane.core.pseudocolor import color_map_options
 from voxplane.model import ToolType
 from voxplane.model.render_models import VolumeLoadRequest
-from .volume_viewport_controller import VolumeViewportController
+from .palette_volume_controller import PaletteVolumeController
 
 
-class StandalonePetVolumeController(VolumeViewportController):
+class StandalonePetVolumeController(PaletteVolumeController):
     _i18n_colorMapOptions = Signal()
     _i18n_petUnit = Signal()
     _i18n_petUnitOptions = Signal()
@@ -23,8 +23,8 @@ class StandalonePetVolumeController(VolumeViewportController):
         self._upper = 1.
         self._threshold_fraction = .1
         self._opacity = .8
-        self._palette = tools.settingsController.values["colormap"]["pet"]
-        self._initial_palette = self._palette
+        self._init_palette("pet")
+        self.paletteChanged.connect(self._display_changed)
         self._initial_unit = None
         self._initial_upper = None
         self._reset_display_pending = False
@@ -34,7 +34,7 @@ class StandalonePetVolumeController(VolumeViewportController):
         self._unit = state["_unit"]
         self._upper = state["_upper"]
         self._threshold_fraction = state["_threshold_fraction"]
-        self._opacity, self._palette = state["_opacity"], state["_palette"]
+        self._opacity = state["_opacity"]
         if self.petUnitId != self._unit:
             if self._unit not in {o["unitId"] for o in self.petUnitOptions}:
                 raise ValueError(_msg('text.0558'))
@@ -92,12 +92,6 @@ class StandalonePetVolumeController(VolumeViewportController):
     def setPetOpacity(self, value):
         if not self._disposed and np.isfinite(value) and 0 <= value <= 1:
             self._opacity = float(value)
-            self._display_changed()
-
-    @Slot(str)
-    def setPetPalette(self, value):
-        if not self._disposed and value in COLOR_MAP_SPECS:
-            self._palette = value
             self._display_changed()
 
     @Slot(str)
@@ -170,7 +164,7 @@ class StandalonePetVolumeController(VolumeViewportController):
         if self._disposed or self._initial_unit is None:
             return
         self._threshold_fraction, self._opacity = .1, .8
-        self._palette = self._initial_palette
+        self._reset_palette()
         if self.petUnitId != self._initial_unit or self.loadState == "loading":
             self._reset_display_pending = True
             self._unit = self._initial_unit

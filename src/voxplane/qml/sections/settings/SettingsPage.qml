@@ -12,6 +12,13 @@ Rectangle {
     required property var pacsController
     required property var settingsController
     property var workspaceController: null
+    property var navigation: ({ positions: {}, query: "" })
+    readonly property var targets: SearchIndex.results(searchQuery)
+    function selectResult(key) {
+        settingsController.selectCategory(key)
+        const task = targets.find(t => t.category === key)
+        if (task) categoryPage.item?.revealControl(task.control)
+    }
     readonly property var resetBinding: (typeof appController !== "undefined" ? appController.shortcutController?.bindings ?? [] : [])
         .find(binding => binding.action === "view-reset")
     readonly property var resetTarget: categoryPage.item?.resetButton ?? null
@@ -43,6 +50,7 @@ Rectangle {
             .map(binding => qsTrId(binding.labelId)).join("\n").toLocaleLowerCase()
     }
     function matchesCategory(category) {
+        if (targets.some(t => t.category === category.key)) return true
         if (category.key === "input" && shortcutSearchText.includes(searchQuery)) return true
         const terms = (SearchIndex.labels[category.key] ?? []).map(key => qsTrId(key)).join(" ")
         return !searchQuery || (category.title + " " + category.subtitle + " " + terms + " " + (searchAliases[category.key] ?? "")).toLocaleLowerCase().includes(searchQuery)
@@ -52,25 +60,25 @@ Rectangle {
     color: Theme.panelBackgroundStrong
     readonly property string selectedCategory: settingsController.activeCategory
     readonly property var categories: [
-        {key: "appearance", title: qsTrId("appearance.title"), shortTitle: qsTrId("appearance.navigation"), subtitle: qsTrId("appearance.keywords"), group: qsTrId("text.0814")},
+        {key: "appearance", title: qsTrId("appearance.title"), shortTitle: qsTrId("appearance.navigation"), subtitle: qsTrId("appearance.keywords"), group: qsTrId("settings.group.operation")},
         {key: "toolbar", title: qsTrId("toolbar.title"), subtitle: qsTrId("toolbar.keywords")},
         {key: "input", title: qsTrId("input.title"), subtitle: qsTrId("input.shortcuts")},
-        {key: "privacy", title: qsTrId("privacy.title"), subtitle: qsTrId("privacy.hideIdentity")},
-        {key: "workspace", title: qsTrId("text.0622"), subtitle: qsTrId("text.0813")},
-        {key: "updates", title: qsTrId("updates.title"), subtitle: qsTrId("updates.enable")},
-        {key: "sources", title: qsTrId("text.0815"), subtitle: qsTrId("text.0816"), group: qsTrId("text.0817")},
-        {key: "export", title: qsTrId("settings.screenshotExport"), subtitle: qsTrId("screenshot.settingsTitle"), group: qsTrId("text.0819")},
-        {key: "report", title: qsTrId("settings.reportExport"), subtitle: qsTrId("report.settingsTitle")},
-        {key: "initialDisplay", title: qsTrId("initialDisplay.title"), subtitle: qsTrId("initialDisplay.hint"), group: qsTrId("text.0821")},
-        {key: "colormap", title: qsTrId("text.0309"), subtitle: qsTrId("text.0820")},
+        {key: "initialDisplay", title: qsTrId("initialDisplay.title"), subtitle: qsTrId("initialDisplay.hint"), group: qsTrId("settings.group.reading")},
         {key: "window", title: qsTrId("text.0822"), subtitle: qsTrId("text.0823")},
-        {key: "crosshair", title: qsTrId("text.0824"), subtitle: qsTrId("text.0825")},
-        {key: "corners", title: qsTrId("text.0826"), subtitle: qsTrId("text.0827")},
+        {key: "colormap", title: qsTrId("text.0309"), subtitle: qsTrId("text.0820")},
+        {key: "sources", title: qsTrId("text.0815"), subtitle: qsTrId("text.0816"), group: qsTrId("settings.group.connections")},
+        {key: "ai", title: qsTrId("settings.aiTitle"), subtitle: qsTrId("settings.aiKeywords")},
+        {key: "workspace", title: qsTrId("text.0622"), subtitle: qsTrId("text.0813"), group: qsTrId("settings.group.maintenance")},
+        {key: "updates", title: qsTrId("updates.title"), subtitle: qsTrId("updates.enable")},
+        {key: "export", title: qsTrId("settings.screenshotExport"), subtitle: qsTrId("screenshot.settingsTitle"), group: qsTrId("settings.group.output")},
+        {key: "report", title: qsTrId("settings.reportExport"), subtitle: qsTrId("report.settingsTitle")},
+        {key: "privacy", title: qsTrId("privacy.title"), subtitle: qsTrId("privacy.hideIdentity")},
+        {key: "corners", title: qsTrId("text.0826"), subtitle: qsTrId("text.0827"), group: qsTrId("settings.group.overlays")},
         {key: "scale", title: qsTrId("text.0828"), subtitle: qsTrId("text.0829")},
-        {key: "measurement", title: qsTrId("text.0830"), subtitle: qsTrId("text.0831"), group: qsTrId("text.0292")},
+        {key: "crosshair", title: qsTrId("text.0824"), subtitle: qsTrId("text.0825")},
+        {key: "measurement", title: qsTrId("text.0830"), subtitle: qsTrId("text.0831"), group: qsTrId("settings.group.analysis")},
         {key: "roi", title: qsTrId("text.0832"), subtitle: qsTrId("text.0833")},
-        {key: "services", title: qsTrId("settings.servicesTitle"), subtitle: qsTrId("settings.servicesKeywords"), group: qsTrId("settings.toolsGroup")},
-        {key: "ai", title: qsTrId("settings.aiTitle"), subtitle: qsTrId("settings.aiKeywords")}
+        {key: "services", title: qsTrId("settings.servicesTitle"), subtitle: qsTrId("settings.servicesKeywords")}
     ]
     // Include the appearance/workspace entries when fitting the full navigation.
     readonly property bool compactNavigation: height < 720
@@ -190,9 +198,12 @@ Rectangle {
                     objectName: "settingsSearch"
                     Layout.fillWidth: true
                     placeholderText: qsTrId("text.0835")
+                    Component.onCompleted: text = page.navigation.query
+                    onTextChanged: page.navigation.query = text
                     onAccepted: {
-                        if (page.searchQuery && page.searchMatchCount === 1)
-                            page.settingsController.selectCategory(page.matchingCategories[0].key)
+                        if (page.targets.length) page.selectResult(page.targets[0].category)
+                        else if (page.searchQuery && page.searchMatchCount === 1)
+                            page.selectResult(page.matchingCategories[0].key)
                     }
                 }
                 Basic.ScrollView {
@@ -228,7 +239,11 @@ Rectangle {
                                 spacing: page.compactNavigation ? 0 : 4
                                 visible: page.matchesCategory(modelData)
                                 Text {
-                                    visible: !!entry.modelData.group && !search.text
+                                    objectName: "settingsGroupHeading-" + entry.modelData.key
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    wrapMode: Text.Wrap
+                                    visible: !!entry.modelData.group && !page.searchQuery
                                     Layout.topMargin: page.compactNavigation ? 0 : 8
                                     text: entry.modelData.group ?? ""
                                     color: Theme.textSubtle; font.pixelSize: 10
@@ -248,11 +263,15 @@ Rectangle {
                                     onCheckedChanged: if (checked) page.revealCategory(entry.modelData.key)
                                     onVisibleChanged: if (visible && checked) page.revealCategory(entry.modelData.key)
                                     Component.onCompleted: if (checked) page.revealCategory(entry.modelData.key)
-                                    onClicked: page.settingsController.selectCategory(entry.modelData.key)
+                                    onClicked: page.selectResult(entry.modelData.key)
                                     Accessible.name: entry.modelData.title
+                                    Accessible.description: categoryLabel.target ? qsTrId(categoryLabel.target.label) : ""
                                     contentItem: Text {
                                         id: categoryLabel
-                                        text: entry.modelData.shortTitle ?? entry.modelData.title; color: category.checked ? Theme.textPrimary : Theme.textSecondary
+                                        readonly property var target: page.targets.find(t => t.category === entry.modelData.key)
+                                        text: (entry.modelData.shortTitle ?? entry.modelData.title)
+                                            + (target && page.targets.length > 1 ? "\n" + qsTrId(target.label) : "")
+                                        color: category.checked ? Theme.textPrimary : Theme.textSecondary
                                         wrapMode: Text.Wrap
                                         font.pixelSize: 13; font.weight: category.checked ? Font.DemiBold : Font.Normal
                                         verticalAlignment: Text.AlignVCenter
@@ -313,6 +332,7 @@ Rectangle {
     Component {
         id: displayComponent
         DisplaySettingsPage {
+            positions: page.navigation.positions
             settingsController: page.settingsController
             resetHint: page.resetBinding?.display ?? ""
             shortcutFilter: page.searchQuery && page.shortcutSearchText.includes(page.searchQuery) ? page.searchQuery : ""

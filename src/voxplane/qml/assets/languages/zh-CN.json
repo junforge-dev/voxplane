@@ -1500,6 +1500,8 @@
         "manual.workspace.section3.body": "恢复时使用 **重新定位…** 选择原文件、文件夹或压缩包，也可仅恢复可用序列。恢复过程中可点击 **取消恢复**。",
         "manual.workspace.section4.title": "请保留原始影像",
         "manual.workspace.section4.body": "**工作区文件不包含影像像素**，PACS 影像也需保留本机下载文件。自动副本用于意外退出，不能代替主动保存；草稿和撤销历史不保存。",
+        "manual.workspace.section5.title": "查找结果与批量统计",
+        "manual.workspace.section5.body": "在页签栏右侧打开 **结果**。选 **整个工作区（含已关闭）** 可找回已关闭页签里的记录。用 **定位** 回到原图核对，再勾选要写入 **科研 CSV** 或 **预览 PDF** 的结果。修改掩膜后，先重算过期数据并刷新列表。\n\n批量统计时只勾选已复核的 CT 分割或 VOI，点击 **批量处理**，选好输出目录后点 **预检**。核对病例数、区域数和样表，再点 **运行 / 续跑**。本机会保存 CT 和掩膜副本，供中断后恢复。交付表中的研究编号可在本机回查，请按敏感数据管理。",
         "manual.workspace.shortcut0": "保存",
         "manual.workspace.shortcut1": "打开工作区",
         "manual.local-import.title": "本地导入与序列管理",

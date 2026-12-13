@@ -1416,6 +1416,8 @@
         "manual.workspace.section3.body": "Use a opção **Localizar…** para escolher o arquivo original, pasta ou arquivo compactado, ou para restaurar apenas as séries disponíveis. A opção **Cancelar restauração** não permite que a restauração seja concluída.",
         "manual.workspace.section4.title": "Manter as imagens originais",
         "manual.workspace.section4.body": "**Os arquivos do espaço de trabalho não incluem nenhum pixel da imagem.** Guarde também os downloads dos PACS locais. Os backups de recuperação protegem você contra eventuais saídas inesperadas e não agem como salvamento manual. Os rascunhos e o histórico que desfez não serão salvos.",
+        "manual.workspace.section5.title": "Localizar resultados e processar TCs em lote",
+        "manual.workspace.section5.body": "Abra **Resultados** à direita da barra de abas. Escolha **Área de trabalho com abas fechadas** para ver registros anteriores. Use **Localizar** para conferir a imagem de origem e selecione as linhas para **CSV de pesquisa** ou **Prévia do PDF**. Após editar uma máscara, recalcule os valores desatualizados e atualize a lista.\n\nPara processar em lote, selecione apenas segmentações de TC ou VOIs já revisados. Clique em **Lote**, escolha a pasta de saída e clique em **Verificar**. Confira a quantidade de casos e regiões e a linha de exemplo antes de clicar em **Executar / retomar**. As cópias locais das imagens e máscaras permitem retomar trabalhos interrompidos. Os códigos dos estudos podem ser rastreados localmente. Trate as tabelas como dados sensíveis.",
         "manual.workspace.shortcut0": "Salvar",
         "manual.workspace.shortcut1": "Abrir espaço de trabalho",
         "manual.local-import.title": "Importação local e gestão de séries",

@@ -1500,6 +1500,8 @@
         "manual.workspace.section3.body": "Use **Locate…** to select the original file, folder or archive, or restore available series only. **Cancel restore** stops restoration.",
         "manual.workspace.section4.title": "Keep original images",
         "manual.workspace.section4.body": "**Workspace files contain no image pixels.** Keep local PACS downloads too. Recovery backups protect against unexpected exits and do not replace manual saving. Drafts and undo history are not saved.",
+        "manual.workspace.section5.title": "Find results and run a CT batch",
+        "manual.workspace.section5.body": "Open **Results** on the right of the tab bar. Choose **Workspace including closed tabs** to find earlier records. Use **Locate** to check the source image, then select the rows for **Research CSV** or **Preview PDF**. After editing a mask, recompute outdated values and refresh the list.\n\nFor a batch, select only reviewed CT segmentations or VOIs. Choose **Batch**, pick an output folder, then select **Check inputs**. Check the case count, region count and sample row before choosing **Run / resume**. Local copies of CT images and masks let you resume interrupted work. Study codes can be traced back locally. Treat the tables as sensitive data.",
         "manual.workspace.shortcut0": "Save",
         "manual.workspace.shortcut1": "Open workspace",
         "manual.local-import.title": "Local import and series management",

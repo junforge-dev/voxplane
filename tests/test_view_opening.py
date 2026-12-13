@@ -262,3 +262,26 @@ def test_tag_loading_failure_and_retry_share_the_workspace_status(opening_scene,
     assert workspace.activeLoadState.status == "ready"
     wait_until(lambda: not visible(window, "workspaceLoadingState"))
     assert not warnings, warnings
+
+
+@pytest.mark.parametrize("kind", ["2d", "mpr", "fusion"])
+def test_close_releases_only_the_closed_views_display_buffers(opening_scene, kind):
+    window, workspace, ct, pet, requests, worker, warnings = opening_scene
+    provider = workspace._image_provider
+    workspace.createTab(pet.series_instance_uid, "PET", "2d")
+    drain(requests, worker)
+    sibling = workspace.activeViewport.viewportId
+    if kind == "fusion":
+        workspace.createFusionTab(ct.series_instance_uid, pet.series_instance_uid)
+    else:
+        workspace.createTab(ct.series_instance_uid, "CT", kind)
+    drain(requests, worker)
+    closed = set(workspace.activeTab.viewports_by_id)
+    assert closed & provider._images.keys()
+    assert sibling in provider._images
+    assert workspace.closeTab(workspace.activeTabId)
+    assert sibling in provider._images
+    assert closed.isdisjoint(provider._scalar_frames)
+    assert all(key + suffix not in provider._images for key in closed for suffix in ("", ":scalar", ":lut"))
+    assert closed.isdisjoint(provider._content_keys)
+    assert not warnings

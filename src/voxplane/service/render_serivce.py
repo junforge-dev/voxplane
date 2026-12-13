@@ -4,19 +4,62 @@ from threading import Event
 from PySide6.QtCore import (
     QObject,
     QThread,
+    QThreadPool,
     Signal,
     Slot,
 )
 
 from voxplane.core.volume_manager import VolumeManager
 from voxplane.model import RenderRequest, RenderResult
-from voxplane.model.render_models import PetBatchRenderRequest, PetBatchRenderResult
+from voxplane.model.render_models import PetBatchRenderRequest, PetBatchRenderResult, StackRenderResult
 from voxplane.application.series_catalog import SeriesCatalog
 from voxplane.ui.workers.dicom_render_worker import DicomRenderWorker
 
 
 
 logger = logging.getLogger(__name__)
+
+
+class _StackReadAhead(QThreadPool):
+    """Warm one adjacent file in the OS cache without touching the render queue."""
+
+    def __init__(self, catalog, parent):
+        super().__init__(parent)
+        self.setMaxThreadCount(1)
+        self.setThreadPriority(QThread.LowPriority)
+        self._catalog = catalog
+        self._last = {}
+
+    def forget(self, key):
+        self._last.pop(key, None)
+
+    def presented(self, result):
+        key, uid, index = result.viewport_id, result.series_uid, result.frame_meta.slice_index
+        previous = self._last.get(key)
+        # Replaced grid cells can disappear without a tab close.
+        if len(self._last) >= 64 and key not in self._last:
+            self._last.pop(next(iter(self._last)))
+        self._last[key] = (uid, index)
+        if previous is None or previous[0] != uid or abs(index - previous[1]) != 1:
+            return
+        target = index + (index - previous[1])
+        series = self._catalog.get_series(uid)
+        if series is None or not (0 <= target < len(series.instances)) or index >= len(series.instances):
+            return
+        path = series.instances[target].path
+        if path != series.instances[index].path:
+            # Never queue speculation behind a slow request. No pixels or
+            # headers cross threads. Normal reads still validate file revisions.
+            self.tryStart(lambda: self._warm(path))
+
+    @staticmethod
+    def _warm(path):
+        try:
+            with path.open("rb") as stream:
+                stream.read(1024 * 1024)
+        except OSError:
+            pass  # Report only failures on frames actually requested.
+
 
 class RenderService(QObject):
     renderRequested = Signal(object)
@@ -41,6 +84,7 @@ class RenderService(QObject):
             volume_manager
         )
         self._worker.moveToThread(self._thread)
+        self._read_ahead = _StackReadAhead(series_catalog, self)
         self._active = {}
         self._pending = {}
         self._active_requests = {}
@@ -73,6 +117,8 @@ class RenderService(QObject):
                        and result.request is not None
                        and (result.request.preview or result.request.interaction_kind == "locator"))
         if not self._closing and not cancelled and (pending is None or interactive):
+            if isinstance(result, StackRenderResult) and not self._active:
+                self._read_ahead.presented(result)
             self.rendered.emit(result)
         if pending is not None and not self._closing:
             self.submit(pending)
@@ -114,6 +160,7 @@ class RenderService(QObject):
     def cancel(self, viewport_ids):
         """Drop queued work and stop a running volume build between source frames."""
         for key in viewport_ids:
+            self._read_ahead.forget(key)
             self._pending.pop(key, None)
             request = self._active_requests.get(key)
             if request is not None:
@@ -130,5 +177,6 @@ class RenderService(QObject):
         logger.info("Stopping render service")
         self._thread.quit()
         self._thread.wait()
+        self._read_ahead.waitForDone()
 
         logger.info("Render service stopped")

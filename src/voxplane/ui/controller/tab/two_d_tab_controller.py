@@ -285,6 +285,7 @@ class TwoDLayoutController(QObject):
                 for old in cell["views"].values():
                     self.tab._viewport_dict.pop(old.viewportId, None)
                     old.shutdown()
+                    self.tab.imageRemovalRequested.emit(old.viewportId)
                     old.deleteLater()
                 cell = self._cells[i] = dict(uid=uid, mode="stack", views={}, display=saved.get("display", self._display_defaults))
             for mode in saved.get("modes", ["stack"]):

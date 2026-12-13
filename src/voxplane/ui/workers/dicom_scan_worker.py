@@ -55,6 +55,10 @@ class DicomScanWorker(QObject):
             found = set()
 
             def image_found(path):
+                # Once every selected source yielded an image the history is
+                # complete. Avoid resolving every path again on large stacks.
+                if len(found) == len(selected):
+                    return
                 source = self.store.source_for(path)
                 private_roots = [*excluded, *([self.store._root] if self.store._root else [])]
                 if any(source.is_relative_to(root) for root in private_roots):

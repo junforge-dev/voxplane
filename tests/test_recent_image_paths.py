@@ -376,3 +376,20 @@ def test_recent_clear_all_keeps_favorites_source_files_and_current_directory(pan
         assert picker.open_button.isEnabled()
     finally:
         picker.close(); picker.deleteLater()
+
+
+def test_import_stops_probing_resolved_history_once_all_roots_are_found(qt_app, tmp_path, monkeypatch):
+    from voxplane.ui.workers.dicom_scan_worker import DicomScanWorker
+
+    worker = DicomScanWorker([tmp_path])
+    calls = []
+    resolve = worker.store.source_for
+    monkeypatch.setattr(worker.store, "source_for", lambda path: calls.append(path) or resolve(path))
+    for index in range(1, 6):
+        make_dicom(tmp_path / f"{index}.dcm", index)
+    completed = []
+    worker.finished.connect(completed.append)
+    worker.run()
+    assert completed[0].dicom_file_count == 5
+    assert worker.recent_paths == [str(tmp_path.resolve())]
+    assert len(calls) == 1

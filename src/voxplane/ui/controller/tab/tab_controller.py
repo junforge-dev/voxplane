@@ -1118,10 +1118,13 @@ class TabController(QObject):
             self._voi_controller.dispose()
         if self._tag_controller is not None:
             self._tag_controller.dispose()
-        for viewport in self._viewport_dict.values():
+        for viewport_id, viewport in self._viewport_dict.items():
             viewport.shutdown()
             if isinstance(viewport, (VolumeViewportController, MontageViewportController)):
                 viewport.dispose()
+            # The image provider outlives the tab. Release its copies, including
+            # scalar samples, packed texture and LUT, after the page unbinds.
+            self.imageRemovalRequested.emit(viewport_id)
 
     @property
     def tab_config(self) -> TabConfig:

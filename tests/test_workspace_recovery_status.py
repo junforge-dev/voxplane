@@ -1,5 +1,7 @@
 """Automatic recovery state reflects persisted data, settings, and in-flight edits."""
 from pathlib import Path
+import subprocess
+import sys
 from threading import Event
 
 import pytest
@@ -60,6 +62,90 @@ def test_recovery_reserved_even_with_another_spelling_of_the_same_directory(qt_a
         assert doc.isError and not doc.busy and not target.exists()
     finally:
         app.shutdown()
+
+
+def test_live_recovery_is_not_a_crash_and_second_viewer_can_retry(qt_app, tmp_path):
+    config = tmp_path / 'display.json'
+    first, _ = populated_app(tmp_path, settings_path=config)
+    owner = first.workspaceDocumentController
+    path = Path(owner.recoveryPath)
+    second = None
+    try:
+        assert owner.save_to(path, recovery=True)
+        wait_until(lambda: not owner.busy)
+        previous = path.read_bytes()
+        other = tmp_path / 'other'
+        other.mkdir()
+        second, _ = populated_app(other, settings_path=config)
+        doc = second.workspaceDocumentController
+        assert not doc.recoveryAvailable
+        assert not doc.restore_from(path)
+        doc.discardRecovery()
+        doc.mark_dirty()
+        doc._save_recovery()
+        wait_until(lambda: not doc.busy)
+        assert doc.recoveryState == 'error' and path.read_bytes() == previous
+        manual = tmp_path / 'permanent.voxworkspace'
+        assert doc.save_to(manual)
+        wait_until(lambda: not doc.busy)
+        assert not doc.isError and read_document(manual)['tabs']
+        first.shutdown()
+        assert not path.exists()
+        doc._save_recovery()
+        wait_until(lambda: not doc.busy)
+        assert doc.recoveryState == 'saved' and read_document(path)['tabs']
+    finally:
+        first.shutdown()
+        if second:
+            second.shutdown()
+    assert not path.exists()
+
+
+def test_read_only_recovery_can_still_be_opened_and_saved_elsewhere(qt_app, tmp_path, monkeypatch):
+    from shutil import copytree
+    fixture = Path(__file__).parent / 'fixtures/upgrades/v2.5.0'
+    copytree(fixture / 'images', tmp_path / 'images')
+    path = tmp_path / 'workspace-recovery.voxworkspace'
+    original = (fixture / 'workspace.voxworkspace').read_bytes()
+    path.write_bytes(original)
+    app = AppController(DicomImageProvider(), settings_path=tmp_path / 'display.json')
+    doc = app.workspaceDocumentController
+    try:
+        monkeypatch.setattr(doc._recovery_owner, 'tryLock', lambda *_: False)
+        monkeypatch.setattr(doc._recovery_owner, 'error', lambda: QLockFile.PermissionError)
+        assert doc.restore_from(path)
+        wait_until(lambda: not doc.busy)
+        assert not doc.isError and doc.hasContent and not doc.path
+        target = tmp_path / 'elsewhere' / 'recovered.voxworkspace'
+        assert doc.save_to(target)
+        wait_until(lambda: not doc.busy)
+        assert not doc.isError and len(read_document(target)['tabs']) == 2
+    finally:
+        app.shutdown()
+    assert path.read_bytes() == original
+
+
+def test_ended_process_does_not_hide_real_crash_recovery(qt_app, tmp_path):
+    path = tmp_path / 'workspace-recovery.voxworkspace'
+    path.write_bytes(b'previous session')
+    # Bypass normal shutdown, leaving the same lock a force-quit would leave.
+    subprocess.run([sys.executable, '-c', '''
+from PySide6.QtCore import QLockFile
+import os, sys
+lock = QLockFile(sys.argv[1])
+lock.setStaleLockTime(0)
+assert lock.tryLock(0)
+os._exit(0)
+''', str(path) + '.owner.lock'], check=True, timeout=20)
+    app = AppController(DicomImageProvider(), settings_path=tmp_path / 'display.json')
+    try:
+        doc = app.workspaceDocumentController
+        assert doc.recoveryAvailable
+        doc.discardRecovery()
+        assert not doc.isError and not path.exists()
+    finally:
+        app.shutdown()
+    assert not Path(str(path) + '.owner.lock').exists()
 
 
 def test_locked_recovery_is_preserved_and_autosave_retries(qt_app, tmp_path):

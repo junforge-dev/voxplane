@@ -150,6 +150,10 @@ def test_frozen_verifier_checks_pixels_and_rejects_wrong_reference(tmp_path):
     script.prepare(tmp_path)
     output = tmp_path / 'result.json'
     assert verify(tmp_path, output) == 0
+    result = json.loads(output.read_text())
+    assert script.verified(result)
+    assert not script.verified({'passed': True})
+    assert not script.verified({**result, 'htj2kMaxAbsErrors': {}})
     manifest = json.loads((tmp_path / 'manifest.json').read_text())
     manifest[0]['sha256'] = 'wrong'
     (tmp_path / 'manifest.json').write_text(json.dumps(manifest))
@@ -228,3 +232,9 @@ def test_streaming_decode_never_replays_frames_after_a_late_failure(monkeypatch,
     np.testing.assert_array_equal(next(iterator), [123])
     with pytest.raises(codecs.PixelDecodeError):
         next(iterator)
+
+
+@pytest.mark.parametrize("syntax", [pydicom.uid.HTJ2KLossless, pydicom.uid.HTJ2KLosslessRPCL, pydicom.uid.HTJ2K])
+def test_htj2k_on_the_shared_openjpeg_backend(syntax):
+    assert codecs.PLUGINS.get(syntax) == 'pylibjpeg'
+    assert 'pylibjpeg' in codecs.get_decoder(syntax).available_plugins

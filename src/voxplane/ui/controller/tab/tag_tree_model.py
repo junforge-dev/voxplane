@@ -1,14 +1,29 @@
 """Flatten only visible nodes; filtering traverses the complete metadata tree."""
 
+from pydicom.uid import HTJ2K, HTJ2KLossless, HTJ2KLosslessRPCL
+
+from voxplane.i18n import localize, message
 from voxplane.i18n.qt import translated_model_data
 from PySide6.QtCore import QAbstractListModel, QModelIndex, Qt, Signal, Property
 
 from voxplane.model.dicom_tags import TagNode
 
 
+def _syntax_label(node):
+    if node.keyword != "TransferSyntaxUID":
+        return ""
+    if node.value == HTJ2KLossless:
+        return message("tags.htj2kLossless")
+    if node.value == HTJ2KLosslessRPCL:
+        return message("tags.htj2kRpcl")
+    if node.value == HTJ2K:
+        return message("tags.htj2kUnrestricted")
+    return ""
+
+
 class TagTreeModel(QAbstractListModel):
     countsChanged = Signal()
-    _ROLE_NAMES = ("nodeId", "depth", "tagNumber", "tagName", "keyword", "vr", "valueText", "hasChildren", "expanded", "isItem", "matched")
+    _ROLE_NAMES = ("nodeId", "depth", "tagNumber", "tagName", "keyword", "vr", "valueText", "hasChildren", "expanded", "isItem", "matched", "syntaxLabel")
     _ROLES = {Qt.UserRole + index + 1: name.encode() for index, name in enumerate(_ROLE_NAMES)}
 
     def __init__(self, parent=None):
@@ -76,13 +91,18 @@ class TagTreeModel(QAbstractListModel):
     def _rebuild(self) -> None:
         matches = set()
         included = set()
+        labels = {}
         self._total = 0
 
         def visit(node):
             if not node.is_item:
                 self._total += 1
                 compact_tag = node.tag.replace("(", "").replace(")", "").replace(",", "")
-                text = " ".join((node.tag, compact_tag, node.name, node.keyword, node.value)).casefold()
+                label = _syntax_label(node)
+                if label:
+                    labels[node.node_id] = label
+                text = " ".join((node.tag, compact_tag, node.name, node.keyword, node.value,
+                                 localize(label) if label else "")).casefold()
                 if not self._query or self._query in text:
                     matches.add(node.node_id)
             child_match = False
@@ -105,6 +125,7 @@ class TagTreeModel(QAbstractListModel):
             rows.append(dict(zip(self._ROLE_NAMES, (
                 node.node_id, depth, node.tag, node.name, node.keyword, node.vr, node.value,
                 bool(node.children), expanded, node.is_item, bool(self._query) and node.node_id in matches,
+                labels.get(node.node_id, ""),
             ))))
             if expanded:
                 for child in node.children:

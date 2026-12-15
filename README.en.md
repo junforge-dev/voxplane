@@ -317,7 +317,7 @@ Published packages support verified downloads and in-app updates. Update prompts
 
 ## Supported formats and limits
 
-- Supports conventional CT/MR, classic static/whole-body PET, Enhanced CT/MR, and RLE, JPEG, JPEG-LS, and JPEG 2000 pixel decoding. MPR/3D require regular spatial sampling; PET quantification depends on metadata. Enhanced CT phases are browsed as groups and are not currently connected to 4D playback. CT volumes without HU calibration or with conflicting grayscale padding display eligibility notices and prevent invalid radiomics or lesion calculations.
+- Supports conventional CT/MR, classic static/whole-body PET, Enhanced CT/MR, and RLE, JPEG, JPEG-LS, and JPEG 2000 pixel decoding. Development builds add [full-frame HTJ2K decoding](docs/compressed-dicom.md), including lossless RPCL. MPR/3D require regular spatial sampling; PET quantification depends on metadata. Enhanced CT phases are browsed as groups and are not currently connected to 4D playback. CT volumes without HU calibration or with conflicting grayscale padding display eligibility notices and prevent invalid radiomics or lesion calculations.
 - Common RGB, YBR, and PALETTE COLOR DICOM support 2D viewing, montage, multi-frame playback, and PNG export. Physical measurements require valid pixel spacing; color MPR / 3D and HU analysis are unavailable.
 - Full UI localization for Simplified Chinese (`zh-CN`), English (`en-US`), and Brazilian Portuguese (`pt-BR`).
 - NRRD supports current-phase volume export and segmentation import/export on the matching source grid. Standalone NRRD image viewing and automatic resampling are unavailable.

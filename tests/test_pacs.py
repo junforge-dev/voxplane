@@ -62,6 +62,7 @@ class FakePacs:
         self.truncated = False
         self.wrong_uid = False
         self.raw = False
+        self.lossless_htj2k = None
         self.delay = False
         self.disconnect = False
         self.entered = threading.Event()
@@ -107,7 +108,20 @@ class FakePacs:
                     rows = [{"00080018": element("UI", SERIES + f".{i}")} for i in range(1, 4)]
                 else:
                     index = int(parts.path.rsplit(".", 1)[-1])
+                    if outer.lossless_htj2k and outer.lossless_htj2k not in self.headers["Accept"]:
+                        self.send(406, b"", "text/plain")
+                        return
                     data = dicom_bytes(9 if outer.wrong_uid else index)
+                    if outer.lossless_htj2k:
+                        from isotome_core.codec_check import htj2k_sample
+                        ds = pydicom.dcmread(io.BytesIO(data))
+                        ref = htj2k_sample(outer.lossless_htj2k)
+                        ds.file_meta.TransferSyntaxUID = outer.lossless_htj2k
+                        ds.Rows, ds.Columns, ds.PixelRepresentation = ref.Rows, ref.Columns, ref.PixelRepresentation
+                        ds.BitsStored, ds.HighBit, ds.PixelData = ref.BitsStored, ref.HighBit, ref.PixelData
+                        output = io.BytesIO()
+                        ds.save_as(output, enforce_file_format=True)
+                        data = output.getvalue()
                     if outer.raw:
                         self.send(200, data, "application/dicom")
                         return
@@ -406,3 +420,20 @@ def test_remote_disconnect_becomes_user_facing_connection_error(pacs_server):
     pacs_server.disconnect = True
     with pytest.raises(PacsError, match="无法连接"):
         DicomWebClient(profile(pacs_server)).test_connection()
+
+
+@pytest.mark.parametrize("syntax", [pydicom.uid.HTJ2KLossless, pydicom.uid.HTJ2KLosslessRPCL])
+def test_wado_htj2k_after_406_imports_complete_series(pacs_server, tmp_path, syntax):
+    from voxplane.core.pixel_codecs import decode_pixels
+
+    pacs_server.lossless_htj2k = syntax
+    client = DicomWebClient(profile(pacs_server))
+    result = import_series(client, client.series(STUDY, 0, 20), tmp_path, lambda *_: None)
+    assert result.snapshot.dicom_file_count == 3 and len(result.snapshot.series) == 1
+    expected = np.arange(4096).reshape(64, 64) - (2048 if syntax == pydicom.uid.HTJ2KLossless else 0)
+    for instance in result.snapshot.series[0].instances:
+        np.testing.assert_array_equal(decode_pixels(instance.path), expected)
+    accepts = [headers["Accept"] for path, headers in pacs_server.requests if "/instances/" in path]
+    assert len(accepts) == 6
+    assert all(ExplicitVRLittleEndian in h for h in accepts[::2])
+    assert all(syntax in h and pydicom.uid.HTJ2K not in h for h in accepts[1::2])

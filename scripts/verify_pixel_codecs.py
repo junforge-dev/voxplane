@@ -51,6 +51,16 @@ def prepare(directory):
     (directory / 'manifest.json').write_text(json.dumps(manifest, indent=2))
 
 
+def verified(report):
+    """Older executables skipped the HTJ2K checks but could still report success."""
+    from pydicom.uid import HTJ2K, HTJ2KLossless, HTJ2KLosslessRPCL
+
+    errors = report.get("htj2kMaxAbsErrors", {})
+    return (report.get("passed") is True
+            and errors.get(HTJ2KLossless) == errors.get(HTJ2KLosslessRPCL) == 0
+            and 0 < errors.get(HTJ2K, 0) <= 4)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--executable', required=True, type=Path)
@@ -65,7 +75,7 @@ def main():
     environment.pop('PYTHONHOME', None)
     result = subprocess.run([str(args.executable.resolve()), '--verify-pixel-codecs',
                              str(directory), str(output)], env=environment, timeout=120)
-    if result.returncode or not output.is_file() or not json.loads(output.read_text()).get('passed'):
+    if result.returncode or not output.is_file() or not verified(json.loads(output.read_text())):
         raise SystemExit('Packaged pixel decoder verification failed')
     print(output.read_text())
 

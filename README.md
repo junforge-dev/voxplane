@@ -317,7 +317,7 @@ CSV 和 PDF 现在也会列出 MTF50、MTF10 双向结果、实际算法及质�
 
 ## 支持范围
 
-- 支持常规 CT / MR、经典静态／全身 PET、Enhanced CT / MR，以及 RLE、JPEG、JPEG-LS、JPEG 2000 像素解码。MPR / 3D 需要规则空间采样，PET 定量取决于影像元数据；Enhanced CT 时相按组浏览，暂不接入 4D。未进行 HU 标定或包含异常灰度填充的 CT 会在组学与病灶分析中给出适用提示并避免误计算。
+- 支持常规 CT / MR、经典静态／全身 PET、Enhanced CT / MR，以及 RLE、JPEG、JPEG-LS、JPEG 2000 像素解码。开发版新增 [HTJ2K 完整帧解码](docs/compressed-dicom.md)，含无损 RPCL。MPR / 3D 需要规则空间采样，PET 定量取决于影像元数据；Enhanced CT 时相按组浏览，暂不接入 4D。未进行 HU 标定或包含异常灰度填充的 CT 会在组学与病灶分析中给出适用提示并避免误计算。
 - 常见 RGB、YBR 与 PALETTE COLOR DICOM 支持二维、平铺、多帧播放及 PNG 导出；物理尺寸测量需要有效像素间距，不开放彩色 MPR / 3D 或 HU 分析。
 - 界面完整支持简体中文、English 与 Português (Brasil) 三语切换。
 - NRRD 支持当前时相体数据导出，以及匹配原始网格的分割导入导出；暂不提供独立 NRRD 影像浏览或自动重采样。

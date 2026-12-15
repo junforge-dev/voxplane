@@ -101,7 +101,7 @@ PACS 必须支持 Study Root 的 STUDY、SERIES、IMAGE 层级及 SERIES 级 C-M
   DIMSE 取消会发送 C-CANCEL 并中止关联，随后关闭临时接收器。
   应用退出同样取消并等待工作线程结束。
 - WADO 请求显式协商 Explicit VR Little Endian（未压缩），支持 `multipart/related` 和
-  `application/dicom` 响应。若 PACS 不支持该传输语法，会显示下载错误；不静默退回未知压缩格式。
+  `application/dicom` 响应。仅当实例请求返回 HTTP 406 时，使用无损 HTJ2K（`.201`、`.202`）重试一次。重试时校验实际传输语法和检查、序列、实例 UID，拒绝不符的响应。不会主动请求有损转码。
   现有解码器、多帧和几何限制继续适用。
 - DIMSE 接收器支持协商存储传输语法并保留其文件元信息，最终仍交给同一扫描器与解码器。
   协议接收成功不等于所有压缩编码或非影像 SOP Class 都可显示。

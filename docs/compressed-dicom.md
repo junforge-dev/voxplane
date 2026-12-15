@@ -9,8 +9,14 @@ ZIP/RAR 等归档解包与 Pixel Data 解码互不替代。应用固定以下运
 | .4.57 / .4.70 | JPEG Lossless / SV1 | python-gdcm 3.2.1 |
 | .4.80 / .4.81 | JPEG-LS 无损 / 近无损 | pyjpegls 1.5.1 |
 | .4.90 / .4.91 | JPEG 2000 无损 / 有损 | pylibjpeg 2.1.0 + pylibjpeg-openjpeg 2.5.0 |
+| .4.201 / .4.202 | HTJ2K 无损 / 无损 RPCL | pylibjpeg 2.1.0 + pylibjpeg-openjpeg 2.5.0 |
+| .4.203 | HTJ2K（允许有损压缩） | pylibjpeg 2.1.0 + pylibjpeg-openjpeg 2.5.0 |
 
-未压缩继续由 pydicom 读取。JPEG Extended 的 12 位精度当前不支持；入口明确提示此限制，不将其误报为文件损坏。HTJ2K、JPEG XL、JPEG XT、MPEG/H.264/H.265 等不在此次承诺范围；不通过本机偶然安装的其他插件静默扩展支持。编码参数仍需符合解码器及影像对象限制。使用有损语法不表示恢复了压缩前的像素。
+当前开发版通过 Isotome 0.2.1 读取完整 HTJ2K 帧。标签页中搜索 `HTJ2K` 或 `RPCL` 可同时看到传输语法名称和源 UID。`.203` 既可无损也可有损，请结合源文件的压缩历史判断。无损传输语法也不能排除影像在更早阶段经历过有损压缩。
+
+支持本地文件、归档中的 DICOM、PACS 下载和既有逐帧读取流程。RPCL 使用完整帧，不将低分辨率预览用于测量、重建或导出。没有加入 HTJ2K 编码器、自动转码或按字节范围流式传输。[PACS 导入](pacs.md)沿用先校验再加入工作区的规则。
+
+未压缩继续由 pydicom 读取。JPEG Extended 的 12 位精度当前不支持；入口明确提示此限制，不将其误报为文件损坏。JPEG XL、JPEG XT、MPEG/H.264/H.265 等不在此次承诺范围；不通过本机偶然安装的其他插件静默扩展支持。编码参数仍需符合解码器及影像对象限制。使用有损语法不表示恢复了压缩前的像素。
 
 ## 数据与错误
 
@@ -22,7 +28,7 @@ ZIP/RAR 等归档解包与 Pixel Data 解码互不替代。应用固定以下运
 
 ## 打包验证
 
-`hook-voxplane.core.pixel_codecs.py` 收集解码插件、原生扩展和发行包元数据。macOS、Windows 安装版以及便携版构建工作流均调用实际可执行文件的 `--verify-pixel-codecs` 模式；无需启动界面，无需读取用户影像。
+`hook-isotome_core.pixel_codecs.py` 收集解码插件、原生扩展和发行包元数据。macOS、Windows 安装版以及便携版构建工作流均调用实际可执行文件的 `--verify-pixel-codecs` 模式；无需启动界面，无需读取用户影像。
 
 ```sh
 uv run --locked --group build python scripts/verify_pixel_codecs.py \
@@ -31,7 +37,7 @@ uv run --locked --group build python scripts/verify_pixel_codecs.py \
 # Windows 便携版路径：dist/VoxPlane.exe
 ```
 
-脚本生成带已知像素值的 RLE、JPEG-LS、JPEG 2000、JPEG Baseline 合成对象，再由冻结程序独立解码、核对形状和像素摘要。同时检查表中全部指定插件可用。结果位于 `build/codec-check/result.json`；失败会阻止工作流继续上传／发布。本地某一平台验证不代表另一平台已完成验收。
+脚本生成带已知像素值的 RLE、JPEG-LS、JPEG 2000、JPEG Baseline 合成对象，再由冻结程序独立解码、核对形状和像素摘要。冻结程序还会用 OpenJPH 预生成的独立样本检查三种 HTJ2K 传输语法。两种无损编码逐像素完全一致，有损样本使用该码流专属容差，并校验存储像素的符号、类型和形状。同时检查表中全部指定插件可用。结果位于 `build/codec-check/result.json`；失败会阻止工作流继续上传／发布。本地某一平台验证不代表另一平台已完成验收。
 
 源码回归另覆盖 CT/MR 符号位、负值与 rescale，MPR 体数据、Enhanced MR 逐帧缩放、PNG 导出、缩略图和错误清理；使用 pydicom 自带 JPEG Lossless RGB 样本检查解码，不由此宣称彩色主阅片支持。
 

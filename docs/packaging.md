@@ -26,6 +26,10 @@
 品牌源文件为 `voxplane-mark.svg`，随应用提供 1024 像素 PNG，并导出 ICO / ICNS；ICO 包含 16～256 像素表示，ICNS 包含最高 1024 像素的 Retina 表示。Windows 便携版、安装版与安装器均嵌入图标；开始菜单和桌面快捷方式与运行进程使用同一 AppUserModelID。Qt 窗口和 macOS Dock 使用同一品牌图标，macOS 应用包会检查 Info.plist 引用的 ICNS 存在。所有 QML、导航及操作图标随应用收集。
 只收集源码和依赖，不收集本地 DICOM 文件。产物包含 Python、Qt、VTK；压缩像素解码器由锁定依赖提供。项目钩子同时收集原生库与插件元数据；构建工作流在上传产物前运行实际可执行文件的像素校验，失败则阻止继续发布。详见 [压缩 DICOM](compressed-dicom.md)。
 
+打包时将 highdicom 的 JSON 字典压紧，保留所有字典项和 ICC 色彩配置。Pillow 的 AVIF 插件不进入包，DICOM 压缩像素仍使用原有解码器。macOS 构建还会在临时副本上清理大型 VTK 库及 VTK、PySide6 扩展中的本地符号，逐个比较清理前后的公开符号并重新签名。公开符号有差异时停止构建。此步骤需要 Xcode 命令行工具。
+
+默认日志记录 INFO 及以上级别。排查渲染问题时可用环境变量 `VOXPLANE_DEBUG=1` 临时启用逐帧调试日志，排查后请关闭。分享日志前请检查并移除个人信息和本地路径。
+
 ## macOS
 
 在目标架构的 Mac 上执行：
@@ -189,3 +193,13 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1 \
 ```
 
 基准使用临时设置目录，测量新 Python 进程从应用依赖导入至首帧的时间；不读取用户影像。它不包含冻结启动器解包、杀毒检查或操作系统冷缓存的成本。2026-09-21 本机验证结果及体积统计范围见 [启动优化验证](validation/startup-size-20260921.md)。
+
+macOS 上可将两个可信的应用包分别复制到不同目录，关闭其他高负载程序后运行以下命令。两个版本都要支持更新启动确认。
+
+```bash
+.venv/bin/python tests/manual/benchmark_macos_startup.py \
+  /path/to/baseline/VoxPlane.app /path/to/candidate/VoxPlane.app \
+  build/first-render.json --pairs 7
+```
+
+基准交替启动两个应用，使用独立临时目录、关闭自动检查更新并清空每次启动的 QML 缓存。首帧耗时从创建进程前算到收到 Cocoa / Metal 的首条 Qt 渲染完成日志。另行等待可见窗口通过约 5 秒的启动确认，才结束该次测试进程。此指标包含冻结程序启动开销，不测首次安装的系统安全检查、完全冷盘启动或首张影像载入。后者可用 `tests/manual/benchmark_reader.py` 单独测量。

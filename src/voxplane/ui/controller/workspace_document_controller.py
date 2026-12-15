@@ -25,6 +25,17 @@ from voxplane.ui.file_location import reveal_path
 from voxplane.i18n.widgets import QFileDialog, QMessageBox
 
 
+def _reserved_recovery_path(target, recovery):
+    if target.name.casefold() != recovery.name.casefold():
+        return False
+    try:
+        # resolve() alone does not normalize case on case-insensitive APFS.
+        return target.parent.samefile(recovery.parent)
+    except FileNotFoundError:
+        # Save As can create a directory that does not exist yet.
+        return target.parent.resolve() == recovery.parent.resolve()
+
+
 def _recovery_identity(path):
     """atomic_write replaces the file, even if a new snapshot has the same size."""
     try:
@@ -377,8 +388,7 @@ class WorkspaceDocumentController(QObject):
             # A recovery copy can be replaced automatically and removed at exit.
             # Never let Save As promise a permanent file at that location.
             target = Path(path)
-            if (not recovery and target.name.casefold() == self._recovery_path.name.casefold()
-                    and target.parent.resolve() == self._recovery_path.parent.resolve()):
+            if not recovery and _reserved_recovery_path(target, self._recovery_path):
                 raise ValueError(_msg("workspace.recovery.reserved"))
             document, records, resolver = self._capture(path)
         except (OSError, ValueError) as error:

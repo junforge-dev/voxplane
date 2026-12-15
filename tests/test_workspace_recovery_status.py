@@ -3,7 +3,7 @@ from pathlib import Path
 from threading import Event
 
 import pytest
-from PySide6.QtCore import QObject, QPointF, QUrl
+from PySide6.QtCore import QLockFile, QObject, QPointF, QUrl
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtTest import QTest
 from shiboken6 import delete
@@ -40,6 +40,53 @@ def test_save_as_cannot_turn_the_recovery_copy_into_a_temporary_manual_save(qt_a
     finally:
         app.shutdown()
     assert read_document(target)['tabs']
+
+
+def test_recovery_reserved_even_with_another_spelling_of_the_same_directory(qt_app, tmp_path):
+    profile = tmp_path / 'Profile'
+    profile.mkdir()
+    alias = tmp_path / 'profile'
+    if not alias.exists():
+        try:
+            alias.symlink_to(profile, target_is_directory=True)
+        except OSError:
+            pytest.skip("Filesystem does not support directory aliases")
+    assert alias.samefile(profile)
+    app, _ = populated_app(tmp_path, settings_path=profile / 'display.json')
+    doc = app.workspaceDocumentController
+    try:
+        target = alias / Path(doc.recoveryPath).name
+        assert not doc.save_to(target)
+        assert doc.isError and not doc.busy and not target.exists()
+    finally:
+        app.shutdown()
+
+
+def test_locked_recovery_is_preserved_and_autosave_retries(qt_app, tmp_path):
+    app, _ = populated_app(tmp_path, settings_path=tmp_path / 'display.json')
+    doc = app.workspaceDocumentController
+    path = Path(doc.recoveryPath)
+    lock = QLockFile(str(path) + ".lock")
+    try:
+        assert doc.save_to(path, recovery=True)
+        wait_until(lambda: not doc.busy)
+        backup = path.read_bytes()
+        assert lock.tryLock(0)
+        doc.mark_dirty()
+        doc._save_recovery()
+        wait_until(lambda: not doc.busy)
+        assert doc.isError and doc.recoveryState == "error"
+        assert path.read_bytes() == backup
+        lock.unlock()
+        doc._save_recovery()
+        wait_until(lambda: not doc.busy)
+        assert not doc.isError and doc.recoveryState == "saved"
+        assert read_document(path)["tabs"]
+        assert lock.tryLock(0)
+    finally:
+        app.shutdown()
+        lock.unlock()
+    assert path.exists()
 
 
 def test_shutdown_does_not_remove_a_recovery_written_after_cleanup(qt_app, tmp_path):

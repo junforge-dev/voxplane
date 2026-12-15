@@ -188,18 +188,27 @@ def test_downloaded_volume_renders_in_native_3d_and_switches_settings(scene, tmp
     viewport = app.workspaceController.activeViewport
     wait_until(lambda: viewport.loadState in ("ready", "error"), 20000)
     assert viewport.loadState == "ready", viewport.errorMessage
-    wait_until(lambda: viewport._host is not None and viewport._host.frame_ready
-               and viewport._host.surface_ready(), 20000)
-    frame = viewport.snapshot_image()
-    rows = np.frombuffer(frame.constBits(), dtype=np.uint8).reshape(frame.height(), frame.bytesPerLine())
-    pixels = rows[:, :3 * frame.width()].reshape(-1, 3)
-    assert np.count_nonzero(pixels.max(axis=1) > 80) > 1000
+
+    def check_volume():
+        wait_until(lambda: viewport.exportReady and viewport._host.isVisible(), 20000)
+        # The orientation marker alone can exceed the old bright-pixel threshold.
+        # Check the phantom and the darker background inside the central field.
+        frame = viewport.snapshot_image(directions=False)
+        h, w = frame.height(), frame.width()
+        rows = np.frombuffer(frame.constBits(), dtype=np.uint8).reshape(h, frame.bytesPerLine())
+        pixels = rows[:, :3 * w].reshape(h, w, 3)
+        center = pixels[h // 4:3 * h // 4, w // 4:3 * w // 4].max(axis=2)
+        assert np.count_nonzero(center > 80) > 1000
+        assert np.count_nonzero(center <= 80) > 1000
+        return frame
+
+    frame = check_volume()
     out = ARTIFACTS / "screenshots/dcm4chee-native-3d.png"
     out.parent.mkdir(parents=True, exist_ok=True)
     assert frame.save(str(out))
     tab = app.workspaceController.activeTabId
     click(window, find(window, "sidebarSettings"))
-    wait_until(lambda: not viewport._host.isVisible())
+    wait_until(lambda: not viewport._host.isVisible() and viewport._native_owner is None)
     app.workspaceController.activateTabId(tab)
-    wait_until(lambda: viewport._host.isVisible() and viewport._host.surface_ready())
+    check_volume()
     assert not warnings, warnings

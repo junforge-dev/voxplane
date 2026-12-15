@@ -12,7 +12,8 @@ from test_pacs_qml import scene
 def test_startup_defers_dialogs_and_reuses_the_requested_one(scene):
     window, controller, warnings = scene
     names = ("workspaceDocumentDialog", "feedbackDialog", "applicationUpdateDialog",
-             "exportDialog", "reportOptionsScroll")
+             "exportDialog", "reportOptionsScroll", "qaBottomActions", "voiBottomActions",
+             "compactToolReset")
     assert not [name for name in names if window.findChild(QObject, name)]
     controller.updateController.showDialog.emit()
     dialog = window.findChild(QObject, "applicationUpdateDialog")
@@ -23,6 +24,19 @@ def test_startup_defers_dialogs_and_reuses_the_requested_one(scene):
     controller.updateController.showDialog.emit()
     assert dialog.property("visible")
     assert window.findChildren(QObject, "applicationUpdateDialog") == [dialog]
+    assert not warnings, warnings
+
+
+def test_shortcut_snapshot_follows_a_live_remap_without_mutating_old_rows(scene):
+    window, app, warnings = scene
+    shortcuts = app.shortcutController
+    before = shortcuts.bindingSnapshot.toVariantList()
+    assert before == shortcuts.bindings
+    assert shortcuts.assign("reset", "F")
+    after = shortcuts.bindingSnapshot.toVariantList()
+    assert after == shortcuts.bindings and before != after
+    assert next(row for row in after if row["action"] == "reset")["sequence"] == "F"
+    assert window.property("shortcutCaptions").toVariantList() == after
     assert not warnings, warnings
 
 

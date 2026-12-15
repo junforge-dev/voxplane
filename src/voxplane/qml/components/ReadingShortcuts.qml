@@ -46,11 +46,12 @@ Item {
         } else if (action === "finish") viewportController.finishMeasurement()
         else if (action === "cancel") viewportController.cancelMeasurement()
     }
-    readonly property var menuSequences: activeMenu ? (controller?.bindings ?? [])
+    readonly property var bindings: controller?.bindingSnapshot ?? []
+    readonly property var menuSequences: activeMenu ? bindings
         .filter(binding => binding.menus.includes(activeMenu) && offers(binding) && binding.sequence)
         .map(binding => binding.sequence) : []
     Repeater {
-        model: (root.controller?.bindings ?? []).filter(binding => !binding.viewType)
+        model: root.bindings.filter(binding => !binding.viewType)
         delegate: Item {
             id: bindingItem
             required property var modelData

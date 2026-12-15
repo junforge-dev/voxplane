@@ -20,7 +20,8 @@ Components.AppButton {
         : down ? Theme.iconActive : hovered ? (checked ? Theme.primaryHover : Theme.iconHover) : checked ? Theme.iconActive : Theme.iconDefault
     readonly property var shortcutOwner: typeof appController !== "undefined" ? appController.shortcutController ?? null : null
     property string shortcutAction: ""
-    property string shortcutHint: KeysText.hint(shortcutAction, shortcutOwner?.bindings ?? [])
+    property string shortcutHint: shortcutAction ? KeysText.hint(shortcutAction,
+        actionButton.Window.window?.shortcutCaptions ?? shortcutOwner?.bindingSnapshot ?? []) : ""
     property string tooltipText: label + (shortcutHint ? " (" + shortcutHint + ")" : "") + (placeholder ? qsTrId("text.0710") : "")
     readonly property real labeledWidth: leftPadding + iconSize + 5 + caption.preferredWidth + rightPadding
     fontPixelSize: 11

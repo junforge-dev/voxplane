@@ -23,7 +23,7 @@ ApplicationWindow {
     readonly property var shortcuts: appController.shortcutController ?? null
     // Share a JS array across button captions. Searching a QObject-backed
     // QVariantList separately for each button repeatedly calls its getter.
-    readonly property var shortcutCaptions: Array.from(shortcuts?.bindings ?? [])
+    readonly property var shortcutCaptions: shortcuts?.bindingSnapshot ?? []
     readonly property alias shortcutPopupRegistry: nativePopupRegistry
     Item { id: nativePopupRegistry; visible: false }
     // All popup contents (including non-modal menus) own their keyboard input.

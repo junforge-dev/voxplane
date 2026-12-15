@@ -673,8 +673,8 @@ Rectangle {
         property bool danger: false
 
         objectName: "seriesContextAction-" + actionCode
-        readonly property string shortcutHint: (typeof appController !== "undefined"
-            ? appController.shortcutController?.bindings ?? [] : [])
+        readonly property string shortcutHint: (leftPanel.Window.window?.shortcutCaptions
+            ?? (typeof appController !== "undefined" ? appController.shortcutController?.bindingSnapshot : null) ?? [])
             .find(binding => binding.viewType === actionCode)?.display ?? ""
         readonly property string viewError: leftPanel.panelController.seriesViewError(seriesContextMenu.contextSeriesUid, actionCode)
         Components.AppToolTip {

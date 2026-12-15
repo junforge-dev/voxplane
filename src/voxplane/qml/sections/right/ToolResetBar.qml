@@ -20,7 +20,7 @@ Rectangle {
     property bool resetEnabled: true
     property bool playbackActive: false
     property string panel: toolController?.activePanel ?? ""
-    readonly property bool voiActions: !collapsed && !!voiController && ["segmentation", "voi"].includes(panel)
+    readonly property bool voiActions: !collapsed && ["segmentation", "voi"].includes(panel) && !!voiController
     readonly property bool cprActions: !collapsed && panel === "cpr-path" && !!(cprController?.drawing || cprController?.pathEditing || cprController?.selectedPathId)
     readonly property bool qaActions: !collapsed && panel === "service"
         && toolController?.activeService === "service:qa" && !!qaController
@@ -33,9 +33,16 @@ Rectangle {
         && !["measure", "cpr-path"].includes(panel)
     readonly property bool hasActions: collapsed ? !!globalReset : cprActions || voiActions || qaActions || showReset
     visible: hasActions
-    implicitHeight: root.voiActions && voiRow.columns === 1 ? 80 : 44
+    implicitHeight: root.voiActions && voiLoader.item?.columns === 1 ? 80 : 44
     color: Theme.panelBackgroundStrong
 
+    // Keep each action group alive after its first use. Cancelling a path or
+    // switching tools can hide controls while they are still handling input.
+    component FooterLoader: Loader {
+        active: false
+        onVisibleChanged: if (visible) active = true
+        Component.onCompleted: if (visible) active = true
+    }
     Components.DeferredDialog {
         id: qaReportDialog
         sourceComponent: Panels.ReportDialog {
@@ -51,76 +58,82 @@ Rectangle {
         height: 1
         color: Theme.dividerColor
     }
-    Components.ToolbarAction {
+    FooterLoader {
         visible: root.collapsed && !!root.globalReset
         anchors.centerIn: parent
         width: 32
         height: 32
-        buttonObjectName: "compactToolReset"
-        shortcutAction: "reset"
-        explanation: qsTrId("hint.resetAll")
-        iconName: "reset"
-        label: root.volumeContext ? qsTrId("mpr.tools.resetVolume") : qsTrId("tools.resetAll")
-        tooltipPlacement: "left"
-        resetAction: true
-        actionEnabled: root.resetEnabled && root.globalReset?.enabled !== false && !root.playbackActive
-        onTriggered: root.toolController.activateTool("reset")
+        sourceComponent: Components.ToolbarAction {
+            buttonObjectName: "compactToolReset"
+            shortcutAction: "reset"
+            explanation: qsTrId("hint.resetAll")
+            iconName: "reset"
+            label: root.volumeContext ? qsTrId("mpr.tools.resetVolume") : qsTrId("tools.resetAll")
+            tooltipPlacement: "left"
+            resetAction: true
+            actionEnabled: root.resetEnabled && root.globalReset?.enabled !== false && !root.playbackActive
+            onTriggered: root.toolController.activateTool("reset")
+        }
     }
-    Controls.CprActions {
+    FooterLoader {
         visible: root.cprActions
-        controller: root.cprController
         anchors.fill: parent
         anchors.margins: 6
+        sourceComponent: Controls.CprActions {
+            controller: root.cprController
+        }
     }
-    RowLayout {
-        objectName: "qaBottomActions"
+    FooterLoader {
         visible: root.qaActions
-        enabled: root.qaActions && !root.playbackActive
         anchors.fill: parent
         anchors.margins: 6
         anchors.leftMargin: 12
         anchors.rightMargin: 12
-        spacing: 8
-        component QaAction: Components.ToolbarAction {
-            Layout.fillWidth: true
-            Layout.preferredWidth: 1
-            Layout.fillHeight: true
-            iconSize: 20
-            showLabel: false
-            tooltipPlacement: "above"
-        }
-        QaAction {
-            buttonObjectName: "qaUndo"
-            label: qsTrId("seg.undo")
-            tooltipText: label + (root.historyController?.undoShortcutText ? " (" + root.historyController.undoShortcutText + ")" : "")
-            iconName: "undo"
-            actionEnabled: (root.historyController?.canUndo ?? false) && !root.qaEditing && !root.qaController?.reportBusy
-            onTriggered: root.historyController.undo()
-        }
-        QaAction {
-            buttonObjectName: "qaRedo"
-            label: qsTrId("seg.redo")
-            tooltipText: label + (root.historyController?.redoShortcutText ? " (" + root.historyController.redoShortcutText + ")" : "")
-            iconName: "redo"
-            actionEnabled: (root.historyController?.canRedo ?? false) && !root.qaEditing && !root.qaController?.reportBusy
-            onTriggered: root.historyController.redo()
-        }
-        QaAction {
-            buttonObjectName: "exportQaReport"
-            label: qsTrId("qa.exportReport")
-            iconName: "export"
-            actionEnabled: root.qaReady && !root.qaEditing && !!root.exportItem && !root.qaController?.reportBusy
-            onTriggered: qaReportDialog.open()
-        }
-        QaAction {
-            buttonObjectName: visible && root.qaActions ? root.resetObjectName : ""
-            label: qsTrId("qa.clearShort")
-            explanation: qsTrId("qa.clearHint")
-            iconName: "clear"
-            actionEnabled: root.resetEnabled && !root.qaEditing && !root.qaController?.reportBusy
-                && !!root.toolController?.canResetActiveTool
-            resetAction: true
-            onTriggered: root.toolController.resetActiveTool()
+        sourceComponent: RowLayout {
+            objectName: "qaBottomActions"
+            enabled: root.qaActions && !root.playbackActive
+            spacing: 8
+            component QaAction: Components.ToolbarAction {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                Layout.fillHeight: true
+                iconSize: 20
+                showLabel: false
+                tooltipPlacement: "above"
+            }
+            QaAction {
+                buttonObjectName: "qaUndo"
+                label: qsTrId("seg.undo")
+                tooltipText: label + (root.historyController?.undoShortcutText ? " (" + root.historyController.undoShortcutText + ")" : "")
+                iconName: "undo"
+                actionEnabled: (root.historyController?.canUndo ?? false) && !root.qaEditing && !root.qaController?.reportBusy
+                onTriggered: root.historyController.undo()
+            }
+            QaAction {
+                buttonObjectName: "qaRedo"
+                label: qsTrId("seg.redo")
+                tooltipText: label + (root.historyController?.redoShortcutText ? " (" + root.historyController.redoShortcutText + ")" : "")
+                iconName: "redo"
+                actionEnabled: (root.historyController?.canRedo ?? false) && !root.qaEditing && !root.qaController?.reportBusy
+                onTriggered: root.historyController.redo()
+            }
+            QaAction {
+                buttonObjectName: "exportQaReport"
+                label: qsTrId("qa.exportReport")
+                iconName: "export"
+                actionEnabled: root.qaReady && !root.qaEditing && !!root.exportItem && !root.qaController?.reportBusy
+                onTriggered: qaReportDialog.open()
+            }
+            QaAction {
+                buttonObjectName: visible && root.qaActions ? root.resetObjectName : ""
+                label: qsTrId("qa.clearShort")
+                explanation: qsTrId("qa.clearHint")
+                iconName: "clear"
+                actionEnabled: root.resetEnabled && !root.qaEditing && !root.qaController?.reportBusy
+                    && !!root.toolController?.canResetActiveTool
+                resetAction: true
+                onTriggered: root.toolController.resetActiveTool()
+            }
         }
     }
     component FooterAction: Controls.ToolActionButton {
@@ -130,60 +143,64 @@ Rectangle {
         fontPixelSize: 13
         iconSize: 18
     }
-    FooterAction {
-        objectName: visible ? root.resetObjectName : ""
+    FooterLoader {
         visible: root.showReset
         anchors.fill: parent; anchors.margins: 6; anchors.leftMargin: 12; anchors.rightMargin: 12
-        readonly property bool clearsContent: ["annotate", "service", "volume-crop"].includes(root.toolController?.activeTool)
-        iconName: clearsContent ? "clear" : "reset"
-        label: root.toolController ? root.toolController.resetLabel : qsTrId("text.0576")
-        shortcutAction: (shortcutOwner?.bindings ?? []).some(b => b.action === "view-reset" && b.menus.includes(root.toolController?.activeTool)) ? "view-reset" : ""
-        enabled: root.showReset && root.resetEnabled && !root.playbackActive
-        hoverColor: Theme.resetActionHover
-        pressedColor: Theme.resetActionPressed
-        onClicked: root.toolController.resetActiveTool()
+        sourceComponent: FooterAction {
+            objectName: visible ? root.resetObjectName : ""
+            readonly property bool clearsContent: ["annotate", "service", "volume-crop"].includes(root.toolController?.activeTool)
+            iconName: clearsContent ? "clear" : "reset"
+            label: root.toolController ? root.toolController.resetLabel : qsTrId("text.0576")
+            shortcutAction: (shortcutOwner?.bindings ?? []).some(b => b.action === "view-reset" && b.menus.includes(root.toolController?.activeTool)) ? "view-reset" : ""
+            enabled: root.showReset && root.resetEnabled && !root.playbackActive
+            hoverColor: Theme.resetActionHover
+            pressedColor: Theme.resetActionPressed
+            onClicked: root.toolController.resetActiveTool()
+        }
     }
-    GridLayout {
-        id: voiRow
-        objectName: "voiBottomActions"
-        columns: width >= clearKind.implicitWidth + clearAll.implicitWidth + columnSpacing ? 2 : 1
-        columnSpacing: 8
-        rowSpacing: 4
+    FooterLoader {
+        id: voiLoader
+        visible: root.voiActions
         anchors.fill: parent
         anchors.margins: 6
         anchors.leftMargin: 12
         anchors.rightMargin: 12
-        visible: root.voiActions
-        FooterAction {
-            id: clearKind
-            objectName: "voiClearKind"
-            iconName: "clear"
-            label: text
-            Layout.fillWidth: true
-            Layout.preferredHeight: 32
-            compact: true
-            baseBorderWidth: 1
-            baseBorderColor: Theme.controlBorder
-            disabledColor: Theme.controlBackground
-            text: root.panel === "segmentation" ? qsTrId("text.0739") : qsTrId("text.0740")
-            enabled: !root.playbackActive && (root.voiController?.items ?? []).some(item => item.kind === root.panel)
-            onClicked: root.voiController.clear(root.panel)
-        }
-        FooterAction {
-            id: clearAll
-            objectName: "voiClearAll"
-            iconName: "delete"
-            label: text
-            Layout.fillWidth: true
-            Layout.preferredHeight: 32
-            compact: true
-            baseBorderWidth: 1
-            baseBorderColor: Theme.controlBorder
-            disabledColor: Theme.controlBackground
-            text: qsTrId("text.0741")
-            textColor: Theme.warningColor
-            enabled: !root.playbackActive && (root.voiController?.items?.length ?? 0) > 0
-            onClicked: root.voiController.clear("")
+        sourceComponent: GridLayout {
+            objectName: "voiBottomActions"
+            columns: width >= clearKind.implicitWidth + clearAll.implicitWidth + columnSpacing ? 2 : 1
+            columnSpacing: 8
+            rowSpacing: 4
+            FooterAction {
+                id: clearKind
+                objectName: "voiClearKind"
+                iconName: "clear"
+                label: text
+                Layout.fillWidth: true
+                Layout.preferredHeight: 32
+                compact: true
+                baseBorderWidth: 1
+                baseBorderColor: Theme.controlBorder
+                disabledColor: Theme.controlBackground
+                text: root.panel === "segmentation" ? qsTrId("text.0739") : qsTrId("text.0740")
+                enabled: !root.playbackActive && (root.voiController?.items ?? []).some(item => item.kind === root.panel)
+                onClicked: root.voiController.clear(root.panel)
+            }
+            FooterAction {
+                id: clearAll
+                objectName: "voiClearAll"
+                iconName: "delete"
+                label: text
+                Layout.fillWidth: true
+                Layout.preferredHeight: 32
+                compact: true
+                baseBorderWidth: 1
+                baseBorderColor: Theme.controlBorder
+                disabledColor: Theme.controlBackground
+                text: qsTrId("text.0741")
+                textColor: Theme.warningColor
+                enabled: !root.playbackActive && (root.voiController?.items?.length ?? 0) > 0
+                onClicked: root.voiController.clear("")
+            }
         }
     }
 }

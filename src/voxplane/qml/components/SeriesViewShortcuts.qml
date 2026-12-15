@@ -12,7 +12,7 @@ Item {
     signal viewRequested(string viewType)
 
     Repeater {
-        model: (root.controller?.bindings ?? []).filter(binding => !!binding.viewType)
+        model: (root.controller?.bindingSnapshot ?? []).filter(binding => !!binding.viewType)
         delegate: Item {
             id: bindingItem
             required property var modelData

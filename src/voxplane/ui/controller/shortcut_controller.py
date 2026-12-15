@@ -1,5 +1,5 @@
 """Shortcut preferences and focused recording; never installs OS-wide hotkeys."""
-from PySide6.QtCore import QObject, Property, Signal, Slot, QEvent, Qt, QCoreApplication
+from PySide6.QtCore import QObject, Property, Signal, Slot, QEvent, Qt, QCoreApplication, QJsonArray
 from PySide6.QtGui import QKeySequence, QGuiApplication
 from voxplane.i18n import localize, message
 from voxplane.settings.shortcuts import DEFAULT_BINDINGS, BINDINGS, MENU_LABELS, FIXED, menu_scopes
@@ -24,6 +24,7 @@ class ShortcutController(QObject):
         super().__init__(parent)
         self.settings = settings
         self._bindings = None
+        self._binding_snapshot = None
         self._recording = ''
         self._recording_window = None
         if isinstance(QCoreApplication.instance(), QGuiApplication):
@@ -38,7 +39,16 @@ class ShortcutController(QObject):
     @Slot()
     def refreshLabels(self):
         self._bindings = None
+        self._binding_snapshot = None
         self.changed.emit()
+
+    @Property(QJsonArray, notify=changed)
+    def bindingSnapshot(self):
+        # Indexing a QObject-backed QVariantList in QML can cross into Python
+        # once per element. A QJsonArray crosses once as a JS array by value.
+        if self._binding_snapshot is None:
+            self._binding_snapshot = QJsonArray.fromVariantList(self.bindings)
+        return self._binding_snapshot
 
     @Property('QVariantList', notify=changed)
     def bindings(self):

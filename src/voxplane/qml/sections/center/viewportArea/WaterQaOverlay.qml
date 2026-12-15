@@ -1,12 +1,15 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Shapes
+import "LabelPlacement.js" as LabelPlacement
 import "../../../theme"
 
 Item {
     id: overlay
     objectName: "waterQaOverlay"
     required property var controller
+    property var reservedRegions: []
+    property var avoidanceRegions: []
     property bool showHandles: true
     readonly property var settingsController: controller?.settingsController ?? null
     readonly property int decimalPlaces: settingsController?.canvasPreferences.measurement.decimalPlaces ?? 2
@@ -40,7 +43,9 @@ Item {
             readonly property point center: overlay.mapPoint(modelData.column, modelData.row)
             readonly property point u: overlay.mapPoint(modelData.column + modelData.radiusColumn, modelData.row)
             readonly property point v: overlay.mapPoint(modelData.column, modelData.row + modelData.radiusRow)
-            readonly property real screenRadius: Math.hypot(u.x-center.x, u.y-center.y)
+            // Project the two image axes separately after rotation and mirroring.
+            readonly property real radiusX: Math.hypot(u.x - center.x, v.x - center.x)
+            readonly property real radiusY: Math.hypot(u.y - center.y, v.y - center.y)
             readonly property string outlinePath: {
                 const point = (a, b) => (center.x+a*(u.x-center.x)+b*(v.x-center.x)) + " "
                     + (center.y+a*(u.y-center.y)+b*(v.y-center.y))
@@ -84,8 +89,13 @@ Item {
                 visible: !roi.modelData.reference
                 width: label.implicitWidth + 12
                 height: label.implicitHeight + 8
-                x: Math.max(4, Math.min(overlay.width-width-4, roi.center.x-width/2))
-                y: Math.max(4, Math.min(overlay.height-height-4, roi.center.y+roi.screenRadius+4))
+                readonly property point position: LabelPlacement.place(
+                    Qt.point(roi.center.x - width / 2, roi.center.y + roi.radiusY + 6),
+                    width, height, overlay.width, overlay.height, overlay.reservedRegions,
+                    overlay.avoidanceRegions.concat([Qt.rect(roi.center.x - roi.radiusX, roi.center.y - roi.radiusY,
+                                                             2 * roi.radiusX, 2 * roi.radiusY)]))
+                x: position.x
+                y: position.y
                 radius: 4
                 color: Theme.qaCardBackground
                 border.color: roi.modelData.color

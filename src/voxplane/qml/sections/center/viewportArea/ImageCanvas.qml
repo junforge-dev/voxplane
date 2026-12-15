@@ -345,6 +345,8 @@ Rectangle {
     WaterQaOverlay {
         visible: imageCanvasRoot.captureMeasurements
         anchors.fill: parent
+        reservedRegions: imageCanvasRoot.reservedRegions
+        avoidanceRegions: imageCanvasRoot.measurementLabelRegions
         showHandles: !imageCanvasRoot.capturingPng
         controller: imageCanvasRoot.viewportController?.qaController ?? null
         coordinateMapper: imageCanvasRoot

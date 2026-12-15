@@ -1,8 +1,11 @@
 """Rendered overlays must remain readable after image transforms."""
+from pathlib import Path
+
 import pytest
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
 from PySide6.QtTest import QTest
 from test_measurement_qml import qt_app, viewport, _scene, _click_points, _mouse_drag, _visual_children
+from test_pacs_qml import scene
 
 
 def visible(view, name):
@@ -12,6 +15,42 @@ def visible(view, name):
 
 def bounds(item):
     return QRectF(item.mapToScene(QPointF()), item.size())
+
+
+def test_restored_water_qa_labels_leave_the_scale_readable(scene, tmp_path):
+    from test_dicom_tags import wait_until
+    from test_tag_qml import descendants, find
+
+    window, app, warnings = scene
+    window.resize(1440, 900)
+    doc = app.workspaceDocumentController
+    source = Path(__file__).parent / "fixtures/upgrades/v2.5.0/workspace.voxworkspace"
+    assert doc.restore_from(source)
+    wait_until(lambda: not doc.busy)
+    assert not doc.isError, doc.message
+    workspace = app.workspaceController
+    tab = next(t for t in workspace._tab_dict.values() if t.tab_config.tab_type.value == "2d")
+    workspace.activateTabId(tab.tab_config.tab_id)
+    view = tab.activeViewport
+    find(window, "waterQaVoiLabel-center")
+    original = view.qaController.currentResult
+    assert len(original["rois"]) == 5 and original["water_ct_hu"] == 7
+    assert view._state.rotation_degrees == 90 and view.zoom == 1.5
+    for action in ("before", "rotate:mirror-v"):
+        if action != "before":
+            view.applyTransformAction(action)
+        QTest.qWait(80)
+        scale = find(window, "imageScaleBar")
+        ink = scale.property("inkRect").translated(scale.mapToScene(QPointF()))
+        cards = [i.parentItem() for i in descendants(window.contentItem())
+                 if i.isVisible() and i.objectName().startswith("waterQaVoiLabel-")]
+        assert len(cards) == 5
+        assert window.grabWindow().save(str(tmp_path / f"qa-ruler-{action.split(':')[-1]}.png"))
+        for card in cards:
+            assert not bounds(card).intersects(ink), (bounds(card), ink)
+            assert bounds(card.parentItem()).contains(bounds(card))
+        assert view.qaController.currentResult == original
+    assert not warnings, warnings
 
 
 def corner_ink(view):

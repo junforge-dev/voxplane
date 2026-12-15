@@ -149,8 +149,8 @@ def test_recover_closes_popup_immediately_and_errors_can_reopen_it(sidebar_scene
         release.wait(5)
         return real_read(path)
     monkeypatch.setattr(module, 'read_document', slow_read)
-    dialog = window.findChild(QObject, 'workspaceDocumentDialog')
     click(window, find(window, 'sidebarWorkspace'))
+    dialog = window.findChild(QObject, 'workspaceDocumentDialog')
     wait_until(lambda: dialog.property('visible'))
     native = dialog.findChild(QObject, 'workspaceDocumentMessage').window()
     try:
@@ -183,8 +183,8 @@ def test_recovery_actions_close_workspace_before_action(sidebar_scene, monkeypat
     wait_until(lambda: not manager.busy)
     manager._previous_recovery = True
     manager.changed.emit()
-    dialog = window.findChild(QObject, "workspaceDocumentDialog")
     click(window, find(window, "sidebarWorkspace"))
+    dialog = window.findChild(QObject, "workspaceDocumentDialog")
     wait_until(lambda: dialog.property("visible"))
     if action == "recover":
         seen = []

@@ -32,19 +32,12 @@ Components.AppDialog {
         fileFormat: dialog.dicomFormat ? "dicom" : "png"
     }
 
-    Connections {
-        target: dialog.controller
-        function onDialogChanged() {
-            if (dialog.controller.dialogOpen) {
-                preview.close()
-                exportScroll.contentItem.contentY = 0
-                format.currentIndex = 0
-                anonymous.checked = true
-                dialog.open()
-            } else {
-                dialog.close()
-            }
-        }
+    function openForSeries() {
+        preview.close()
+        exportScroll.contentItem.contentY = 0
+        format.currentIndex = 0
+        anonymous.checked = true
+        dialog.open()
     }
 
     contentItem: Basic.ScrollView {

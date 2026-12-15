@@ -69,6 +69,7 @@ def test_restart_recovery_only_prompts_when_replacing_image_work(qt_app, tmp_pat
             engine.load(QUrl.fromLocalFile(str(Path(__file__).resolve().parents[1] / 'src/voxplane/qml/Main.qml')))
             assert engine.rootObjects(), warnings
             window = engine.rootObjects()[0]
+            wait_until(lambda: window.findChild(QObject, 'workspaceDocumentDialog') is not None)
             dialog = window.findChild(QObject, 'workspaceDocumentDialog')
             wait_until(lambda: dialog.property('visible'))
             native = dialog.findChild(QObject, 'workspaceDocumentMessage').window()

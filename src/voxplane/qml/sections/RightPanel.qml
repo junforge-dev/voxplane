@@ -44,15 +44,18 @@ Rectangle {
     }
     function openMeasurementReport(scope, cpr) {
         compactPanel.close()
-        measurementReport.initialScope = scope
-        measurementReport.objectName = cpr ? "cprMeasurementReportDialog" : "measurementReportDialog"
-        measurementReport.open()
+        const dialog = measurementReport.ensureLoaded()
+        dialog.initialScope = scope
+        dialog.objectName = cpr ? "cprMeasurementReportDialog" : "measurementReportDialog"
+        dialog.open()
     }
-    Panels.ReportDialog {
+    Components.DeferredDialog {
         id: measurementReport
-        reportController: rightPanel.exportController?.measurementReport ?? null
-        settingsController: rightPanel.toolController?.settingsController ?? null
-        captureItem: rightPanel.exportItem
+        sourceComponent: Panels.ReportDialog {
+            reportController: rightPanel.exportController?.measurementReport ?? null
+            settingsController: rightPanel.toolController?.settingsController ?? null
+            captureItem: rightPanel.exportItem
+        }
     }
     Panels.ScreenshotPreviewDialog {
         preview: rightPanel.exportController?.screenshotPreview ?? null

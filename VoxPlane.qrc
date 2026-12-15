@@ -47,6 +47,7 @@
         <file>src/voxplane/qml/sections/WorkspaceDialog.qml</file>
         <file>src/voxplane/qml/components/AppDialog.qml</file>
         <file>src/voxplane/qml/components/AppDialogFooter.qml</file>
+        <file>src/voxplane/qml/components/DeferredDialog.qml</file>
         <file>src/voxplane/qml/components/DialogKeys.qml</file>
         <file>src/voxplane/qml/sections/right/panels/ScrollToolPanel.qml</file>
         <file>src/voxplane/qml/sections/right/panels/ZoomToolPanel.qml</file>

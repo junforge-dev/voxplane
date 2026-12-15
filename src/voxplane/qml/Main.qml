@@ -278,20 +278,20 @@ ApplicationWindow {
         // Qt maps Ctrl to Command on macOS, and Control on Windows/Linux.
         sequence: window.shortcuts?.fixedSequence("compare") ?? ""
         context: Qt.WindowShortcut
-        enabled: window.standardShortcutsAllowed && !window.editingText && !workspaceDocumentDialog.visible
+        enabled: window.standardShortcutsAllowed && !window.editingText && !workspaceDocumentDialog.showing
             && !window.documentController?.busy && !window.panelController.scanning
         onActivated: window.panelController.compareController.requestFromViewport(window.viewportController)
     }
     Shortcut {
         sequence: window.shortcuts?.fixedSequence("undo") ?? ""
         context: Qt.WindowShortcut
-        enabled: window.standardShortcutsAllowed && !workspaceDocumentDialog.visible && !window.editingText && !!window.editHistory?.canUndo && !window.documentController?.busy
+        enabled: window.standardShortcutsAllowed && !workspaceDocumentDialog.showing && !window.editingText && !!window.editHistory?.canUndo && !window.documentController?.busy
         onActivated: window.editHistory.undo()
     }
     Shortcut {
         sequences: [StandardKey.Redo]
         context: Qt.WindowShortcut
-        enabled: window.standardShortcutsAllowed && !workspaceDocumentDialog.visible && !window.editingText && !!window.editHistory?.canRedo && !window.documentController?.busy
+        enabled: window.standardShortcutsAllowed && !workspaceDocumentDialog.showing && !window.editingText && !!window.editHistory?.canRedo && !window.documentController?.busy
         onActivated: window.editHistory.redo()
     }
     // Selection survives focus moving into the operation panel. Text editors
@@ -310,21 +310,25 @@ ApplicationWindow {
             && !!window.viewportController?.pasteAnnotation && !window.documentController?.busy
         onActivated: window.viewportController.pasteAnnotation()
     }
-    Sections.WorkspaceDialog {
+    Components.DeferredDialog {
         id: workspaceDocumentDialog
-        controller: window.documentController
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        onManualRequested: {
-            workspaceDocumentDialog.close()
-            window.workspaceController.openManual("workspace")
+        sourceComponent: Sections.WorkspaceDialog {
+            controller: window.documentController
+            parent: Overlay.overlay
+            anchors.centerIn: parent
+            onManualRequested: {
+                workspaceDocumentDialog.close()
+                window.workspaceController.openManual("workspace")
+            }
         }
     }
-    Sections.FeedbackDialog {
+    Components.DeferredDialog {
         id: feedbackDialog
-        controller: appController.feedbackController
-        parent: Overlay.overlay
-        anchors.centerIn: parent
+        sourceComponent: Sections.FeedbackDialog {
+            controller: appController.feedbackController
+            parent: Overlay.overlay
+            anchors.centerIn: parent
+        }
     }
     Connections {
         target: appController.feedbackController
@@ -335,11 +339,13 @@ ApplicationWindow {
             }
         }
     }
-    Sections.UpdateDialog {
+    Components.DeferredDialog {
         id: applicationUpdateDialog
-        controller: appController.updateController
-        parent: Overlay.overlay
-        anchors.centerIn: parent
+        sourceComponent: Sections.UpdateDialog {
+            controller: appController.updateController
+            parent: Overlay.overlay
+            anchors.centerIn: parent
+        }
     }
     Connections {
         target: appController.updateController
@@ -361,7 +367,7 @@ ApplicationWindow {
         }
         function onChanged() {
             const nextAttention = window.documentController.isError || window.documentController.hasMissingSources
-            if (nextAttention && !needsAttention && !workspaceDocumentDialog.visible
+            if (nextAttention && !needsAttention && !workspaceDocumentDialog.showing
                     && (!window.windowManager || window.windowManager.focusedWindowId === window.workspaceController.windowId))
                 workspaceDocumentDialog.open()
             needsAttention = nextAttention
@@ -690,10 +696,22 @@ ApplicationWindow {
                     function onImportTaskChanged() { if (window.panelController.importTaskOpen) noticeTimer.stop() }
                 }
             }
-            Sections.ExportDialog {
-                controller: window.seriesExportController
-                settingsController: appController.settingsController ?? null
-                onManualRequested: window.workspaceController.openManual("export")
+            Components.DeferredDialog {
+                id: seriesExportDialog
+                sourceComponent: Sections.ExportDialog {
+                    controller: window.seriesExportController
+                    settingsController: appController.settingsController ?? null
+                    onManualRequested: window.workspaceController.openManual("export")
+                }
+            }
+            Connections {
+                target: window.seriesExportController
+                function onDialogChanged() {
+                    if (window.seriesExportController.dialogOpen)
+                        seriesExportDialog.ensureLoaded().openForSeries()
+                    else
+                        seriesExportDialog.close()
+                }
             }
         }
     }

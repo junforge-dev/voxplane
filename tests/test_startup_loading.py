@@ -4,6 +4,27 @@ from pathlib import Path
 import subprocess
 import sys
 
+from PySide6.QtCore import QObject, QMetaObject
+from test_dicom_tags import qt_app, wait_until
+from test_pacs_qml import scene
+
+
+def test_startup_defers_dialogs_and_reuses_the_requested_one(scene):
+    window, controller, warnings = scene
+    names = ("workspaceDocumentDialog", "feedbackDialog", "applicationUpdateDialog",
+             "exportDialog", "reportOptionsScroll")
+    assert not [name for name in names if window.findChild(QObject, name)]
+    controller.updateController.showDialog.emit()
+    dialog = window.findChild(QObject, "applicationUpdateDialog")
+    assert dialog and dialog.property("visible")
+    assert not window.findChild(QObject, "reportOptionsScroll")
+    QMetaObject.invokeMethod(dialog, "close")
+    wait_until(lambda: not dialog.property("visible"))
+    controller.updateController.showDialog.emit()
+    assert dialog.property("visible")
+    assert window.findChildren(QObject, "applicationUpdateDialog") == [dialog]
+    assert not warnings, warnings
+
 
 def test_empty_workspace_does_not_initialize_vtk_or_dicom_report_stack():
     root = Path(__file__).resolve().parents[1]

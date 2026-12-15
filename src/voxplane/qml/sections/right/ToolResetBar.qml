@@ -36,12 +36,14 @@ Rectangle {
     implicitHeight: root.voiActions && voiRow.columns === 1 ? 80 : 44
     color: Theme.panelBackgroundStrong
 
-    Panels.ReportDialog {
+    Components.DeferredDialog {
         id: qaReportDialog
-        reportController: root.qaController
-        settingsController: root.toolController?.settingsController ?? null
-        captureItem: root.exportItem
-        qa: true
+        sourceComponent: Panels.ReportDialog {
+            reportController: root.qaController
+            settingsController: root.toolController?.settingsController ?? null
+            captureItem: root.exportItem
+            qa: true
+        }
     }
     Rectangle {
         anchors.top: parent.top

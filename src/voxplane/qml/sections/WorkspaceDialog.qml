@@ -377,14 +377,21 @@ Basic.Dialog {
             text: dialog.named ? namedCaption : initialCaption
             actionRole: "primary"
             // Reserve both states, including the default key even while saving disables it.
-            FontMetrics {
-                id: saveMetrics
+            // Observe the measured widths as the native dialog inherits its font.
+            // A one-time advanceWidth() call can see the pre-completion font.
+            TextMetrics {
+                id: initialMetrics
                 font.pixelSize: saveButton.fontPixelSize
                 font.weight: saveButton.fontWeight
+                text: saveButton.initialCaption + " (Enter)"
+            }
+            TextMetrics {
+                id: namedMetrics
+                font: initialMetrics.font
+                text: saveButton.namedCaption + " (Enter)"
             }
             Layout.preferredWidth: Math.max(128, leftPadding + rightPadding + Math.ceil(Math.max(
-                saveMetrics.advanceWidth(initialCaption + " (Enter)"),
-                saveMetrics.advanceWidth(namedCaption + " (Enter)"))))
+                initialMetrics.advanceWidth, namedMetrics.advanceWidth)))
             compact: true
             enabled: !!dialog.controller && !dialog.working
             onClicked: dialog.controller.save()

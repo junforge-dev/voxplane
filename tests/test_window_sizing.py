@@ -135,8 +135,13 @@ def test_detached_window_uses_same_reading_minimum(sidebar_scene, tmp_path):
     session, other = detached(app, tab)
     assert (other.width(), other.height()) == (1120, 840)
     assert (other.minimumWidth(), other.minimumHeight()) == (960, 720)
+    pan = find(other, 'primaryTool-pan')
+    layout_changes = []
+    other.compactToolsRequiredChanged.connect(lambda: layout_changes.append(other.property('compactToolsRequired')))
     other.resize(1, 1)
     wait_until(lambda: (other.width(), other.height()) == (960, 720))
+    assert not layout_changes
+    assert isValid(pan) and find(other, 'primaryTool-pan') == pan
     assert_reading_area(other)
     assert other.grabWindow().save(str(tmp_path / 'detached-minimum.png'))
     app.windowManager.moveToMain(tab.tab_config.tab_id)

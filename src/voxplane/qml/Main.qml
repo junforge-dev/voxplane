@@ -153,9 +153,12 @@ ApplicationWindow {
     readonly property real minimumReadingWidth: Math.min(640, Math.max(1, availableWindowWidth - (detached ? 72 : 132)))
     readonly property real minimumReadingHeight: Math.min(520, Math.max(1, availableWindowHeight - topPadding - 20 - centerView.tabStripHeight))
     readonly property bool rightCollapsedByUser: appController.settingsController?.values.layout.rightPanelCollapsed ?? false
-    readonly property bool compactSidebarRequired: !detached && width < minimumReadingWidth + 200
+    // WindowGeometry clamps a restored size on the next event-loop turn.
+    // Keep the current buttons alive during that transient undersized frame.
+    readonly property real layoutWidth: Math.max(width, minimumWidth)
+    readonly property bool compactSidebarRequired: !detached && layoutWidth < minimumReadingWidth + 200
         + (rightCollapsedByUser ? 44 + 36 : 240 + 52)
-    readonly property bool compactToolsRequired: width < minimumReadingWidth
+    readonly property bool compactToolsRequired: layoutWidth < minimumReadingWidth
         + (detached ? 0 : seriesSidebar.compact ? 52 : 200) + 240 + (detached ? 44 : 52)
     width: detached ? 1120 : 1440
     height: detached ? 840 : 900

@@ -96,7 +96,28 @@ def test_two_d_page_keeps_its_own_layout_during_tab_replacement(sidebar_scene):
     assert not warnings, warnings
 
 
-@pytest.mark.parametrize('kind', ['cpr', 'compare2d', '4d', 'fusion'])
+@pytest.mark.parametrize('kind', ['montage', '3d'])
+def test_retiring_page_keeps_its_own_viewport(sidebar_scene, kind):
+    """The old page must not rebuild its delegates with the next tab's model."""
+    window, app, records, warnings = sidebar_scene
+    workspace = app.workspaceController
+    workspace.createTab(records[0].series_instance_uid, 'Keep', '2d')
+    keep = workspace.activeTab
+    workspace.createTab(records[1].series_instance_uid, 'Original', kind)
+    original = workspace.activeTab
+    loader = window.findChild(QObject, 'workspaceLoader')
+    wait_until(lambda: loader.property('loadedTab') is original and loader.property('item') is not None)
+    page = loader.property('item')
+    assert page.property('viewportController') is original.activeViewport
+    changes = []
+    page.viewportControllerChanged.connect(lambda: changes.append(page.property('viewportController')))
+    workspace.activateTabId(keep.tab_config.tab_id)
+    wait_until(lambda: loader.property('loadedTab') is keep and loader.property('item') is not None)
+    assert all(view is original.activeViewport for view in changes), changes
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize('kind', ['cpr', 'compare2d', '4d', 'fusion', 'montage', '3d'])
 def test_viewport_page_is_complete_before_an_immediate_tab_change(sidebar_scene, paired_series, tmp_path, kind):
     """Cancelling a half-created grid leaves unfinished QML objects at engine teardown."""
     from PySide6.QtQml import QQmlEngine, QQmlIncubationController
@@ -111,8 +132,8 @@ def test_viewport_page_is_complete_before_an_immediate_tab_change(sidebar_scene,
     wait_until(lambda: workspace.activeLoadState.status == 'ready' and loader.property('item') is not None)
     if kind == 'compare2d':
         workspace.createCompareTab(*(r.series_instance_uid for r in records[:2]))
-    elif kind == 'cpr':
-        workspace.createTab(records[1].series_instance_uid, 'CPR', 'cpr')
+    elif kind in ('cpr', 'montage', '3d'):
+        workspace.createTab(records[1].series_instance_uid, kind, kind)
     else:
         _, ct, pet = paired_series
         series = _cross_series_four_d(tmp_path / 'phases') if kind == '4d' else [ct, pet]

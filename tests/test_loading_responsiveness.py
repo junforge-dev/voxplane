@@ -472,6 +472,22 @@ def test_native_creation_exception_becomes_load_error(loaded_tab, monkeypatch):
     assert c.loadState == 'error' and 'context unavailable' in c.errorMessage
 
 
+@pytest.mark.parametrize('platform', ['offscreen', 'minimal'])
+def test_headless_3d_never_passes_a_synthetic_window_to_vtk(qt_app, loaded_tab, monkeypatch, platform):
+    from PySide6.QtGui import QGuiApplication
+    from voxplane.ui.volume_viewport_host import QVTKRenderWindowInteractor
+
+    # Entering the real constructor with an offscreen WId can segfault in VTK.
+    constructor = Mock(side_effect=AssertionError("Invalid native handle"))
+    monkeypatch.setattr(QGuiApplication, 'platformName', lambda: platform)
+    monkeypatch.setattr(QVTKRenderWindowInteractor, '__init__', constructor)
+    c = loaded_tab.activeViewport
+    c.acquireNativeView(loaded_tab)
+    constructor.assert_not_called()
+    assert c.loadState == 'error' and c.errorMessage
+    assert c.nativeWindow is None and c._native_owner is None
+
+
 def test_windows_paint_is_coalesced_and_swap_paint_does_not_loop(host, monkeypatch):
     h, c = host
     monkeypatch.setattr('voxplane.ui.volume_viewport_host.monotonic', lambda: 50.0)

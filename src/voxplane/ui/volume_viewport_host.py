@@ -6,6 +6,7 @@ import sys
 from time import monotonic
 
 from PySide6.QtCore import QEvent, QTimer, Qt, Slot, QThreadPool
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QStackedLayout
 from shiboken6 import isValid
 from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
@@ -20,6 +21,11 @@ logger = logging.getLogger(__name__)
 
 class VolumeInteractor(QVTKRenderWindowInteractor):
     def __init__(self, host):
+        # QVTK passes winId() to VTK as a native window pointer. Headless Qt
+        # plugins provide a synthetic ID, which can crash vtkCocoaRenderWindow.
+        platform = QGuiApplication.platformName()
+        if platform in ("offscreen", "minimal"):
+            raise RuntimeError(f"QT_QPA_PLATFORM={platform}")
         self.host = host
         self._drag_button = Qt.NoButton
         super().__init__(host)

@@ -168,11 +168,10 @@ Rectangle {
                         return
                     loadedTab = centerPanel.workspaceController.activeTab
                     const type = centerPanel.workspaceController.activeTabType
-                    // Only these pages tolerate cancelling a partly built shell.
-                    // In particular, interrupting a viewport grid or CPR page can
-                    // leave QML controls under construction at engine teardown.
-                    // DICOM reads, reslicing and reconstruction stay on workers.
-                    asynchronous = ["3d", "montage", "pacs"].includes(type)
+                    // Switching a partly built viewport can rebuild a Repeater
+                    // during cancellation and crash Qt. Complete the page shell
+                    // here. DICOM reads, reslicing and reconstruction stay on workers.
+                    asynchronous = type === "pacs"
                     // URL sources defer compilation of utility pages and their
                     // dependencies until that page is actually opened.
                     if (type === "settings") {
@@ -210,10 +209,16 @@ Rectangle {
                             currentTabAllViewports: centerPanel.currentTabAllViewports.filter(
                                 view => view?.setViewportSize !== undefined)
                         })
-                    } else if (["tag", "3d", "comparempr", "montage"].includes(type)) {
-                        sourceComponent = type === "tag" ? tagComponent
-                            : type === "3d" ? volumeComponent
-                            : type === "comparempr" ? compareMprComponent : montageComponent
+                    } else if (type === "montage" || type === "3d") {
+                        // A window changes its active viewport before retiring
+                        // this page. Follow only the page's original tab.
+                        const tab = loadedTab
+                        const page = type === "3d" ? "VolumeViewport.qml" : "MontageViewport.qml"
+                        setSource(Qt.resolvedUrl("viewportArea/" + page), {
+                            viewportController: Qt.binding(() => tab.activeViewport)
+                        })
+                    } else if (type === "tag" || type === "comparempr") {
+                        sourceComponent = type === "tag" ? tagComponent : compareMprComponent
                     } else {
                         // A detached 2D grid can outlive this Loader's selection.
                         // Keep its live cell model attached to the tab that created it.
@@ -231,6 +236,15 @@ Rectangle {
                         const tab = workspaceLoader.loadedTab
                         if (tab && tab === centerPanel.workspaceController.activeTab)
                             tab.activateViewport(viewportId)
+                    }
+                    function onPresentationReady(success) {
+                        const workspace = centerPanel.workspaceController
+                        if (!workspaceLoader.loadedTab || workspaceLoader.loadedTab !== workspace.activeTab)
+                            return
+                        const manager = centerPanel.windowManager
+                        const windowId = workspace.windowId
+                        const tabId = workspace.activeTabId
+                        Qt.callLater(() => manager?.pageReady(windowId, tabId, success))
                     }
                 }
                 Connections {
@@ -267,25 +281,6 @@ Rectangle {
     Component {
         id: compareMprComponent
         ViewportSection.CompareMprViewportLayout { tabController: workspaceLoader.loadedTab }
-    }
-    Component {
-        id: volumeComponent
-        ViewportSection.VolumeViewport {
-            viewportController: centerPanel.viewportController
-            onPresentationReady: success => {
-                const manager = centerPanel.windowManager
-                const windowId = centerPanel.workspaceController.windowId
-                const tabId = centerPanel.workspaceController.activeTabId
-                Qt.callLater(() => manager?.pageReady(windowId, tabId, success))
-            }
-        }
-    }
-
-    Component {
-        id: montageComponent
-        ViewportSection.MontageViewport {
-            viewportController: centerPanel.workspaceController.activeTab?.activeViewport ?? null
-        }
     }
 
     Loader {

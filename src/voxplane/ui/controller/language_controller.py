@@ -50,18 +50,19 @@ class LanguageController(QObject):
         self.settings = settings
         self._external_enabled = root is not False
         self.root = Path(root) if root not in (None, False) else Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)) / 'languages'
-        self._packs = _builtin_packs()
+        self._packs = {}
         self._message = ''
         self._engines = WeakSet()
-        self._locale = 'zh-CN'
-        self.messages = dict(self._packs['zh-CN']['messages'])
-        self._translator = JsonTranslator(self)
-        app = QCoreApplication.instance()
-        if app is not None: app.installTranslator(self._translator)
-        text._active = self
+        # Resolve user overrides and the saved locale before building the Qt catalog.
         self._scan()
         requested = settings.section('appearance')['language']
-        self._activate(requested if requested in self._packs else 'zh-CN')
+        self._locale = requested if requested in self._packs else 'zh-CN'
+        self.messages = dict(self._packs[self._locale]['messages'])
+        self._translator = JsonTranslator(self)
+        text._active = self
+        app = QCoreApplication.instance()
+        if app is not None: app.installTranslator(self._translator)
+        self._retranslate()
         settings.sectionChanged.connect(self._setting_changed)
 
     @Property(str, notify=changed)
@@ -127,6 +128,9 @@ class LanguageController(QObject):
         self.messages = dict(self._packs[locale]['messages'])
         self._translator.set_messages(self.messages)
         text._active = self
+        self._retranslate()
+
+    def _retranslate(self):
         self.changed.emit()
         from PySide6.QtWidgets import QApplication
         from PySide6.QtCore import QEvent

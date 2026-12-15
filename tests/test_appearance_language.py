@@ -21,6 +21,30 @@ from test_workspace_persistence import draw_length
 from test_pet_fusion import paired_series
 
 
+def test_only_the_selected_catalog_is_compiled_at_startup(qt_app, tmp_path, monkeypatch):
+    from voxplane.i18n import qt_catalog
+
+    settings = SettingsController(path=tmp_path / 'settings.json')
+    assert settings.setValue('appearance', 'language', 'pt-BR')
+    encoded = []
+    encode = qt_catalog.encode_catalog
+
+    def track_catalog(messages):
+        encoded.append(messages['workspace.new.action'])
+        return encode(messages)
+
+    monkeypatch.setattr(qt_catalog, 'encode_catalog', track_catalog)
+    language = LanguageController(settings, root=tmp_path / 'languages')
+    try:
+        expected = builtin('pt-BR')['messages']['workspace.new.action']
+        assert encoded == [expected]
+        assert QCoreApplication.translate('', 'workspace.new.action') == expected
+        assert language.selectLanguage('en-US')
+        assert QCoreApplication.translate('', 'workspace.new.action') == 'New workspace'
+    finally:
+        language.shutdown()
+
+
 def test_builtin_languages_are_complete_and_parameters_match():
     zh, en = builtin()['messages'], builtin('en-US')['messages']
     pt = builtin('pt-BR')['messages']

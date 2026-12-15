@@ -168,12 +168,11 @@ Rectangle {
                         return
                     loadedTab = centerPanel.workspaceController.activeTab
                     const type = centerPanel.workspaceController.activeTabType
-                    // Image grids, tag controls, settings dialogs, and
-                    // the manual's text selection menus cannot safely abandon
-                    // partially constructed popup scopes during incubation. Build
-                    // their shells atomically; DICOM reading and reslicing still
-                    // run asynchronously in the existing workers.
-                    asynchronous = !["2d", "mpr", "tag", "settings", "comparempr", "manual"].includes(type)
+                    // Only these pages tolerate cancelling a partly built shell.
+                    // In particular, interrupting a viewport grid or CPR page can
+                    // leave QML controls under construction at engine teardown.
+                    // DICOM reads, reslicing and reconstruction stay on workers.
+                    asynchronous = ["3d", "montage", "pacs"].includes(type)
                     // URL sources defer compilation of utility pages and their
                     // dependencies until that page is actually opened.
                     if (type === "settings") {

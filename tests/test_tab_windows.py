@@ -96,6 +96,55 @@ def test_two_d_page_keeps_its_own_layout_during_tab_replacement(sidebar_scene):
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize('kind', ['cpr', 'compare2d', '4d', 'fusion'])
+def test_viewport_page_is_complete_before_an_immediate_tab_change(sidebar_scene, paired_series, tmp_path, kind):
+    """Cancelling a half-created grid leaves unfinished QML objects at engine teardown."""
+    from PySide6.QtQml import QQmlEngine, QQmlIncubationController
+    from test_four_d import _cross_series_four_d
+    from voxplane.model import DicomFolderScanSnapshot
+
+    window, app, records, warnings = sidebar_scene
+    workspace = app.workspaceController
+    workspace.createTab(records[0].series_instance_uid, 'Keep', '2d')
+    keep = workspace.activeTab
+    loader = window.findChild(QObject, 'workspaceLoader')
+    wait_until(lambda: workspace.activeLoadState.status == 'ready' and loader.property('item') is not None)
+    if kind == 'compare2d':
+        workspace.createCompareTab(*(r.series_instance_uid for r in records[:2]))
+    elif kind == 'cpr':
+        workspace.createTab(records[1].series_instance_uid, 'CPR', 'cpr')
+    else:
+        _, ct, pet = paired_series
+        series = _cross_series_four_d(tmp_path / 'phases') if kind == '4d' else [ct, pet]
+        app._series_catalog.update(DicomFolderScanSnapshot(tmp_path, 6, 6, 0, series))
+        if kind == 'fusion':
+            workspace.createFusionTab(ct.series_instance_uid, pet.series_instance_uid)
+        else:
+            workspace.createTab(series[0].series_instance_uid, '4D', '4d')
+    target = workspace.activeTab
+    assert target is not keep
+    wait_until(lambda: loader.property('loadedTab') is target and loader.property('item') is not None)
+    workspace.activateTabId(keep.tab_config.tab_id)
+    wait_until(lambda: loader.property('loadedTab') is keep and loader.property('item') is not None)
+
+    # Pause incremental construction. A tab can be switched before another
+    # render tick, without waiting for an arbitrary number of milliseconds.
+    engine = QQmlEngine.contextForObject(loader).engine()
+    previous = engine.incubationController()
+    controlled = QQmlIncubationController()
+    engine.setIncubationController(controlled)
+    try:
+        workspace.activateTabId(target.tab_config.tab_id)
+        wait_until(lambda: loader.property('loadedTab') is target)
+        assert loader.property('item') is not None
+        workspace.activateTabId(keep.tab_config.tab_id)
+        wait_until(lambda: loader.property('loadedTab') is keep)
+        assert loader.property('item').property('tabController') is keep
+    finally:
+        engine.setIncubationController(previous)
+    assert not warnings, warnings
+
+
 @pytest.mark.parametrize('view_type', ['2d', 'mpr'])
 @pytest.mark.parametrize('incubation_ms', [0, 1, 3, 8])
 def test_detach_image_during_incremental_page_construction(sidebar_scene, view_type, incubation_ms):

@@ -129,7 +129,7 @@ class DicomRenderWorker(QObject):
             self._render_request(request)
 
     def _render_request(self, request):
-        logger.debug(f"worker received:{request.request_id}")
+        logger.debug("Worker received render request: %s", request.request_id)
 
         try:
             check_render_cancelled()

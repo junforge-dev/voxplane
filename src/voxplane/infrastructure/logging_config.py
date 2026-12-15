@@ -35,7 +35,7 @@ def configure_logging(debug: bool = False) -> Path:
         backupCount=5,
         encoding="utf-8",
     )
-    file_handler.setLevel(logging.DEBUG)
+    file_handler.setLevel(level)
     file_handler.setFormatter(formatter)
 
     handlers: list[logging.Handler] = [file_handler]
@@ -47,7 +47,7 @@ def configure_logging(debug: bool = False) -> Path:
         handlers.append(console_handler)
 
     logging.basicConfig(
-        level=logging.DEBUG,
+        level=level,
         handlers=handlers,
         force=True,
     )

@@ -153,7 +153,7 @@ class RenderService(QObject):
         request = replace(request, cancel_event=Event())
         self._active_requests[request.viewport_id] = request
         self._active[request.viewport_id] = request.request_id
-        logger.info(f"Submitting render request: {request.request_id}")
+        logger.debug("Submitting render request: %s", request.request_id)
         self.renderRequested.emit(request)
 
     @Slot(object)

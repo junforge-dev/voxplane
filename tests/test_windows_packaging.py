@@ -240,7 +240,8 @@ def test_directory_portable_checks_nested_executable(simulated_windows, monkeypa
 
 
 @pytest.mark.parametrize("has_console", [False, True])
-def test_logging_works_with_and_without_console(has_console, monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize("debug", [False, True])
+def test_logging_works_with_and_without_console(has_console, debug, monkeypatch, tmp_path) -> None:
     console = io.StringIO() if has_console else None
     monkeypatch.setattr(logging_config.sys, "stdout", console)
     monkeypatch.setattr(logging_config.sys, "stderr", console)
@@ -252,15 +253,20 @@ def test_logging_works_with_and_without_console(has_console, monkeypatch, tmp_pa
     # 不修改 pytest 的根日志配置，只捕获待安装的处理器进行验证。
     monkeypatch.setattr(logging_config.logging, "basicConfig", lambda **kw: configuration.update(kw))
 
-    log_path = logging_config.configure_logging()
+    log_path = logging_config.configure_logging(debug=debug)
     logger = logging.Logger("packaged-app")
     logger.handlers = configuration["handlers"]
+    logger.setLevel(configuration["level"])
     try:
+        logger.debug("per-frame trace")
         logger.warning("文件日志正常")
-        assert "文件日志正常" in log_path.read_text(encoding="utf-8")
+        contents = log_path.read_text(encoding="utf-8")
+        assert "文件日志正常" in contents
+        assert ("per-frame trace" in contents) is debug
         assert len(logger.handlers) == (2 if has_console else 1)
         if has_console:
             assert "文件日志正常" in console.getvalue()
+            assert ("per-frame trace" in console.getvalue()) is debug
     finally:
         for handler in logger.handlers:
             handler.close()

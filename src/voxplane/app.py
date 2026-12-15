@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from importlib.resources import as_file, files
 
@@ -54,7 +55,7 @@ def main() -> None:
     app = QApplication(sys.argv)
     configure_application_identity(app)
 
-    log_path = configure_logging(debug=True)
+    log_path = configure_logging(debug=os.environ.get("VOXPLANE_DEBUG") == "1")
 
     logger.info("Application starting")
     logger.info("Log file: %s", log_path)

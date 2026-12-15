@@ -36,7 +36,6 @@ class AppController(QObject):
         self._shutdown_started = False
         self._native_window_chrome = None
         self._native_window_chromes = {}
-        self._file_drop_filter = None
         self._status_message = "Ready"
         self._image_provider = image_provider
         self._summary_text = "No DICOM folder loaded"
@@ -91,8 +90,6 @@ class AppController(QObject):
             root=Path(settings_path).parent / "ct-batches" if settings_path else None,
             tools_root=self._ct_analysis_controller.root)
         self._signal_connect()
-        from voxplane.ui.file_drop_filter import NativeFileDropFilter
-        self._file_drop_filter = NativeFileDropFilter(self)
         from voxplane.ui.controller.workspace_document_controller import WorkspaceDocumentController
         self._workspace_document_controller = WorkspaceDocumentController(self, settings_path=settings_path)
         self._ct_analysis_controller.resultsChanged.connect(self._workspace_document_controller.mark_dirty)
@@ -262,8 +259,6 @@ class AppController(QObject):
         self.render_service.shutdown()
         self._panel_controller.cleanup_imports()
         self._workspace_document_controller.cleanup_imports()
-        if self._file_drop_filter is not None:
-            self._file_drop_filter.shutdown()
         self._language_controller.shutdown()
 
     @Property(QObject, constant=True)

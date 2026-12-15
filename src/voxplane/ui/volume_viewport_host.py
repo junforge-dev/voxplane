@@ -7,6 +7,7 @@ from time import monotonic
 
 from PySide6.QtCore import QEvent, QTimer, Qt, Slot, QThreadPool
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QStackedLayout
+from shiboken6 import isValid
 from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
 
 from voxplane.ui.volume_render_backend import VolumeRenderBackend
@@ -30,6 +31,8 @@ class VolumeInteractor(QVTKRenderWindowInteractor):
         return self.devicePixelRatioF()
 
     def event(self, event):
+        if event.type() in (QEvent.DragEnter, QEvent.DragMove, QEvent.Drop):
+            return self._handle_file_drop(event)
         if event.type() == QEvent.NativeGesture:
             kind = event.gestureType()
             if kind == Qt.ZoomNativeGesture:
@@ -50,6 +53,30 @@ class VolumeInteractor(QVTKRenderWindowInteractor):
             self.resizeEvent(None)
             self.host._update_cursor()
         return handled
+
+    def _handle_file_drop(self, event):
+        # A WindowContainer embeds a native widget above the QML drop area.
+        # Handle just this interactor's events and follow its current window.
+        event.ignore()
+        controller = self.host.controller
+        owner = controller._native_owner
+        window = owner.window() if owner is not None and isValid(owner) else None
+        manager = window.property("windowManager") if window is not None else None
+        if (manager is None or self.host._disposed
+                or not any(session.activeViewport is controller for session in manager.sessions.values())):
+            return True
+        panel = manager.app.panelController
+        urls = event.mimeData().urls()
+        if (not manager.app.pacsController.localEnabled or not event.possibleActions() & Qt.CopyAction
+                or not panel.canImportUrls(urls)):
+            return True
+        if event.type() == QEvent.Drop:
+            if not panel.importUrls(urls):
+                return True
+            manager.showMainWindow()
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
+        return True
 
     def paintEvent(self, event):
         # Rendering from the native paint callback can deadlock Cocoa when its

@@ -257,6 +257,23 @@ def drop_files(window, paths, *, actions=Qt.CopyAction, position=QPoint(550, 260
     return event.isAccepted() and event.dropAction() == Qt.CopyAction
 
 
+def test_unrelated_native_widget_cannot_import_when_viewport_is_empty(scene, tmp_path):
+    from types import SimpleNamespace
+    from PySide6.QtWidgets import QWidget
+
+    _, app, warnings = scene
+    assert app.workspaceController.activeViewport is None
+    unrelated = QWidget()
+    unrelated.setAcceptDrops(True)
+    unrelated.host = SimpleNamespace(controller=None)
+    try:
+        assert not drop_files(unrelated, [tmp_path], position=QPoint(5, 5))
+        assert not app.panelController.scanning
+        assert not warnings, warnings
+    finally:
+        unrelated.deleteLater()
+
+
 @pytest.mark.parametrize("kind", ["files", "folder", "zip", "7z", "rar"])
 def test_real_qml_drop_imports_without_modifying_source_and_can_open_views(
     scene, tmp_path, kind

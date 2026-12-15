@@ -186,7 +186,7 @@ Flickable {
         spacing: 4
         Repeater {
             id: groups
-            model: rail.tools
+            model: rail.visible ? rail.tools : []
             delegate: Column {
                 id: group
                 required property var modelData

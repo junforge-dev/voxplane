@@ -12,6 +12,22 @@ from test_window_sizing import fit_desktop
 from test_window_template_scroll import wheel
 
 
+def test_first_image_builds_only_the_current_toolbar(sidebar_scene):
+    window, app, tab = reading_scene(sidebar_scene)
+    def names():
+        return {item.objectName() for item in descendants(window.contentItem())}
+
+    assert find(window, "primaryTool-zoom").isEnabled()
+    assert "compactTool-zoom" not in names()
+    click(window, find(window, "toggleRightPanel"))
+    assert find(window, "compactTool-zoom").isEnabled()
+    assert "primaryTool-zoom" not in names()
+    click(window, find(window, "toggleRightPanel"))
+    click(window, find(window, "primaryTool-zoom"))
+    assert tab.toolController.activeTool == "zoom"
+    assert not sidebar_scene[3], sidebar_scene[3]
+
+
 @pytest.mark.parametrize('height,theme', [(720, 'dark'), (480, 'light')])
 def test_palette_list_cannot_displace_the_footer(sidebar_scene, monkeypatch, tmp_path, height, theme):
     window, app, tab = reading_scene(sidebar_scene)

@@ -21,10 +21,11 @@ Rectangle {
     function orderedTools(keys) {
         return (keys ?? []).map(key => tools.find(t => t.toolType === key)).filter(t => !!t)
     }
-    readonly property var commonTools: orderedTools(toolController?.toolbarGroups?.common)
-    readonly property var featureTools: orderedTools(toolController?.toolbarGroups?.primary)
-    readonly property var moreTools: orderedTools(toolController?.toolbarGroups?.more)
-    readonly property bool customized: toolController?.toolbarGroups?.customized ?? false
+    readonly property var groups: visible ? toolController?.toolbarGroups : null
+    readonly property var commonTools: orderedTools(groups?.common)
+    readonly property var featureTools: orderedTools(groups?.primary)
+    readonly property var moreTools: orderedTools(groups?.more)
+    readonly property bool customized: groups?.customized ?? false
     readonly property var extraTools: customized ? moreTools : moreTools.filter(t => !["import", "export", "reset"].includes(t.toolType))
     readonly property var documentTools: customized ? [] : moreTools.filter(t => ["import", "export", "reset"].includes(t.toolType))
     readonly property var activeMoreTool: moreTools.find(t => t.toolType === toolController?.activeTool)

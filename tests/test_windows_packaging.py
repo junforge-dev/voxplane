@@ -105,7 +105,8 @@ def test_onefile_build_keeps_package_resource_layout() -> None:
     assert command[-1] == str(PROJECT_ROOT / "scripts/windows_entry.py")
     assert command[command.index("--icon") + 1] == str(PROJECT_ROOT / "build/installer-assets/app.ico")
     assert {"PySide6.QtQuick", "PySide6.QtQuickControls2", "PySide6.QtSvg"} <= set(command)
-    assert ("--collect-data", "highdicom") in zip(command, command[1:])
+    assert ("--add-data", f"{PROJECT_ROOT / 'build/installer-assets/highdicom'}:highdicom") in zip(command, command[1:])
+    assert ("--exclude-module", "PIL.AvifImagePlugin") in zip(command, command[1:])
     assert {
         "vtkmodules.qt.QVTKRenderWindowInteractor", "vtkmodules.vtkRenderingOpenGL2",
         "vtkmodules.vtkRenderingVolumeOpenGL2", "vtkmodules.vtkRenderingFreeType",
@@ -115,6 +116,30 @@ def test_onefile_build_keeps_package_resource_layout() -> None:
         PROJECT_ROOT
         / "src/voxplane/qml/sections/center/viewportArea/MontageViewport.qml"
     ).is_file()
+
+
+def test_highdicom_data_keeps_complete_dictionaries_and_color_profiles(tmp_path, monkeypatch):
+    import json
+    import importlib.util
+    monkeypatch.syspath_prepend(str(PROJECT_ROOT / "scripts"))
+    from packaging_utils import prepare_dicom_data
+
+    source = Path(importlib.util.find_spec("highdicom").origin).parent
+    output = tmp_path / "highdicom"
+    output.mkdir()
+    (output / "obsolete").touch()
+    prepare_dicom_data(output)
+    originals = {p.relative_to(source) for p in source.rglob("*") if p.is_file()
+                 and p.suffix not in {".py", ".pyc", ".pyo"} and "__pycache__" not in p.parts}
+    assert {p.relative_to(output) for p in output.rglob("*") if p.is_file()} == originals
+    for path in originals:
+        before, after = (source / path).read_bytes(), (output / path).read_bytes()
+        if path.suffix == ".json":
+            assert json.loads(before) == json.loads(after)
+        else:
+            assert before == after
+    large = "_standard/module_attribute_map.json"
+    assert (output / large).stat().st_size < (source / large).stat().st_size
 
 
 def test_console_build_uses_separate_executable() -> None:

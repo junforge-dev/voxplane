@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from importlib.util import find_spec
 import json
 import re
 import shutil
@@ -54,12 +55,34 @@ def prepare_manual(source: Path, output: Path) -> None:
     (output / "index.json").write_text(json.dumps(index, sort_keys=True), encoding="utf-8")
 
 
+def prepare_dicom_data(output: Path) -> None:
+    """Stage highdicom dictionaries and profiles without JSON indentation."""
+    spec = find_spec("highdicom")
+    if spec is None or not spec.origin:
+        raise FileNotFoundError("Cannot find the highdicom package.")
+    source = Path(spec.origin).parent
+    if output.exists():
+        shutil.rmtree(output)
+    for path in source.rglob("*"):
+        if (not path.is_file() or "__pycache__" in path.parts
+                or path.suffix in {".py", ".pyc", ".pyo", ".pyd", ".so"}):
+            continue
+        destination = output / path.relative_to(source)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if path.suffix == ".json":
+            data = json.loads(path.read_bytes())
+            destination.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        else:
+            shutil.copyfile(path, destination)
+
+
 def prepare_assets(root: Path = PROJECT_ROOT) -> Path:
     """生成安装图标和离线手册配图，保留官网与源码使用的原始素材。"""
     from PIL import Image
 
     output = root / "build" / "installer-assets"
     output.mkdir(parents=True, exist_ok=True)
+    prepare_dicom_data(output / "highdicom")
     prepare_manual(root / "src/voxplane/qml/assets/help", output / "compact")
     with Image.open(root / "src/voxplane/qml/assets/brand/voxplane-mark.png") as source:
         icon = source.convert("RGBA")

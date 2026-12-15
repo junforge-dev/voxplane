@@ -2,6 +2,7 @@
 import importlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,40 @@ FINGERPRINT = 'A' * 40
 def signing(monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT / 'scripts'))
     return importlib.import_module('macos_signing')
+
+
+def test_symbol_reduction_targets_only_large_private_libraries(signing, tmp_path):
+    mac = importlib.import_module("build_macos")
+    framework = tmp_path / "VoxPlane.app/Contents/Frameworks"
+    private = ["vtkmodules/__dot__dylibs/libvtkCommonCore.dylib", "vtkmodules/vtkRenderingCore.so",
+               "PySide6/QtQuick.abi3.so"]
+    excluded = ["QtCore.framework/Versions/A/QtCore", "libpython.dylib", "PySide6/Qt/lib/QtGui.so",
+                "vtkmodules/__dot__dylibs/libother.dylib"]
+    for name in private + excluded:
+        path = framework / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        with path.open("wb") as handle:
+            handle.truncate(2 * 1024 * 1024)
+    (framework / "vtkmodules/vtkSmall.so").write_bytes(b"small")
+    if sys.platform == "darwin":
+        (framework / "vtkmodules/vtkLink.so").symlink_to(framework / private[1])
+    assert set(mac.symbol_reduction_targets(framework)) == {framework / name for name in private}
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Uses the macOS Mach-O and signing tools")
+def test_strip_retains_native_entry_points_and_signature(signing, tmp_path):
+    import ctypes
+    mac = importlib.import_module("build_macos")
+    source = tmp_path / "test.c"
+    source.write_text("static int local_value(void) {return 123;} int public_value(void) {return local_value();}")
+    library = tmp_path / "libtest.dylib"
+    subprocess.run(["clang", "-dynamiclib", "-g", str(source), "-o", str(library)], check=True)
+    subprocess.run(["codesign", "--force", "--sign", "-", str(library)], check=True)
+    assert b"_local_value" in subprocess.check_output(["nm", str(library)])
+    mac.strip_and_sign(library, identity=None)
+    assert b"_local_value" not in subprocess.check_output(["nm", str(library)])
+    subprocess.run(["codesign", "--verify", "--strict", str(library)], check=True)
+    assert ctypes.CDLL(str(library)).public_value() == 123
 
 
 def test_identity_requires_valid_developer_id_and_exact_match(signing, monkeypatch):

@@ -41,6 +41,8 @@ def pyinstaller_command(root: Path, *, console: bool = False, installer: bool = 
         # renders with VTK/Qt and never uses the optional plotting adapters.
         "--exclude-module", "matplotlib",
         "--exclude-module", "mpl_toolkits",
+        # Pillow's optional AVIF plugin is independent of the DICOM pixel codecs.
+        "--exclude-module", "PIL.AvifImagePlugin",
         "--name", name,
         "--icon", str(icon or root / "build/installer-assets/app.ico"),
         "--distpath", str(dist),
@@ -63,7 +65,7 @@ def pyinstaller_command(root: Path, *, console: bool = False, installer: bool = 
         "--hidden-import", "vtkmodules.vtkRenderingFreeType",
         "--hidden-import", "vtkmodules.vtkInteractionStyle",
         # The SEG/SR writer loads DICOM IOD and module dictionaries at runtime.
-        "--collect-data", "highdicom",
+        "--add-data", f"{root / 'build/installer-assets/highdicom'}:highdicom",
         # Archive readers include native libraries; no external unrar executable.
         "--collect-all", "py7zr",
         "--collect-all", "unrar",

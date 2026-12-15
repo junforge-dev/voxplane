@@ -6,6 +6,7 @@ import argparse
 import os
 import platform
 import plistlib
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -27,6 +28,35 @@ def pyinstaller_command(root: Path, assets: Path, *, identity: str | None = None
                "--target-architecture", platform.machine(),
                "--codesign-identity", identity or "-"]
     return command[:-1] + options + command[-1:]
+
+
+def symbol_reduction_targets(frameworks: Path):
+    """Select only large VTK libraries and Python extensions in the staged app."""
+    for pattern in ("vtkmodules/__dot__dylibs/libvtk*.dylib", "vtkmodules/vtk*.so", "PySide6/Qt*.so"):
+        for path in sorted(frameworks.glob(pattern)):
+            if (path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(frameworks.resolve())
+                    and path.stat().st_size >= 512 * 1024):
+                yield path
+
+
+def strip_and_sign(library: Path, *, identity: str | None) -> None:
+    # PyInstaller --strip on macOS uses -S, which leaves local symbols in the
+    # large prebuilt VTK wheels. Keep exports and all original dependencies.
+    def exports(path):
+        return sorted(subprocess.check_output(["/usr/bin/nm", "-gUj", str(path)]).splitlines())
+
+    with TemporaryDirectory(dir=library.parent) as temporary:
+        staged = Path(temporary) / library.name
+        shutil.copy2(library, staged)
+        subprocess.run(["/usr/bin/codesign", "--remove-signature", str(staged)], check=True)
+        subprocess.run(["/usr/bin/strip", "-x", str(staged)], check=True)
+        if exports(staged) != exports(library):
+            raise ValueError(f"Stripping changed the exported symbols of {library.name}")
+        signing = ["/usr/bin/codesign", "--force", "--sign", identity or "-", "--options", "runtime"]
+        if identity and identity != "-":
+            signing.append("--timestamp")
+        subprocess.run([*signing, str(staged)], check=True)
+        staged.replace(library)
 
 
 def dmg_command(root: Path, assets: Path, application: Path, output: Path) -> list[str]:
@@ -70,6 +100,8 @@ def main(argv: list[str] | None = None) -> int:
         application = PROJECT_ROOT / "dist/macos" / f"{APP_NAME}.app"
         if not (application / "Contents/MacOS" / APP_NAME).is_file():
             raise FileNotFoundError(f"没有生成预期应用：{application}")
+        for library in symbol_reduction_targets(application / "Contents/Frameworks"):
+            strip_and_sign(library, identity=args.sign_identity)
         # PyInstaller 没有 bundle-version CLI 选项；修改构建产物后重新签署外层 bundle。
         plist_path = application / "Contents/Info.plist"
         with plist_path.open("rb") as stream:

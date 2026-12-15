@@ -3,14 +3,16 @@ from voxplane.i18n.messages import error_message
 from voxplane.i18n import message as _msg
 from voxplane.i18n.qt import translated_property as _TextProperty
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timezone
+import logging
 from pathlib import Path
 from threading import Event
 import time
 from uuid import uuid4
 from weakref import WeakSet
 
-from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer, QStandardPaths, QCoreApplication, QEvent
+from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer, QStandardPaths, QCoreApplication, QEvent, QLockFile
 
 from voxplane import __version__
 from voxplane.core.local_import import LocalImportStore, ImportCancelled
@@ -21,6 +23,29 @@ from voxplane.model import TabType
 from voxplane.ui.workspace_snapshot import tab_snapshot, apply_tab_snapshot, apply_fusion_source
 from voxplane.ui.file_location import reveal_path
 from voxplane.i18n.widgets import QFileDialog, QMessageBox
+
+
+def _recovery_identity(path):
+    """atomic_write replaces the file, even if a new snapshot has the same size."""
+    try:
+        status = path.stat()
+    except FileNotFoundError:
+        return None
+    return status.st_dev, status.st_ino, status.st_mtime_ns, status.st_size
+
+
+@contextmanager
+def _recovery_lock(path):
+    # Serialize only the identity check and replacement, never the capture or
+    # DICOM reads. Another viewer can be using this profile at the same time.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(path) + ".lock")
+    if not lock.tryLock(0):
+        raise OSError(_msg("workspace.recovery.locked"))
+    try:
+        yield
+    finally:
+        lock.unlock()
 
 
 class WorkspaceDocumentController(QObject):
@@ -68,6 +93,7 @@ class WorkspaceDocumentController(QObject):
         self._autosave_enabled = self._autosave_supported and self.app.settingsController.section("workspace")["automaticRecovery"]
         self._previous_recovery = self._autosave_supported and self._recovery_path.is_file()
         self._owns_recovery = False
+        self._owned_identity = None
         self._saving_recovery = False
         self._recovery_error = ""
         self._last_recovery_at = ""
@@ -348,8 +374,14 @@ class WorkspaceDocumentController(QObject):
         if self._busy or self.panel.scanning or self._closed:
             return False
         try:
+            # A recovery copy can be replaced automatically and removed at exit.
+            # Never let Save As promise a permanent file at that location.
+            target = Path(path)
+            if (not recovery and target.name.casefold() == self._recovery_path.name.casefold()
+                    and target.parent.resolve() == self._recovery_path.parent.resolve()):
+                raise ValueError(_msg("workspace.recovery.reserved"))
             document, records, resolver = self._capture(path)
-        except ValueError as error:
+        except (OSError, ValueError) as error:
             self._message, self._error = error_message(error), True
             if recovery:
                 self._recovery_error = error_message(error)
@@ -369,11 +401,23 @@ class WorkspaceDocumentController(QObject):
             self._recovery_dirty = False
         self.changed.emit()
 
+        expected = self._owned_identity if self._owns_recovery else None
+
         def save():
             document["series"] += [source_manifest(record, resolver, path) for record in records]
             validate_document(document)
-            atomic_write(path, dumps(document))
-            return {"kind": "save", "path": str(path), "recovery": recovery}
+            data = dumps(document)
+            saved = {"kind": "save", "path": str(path), "recovery": recovery}
+            if recovery:
+                with _recovery_lock(target):
+                    current = _recovery_identity(target)
+                    if current is not None and current != expected:
+                        return {"kind": "other-recovery"}
+                    atomic_write(path, data)
+                    saved["identity"] = _recovery_identity(target)
+            else:
+                atomic_write(path, data)
+            return saved
         self._submit(save, "save")
         return True
 
@@ -443,17 +487,28 @@ class WorkspaceDocumentController(QObject):
                 return False
         return self._start_new_workspace()
 
+    def _remove_owned_recovery(self):
+        if not self._owns_recovery:
+            return
+        with _recovery_lock(self._recovery_path):
+            current = _recovery_identity(self._recovery_path)
+            if current is not None and current != self._owned_identity:
+                self._previous_recovery = True
+            else:
+                self._recovery_path.unlink(missing_ok=True)
+            self._owns_recovery = False
+            self._owned_identity = None
+
     def _start_new_workspace(self):
         # Recheck after a modal prompt or asynchronous save: imports may have started.
         if not self.canCreateNew:
             return False
-        if self._owns_recovery:
-            try:
-                self._recovery_path.unlink(missing_ok=True)
-            except OSError as error:
-                self._message, self._error = error_message(error), True
-                self.changed.emit()
-                return False
+        try:
+            self._remove_owned_recovery()
+        except OSError as error:
+            self._message, self._error = error_message(error), True
+            self.changed.emit()
+            return False
         self._busy = self._restoring = True
         try:
             self._restore_timer.stop()
@@ -525,16 +580,18 @@ class WorkspaceDocumentController(QObject):
         self._extra_paths = list(extra_paths)
         self._message = _msg('text.0420')
         self.changed.emit()
+        recovering = Path(path) == self._recovery_path
         def load():
             store = LocalImportStore()
             try:
+                identity = _recovery_identity(Path(path)) if recovering else None
                 document = read_document(path)
                 snapshot, missing = load_referenced_series(document, path, store, extra_paths=extra_paths,
                     cancelled=self._cancel.is_set, progress=self.progress.emit)
                 if self._cancel.is_set():
                     raise ImportCancelled(_msg('text.0421'))
                 return dict(kind="load", document=document, snapshot=snapshot, missing=missing,
-                            store=store, path=str(path))
+                            store=store, path=str(path), identity=identity)
             except BaseException:
                 store.cleanup()
                 raise
@@ -563,6 +620,10 @@ class WorkspaceDocumentController(QObject):
             self._remember_exit_after_save = False
             self._open_after_save = None
             self._new_after_save = False
+        elif payload["kind"] == "other-recovery":
+            self._busy = self._owns_recovery = False
+            self._owned_identity = None
+            self._previous_recovery = self._recovery_dirty = True
         elif payload["kind"] == "save":
             self._busy = False
             if not payload["recovery"]:
@@ -588,7 +649,8 @@ class WorkspaceDocumentController(QObject):
                     target, self._open_after_save = self._open_after_save, None
                     self.restore_from(target)
             else:
-                self._owns_recovery = True
+                self._owns_recovery = Path(payload["path"]) == self._recovery_path
+                self._owned_identity = payload["identity"] if self._owns_recovery else None
                 self._last_recovery_at = datetime.now().astimezone().strftime("%H:%M:%S")
                 self._recovery_error = ""
         else:
@@ -856,6 +918,7 @@ class WorkspaceDocumentController(QObject):
                 if Path(payload["path"]) == self._recovery_path:
                     self._previous_recovery = False
                     self._owns_recovery = True
+                    self._owned_identity = payload["identity"]
         except Exception as failure:
             error = True
             message = _msg('text.0431', value1=error_message(failure))
@@ -880,9 +943,10 @@ class WorkspaceDocumentController(QObject):
 
     @Slot()
     def _save_recovery(self):
-        if (self._autosave_enabled and not self._previous_recovery and self._recovery_dirty
+        if (self._autosave_enabled and not self.recoveryAvailable and self._recovery_dirty
                 and not self._busy and not self.hasMissingSources
                 and self.hasContent):
+            self._previous_recovery = False
             self.save_to(self._recovery_path, recovery=True)
 
     @Slot()
@@ -893,8 +957,15 @@ class WorkspaceDocumentController(QObject):
     @Slot()
     def discardRecovery(self):
         if not self._busy and self._autosave_supported:
-            self._recovery_path.unlink(missing_ok=True)
+            try:
+                with _recovery_lock(self._recovery_path):
+                    self._recovery_path.unlink(missing_ok=True)
+            except OSError as error:
+                self._message, self._error = error_message(error), True
+                self.changed.emit()
+                return
             self._previous_recovery = self._owns_recovery = False
+            self._owned_identity = None
             self._last_recovery_at = self._recovery_error = ""
             self._recovery_dirty = True
             self.changed.emit()
@@ -963,8 +1034,11 @@ class WorkspaceDocumentController(QObject):
         self._executor.shutdown(wait=True, cancel_futures=True)
         if self._pending is not None and not self._restoring:
             self._pending["store"].cleanup()
-        if self._owns_recovery:
-            self._recovery_path.unlink(missing_ok=True)
+        try:
+            self._remove_owned_recovery()
+        except OSError:
+            # Leave the copy for the next session and continue stopping workers.
+            logging.getLogger(__name__).warning("Could not remove the recovery copy on exit")
 
     def cleanup_imports(self):
         for store in getattr(self, "_retired_stores", []):

@@ -33,6 +33,7 @@ class AppController(QObject):
     def __init__(self, image_provider, *, pacs_config_path=None, pacs_import_root=None, settings_path=None) -> None:
         super().__init__()
         _configure_qml_gc(qVersion())
+        self._shutdown_started = False
         self._native_window_chrome = None
         self._native_window_chromes = {}
         self._file_drop_filter = None
@@ -240,6 +241,10 @@ class AppController(QObject):
 
     @Slot()
     def shutdown(self) -> None:
+        # Both Qt's aboutToQuit and the exception-safe exit path reach here.
+        if self._shutdown_started:
+            return
+        self._shutdown_started = True
         self._ct_batch_controller.shutdown()
         self._ct_analysis_controller.shutdown()
         self._local_segmentation_controller.shutdown()

@@ -144,9 +144,13 @@ def test_new_empty_workspace_needs_no_prompt(qt_app, monkeypatch):
 @pytest.mark.parametrize('owned', [True, False])
 def test_new_removes_only_current_sessions_recovery(work, monkeypatch, owned):
     app, doc, _ = work
-    doc._recovery_path.write_text('recovery')
-    doc._owns_recovery = owned
-    doc._previous_recovery = not owned
+    if owned:
+        assert doc.save_to(doc._recovery_path, recovery=True)
+        wait_until(lambda: not doc.busy)
+        assert doc._owns_recovery
+    else:
+        doc._recovery_path.write_text('recovery')
+        doc._previous_recovery = True
     monkeypatch.setattr(doc, '_ask_new_workspace', lambda: QMessageBox.Discard)
     assert doc.newWorkspace()
     assert doc._recovery_path.exists() is not owned

@@ -276,6 +276,8 @@
         "workspace.new.save": "保存并新建",
         "workspace.new.discard": "不保存并新建",
         "workspace.new.ready": "已新建空白工作区，可以导入新的影像。",
+        "workspace.recovery.reserved": "这个位置用于自动恢复。请换一个文件名或目录保存工作区。",
+        "workspace.recovery.locked": "暂时无法写入恢复副本。请检查目录权限和其他窗口的保存状态。",
         "seg.display": "显示",
         "seg.displayHelp": "作用于当前页签的所有分割，随工作区保存；不改变分割或统计。",
         "seg.displayMode": "分割显示方式",

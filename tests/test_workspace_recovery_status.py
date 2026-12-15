@@ -19,6 +19,90 @@ from test_tag_qml import find, click
 from test_workspace_persistence import populated_app, draw_length
 
 
+def test_save_as_cannot_turn_the_recovery_copy_into_a_temporary_manual_save(qt_app, tmp_path, monkeypatch):
+    app, _ = populated_app(tmp_path, settings_path=tmp_path / 'display.json')
+    doc = app.workspaceDocumentController
+    path = Path(doc.recoveryPath)
+    try:
+        assert doc.save_to(path, recovery=True)
+        wait_until(lambda: not doc.busy)
+        previous = path.read_bytes()
+        doc.mark_dirty()
+        monkeypatch.setattr('voxplane.ui.controller.workspace_document_controller.QFileDialog.getSaveFileName',
+                            lambda *args: (str(path.with_suffix('')), ''))
+        assert not doc.saveAs()
+        assert not doc.busy and doc.dirty and doc.isError and not doc.path
+        assert path.read_bytes() == previous
+        target = tmp_path / 'other' / path.name
+        assert doc.save_to(target)
+        wait_until(lambda: not doc.busy)
+        assert not doc.isError and not doc.dirty
+    finally:
+        app.shutdown()
+    assert read_document(target)['tabs']
+
+
+def test_shutdown_does_not_remove_a_recovery_written_after_cleanup(qt_app, tmp_path):
+    app, _ = populated_app(tmp_path, settings_path=tmp_path / 'display.json')
+    doc = app.workspaceDocumentController
+    path = Path(doc.recoveryPath)
+    try:
+        assert doc.save_to(path, recovery=True)
+        wait_until(lambda: not doc.busy)
+        backup = path.read_bytes()
+    finally:
+        app.shutdown()
+    assert not path.exists()
+    # app.main connects shutdown to aboutToQuit and also calls it in finally.
+    path.write_bytes(backup)
+    app.shutdown()
+    assert path.read_bytes() == backup
+
+
+@pytest.mark.parametrize("action", ["quit", "autosave", "new"])
+def test_do_not_delete_or_replace_a_newer_recovery_from_another_session(qt_app, tmp_path, action):
+    app, _ = populated_app(tmp_path, settings_path=tmp_path / 'display.json')
+    doc = app.workspaceDocumentController
+    path = Path(doc.recoveryPath)
+    try:
+        assert doc.save_to(path, recovery=True)
+        wait_until(lambda: not doc.busy)
+        newer = tmp_path / 'other-session.voxworkspace'
+        newer.write_bytes(b'newer recovery')
+        newer.replace(path)
+        if action == "new":
+            assert doc._start_new_workspace()
+            assert doc.recoveryAvailable
+        elif action == "autosave":
+            doc.mark_dirty()
+            doc._save_recovery()
+            wait_until(lambda: not doc.busy)
+            assert doc.recoveryAvailable
+    finally:
+        app.shutdown()
+    assert path.read_bytes() == b'newer recovery'
+
+
+def test_discard_failed_keeps_recovery_available(qt_app, tmp_path, monkeypatch):
+    path = tmp_path / 'workspace-recovery.voxworkspace'
+    path.write_bytes(b'previous workspace')
+    app = AppController(DicomImageProvider(), settings_path=tmp_path / 'display.json')
+    doc = app.workspaceDocumentController
+    try:
+        assert doc.recoveryAvailable
+        unlink = Path.unlink
+        def denied(candidate, **kwargs):
+            if candidate == path:
+                raise PermissionError('read-only recovery file')
+            return unlink(candidate, **kwargs)
+        monkeypatch.setattr(Path, 'unlink', denied)
+        doc.discardRecovery()
+        assert doc.recoveryAvailable and doc.isError and 'read-only' in doc.message
+    finally:
+        app.shutdown()
+    assert path.read_bytes() == b'previous workspace'
+
+
 @pytest.mark.parametrize('current_work', ['empty', 'utility-tabs', 'image'])
 def test_restart_recovery_only_prompts_when_replacing_image_work(qt_app, tmp_path, monkeypatch, current_work):
     from voxplane.ui.controller.workspace_document_controller import QMessageBox

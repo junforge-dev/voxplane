@@ -207,6 +207,8 @@
         "workspace.new.save": "Salvar e criar",
         "workspace.new.discard": "Descartar e criar",
         "workspace.new.ready": "Um espaço de trabalho vazio está pronto. Importe imagens para começar.",
+        "workspace.recovery.reserved": "Este arquivo é reservado para a recuperação automática. Escolha outro nome ou outra pasta para salvar o espaço de trabalho.",
+        "workspace.recovery.locked": "Não foi possível atualizar a cópia de recuperação. Verifique as permissões da pasta e se outra janela está salvando.",
         "measurement.precision": "Precisão de medição",
         "measurement.precisionHelp": "Defina as casas decimais para medições, ROI / VOI, resultados de análise e relatórios de medição. O padrão é 2; as alterações são aplicadas imediatamente sem arredondar os valores subjacentes.",
         "measurement.integer": "Inteiro (0 decimais)",

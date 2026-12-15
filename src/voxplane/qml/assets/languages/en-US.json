@@ -276,6 +276,8 @@
         "workspace.new.save": "Save and create",
         "workspace.new.discard": "Discard and create",
         "workspace.new.ready": "A blank workspace is ready. Import images to begin.",
+        "workspace.recovery.reserved": "This file is reserved for automatic recovery. Choose a different name or folder to save your workspace.",
+        "workspace.recovery.locked": "Cannot update the recovery copy. Check folder permissions and whether another window is saving.",
         "seg.display": "Display",
         "seg.displayHelp": "Applies to all segments in this tab and is saved with the workspace. Does not change segmentation or statistics.",
         "seg.displayMode": "Segmentation display mode",

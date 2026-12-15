@@ -144,7 +144,27 @@ def test_tag_search_keeps_raw_transfer_syntax_and_identifies_htj2k(qt_app, tmp_p
     roles = {name.decode(): role for role, name in model.roleNames().items()}
     index = model.index(0)
     assert model.data(index, roles['valueText']) == syntax
-    assert model.data(index, roles['syntaxLabel']) == label
+    assert model.data(index, roles['compressionLabel']) == label
+
+
+def test_tag_search_finds_lossy_history_after_pacs_decompression(qt_app, tmp_path):
+    from voxplane.core.dicom_tag_reader import read_dicom_tags
+    from voxplane.ui.controller.tab.tag_tree_model import TagTreeModel
+
+    ds = htj2k_sample(HTJ2K)
+    ds.LossyImageCompressionMethod = ['ISO_10918_1', 'ISO_15444_15']
+    ds.decompress(generate_instance_uid=False)
+    path = tmp_path / 'decompressed.dcm'
+    ds.save_as(path, enforce_file_format=True)
+    model = TagTreeModel()
+    model.set_nodes(read_dicom_tags(path))
+    roles = {name.decode(): role for role, name in model.roleNames().items()}
+    model.set_query('HTJ2K')
+    assert model.matchCount == 1
+    assert model.data(model.index(0), roles['valueText']) == r'ISO_10918_1\ISO_15444_15'
+    model.set_query('已记录有损压缩')
+    assert model.matchCount == 1
+    assert model.data(model.index(0), roles['valueText']) == '01'
 
 
 def test_rpcl_label_visible_in_tag_panel_without_changing_uid(scene, tmp_path):

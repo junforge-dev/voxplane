@@ -9,7 +9,11 @@ from PySide6.QtCore import QAbstractListModel, QModelIndex, Qt, Signal, Property
 from voxplane.model.dicom_tags import TagNode
 
 
-def _syntax_label(node):
+def _compression_label(node):
+    if node.keyword == "LossyImageCompression" and node.value == "01":
+        return message("tags.lossyHistory")
+    if node.keyword == "LossyImageCompressionMethod" and "ISO_15444_15" in node.value.split("\\"):
+        return message("tags.htj2kIrreversible")
     if node.keyword != "TransferSyntaxUID":
         return ""
     if node.value == HTJ2KLossless:
@@ -23,7 +27,7 @@ def _syntax_label(node):
 
 class TagTreeModel(QAbstractListModel):
     countsChanged = Signal()
-    _ROLE_NAMES = ("nodeId", "depth", "tagNumber", "tagName", "keyword", "vr", "valueText", "hasChildren", "expanded", "isItem", "matched", "syntaxLabel")
+    _ROLE_NAMES = ("nodeId", "depth", "tagNumber", "tagName", "keyword", "vr", "valueText", "hasChildren", "expanded", "isItem", "matched", "compressionLabel")
     _ROLES = {Qt.UserRole + index + 1: name.encode() for index, name in enumerate(_ROLE_NAMES)}
 
     def __init__(self, parent=None):
@@ -98,7 +102,7 @@ class TagTreeModel(QAbstractListModel):
             if not node.is_item:
                 self._total += 1
                 compact_tag = node.tag.replace("(", "").replace(")", "").replace(",", "")
-                label = _syntax_label(node)
+                label = _compression_label(node)
                 if label:
                     labels[node.node_id] = label
                 text = " ".join((node.tag, compact_tag, node.name, node.keyword, node.value,

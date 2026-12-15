@@ -100,10 +100,10 @@ PACS 必须支持 Study Root 的 STUDY、SERIES、IMAGE 层级及 SERIES 级 C-M
   DICOMweb 取消会在当前网络读取返回或达到配置的超时后生效；
   DIMSE 取消会发送 C-CANCEL 并中止关联，随后关闭临时接收器。
   应用退出同样取消并等待工作线程结束。
-- WADO 请求显式协商 Explicit VR Little Endian（未压缩），支持 `multipart/related` 和
-  `application/dicom` 响应。仅当实例请求返回 HTTP 406 时，使用无损 HTJ2K（`.201`、`.202`）重试一次。每次都校验检查、序列和实例 UID。重试还会校验实际传输语法，拒绝不符的响应。不会主动请求有损转码。
+- 首次 WADO 请求将 Explicit VR Little Endian（未压缩）列在首位，同时接受无损 HTJ2K（`.201`、`.202`），支持 `multipart/related` 和
+  `application/dicom` 响应。仅当实例请求返回 HTTP 406 时，限定为这两种无损 HTJ2K 重试一次。每次都校验检查、序列和实例 UID。重试还会校验实际传输语法，拒绝不符的响应。不会主动请求有损转码。
   现有解码器、多帧和几何限制继续适用。
-- DIMSE 的 C-MOVE 回传支持接收 HTJ2K（`.201`、`.202`、`.203`），保留文件元信息和原始压缩像素，最终交给同一扫描器与解码器。
+- DIMSE 的 C-MOVE 回传支持接收 HTJ2K（`.201`、`.202`、`.203`），保留收到的传输语法和像素数据。PACS 可能先将数据解压再回传，可在标签页核对[压缩历史](compressed-dicom.md)。
   协议接收成功不等于所有压缩编码或非影像 SOP Class 都可显示。
 
 ## 实现与验证

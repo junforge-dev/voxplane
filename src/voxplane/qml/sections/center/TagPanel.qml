@@ -313,7 +313,7 @@ Rectangle {
                             required property string keyword
                             required property string vr
                             required property string valueText
-                            required property string syntaxLabel
+                            required property string compressionLabel
                             required property bool hasChildren
                             required property bool expanded
                             required property bool isItem
@@ -347,7 +347,7 @@ Rectangle {
                                 onDoubleTapped: {
                                     panel.detailTitle = row.tagName
                                     panel.detailMetadata = row.tagNumber + (row.vr ? " · VR " + row.vr : "") + (row.keyword ? " · " + row.keyword : "")
-                                    if (row.syntaxLabel) panel.detailMetadata += " · " + row.syntaxLabel
+                                    if (row.compressionLabel) panel.detailMetadata += " · " + row.compressionLabel
                                     panel.detailValue = row.valueText
                                     detailDialog.open()
                                 }
@@ -416,7 +416,7 @@ Rectangle {
                                 x: panel.treeWidth + panel.vrWidth
                                 width: Math.max(0, parent.width - x - 18)
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: row.syntaxLabel ? row.valueText + "\n" + row.syntaxLabel
+                                text: row.compressionLabel ? row.valueText + "\n" + row.compressionLabel
                                     : row.valueText.length > 500 ? row.valueText.slice(0, 500) + "…" : row.valueText
                                 textFormat: Text.PlainText
                                 color: Theme.textSecondary

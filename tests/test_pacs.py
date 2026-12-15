@@ -63,6 +63,7 @@ class FakePacs:
         self.wrong_uid = False
         self.raw = False
         self.lossless_htj2k = None
+        self.require_htj2k_only = False
         self.delay = False
         self.disconnect = False
         self.entered = threading.Event()
@@ -108,7 +109,10 @@ class FakePacs:
                     rows = [{"00080018": element("UI", SERIES + f".{i}")} for i in range(1, 4)]
                 else:
                     index = int(parts.path.rsplit(".", 1)[-1])
-                    if outer.lossless_htj2k and outer.lossless_htj2k not in self.headers["Accept"]:
+                    accept = self.headers["Accept"]
+                    if outer.lossless_htj2k and (
+                        outer.lossless_htj2k not in accept or (outer.require_htj2k_only and ExplicitVRLittleEndian in accept)
+                    ):
                         self.send(406, b"", "text/plain")
                         return
                     data = dicom_bytes(9 if outer.wrong_uid else index)
@@ -423,9 +427,11 @@ def test_remote_disconnect_becomes_user_facing_connection_error(pacs_server):
 
 
 @pytest.mark.parametrize("syntax", [pydicom.uid.HTJ2KLossless, pydicom.uid.HTJ2KLosslessRPCL])
-def test_wado_htj2k_after_406_imports_complete_series(pacs_server, tmp_path, syntax):
+@pytest.mark.parametrize("require_htj2k_only", [True, False])
+def test_wado_htj2k_imports_complete_series(pacs_server, tmp_path, syntax, require_htj2k_only):
     from voxplane.core.pixel_codecs import decode_pixels
 
+    pacs_server.require_htj2k_only = require_htj2k_only
     pacs_server.lossless_htj2k = syntax
     client = DicomWebClient(profile(pacs_server))
     result = import_series(client, client.series(STUDY, 0, 20), tmp_path, lambda *_: None)
@@ -434,6 +440,9 @@ def test_wado_htj2k_after_406_imports_complete_series(pacs_server, tmp_path, syn
     for instance in result.snapshot.series[0].instances:
         np.testing.assert_array_equal(decode_pixels(instance.path), expected)
     accepts = [headers["Accept"] for path, headers in pacs_server.requests if "/instances/" in path]
-    assert len(accepts) == 6
-    assert all(ExplicitVRLittleEndian in h for h in accepts[::2])
-    assert all(syntax in h and pydicom.uid.HTJ2K not in h for h in accepts[1::2])
+    attempts = 2 if require_htj2k_only else 1
+    assert len(accepts) == 3 * attempts
+    assert all(syntax in h and pydicom.uid.HTJ2K not in h and "*" not in h for h in accepts)
+    assert all(ExplicitVRLittleEndian in h for h in accepts[::attempts])
+    if require_htj2k_only:
+        assert all(ExplicitVRLittleEndian not in h for h in accepts[1::2])

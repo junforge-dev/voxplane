@@ -397,3 +397,28 @@ def test_peer_abort_after_valid_pending_query_is_not_success(peer):
         c.studies({}, 0, 20)
     assert peer.entered.is_set()
     assert not c.cancel.is_set()
+
+
+def test_move_retains_mixed_htj2k_codestreams(peer, tmp_path):
+    from isotome_core.codec_check import htj2k_sample
+    from pydicom.uid import HTJ2KLossless, HTJ2KLosslessRPCL, HTJ2K
+    from voxplane.core.pixel_codecs import decode_pixels
+
+    for ds, syntax in zip(peer.datasets, (HTJ2KLossless, HTJ2KLosslessRPCL, HTJ2K), strict=True):
+        peer.ae.add_requested_context(CTImageStorage, syntax)
+        ref = htj2k_sample(syntax)
+        ds.file_meta.TransferSyntaxUID = syntax
+        ds.Rows = ds.Columns = 64
+        ds.BitsStored, ds.HighBit, ds.PixelRepresentation = 12, 11, ref.PixelRepresentation
+        ds.LossyImageCompression = ref.LossyImageCompression
+        ds.PixelData = ref.PixelData
+        ds['PixelData'].is_undefined_length = True
+    c = client(peer)
+    result = import_series(c, c.series(STUDY, 0, 20), tmp_path, lambda *_: None)
+    assert result.snapshot.dicom_file_count == 3 and result.snapshot.skipped_file_count == 0
+    received = {d.SOPInstanceUID: d for d in map(pydicom.dcmread, result.folder.glob('*.dcm'))}
+    for original in peer.datasets:
+        ds = received[original.SOPInstanceUID]
+        assert ds.file_meta.TransferSyntaxUID == original.file_meta.TransferSyntaxUID
+        assert ds.PixelData == original.PixelData
+        np.testing.assert_array_equal(decode_pixels(ds), decode_pixels(original))

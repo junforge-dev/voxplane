@@ -20,6 +20,7 @@ Components.AppDialog {
     property var choices: []
     property var selected: []
     property bool useSelection: false
+    property bool previewRequested: false
     function refreshChoices() { choices = reportController.availableResults(allTabs, currentStudy); selected = [] }
     readonly property var preview: reportController?.previewController ?? null
     readonly property bool busy: reportController?.busy ?? reportController?.reportBusy ?? false
@@ -35,6 +36,7 @@ Components.AppDialog {
         options = Object.assign({}, settingsController.values.report)
         content = ({})
         useSelection = false
+        previewRequested = false
         allTabs = !qa && initialScope > 0
         currentStudy = !qa && initialScope === 1
         preview?.clear()
@@ -154,21 +156,41 @@ Components.AppDialog {
                     }
                 }
                 Text {
+                    objectName: "reportPreviewStatus"
                     width: parent.width
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText
-                    text: root.preview?.error || root.reportController?.message || root.reportController?.reportMessage || qsTrId("report.previewHint")
+                    visible: !root.preview?.error && text.length > 0
+                    text: root.previewRequested
+                          ? (root.reportController?.message || root.reportController?.reportMessage || "")
+                          : (root.preview?.ready ? "" : qsTrId("report.previewHint"))
                     color: Theme.textSecondary
                 }
             }
         }
     }
     footer: Item {
-        implicitHeight: footerActions.implicitHeight + 32
+        implicitHeight: footerActions.implicitHeight + 32 + (saveError.visible ? saveError.height + 8 : 0)
+        Text {
+            id: saveError
+            objectName: "reportSaveError"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 16
+            visible: text.length > 0
+            text: root.preview?.error ?? ""
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            maximumLineCount: 3
+            elide: Text.ElideRight
+            color: Theme.warningColor
+        }
         GridLayout {
             id: footerActions
             anchors.fill: parent
             anchors.margins: 16
+            anchors.topMargin: saveError.visible ? saveError.height + 24 : 16
             columns: root.width < 650 ? 2 : 5
             columnSpacing: 8
             rowSpacing: 8
@@ -178,6 +200,7 @@ Components.AppDialog {
                 text: qsTrId("report.preview")
                 enabled: !root.busy && (!root.useSelection || root.selected.length > 0)
                 onClicked: {
+                    root.previewRequested = true
                     if (root.qa) root.reportController.previewReport(root.captureItem, root.options, root.content)
                     else root.reportController.previewReport(root.allTabs, root.options, root.content, root.useSelection ? root.selected : [], root.currentStudy)
                 }
@@ -185,7 +208,10 @@ Components.AppDialog {
             Components.AppButton {
                 text: qsTrId("report.edit")
                 enabled: root.preview?.ready ?? false
-                onClicked: root.preview.clear()
+                onClicked: {
+                    root.previewRequested = false
+                    root.preview.clear()
+                }
             }
             Item { Layout.fillWidth: true; visible: root.width >= 650 }
             Components.AppButton {

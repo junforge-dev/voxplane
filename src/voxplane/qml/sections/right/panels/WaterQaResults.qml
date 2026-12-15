@@ -446,8 +446,9 @@ ColumnLayout {
         color: panel.controller?.reportError ? Theme.warningColor : Theme.textSecondary
     }
     Components.AppButton {
+        objectName: "qaReportLocation"
         Layout.fillWidth: true
-        visible: !!panel.controller?.reportMessage && !panel.controller?.reportError
+        visible: panel.controller?.hasSavedReport ?? false
         text: qsTrId("qa.reportLocation")
         onClicked: panel.controller.openReportLocation()
     }

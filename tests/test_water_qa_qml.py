@@ -510,6 +510,9 @@ def test_qa_report_button_captures_current_view_and_restores_flags(qa_workspace,
     preview_button = next(i for i in _visual_children(window.contentItem()) if i.objectName() == 'reportGeneratePreview' and i.isVisible())
     _click(window, preview_button)
     wait_until(lambda: qa.previewController.ready or qa.reportError)
+    assert not qa.reportBusy and not qa.reportMessage and not qa.reportError
+    assert not any(i.isVisible() and i.objectName() == "qaReportLocation"
+                   for i in _visual_children(window.rootObject()))
     frozen_bytes = qa.previewController._data
     save_button = next(i for i in _visual_children(window.contentItem()) if i.objectName() == 'reportSavePdf' and i.isVisible())
     _click(window, save_button)
@@ -517,6 +520,13 @@ def test_qa_report_button_captures_current_view_and_restores_flags(qa_workspace,
     assert target.read_bytes() == frozen_bytes
     assert target.exists(), qa.reportMessage
     assert not qa.reportBusy and not qa.reportError
+    assert qa.reportMessage == "QA 报告已导出。"
+    assert _find(window, "qaReportMessage").property("text") == qa.reportMessage
+    assert _find(window, "qaReportLocation").isVisible()
+    opened = []
+    monkeypatch.setattr("voxplane.ui.file_location.reveal_path", lambda name: opened.append(name) or True)
+    qa.openReportLocation()
+    assert opened == [str(target)]
     image = snapshots[0]['screenshot']
     assert image.width() >= viewport.width() and not image.isNull()
     # The rendered capture contains the gold center ROI, not only a gray image.
@@ -528,6 +538,28 @@ def test_qa_report_button_captures_current_view_and_restores_flags(qa_workspace,
     assert '切片 1' in text and 'VoxPlane' not in text
     assert not warnings, warnings
     doc.close()
+
+
+def test_qa_cancel_capture_clears_progress_and_does_not_offer_previous_file(
+        qa_workspace, qt_app, tmp_path, monkeypatch):
+    from test_water_qa_report import picture
+    window, view, warnings = qa_workspace
+    qa = view.qaController
+    view._tool_controller.selectService('service:qa')
+    wait_qa(qt_app, qa)
+    assert qa.export_to(tmp_path / "earlier.pdf", screenshot=picture())
+    qa.previewReport(_find(window, 'testViewport'), {"includeImages": True}, {})
+    assert qa.reportBusy and qa.reportMessage
+    assert not any(i.isVisible() and i.objectName() == "qaReportLocation"
+                   for i in _visual_children(window.rootObject()))
+    qa.cancelPreview()
+    QTest.qWait(80)
+    assert not qa.reportMessage and not qa.reportBusy and not qa.previewController.ready
+    assert not _find(window, 'testViewport').property("anonymousExport")
+    opened = []
+    monkeypatch.setattr("voxplane.ui.file_location.reveal_path", lambda name: opened.append(name) or True)
+    qa.openReportLocation()
+    assert not opened and not warnings
 
 
 @pytest.mark.parametrize('change', ['roi', 'slice', 'display', 'group', 'shutdown'])

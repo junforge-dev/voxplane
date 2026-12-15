@@ -482,6 +482,49 @@ def test_center_only_diameter_keeps_deleted_rois_and_measures_large_region(qa_vi
     assert qa.currentResult == saved
 
 
+def test_qa_preview_without_image_retry_reveals_only_the_saved_file(qa_view, qt_app, tmp_path, monkeypatch):
+    from voxplane.i18n.widgets import QFileDialog
+    qa = qa_view[0].qaController
+    qa.activate()
+    wait_qa(qt_app, qa)
+    qa.previewReport(None, {"includeImages": False}, {})
+    preview = qa.previewController
+    assert preview.ready and not qa.reportMessage and not qa.reportError
+    assert not preview.save_to(tmp_path)  # A directory cannot be replaced by a PDF.
+    assert preview.error and not qa.reportMessage
+    opened = []
+    monkeypatch.setattr("voxplane.ui.file_location.reveal_path", lambda name: opened.append(name) or True)
+    qa.openReportLocation()
+    assert not opened
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(tmp_path / "retry"), ""))
+    frozen = preview._data
+    assert preview.save()
+    assert not preview.error
+    qa.cancelPreview()  # ReportDialog.onClosed
+    assert qa.reportMessage and not qa.reportError and not qa.reportBusy
+    qa.openReportLocation()
+    assert opened == [str(tmp_path / "retry.pdf")]
+    assert (tmp_path / "retry.pdf").read_bytes() == frozen
+    monkeypatch.setattr("voxplane.ui.file_location.reveal_path", lambda name: False)
+    qa.openReportLocation()
+    assert qa.reportError and not qa.hasSavedReport
+
+
+def test_failed_qa_pdf_preview_can_be_generated_again(qa_view, qt_app, monkeypatch):
+    qa = qa_view[0].qaController
+    qa.activate()
+    wait_qa(qt_app, qa)
+    def fail(**kwargs):
+        raise ValueError("PDF generation failed")
+    with monkeypatch.context() as m:
+        m.setattr("voxplane.qt_export.water_qa_report.pdf_bytes", fail)
+        qa.previewReport(None, {"includeImages": False}, {})
+        assert qa.reportError and "PDF generation failed" in qa.reportMessage
+        assert not qa.previewController.ready and not qa.reportBusy and not qa.hasSavedReport
+    qa.previewReport(None, {"includeImages": False}, {})
+    assert not qa.reportError and qa.previewController.ready and not qa.reportMessage
+
+
 def test_qa_exports_current_valid_result_as_pdf(qa_view, qt_app, tmp_path):
     from test_water_qa_report import picture
     from PySide6.QtPdf import QPdfDocument

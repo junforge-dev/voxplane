@@ -94,6 +94,7 @@ class WaterQaController(QObject):
         self._available = modality.strip().upper() == "CT" and supports_ct_analysis
         from voxplane.ui.controller.report_preview_controller import ReportPreviewController
         self._preview = ReportPreviewController(self)
+        self._preview.saved.connect(self._report_saved)
         self._preview_request = None
         self._report_message = ""
         self._report_error = False
@@ -861,7 +862,11 @@ class WaterQaController(QObject):
 
     @_TextProperty(str, notify=_i18n_reportMessage, notify_name="_i18n_reportMessage", source_notify="reportChanged")
     def reportMessage(self):
-        return self._report_message
+        return _msg('qa.reportCapturing') if self._report_busy else self._report_message
+
+    @Property(bool, notify=reportChanged)
+    def hasSavedReport(self):
+        return bool(self._report_path) and not self._report_busy and not self._report_error
 
     @Property(bool, notify=reportChanged)
     def reportError(self):
@@ -910,14 +915,16 @@ class WaterQaController(QObject):
     def exportReport(self, item):
         if self._report_busy or self._closed:
             return
+        self._report_message, self._report_error, self._report_path = "", False, ""
         frozen = self._report_snapshot()
         if frozen is None:
+            self._report_capture_failed(_msg('qa.reportSourceChanged'))
             return
         if self._preview_request is not None:
             frozen["options"], frozen["content"] = self._preview_request
             if not frozen["options"]["includeImages"]:
-                self._show_report_preview(frozen)
-                self._preview_request = None
+                self._finish_preview(frozen)
+                self.reportChanged.emit()
                 return
         view = self.parent()
         if (not isinstance(item, QQuickItem) or not isValid(item) or not item.isVisible()
@@ -926,8 +933,7 @@ class WaterQaController(QObject):
                 or view.loadState != "ready" or view.render_pending):
             self._report_capture_failed(_msg('qa.reportCaptureFailed'))
             return
-        self._report_busy, self._report_error = True, False
-        self._report_message = _msg('qa.reportCapturing')
+        self._report_busy = True
         self._report_capture = dict(item=item, view=view, state=view.viewport_state,
                                     frame=self._key, frozen=frozen, properties=[],
                                     group=self._active_group)
@@ -983,13 +989,20 @@ class WaterQaController(QObject):
             return
         try:
             if self._preview_request is not None:
-                self._show_report_preview(frozen)
-                self._preview_request = None
+                self._finish_preview(frozen)
             else:
                 self._save_report_snapshot(frozen)
         finally:
             self._report_busy = False
             self.reportChanged.emit()
+
+    def _finish_preview(self, frozen):
+        self._preview_request = None
+        try:
+            if not self._show_report_preview(frozen):
+                self._report_message, self._report_error = self._preview.error, True
+        except Exception as exc:
+            self._report_message, self._report_error = error_message(exc), True
 
     def _show_report_preview(self, frozen):
         from pathlib import Path
@@ -1028,16 +1041,22 @@ class WaterQaController(QObject):
             self._report_message, self._report_error = error_message(exc), True
             self.reportChanged.emit()
             return False
-        self._report_path = str(path)
+        self._report_saved(str(path))
+        return True
+
+    @Slot(str)
+    def _report_saved(self, path):
+        self._report_path = path
         self._report_message, self._report_error = _msg("qa.reportSaved"), False
         self.reportChanged.emit()
-        return True
 
     @Slot()
     def openReportLocation(self):
         from voxplane.ui.file_location import reveal_path
-        if self._report_path:
-            reveal_path(self._report_path)
+        if self.hasSavedReport and not reveal_path(self._report_path):
+            self._report_path = ""
+            self._report_message, self._report_error = _msg("text.0394"), True
+            self.reportChanged.emit()
 
     def shutdown(self):
         self._preview.clear()

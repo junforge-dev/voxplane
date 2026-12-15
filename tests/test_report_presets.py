@@ -1,3 +1,4 @@
+import errno
 from pathlib import Path
 import pytest
 from PySide6.QtPdf import QPdfDocument
@@ -37,6 +38,36 @@ def test_pdf_frozen_preview_and_layout(qt_app, tmp_path):
     assert not any(p.exists() for p in image_paths)
     assert not preview.save_to(tmp_path/'cancel.pdf')
     doc.close()
+
+
+@pytest.mark.parametrize("code, key", [
+    (errno.EISDIR, "report.saveDestination"),
+    (errno.ENOENT, "report.saveDestination"),
+    (errno.EACCES, "report.savePermission"),
+    (errno.EROFS, "report.savePermission"),
+    (errno.ENOSPC, "report.saveSpace"),
+])
+def test_save_failure_localizes_action_and_keeps_the_frozen_preview(qt_app, tmp_path, monkeypatch, code, key):
+    from voxplane.i18n import message
+    from voxplane.i18n.messages import localize
+    preview = ReportPreviewController()
+    saved = []
+    preview.saved.connect(saved.append)
+    target = tmp_path / "existing.pdf"
+    target.write_bytes(b"previous contents")
+    data = pdf_bytes([])
+    assert preview.set_pdf(data)
+    def fail(*args):
+        raise OSError(code, "Untranslated OS detail", "temporary-write-path")
+    with monkeypatch.context() as m:
+        m.setattr("voxplane.ui.controller.report_preview_controller.atomic_write", fail)
+        assert not preview.save_to(target)
+        assert preview.error == localize(message(key))
+        assert saved == [] and target.read_bytes() == b"previous contents"
+    assert preview.ready and preview.save_to(target)
+    assert saved == [str(target)] and not preview.error
+    assert target.read_bytes() == data
+    preview.clear()
 
 
 def test_preview_releases_pdf_reader_before_notifying_or_cleanup(qt_app):

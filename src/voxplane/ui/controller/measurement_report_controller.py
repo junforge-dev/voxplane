@@ -259,13 +259,15 @@ class MeasurementReportController(QObject):
     _i18n_message = Signal()
     changed = Signal()
     completed = Signal(object, bool, str)
-    previewReady = Signal(bytes)
+    previewReady = Signal(bytes, object)
     progressChanged = Signal(float)
 
     def __init__(self, workspace, catalog, parent=None):
         super().__init__(parent)
         from voxplane.ui.controller.report_preview_controller import ReportPreviewController
         self._preview = ReportPreviewController(self)
+        self._preview_saved_message = ""
+        self._preview.saved.connect(self._preview_saved)
         self.previewReady.connect(self._accept_preview)
         self._selection_rows = None
         self._preview_guard = None
@@ -281,11 +283,16 @@ class MeasurementReportController(QObject):
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="measurement-report")
         self.completed.connect(self._finish)
 
-    @Slot(bytes)
-    def _accept_preview(self, data):
+    @Slot(str)
+    def _preview_saved(self, path):
+        self._finish(self._preview_saved_message, False, path)
+
+    @Slot(bytes, object)
+    def _accept_preview(self, data, saved_message=""):
         if not self._closed and not self._cancel.is_set():
             from voxplane.i18n.messages import localize
             path = Path(self._settings_controller.exportDirectory) / localize(_msg('text.0396', value1='pdf'))
+            self._preview_saved_message = saved_message
             self._preview.set_pdf(data, suggested_path=path, guard=self._preview_guard)
 
     def _current_study_rows(self, rows):
@@ -431,7 +438,8 @@ class MeasurementReportController(QObject):
         self._progress = 0.0
         translations = snapshot()
         decimal_places = self._settings_controller.section("measurement")["decimalPlaces"]
-        self._busy, self._error, self._message = True, False, _msg('text.0398')
+        self._busy, self._error = True, False
+        self._message = _msg('report.preparingPreview') if path is None else _msg('text.0398')
         self._result_path = ""
         self.changed.emit()
         def write():
@@ -465,14 +473,16 @@ class MeasurementReportController(QObject):
             else:
                 data = pdf_bytes(rows, anonymous=anonymous, images=images, translations=translations,
                                  decimal_places=decimal_places, options=options, content=content)
+            notice = _msg("report.missingImages", value1=len(warnings)) if warnings else ""
+            saved = _msg('text.0399', value1=len(rows)) + ("\n" + notice if notice else "")
             with self._write_lock:
                 if self._cancel.is_set():
                     raise InterruptedError()
                 if path is None:
-                    self.previewReady.emit(data)
-                else:
-                    atomic_write(path, data)
-            return _msg('text.0399', value1=len(rows)) + ("\n" + _msg("report.missingImages", value1=len(warnings)) if warnings else "")
+                    self.previewReady.emit(data, saved)
+                    return notice
+                atomic_write(path, data)
+            return saved
         def done(future):
             try: message, error = future.result(), False
             except InterruptedError: message, error = _msg("report.cancelled"), False

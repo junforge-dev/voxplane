@@ -41,7 +41,16 @@ def test_report_dialog_preview_save_cancel(scene, tmp_path, theme, width):
             assert point.x() >= 15 and point.y() >= 15
             assert point.x()+button.width() <= footer.width()-15
             assert point.y()+button.height() <= footer.height()-15
+    assert not report.previewController.save_to(tmp_path)
+    QTest.qWait(50)
+    error = next(i for i in descendants(footer) if i.objectName() == "reportSaveError")
+    assert error.isVisible() and error.property("text") == report.previewController.error
+    save = next(i for i in descendants(footer) if i.objectName() == "reportSavePdf")
+    assert save.isEnabled()
+    assert error.mapToItem(footer, QPointF(0, error.height())).y() <= save.mapToItem(footer, QPointF()).y()
+    assert window.grabWindow().save(str(tmp_path/f'retry-{theme}-{width}.png'))
     assert report.previewController.save_to(tmp_path/'preview.pdf')
+    assert not report.previewController.error and not error.isVisible()
     assert (tmp_path/'preview.pdf').read_bytes() == data
     assert window.grabWindow().save(str(tmp_path/f'report-{theme}-{width}.png'))
     report.previewController.clear()
@@ -103,14 +112,21 @@ def test_panel_scope_reaches_pdf_preview_and_saved_pages(sidebar_scene, tmp_path
         dialog = window.findChild(QObject, "measurementReportDialog")
         wait_until(lambda: dialog.property("visible"))
         assert dialog.property("options").toVariant()["anonymous"]
+        if scope:
+            # The panel may retain the last export location, but a new dialog starts at the preview hint.
+            hint = find(window, "reportPreviewStatus").property("text")
+            assert hint and report.message and hint != report.message
         assert {r["id"] for r in dialog.property("choices")} == expected
         QMetaObject.invokeMethod(find(window, "reportGeneratePreview"), "clicked")
         wait_until(lambda: report.previewController.ready or report.isError)
         assert report.previewController.ready, report.message
+        wait_until(lambda: not report.busy)
+        assert not report.resultPath and not report.message
         path = tmp_path / f"scope-{scope}.pdf"
         monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(path), ""))
         QMetaObject.invokeMethod(find(window, "reportSavePdf"), "clicked")
         wait_until(lambda: path.exists() and not dialog.property("visible"))
+        assert report.resultPath == str(path) and report.message and not report.isError
         pdf = QPdfDocument()
         assert pdf.load(str(path)) == QPdfDocument.Error.None_
         text = "".join(pdf.getAllText(i).text() for i in range(pdf.pageCount()))

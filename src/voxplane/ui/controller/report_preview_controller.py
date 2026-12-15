@@ -1,4 +1,5 @@
 """Own one frozen PDF and its raster preview; saving never recaptures results."""
+import errno
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from shiboken6 import delete
@@ -13,6 +14,7 @@ from voxplane.i18n.messages import localize
 
 class ReportPreviewController(QObject):
     changed = Signal()
+    saved = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -92,16 +94,28 @@ class ReportPreviewController(QObject):
             if self._guard:
                 self._guard()
             atomic_write(Path(path), self._data)
-            return True
         except ValueError as exc:
             from voxplane.i18n import error_message
             self._error = localize(error_message(exc))
             self.changed.emit()
             return False
         except OSError as exc:
-            self._error = str(exc)
+            if exc.errno in (errno.EISDIR, errno.ENOENT, errno.ENOTDIR):
+                reason = _msg("report.saveDestination")
+            elif exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+                reason = _msg("report.savePermission")
+            elif exc.errno == errno.ENOSPC:
+                reason = _msg("report.saveSpace")
+            else:
+                reason = _msg("report.saveFailed", value1=exc.strerror or str(exc))
+            self._error = localize(reason)
             self.changed.emit()
             return False
+        if self._error:
+            self._error = ''
+            self.changed.emit()
+        self.saved.emit(str(path))
+        return True
 
     @Slot(result=bool)
     def save(self):

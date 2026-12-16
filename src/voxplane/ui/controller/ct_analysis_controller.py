@@ -139,9 +139,13 @@ class CtAnalysisController(QObject):
         self._settings = segmentation.settings if segmentation is not None else None
         if self._settings:
             self._settings.sectionChanged.connect(self._settings_changed)
-            segmentation.ct_job_busy = lambda: bool(self._tool or self._batch)
+            segmentation.ct_job_busy = lambda: self.busy
         self._finished.connect(self._receive)
         self._progress.connect(self._progress_message)
+
+    @property
+    def busy(self):
+        return bool(self._tool or self._batch)
 
     @Property(str, notify=changed)
     def activeTool(self):

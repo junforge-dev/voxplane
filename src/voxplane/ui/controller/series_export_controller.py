@@ -192,6 +192,10 @@ class SeriesExportController(QObject):
         self._preview_status = status
         self.previewChanged.emit()
 
+    @property
+    def using_sources(self):
+        return self._open or self._busy or self._preview_pool.activeThreadCount() > 0
+
     @Property(bool, notify=changed)
     def busy(self):
         return self._busy

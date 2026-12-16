@@ -51,6 +51,10 @@ class TagReadService(QObject):
         self._inflight: TagReadRequest | None = None
         self._stopped = False
 
+    @property
+    def busy(self):
+        return self._inflight is not None or bool(self._pending)
+
     def submit(self, request: TagReadRequest) -> None:
         if self._stopped:
             return

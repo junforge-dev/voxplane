@@ -118,6 +118,7 @@ class WorkspaceDocumentController(QObject):
         self._reopening_key = None
         self._loading_tab = None
         self._cancel = Event()
+        self._retired_imports = None
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workspace-files")
         self._wired = WeakSet()
         self._extra_paths = []
@@ -596,6 +597,18 @@ class WorkspaceDocumentController(QObject):
             self._owned_identity = None
         self._recovery_owner.unlock()
 
+    def _replace_import_store(self, current):
+        previous = self.panel._import_store
+        self.panel._import_store = current
+        # Never create a temporary directory for a folder-only session, or
+        # remove a caller-owned directory. Only retire our own extractions.
+        if previous is current or previous._temporary is None:
+            return
+        if self._retired_imports is None:
+            from .retired_imports import RetiredImports
+            self._retired_imports = RetiredImports(self)
+        self._retired_imports.retire(previous)
+
     def _start_new_workspace(self):
         # Recheck after a modal prompt or asynchronous save: imports may have started.
         if not self.canCreateNew:
@@ -629,10 +642,7 @@ class WorkspaceDocumentController(QObject):
             self.app.render_service.reset_workspace()
             self.app._series_catalog.replace(None)
             self.panel.reset_workspace_session()
-            old_store = self.panel._import_store
-            self.panel._import_store = LocalImportStore()
-            # Cancelled render jobs may still reference extracted source files.
-            self._retired_stores = getattr(self, "_retired_stores", []) + [old_store]
+            self._replace_import_store(LocalImportStore())
             self._path = ""
             self._message, self._error = _msg('workspace.new.ready'), False
             self._dirty = self._recovery_dirty = False
@@ -830,9 +840,7 @@ class WorkspaceDocumentController(QObject):
         self.app.render_service.reset_workspace()
         self.app._series_catalog.replace(snapshot, archives=payload["store"]._archive_sources.values())
         self._source_hashes = payload.get("hashes", {})
-        old_store = self.panel._import_store
-        self.panel._import_store = payload["store"]
-        self._retired_stores = getattr(self, "_retired_stores", []) + [old_store]
+        self._replace_import_store(payload["store"])
         available = {s.series_instance_uid: s for s in snapshot.series} if snapshot else {}
         doc = payload["document"]
         self._retained_source_manifests = {record["uid"]: record for record in doc["series"]}
@@ -1188,6 +1196,8 @@ class WorkspaceDocumentController(QObject):
         self._cancel.set()
         self._autosave.stop()
         self._restore_timer.stop()
+        if self._retired_imports is not None:
+            self._retired_imports.stop()
         self._executor.shutdown(wait=True, cancel_futures=True)
         if self._pending is not None and not self._restoring:
             self._pending["store"].cleanup()
@@ -1200,5 +1210,5 @@ class WorkspaceDocumentController(QObject):
             self._recovery_owner.unlock()
 
     def cleanup_imports(self):
-        for store in getattr(self, "_retired_stores", []):
-            store.cleanup()
+        if self._retired_imports is not None:
+            self._retired_imports.cleanup()

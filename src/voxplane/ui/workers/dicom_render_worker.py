@@ -127,11 +127,12 @@ class DicomRenderWorker(QObject):
         self._stack_loader = DicomLoader()
         self._pet_reconstructor = PetReconstructor(self.series_catalog, self._volume_manager)
 
-    @Slot()
-    def clear_caches(self):
+    @Slot(object)
+    def clear_caches(self, done):
         # Queued between requests so no render can see partially cleared caches.
         self._volume_manager.clear_cache()
         self._reset_decoders()
+        done.set()
 
     @Slot(object)
     def handleRenderRequest(self, request: RenderRequest):

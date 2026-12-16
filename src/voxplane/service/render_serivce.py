@@ -66,7 +66,7 @@ class _StackReadAhead(QThreadPool):
 
 class RenderService(QObject):
     renderRequested = Signal(object)
-    clearRequested = Signal()
+    clearRequested = Signal(object)
     rendered = Signal(object)
     failed = Signal(object)
 
@@ -92,6 +92,7 @@ class RenderService(QObject):
         self._active = {}
         self._pending = {}
         self._active_requests = {}
+        self._reset_done = None
         self._closing = False
 
         self.renderRequested.connect(self._worker.handleRenderRequest)
@@ -185,6 +186,11 @@ class RenderService(QObject):
             if request is not None:
                 request.cancel_event.set()
 
+    @property
+    def retiring_sources(self):
+        return (self._reset_done is not None and not self._reset_done.is_set()
+                or self._read_ahead.activeThreadCount() > 0)
+
     def reset_workspace(self) -> None:
         """Reject late replies and queue cache retirement before any new render."""
         self.cancel(tuple(self._active_requests))
@@ -192,7 +198,10 @@ class RenderService(QObject):
         self._active_requests.clear()
         self._pending.clear()
         self._read_ahead.reset()
-        self.clearRequested.emit()
+        # Clearing the dictionaries does not stop a decoder already inside a read.
+        # The Qt queue orders this marker after every old request, even on rapid resets.
+        self._reset_done = Event()
+        self.clearRequested.emit(self._reset_done)
 
     @Slot()
     def shutdown(self) -> None:

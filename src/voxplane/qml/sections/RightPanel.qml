@@ -342,13 +342,16 @@ Rectangle {
         readonly property real footerHeight: popupFooter.hasActions ? popupFooter.implicitHeight + 4 : 0
         // A native popup remains above the native VTK viewport.
         popupType: Basic.Popup.Window
+        // A native popup may grow in place after a service or result is selected.
+        // Reserve its full extent inside the rail before the first exposure.
+        readonly property real maximumHeight: Math.min(560, Math.max(0, rightPanel.height - 16))
         x: -width - 8
-        y: 28
+        y: Math.min(28, Math.max(8, rightPanel.height - maximumHeight - 8))
         // Popup.Window uses implicit size when creating its native surface.
         // Set it before exposure so the first frame cannot shrink to the title.
         implicitWidth: 280
         width: implicitWidth
-        implicitHeight: Math.min(560, (rightPanel.Window.window?.height ?? 640) - 48,
+        implicitHeight: Math.min(maximumHeight,
             compactDetails.implicitHeight + chromeHeight + footerHeight)
         height: implicitHeight
         title: rightPanel.toolController?.activeToolLabel ?? ""
@@ -387,7 +390,7 @@ Rectangle {
             Right.ToolDetailPanel {
                 onRadiomicsRequested: rightPanel.openPage("radiomics")
                 id: compactDetails
-                availableHeight: Math.min(560, (rightPanel.Window.window?.height ?? 640) - 48)
+                availableHeight: compactPanel.maximumHeight
                     - compactPanel.chromeHeight - compactPanel.footerHeight
                 width: parent.width - (compactPanel.panelTool === "measure" ? 0 : 8)
                 height: implicitHeight

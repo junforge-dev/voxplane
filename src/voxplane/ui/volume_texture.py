@@ -8,6 +8,7 @@ import math
 
 import numpy as np
 
+from isotome_core.volume_storage import empty_voxel_grid
 from voxplane.core.volume_render_data import PreparedVolumeData
 
 
@@ -54,7 +55,7 @@ def resize_grid(values, shape):
             raise ValueError("Invalid 3D display extent")
         dims = list(values.shape)
         dims[axis] = count
-        result = np.empty(dims, dtype=values.dtype)
+        result = empty_voxel_grid(dims, dtype=values.dtype)
         source = np.moveaxis(values, axis, 0)
         target = np.moveaxis(result, axis, 0)
         temp = None if binary else np.empty(source.shape[1:], dtype=source.dtype)

@@ -1,5 +1,6 @@
 """The GPU's 3D texture limit must never change the source grid or silently crop the display."""
 from dataclasses import replace
+import sys
 from unittest.mock import Mock
 
 import numpy as np
@@ -32,6 +33,26 @@ def test_limit_only_changes_oversize_axes(size, expected):
     assert texture_shape(size, 2048) == expected
     assert texture_shape(size, None) == size
     assert texture_shape(size, 8192) == size
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS large allocation caching")
+def test_preview_mapping_survives_until_the_last_view_is_released():
+    import gc
+    import mmap
+    import weakref
+
+    values = np.broadcast_to(np.float32(4.25), (129, 512, 512))
+    preview = resize_grid(values, (128, 512, 512))
+    assert isinstance(preview.base, mmap.mmap)
+    assert preview.flags.c_contiguous and preview.dtype == np.float32
+    mapping = weakref.ref(preview.base)
+    plane = preview[-1]
+    del preview
+    gc.collect()
+    assert mapping() is not None and np.all(plane == 4.25)
+    del plane
+    gc.collect()
+    assert mapping() is None
 
 
 def test_render_grid_uses_endpoints_and_interpolates_without_mutating_input():

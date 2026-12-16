@@ -162,6 +162,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: !panel.rampMode
         enabled: Object.keys(panel.controller?.samplingGeometry ?? {}).length > 0
+        wrapLabel: true
         text: qsTrId("mtf.showSampling")
         checked: panel.controller?.showSampling ?? false
         onToggled: panel.controller?.setShowSampling(checked)

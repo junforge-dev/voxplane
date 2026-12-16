@@ -411,6 +411,30 @@ def test_measured_weighting_and_live_unit_labels(workspace, tmp_path):
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("workspace", [(800, 480)], indirect=True)
+@pytest.mark.parametrize("locale", ["zh-CN", "en-US", "pt-BR"])
+def test_sampling_option_keeps_the_full_label_in_a_short_panel(workspace, tmp_path, locale):
+    view, controller, _, warnings = workspace
+    language = LanguageController(SettingsController(path=tmp_path / "settings.json"), root=False)
+    try:
+        language.selectLanguage(locale)
+        controller._tool_controller.selectService("service:mtf")
+        analysis = controller.mtfController
+        assert analysis.applyRoi(63, 63, 3, 3)
+        wait_result(analysis)
+        QTest.qWait(80)
+        option = _find(view, "mtfShowSampling")
+        label = option.property("contentItem")
+        assert label.property("text") == language.messages["mtf.showSampling"]
+        assert not label.property("truncated")
+        assert label.property("contentHeight") <= label.height() + 1
+        _click(view, option)
+        assert analysis.showSampling and _find(view, "mtfSamplingOverlay").isVisible()
+        assert not warnings, warnings
+    finally:
+        language.shutdown()
+
+
 def test_sampling_overlay_tracks_pixels_and_hides_while_editing(workspace, tmp_path):
     view, controller, pixels, warnings = workspace
     controller._tool_controller.selectService('service:mtf')

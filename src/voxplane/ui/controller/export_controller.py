@@ -348,7 +348,7 @@ class ExportController(QObject):
             item = tab_item
         viewport = self.workspace.activeViewport
         if not self._png_ready_to_capture():
-            self._finish(_msg('text.0460'), True)
+            self._finish(_msg('export.waitForImage'), True)
             return
         extension = 'jpg' if options['format'] == 'jpeg' else 'png'
         path = self.screenshot_path(options)

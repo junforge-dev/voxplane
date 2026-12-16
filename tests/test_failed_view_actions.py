@@ -63,6 +63,7 @@ def test_double_click_creates_error_tab_and_blocks_png(scene, tmp_path, monkeypa
     monkeypatch.setattr("voxplane.ui.controller.export_controller.QFileDialog.getSaveFileName", unexpected_dialog)
     app.exportController.exportPng(None, 1, False)
     assert app.exportController.isError and "无法导出" in app.exportController.message
+    assert app.exportController.message == find(window, "pngUnavailableReason").property("text")
     assert app.exportController.current_series()  # Source DICOM still exists.
     click(window, find(window, "cancelWorkspaceLoad"))
     assert not workspace.tabs and workspace.activeTab is None

@@ -96,6 +96,9 @@ class MeasurementResultsController(QObject):
                 value = (f"{fmt(item.metrics.area_mm2)} mm²" if isinstance(item, RoiMeasurement)
                          else f"{fmt(item.angle)}°" if isinstance(item, AngleMeasurement)
                          else "" if kind == "arrow" else f"{fmt(item.length_mm)} mm")
+                if (measure.frame_for(item.measurement_id) == measure.frame_key
+                        and not measure.matches_frame_pixels(item.measurement_id)):
+                    value = _msg("inventory.stale")
                 source = measure.source(item.measurement_id)
                 phase = source.get("parameters", {}).get("phase_identifier")
                 if phase in meta.phase_identifiers:
@@ -172,8 +175,11 @@ class MeasurementResultsController(QObject):
             and owner._rendering_phase_index is None and owner._pending_phase_index is None
             and source.get("parameters", {}).get("phase_identifier") == owner._phase_identifier_for_render())
         if measure.frame_for(item.measurement_id) == measure.frame_key and not view.render_pending and settled_phase:
-            measure.select_completed(item.measurement_id)
-            self._message = ""
+            if measure.matches_frame_pixels(item.measurement_id):
+                measure.select_completed(item.measurement_id)
+                self._message = ""
+            else:
+                self._message = _msg("results.changedPlane")
             self.changed.emit()
             return
         # Legacy stack records can be located by a verified instance; oblique
@@ -207,7 +213,10 @@ class MeasurementResultsController(QObject):
             return
         self._pending = None
         if measure.frame_for(mid) == measure.frame_key:
-            measure.select_completed(mid)
+            if measure.matches_frame_pixels(mid):
+                measure.select_completed(mid)
+            else:
+                self._message = _msg("results.changedPlane")
         else:
             self._message = _msg("results.locationUnavailable")
         self.changed.emit()

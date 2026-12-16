@@ -254,7 +254,7 @@ def test_logging_works_with_and_without_console(has_console, debug, monkeypatch,
     monkeypatch.setattr(logging_config.logging, "basicConfig", lambda **kw: configuration.update(kw))
 
     log_path = logging_config.configure_logging(debug=debug)
-    logger = logging.Logger("packaged-app")
+    logger = logging.Logger("voxplane.packaged-app")
     logger.handlers = configuration["handlers"]
     logger.setLevel(configuration["level"])
     try:

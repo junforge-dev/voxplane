@@ -33,6 +33,9 @@ class _StackReadAhead(QThreadPool):
     def forget(self, key):
         self._last.pop(key, None)
 
+    def reset(self):
+        self._last.clear()
+
     def presented(self, result):
         key, uid, index = result.viewport_id, result.series_uid, result.frame_meta.slice_index
         previous = self._last.get(key)
@@ -63,6 +66,7 @@ class _StackReadAhead(QThreadPool):
 
 class RenderService(QObject):
     renderRequested = Signal(object)
+    clearRequested = Signal()
     rendered = Signal(object)
     failed = Signal(object)
 
@@ -91,6 +95,7 @@ class RenderService(QObject):
         self._closing = False
 
         self.renderRequested.connect(self._worker.handleRenderRequest)
+        self.clearRequested.connect(self._worker.clear_caches)
 
         # 转发 Worker 的结果
         self._worker.render_finished.connect(self.handleRenderFinished)
@@ -101,6 +106,20 @@ class RenderService(QObject):
         )
 
         self._thread.start()
+
+    def prepare_decoder(self) -> None:
+        """Overlap decoder initialization with construction of the first QML window."""
+        def load():
+            try:
+                import pydicom  # initialize the reader and its pixel plugins
+            except Exception as error:
+                # The regular scan will report a failure if it still cannot load.
+                logger.warning("Reader preload failed (%s)", type(error).__name__)
+
+        if not self._closing:
+            # This existing low-priority pool has bounded concurrency and is
+            # joined at shutdown even when the user immediately closes the app.
+            self._read_ahead.tryStart(load)
 
     @Slot(object)
     def handleRenderFinished(self, result: RenderResult) -> None:
@@ -165,6 +184,15 @@ class RenderService(QObject):
             request = self._active_requests.get(key)
             if request is not None:
                 request.cancel_event.set()
+
+    def reset_workspace(self) -> None:
+        """Reject late replies and queue cache retirement before any new render."""
+        self.cancel(tuple(self._active_requests))
+        self._active.clear()
+        self._active_requests.clear()
+        self._pending.clear()
+        self._read_ahead.reset()
+        self.clearRequested.emit()
 
     @Slot()
     def shutdown(self) -> None:

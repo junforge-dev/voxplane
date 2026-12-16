@@ -74,6 +74,34 @@ class StackViewportController(Image2DViewportController):
         if self._tool_controller.activePanel == "service" and self._tool_controller.activeService == "service:qa":
             self._qa_controller.activate()
 
+    def refresh_stack(self, meta, change):
+        """Refresh geometry, results and the visible slice as one catalog update."""
+        self.viewport_config = replace(self.viewport_config, series_meta=meta)
+        self._last_good_slice = change.positions.get(self._last_good_slice)
+        index = self._state.slice_index
+        if index is None:
+            self.request_first_loader()
+            return
+        self._baseline_slice_index = change.positions.get(self._baseline_slice_index, self._baseline_slice_index)
+        if change.moved:
+            self.cancelMeasurement()
+            self._text_annotation_controller.cancelDraft()
+            state = self._measure_controller.persistent_state()
+            if change.measurements(state):
+                self._measure_controller.restore_state(state)
+            annotations = self._text_annotation_controller
+            annotations._annotations = change.annotations(annotations._annotations)
+            annotations.annotationsChanged.emit()
+            self._qa_controller.reindex_stack(change)
+            for controller in (self._mtf_controller, self._fwhm_controller):
+                state = controller.persistent_state()
+                if change.analysis(state):
+                    controller.restore_state(state)
+        target = change.positions.get(index, min(index, change.count - 1))
+        self._state = replace(self._state, slice_index=target, slice_count=change.count)
+        self.sliceChanged.emit()
+        self.request_render()
+
     def _initial_slice_index(self) -> int:
         meta = self.viewport_config.series_meta
         return max(0, meta.slice_count // 2) if meta.modality.upper() == "MR" else 0
@@ -152,6 +180,7 @@ class StackViewportController(Image2DViewportController):
             raise ValueError("Stack render result has an invalid view type")
 
     def _apply_specific_render_result(self, result: RenderResult) -> None:
+        self._last_good_slice = result.frame_meta.slice_index
         if (not self._qa_controller.available
                 or result.frame_meta.pixel_value_meta.unit not in ("", "HU")):
             for controller in (self._mtf_controller, self._fwhm_controller, self._qa_controller):
@@ -159,4 +188,5 @@ class StackViewportController(Image2DViewportController):
             return
         self._mtf_controller.set_frame(result.series_uid, result.frame_meta, result.modality_pixel)
         self._fwhm_controller.set_frame(result.series_uid, result.frame_meta, result.modality_pixel)
-        self._qa_controller.set_frame(result.series_uid, result.frame_meta, result.modality_pixel)
+        self._qa_controller.set_frame(result.series_uid, result.frame_meta, result.modality_pixel,
+                                      source_revision=result.source_revision)

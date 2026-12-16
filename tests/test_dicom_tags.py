@@ -53,7 +53,7 @@ def make_dicom(path, index=1, *, implicit=False):
     ds.Modality = "CT"
     ds.SpecificCharacterSet = "ISO_IR 192"
     ds.PatientName = "测试^患者"
-    ds.PatientID = f"DEMO-{index:03d}"
+    ds.PatientID = "DEMO-001"  # Instance numbers vary within one patient and series.
     ds.StudyDescription = "Tag browser synthetic data"
     ds.SeriesDescription = "Metadata inspection"
     ds.ImageType = ["ORIGINAL", "PRIMARY", "AXIAL"]

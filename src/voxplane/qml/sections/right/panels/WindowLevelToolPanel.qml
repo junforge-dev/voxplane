@@ -132,6 +132,24 @@ ColumnLayout {
         real width
     )
 
+    component WindowLabel: Text {
+        id: heading
+        required property string fullText
+        required property string compactText
+        required property string abbreviation
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        Layout.preferredWidth: 1
+        Layout.preferredHeight: Math.ceil(fullSize.height)
+        font.pixelSize: 12
+        color: Theme.textMuted
+        text: width <= 0 || !windowFields.compact ? fullText : compactSize.advanceWidth <= width ? compactText : abbreviation
+        Accessible.name: fullText
+        readonly property real fullWidth: fullSize.advanceWidth
+        TextMetrics { id: fullSize; font: heading.font; text: heading.fullText }
+        TextMetrics { id: compactSize; font: heading.font; text: heading.compactText }
+    }
+
     component PresetNumber: Text {
         Layout.preferredWidth: windowPanel.numberColumnWidth
         Layout.fillHeight: true
@@ -161,6 +179,8 @@ ColumnLayout {
             Layout.fillWidth: true
             spacing: 8
             RowLayout {
+                id: windowFields
+                readonly property bool compact: Math.max(widthLabel.fullWidth, levelLabel.fullWidth) > Math.floor((width - spacing) / 2)
                 Layout.fillWidth: true
                 uniformCellSizes: true
                 spacing: 8
@@ -168,7 +188,13 @@ ColumnLayout {
                 ColumnLayout {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    Text { text: qsTrId("text.1088"); color: Theme.textMuted; font.pixelSize: 12 }
+                    WindowLabel {
+                        id: widthLabel
+                        objectName: "windowWidthLabel"
+                        fullText: qsTrId("text.1088")
+                        compactText: qsTrId("window.widthCompact")
+                        abbreviation: "WW"
+                    }
                     Components.AppTextField {
                         id: widthInput
                         objectName: windowPanel.widthObjectName
@@ -190,7 +216,13 @@ ColumnLayout {
                 ColumnLayout {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    Text { text: qsTrId("text.1089"); color: Theme.textMuted; font.pixelSize: 12 }
+                    WindowLabel {
+                        id: levelLabel
+                        objectName: "windowLevelLabel"
+                        fullText: qsTrId("text.1089")
+                        compactText: qsTrId("window.levelCompact")
+                        abbreviation: "WL"
+                    }
                     Components.AppTextField {
                         id: centerInput
                         objectName: windowPanel.centerObjectName

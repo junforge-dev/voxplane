@@ -10,7 +10,7 @@ Basic.Dialog {
     id: dialog
     Components.DialogKeys {
         popup: dialog
-        defaultButton: dialog.recovery || dialog.missing ? null : saveButton
+        defaultButton: dialog.recovery || dialog.missing ? null : dialog.offerCopy ? saveAsButton : saveButton
         closeOnEnter: !dialog.working && (dialog.recovery || dialog.missing)
         escapeButton: dialog.restoring ? cancelRestoreButton : null
     }
@@ -22,6 +22,7 @@ Basic.Dialog {
     readonly property bool missing: controller?.hasMissingSources ?? false
     readonly property bool recovery: controller?.recoveryAvailable ?? false
     readonly property bool named: !!controller?.path
+    readonly property bool offerCopy: named && (controller?.saveConflict ?? false)
     readonly property bool manualProgress: working && controller?.recoveryState !== "saving"
     Components.DelayedActivity { id: feedback; active: dialog.visible && dialog.manualProgress }
     signal manualRequested()
@@ -356,10 +357,19 @@ Basic.Dialog {
             }
         }
         Item {
-            Layout.preferredWidth: Math.max(100, saveAsButton.implicitWidth)
+            Text {
+                id: copyMetrics
+                visible: false
+                font.pixelSize: saveAsButton.fontPixelSize
+                font.weight: saveAsButton.fontWeight
+                text: saveAsButton.text + " (Enter)"
+            }
+            Layout.preferredWidth: Math.max(100, saveAsButton.leftPadding + saveAsButton.rightPadding
+                + Math.ceil(copyMetrics.implicitWidth))
             Layout.preferredHeight: 32
             Components.AppButton {
                 id: saveAsButton
+                actionRole: dialog.offerCopy ? "primary" : "neutral"
                 objectName: "saveWorkspaceAs"
                 anchors.fill: parent
                 text: qsTrId("text.0643")
@@ -375,7 +385,7 @@ Basic.Dialog {
             readonly property string namedCaption: qsTrId("text.0644")
             readonly property string initialCaption: qsTrId("text.0645")
             text: dialog.named ? namedCaption : initialCaption
-            actionRole: "primary"
+            actionRole: dialog.offerCopy ? "neutral" : "primary"
             // Reserve both states, including the default key even while saving disables it.
             // Observe the measured widths as the native dialog inherits its font.
             // A one-time advanceWidth() call can see the pre-completion font.

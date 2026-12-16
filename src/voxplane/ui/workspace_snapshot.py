@@ -26,8 +26,7 @@ def editable_state(tab, *, include_qa=True):
             state.update(measure.persistent_state())
         annotations = getattr(view, "_text_annotation_controller", None)
         if annotations is not None:
-            state["annotations"] = {k: v for k, v in annotations._annotations.items()
-                                    if k != annotations._draft_id}
+            state.update(annotations.persistent_state())
         if hasattr(view, "crop_mask"):
             state["crop"] = view.crop_mask
             state["bed"] = view._bed_mask
@@ -90,10 +89,7 @@ def apply_edits(tab, state, *, restore_qa=True, previous_signature=None):
                                         getattr(view, "_frame_meta", None))
         annotations = getattr(view, "_text_annotation_controller", None)
         if annotations is not None:
-            annotations.cancelDraft()
-            annotations.clearSelection()
-            annotations._annotations = dict(record.get("annotations", {}))
-            annotations.annotationsChanged.emit()
+            annotations.restore_state(record)
         if hasattr(view, "crop_mask"):
             for name in ("crop", "bed"):
                 mask = record.get(name)
@@ -187,6 +183,8 @@ def tab_snapshot(tab):
             state["analyses"] = analyses
         if hasattr(view, "slice_frame"):
             state["sliceFrame"] = view.slice_frame
+            if view.slice_grid is not None:
+                state["sliceGrid"] = view.slice_grid
         if hasattr(view, "_state"):
             state["image"] = view._state
             if hasattr(view, "colorMapFollowsDefault"):
@@ -312,6 +310,7 @@ def _apply_tab_snapshot(tab, record):
                 controller.restore_state(analysis)
         if hasattr(view, "slice_frame"):
             view.slice_frame = state.get("sliceFrame")
+            view.slice_grid = state.get("sliceGrid")
         if "image" in state:
             saved = state["image"]
             if hasattr(view, "prefer_voi_lut"):

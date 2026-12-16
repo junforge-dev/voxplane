@@ -196,9 +196,25 @@ def test_compact_reference_settings_and_context_change_close_popup(scene):
 
 def test_quad_slice_window_link_keeps_volume_template_independent(scene):
     view, tab, modality, warnings = scene
-    if modality == 'PT':
-        pytest.skip('PET intensity controls use the shared PET display controller')
     volume = tab.mprLayout.volumeViewport
+    if modality == 'PT':
+        # PET shares the selected unit across views. Its 3D thresholds are
+        # independent of the linked intensity limits of the three sections.
+        volume.setPetUpper(.25)
+        volume.setPetOpacity(.4)
+        for index, source in enumerate(tab.viewports_by_id.values(), 1):
+            source.setPetDisplayUpper(index * 2.)
+            assert all(v.petDisplayUpper == pytest.approx(index * 2.)
+                       for v in tab.viewports_by_id.values())
+            assert volume.petUpper == pytest.approx(.25)
+        volume.setPetUpper(1.)
+        assert all(v.petDisplayUpper == pytest.approx(6.) for v in tab.viewports_by_id.values())
+        volume.setPetUnit("kbqml")
+        assert all(v.petActiveUnitId == volume.petUnitId == "kbqml"
+                   for v in tab.viewports_by_id.values())
+        assert volume.petOpacity == pytest.approx(.4)
+        assert not warnings, warnings
+        return
     volume.applyVolumePreset('mr-bright' if modality == 'MR' else 'bone')
     display = volume.display_state
     for source in tab.viewports_by_id.values():

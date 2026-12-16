@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import "LabelPlacement.js" as LabelPlacement
-import QtQuick.Shapes
+import "measurementLayer" as Measurements
 import "../../../theme"
 
 Item {
@@ -77,53 +77,29 @@ Item {
             readonly property color arrowColor: Theme.drawingLineColor(annotationLayer.styleSettings,
                 modelData.draft, modelData.color)
 
-            Shape {
-                preferredRendererType: Shape.CurveRenderer
+            Item {
+                id: arrow
                 objectName: "annotationArrow-" + annotationItem.modelData.annotationId
                 readonly property bool draftStyle: annotationItem.modelData.draft
                 anchors.fill: parent
                 visible: annotationItem.arrowLength > 1
-                antialiasing: true
+                function point(p) { return p.x + " " + p.y }
 
-                ShapePath {
-                    objectName: "annotationStem"
-                    strokeColor: annotationItem.arrowColor
-                    strokeWidth: annotationLayer.styleSettings.lineWidth ?? 1.5
-                    fillColor: "transparent"
-                    strokeStyle: Theme.drawingLineDashed(annotationLayer.styleSettings, annotationItem.modelData.draft)
-                        ? ShapePath.DashLine : ShapePath.SolidLine
-                    dashPattern: [4, 2]
-                    capStyle: ShapePath.RoundCap
-                    startX: annotationItem.tailPoint.x
-                    startY: annotationItem.tailPoint.y
-
-                    PathLine {
-                        x: annotationItem.arrowBase.x
-                        y: annotationItem.arrowBase.y
-                    }
+                Measurements.MeasurementStroke {
+                    anchors.fill: parent
+                    strokeName: "annotationStem"
+                    ink: annotationItem.arrowColor
+                    lineWidth: annotationLayer.styleSettings.lineWidth ?? 1.5
+                    dashed: Theme.drawingLineDashed(annotationLayer.styleSettings, arrow.draftStyle)
+                    pathData: "M " + arrow.point(annotationItem.tailPoint) + " L " + arrow.point(annotationItem.arrowBase)
                 }
-
-                ShapePath {
-                    strokeColor: annotationItem.arrowColor
-                    strokeWidth: annotationLayer.styleSettings.lineWidth ?? 1.5
-                    fillColor: annotationItem.modelData.draft
-                        ? "transparent" : annotationItem.arrowColor
-                    joinStyle: ShapePath.RoundJoin
-                    startX: annotationItem.headPoint.x
-                    startY: annotationItem.headPoint.y
-
-                    PathLine {
-                        x: annotationItem.arrowLeft.x
-                        y: annotationItem.arrowLeft.y
-                    }
-                    PathLine {
-                        x: annotationItem.arrowRight.x
-                        y: annotationItem.arrowRight.y
-                    }
-                    PathLine {
-                        x: annotationItem.headPoint.x
-                        y: annotationItem.headPoint.y
-                    }
+                Measurements.MeasurementStroke {
+                    anchors.fill: parent
+                    ink: annotationItem.arrowColor
+                    lineWidth: annotationLayer.styleSettings.lineWidth ?? 1.5
+                    filled: !arrow.draftStyle
+                    pathData: "M " + arrow.point(annotationItem.headPoint) + " L " + arrow.point(annotationItem.arrowLeft)
+                        + " L " + arrow.point(annotationItem.arrowRight) + " Z"
                 }
             }
 
@@ -182,7 +158,7 @@ Item {
                     font.weight: Font.DemiBold
                     font.italic: annotationItem.modelData.draft
                     style: Text.Outline
-                    styleColor: Theme.overlayOutline
+                    styleColor: Theme.drawingOutline(annotationItem.arrowColor)
                 }
             }
         }

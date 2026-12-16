@@ -102,7 +102,7 @@ Item {
                 visible: !emptyState.hasSeries && (!emptyState.pacsController || emptyState.pacsController.localEnabled)
                 enabled: !emptyState.documentBusy
                 text: emptyState.scanning ? qsTrId("text.0620") : qsTrId("home.openImages")
-                iconName: "nav-load-file"
+                iconName: emptyState.scanning ? "close" : "nav-load-file"
                 iconSize: 18
                 actionRole: "primary"
                 onClicked: emptyState.scanning ? emptyState.panelController.cancelImport()
@@ -126,7 +126,7 @@ Item {
                 visible: emptyState.hasSeries && (!emptyState.pacsController || emptyState.pacsController.localEnabled)
                 enabled: !emptyState.documentBusy
                 text: emptyState.scanning ? qsTrId("text.0620") : qsTrId("home.continueImport")
-                iconName: "nav-load-file"
+                iconName: emptyState.scanning ? "close" : "nav-load-file"
                 normalColor: "transparent"
                 baseBorderWidth: 1
                 onClicked: emptyState.scanning ? emptyState.panelController.cancelImport()

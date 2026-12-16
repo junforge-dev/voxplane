@@ -5,10 +5,12 @@ import "../../components" as Components
 GridLayout {
     id: root
     required property var settingsController
+    property Flickable settingsScroll: null
     columns: width >= 680 ? 2 : 1
     columnSpacing: 18
     rowSpacing: 14
     PresetPreview {
+        settingsScroll: root.columns === 2 ? root.settingsScroll : null
         Layout.row: root.columns === 2 ? 0 : 1
         Layout.column: root.columns === 2 ? 1 : 0
         Layout.fillWidth: true

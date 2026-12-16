@@ -305,3 +305,41 @@ def test_workspace_dialog_theme_updates_without_reopening(sidebar_scene, tmp_pat
     assert native.color() == QColor(colors['panelBackgroundStrong'])
     assert native in app._native_window_chromes
     assert not warnings, warnings
+
+
+@pytest.mark.parametrize("locale", ["zh-CN", "en-US", "pt-BR"])
+def test_conflict_offers_save_as_on_enter_without_overwriting(sidebar_scene, tmp_path, monkeypatch, locale):
+    window, app, records, warnings = sidebar_scene
+    app.languageController.selectLanguage(locale)
+    ws, doc = app.workspaceController, app.workspaceDocumentController
+    doc._autosave.stop()
+    ws.createTab(records[0].series_instance_uid, "2D", "2d")
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    original = tmp_path / "original.voxworkspace"
+    other = tmp_path / "alternative.voxworkspace"
+    assert doc.save_to(original)
+    wait_until(lambda: not doc.busy)
+    assert not doc.isError
+    newer = original.read_bytes() + b" "
+    original.write_bytes(newer)
+    draw_length(ws.activeViewport)
+    ws.activeTab.historyController.capture()
+    dialog, native = workspace_dialog(window)
+    save, save_as = [dialog.findChild(QObject, key) for key in ("saveWorkspace", "saveWorkspaceAs")]
+    assert save.property("actionRole") == "primary"
+    click(native, save)
+    wait_until(lambda: not doc.busy)
+    assert doc.dirty and doc.isError and original.read_bytes() == newer
+    assert save_as.isEnabled() and save_as.property("actionRole") == "primary"
+    wait_until(lambda: "(Enter)" in save_as.property("displayedButtonCaption"))
+    assert "(Enter)" not in save.property("displayedButtonCaption")
+    monkeypatch.setattr("voxplane.ui.controller.workspace_document_controller.QFileDialog.getSaveFileName",
+                        lambda *args: (str(other), ""))
+    QTest.keyClick(native, Qt.Key_Return)
+    wait_until(lambda: not doc.busy and other.is_file())
+    assert not doc.isError and not doc.dirty
+    assert b"length_mm" in other.read_bytes() and original.read_bytes() == newer
+    assert save.property("actionRole") == "primary"
+    wait_until(lambda: "(Enter)" in save.property("displayedButtonCaption"))
+    assert "(Enter)" not in save_as.property("displayedButtonCaption")
+    assert not warnings

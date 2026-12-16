@@ -430,6 +430,63 @@ def test_service_settings_have_own_navigation_search_and_reset(scene):
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("locale", ["en-US", "pt-BR", "zh-CN"])
+def test_narrow_settings_keep_actions_and_export_privacy_labels_readable(scene, locale):
+    from PySide6.QtGui import QFontMetricsF
+
+    window, app, warnings = open_page(scene, "input", 1120)
+    settings = app.settingsController
+    settings.setValue("appearance", "language", locale)
+    settings.setValue("layout", "settingsNavigationWidth", 132)
+    QTest.qWait(150)
+    issues = []
+
+    def check(name):
+        target = find(window, name)
+        for item in (target, *descendants(target)):
+            if item.isVisible() and item.property("truncated"):
+                issues.append((name, item.property("text")))
+        return target
+
+    check("settingsHeading")
+    check("settingsSearch")
+    check("tabPrimary-" + app.workspaceController.activeTabId)
+    for button in ("leftButton", "middleButton"):
+        check("mouseBinding-" + button)
+    for category, prefix in (("export", "screenshot"), ("report", "report")):
+        settings.selectCategory(category)
+        QTest.qWait(130)
+        if category == "export":
+            for option in ("screenshot-measurements", "screenshot-parameters", "viewportExportAnonymous"):
+                check(option)
+        else:
+            check("reportOption_anonymous")
+        field = check(prefix + "PresetName")
+        usable = field.width() - field.property("leftPadding") - field.property("rightPadding")
+        if usable < QFontMetricsF(field.property("font")).horizontalAdvance(field.property("placeholderText")) - 1:
+            issues.append((prefix, "preset hint", usable))
+    assert not issues, issues
+    assert not warnings, warnings
+
+
+def test_measurement_settings_preview_uses_reader_strokes(scene):
+    window, app, warnings = open_page(scene, "measurement")
+    settings = app.settingsController
+    preview = find(window, "measurementStylePreview")
+    for field, value in (("lineWidth", 3), ("editingDash", True), ("completedDash", False),
+                         ("editingColor", "#66d0ff"), ("completedColor", "#22c55e")):
+        settings.setValue("measurement", field, value)
+    QTest.qWait(80)
+    lines = [item for item in descendants(preview) if item.objectName().startswith("previewStroke-")]
+    assert len(lines) == 3
+    for item in lines:
+        editing = item.objectName() == "previewStroke-edit"
+        assert item.isVisible() and item.property("lineWidth") == 3
+        assert item.property("dashed") == editing
+        assert item.property("ink") == QColor("#66d0ff" if editing else "#22c55e")
+    assert not warnings, warnings
+
+
 def test_arrow_completion_color_can_follow_or_override_shared_style(scene, tmp_path):
     window, app, warnings = open_page(scene, 'measurement')
     settings = app.settingsController

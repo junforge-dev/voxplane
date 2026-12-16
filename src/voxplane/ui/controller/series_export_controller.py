@@ -6,11 +6,9 @@ from voxplane.i18n.qt import translated_property as _TextProperty
 from pathlib import Path
 from threading import Event
 
-import pydicom
 from PySide6.QtCore import QObject, Property, QRunnable, QThreadPool, Signal, Slot
 
 from voxplane.qt_export.export_images import frame_image, full_range_review_image
-from voxplane.core.pixel_codecs import decode_pixels
 from voxplane.core.series_export import ExportCancelled, ExportError, ExportRequest, export_series, export_sources
 from voxplane.ui.file_location import reveal_path
 from voxplane.ui.reading_identity import format_study_date, source_code
@@ -42,6 +40,8 @@ class _PreviewJob(QRunnable):
         self.generation, self.completed = generation, completed
 
     def run(self):
+        import pydicom
+        from voxplane.core.pixel_codecs import decode_pixels
         path = self.source.instance.path
         try:
             header = pydicom.dcmread(path, stop_before_pixels=True)

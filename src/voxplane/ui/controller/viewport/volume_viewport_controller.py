@@ -421,6 +421,13 @@ class VolumeViewportController(ViewportController):
         return bool(self._native_owner is owner and self._host is not None
                     and not self._host.windowHandle().isTopLevel())
 
+    def refresh_volume(self, meta):
+        """Invalidate even an in-flight load and retain camera and display settings."""
+        self.viewport_config = replace(self.viewport_config, series_meta=meta)
+        self._request_id = None
+        self._load_state = "idle"
+        self.request_render()
+
     def request_first_loader(self):
         self.request_render()
 

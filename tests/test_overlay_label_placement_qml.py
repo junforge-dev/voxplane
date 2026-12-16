@@ -213,3 +213,45 @@ def test_narrow_view_keeps_complete_window_values_and_avoids_scale(viewport, tmp
     QTest.qWait(60)
     assert scale.isVisible() and not scale.property('overlapsLabels')
     assert not warnings, warnings
+
+
+@pytest.mark.parametrize("background", ["#ffffff", "#000000"])
+def test_scale_line_and_end_ticks_remain_visible_on_matching_pixels(qt_app, background):
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QColor
+    from PySide6.QtQuick import QQuickView
+
+    view = QQuickView()
+    try:
+        view.setColor(QColor(background))
+        view.setInitialProperties(dict(width=400, pixelsPerMm=2.0, calibrated=True,
+                                       options={"enabled": True, "lengthMm": 50, "color": background}))
+        qml = Path(__file__).parents[1] / "src/voxplane/qml/sections/center/viewportArea/ScaleBar.qml"
+        view.setSource(QUrl.fromLocalFile(str(qml)))
+        view.resize(400, 48)
+        view.show()
+        QTest.qWait(100)
+        bar = view.rootObject()
+        assert bar is not None and bar.property("barPixels") == 100
+        image = view.grabWindow()
+        assert not image.isNull()
+        scale = image.devicePixelRatio()
+        line = round((bar.height() - 1) * scale)
+        level = QColor(background).lightness()
+
+        def contrast(x, y):
+            return abs(image.pixelColor(x, y).lightness() - level)
+
+        # Include the outline as well as the centre stroke. The labelled
+        # physical span, including both end ticks, must not grow with it.
+        origin, end = round(150 * scale), round(250 * scale)
+        # At the ticks the foreground is vertical. Test their two side edges
+        # separately from the edges above and below the horizontal span.
+        for x in range(origin + round(scale), end - round(scale)):
+            assert max(contrast(x, y) for y in range(line - round(2*scale), line + round(2*scale))) >= 80
+        for x in (origin, end):
+            assert max(contrast(i, line + round(3*scale)) for i in range(x - round(2*scale), x + round(2*scale))) >= 80
+        for x in (origin - round(3*scale), end + round(3*scale)):
+            assert contrast(x, line) == 0
+    finally:
+        view.close()

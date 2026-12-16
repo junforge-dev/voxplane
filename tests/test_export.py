@@ -13,22 +13,31 @@ from PySide6.QtTest import QTest
 from voxplane.model import TabType
 from voxplane.ui.controller.export_controller import copy_dicom_series, ExportController
 from voxplane.ui.controller.tab.tool_controller import ToolController
-from test_dicom_tags import qt_app, wait_until
+from test_dicom_tags import qt_app, wait_until, make_dicom
+from voxplane.core.dicom_scanner import _read_instance
 from test_series_sidebar import sidebar_scene
 from test_tag_qml import find, click, descendants
 
 
-def record(paths, uid='one', phases=()):
-    return SimpleNamespace(series_instance_uid=uid, phases=phases, instances=tuple(SimpleNamespace(path=p, series_instance_uid=uid) for p in paths))
+def record(paths, uid='2.25.1', phases=()):
+    instances = tuple(_read_instance(p) if p.exists() else SimpleNamespace(path=p, series_instance_uid=uid)
+                      for p in paths)
+    return SimpleNamespace(series_instance_uid=uid, phases=phases, instances=instances)
+
+
+def write_source(path, index):
+    dataset = make_dicom(path, index)
+    dataset.SeriesInstanceUID = f'2.25.{index}'
+    dataset.save_as(path, enforce_file_format=True)
 
 
 def test_copy_preserves_bytes_multiframe_duplicates_and_all_phases(tmp_path):
     source = tmp_path / 'source'; source.mkdir()
     target = tmp_path / 'target'; target.mkdir()
     first, second = source / 'a.dcm', source / 'b.dcm'
-    first.write_bytes(b'original pixel and tag bytes')
-    second.write_bytes(b'multiframe original bytes')
-    phase = record([second], 'two')
+    write_source(first, 1)
+    write_source(second, 2)
+    phase = record([second], '2.25.2')
     series = record([first, first], phases=[phase])
     output, count = copy_dicom_series([series], target)
     assert count == 2
@@ -40,7 +49,8 @@ def test_copy_preserves_bytes_multiframe_duplicates_and_all_phases(tmp_path):
 
 
 def test_copy_failure_and_cancel_do_not_leave_partial_export(tmp_path):
-    source = tmp_path / 'a.dcm'; source.write_bytes(b'original')
+    source = tmp_path / 'a.dcm'
+    write_source(source, 1)
     target = tmp_path / 'out'; target.mkdir()
     with pytest.raises(OSError):
         copy_dicom_series([record([source, tmp_path / 'missing'])], target)

@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 from voxplane.i18n import message as _msg
 from voxplane.i18n.messages import error_message
-from voxplane.ui.measurement_source import restore_request, frame_identity
+from voxplane.ui.measurement_source import restore_request, frame_identity, pixel_fingerprint
 
 
 def _verify_analysis_header(catalog, request, loader):
@@ -39,12 +39,22 @@ def render_references(pictures, catalog, cancelled, progress):
         if cancelled.is_set():
             raise InterruptedError()
         analysis = picture.get("analysis", False)
-        if analysis and not picture["source"].get("pixelFingerprint"):
+        verify_stack = picture.get("verify_stack", False)
+        expected = None
+        check_plane = picture["source"].get("checkPlane", False)
+        if (analysis or check_plane) and not picture["source"].get("pixelFingerprint"):
             raise ValueError(_msg("report.analysisNoFingerprint", id=picture["rows"][0]["id"]))
         received.clear()
         errors.clear()
         try:
             request = restore_request(picture["source"], "report", display=picture["display"], cancel_event=cancelled)
+            if verify_stack:
+                series = catalog.get_series(request.series_uid)
+                expected = series.instances[request.slice_index]
+                frame = picture["frame"]
+                if (not frame or frame[:3] != (request.series_uid, expected.sop_instance_uid, request.slice_index)
+                        or picture["source"].get("frameIndex", expected.frame_index) != expected.frame_index):
+                    raise ValueError(_msg("analysis.sourceMismatch"))
             renderer.handleRenderRequest(request)
             if cancelled.is_set():
                 raise InterruptedError()
@@ -74,12 +84,17 @@ def render_references(pictures, catalog, cancelled, progress):
             if analysis:
                 if picture["source"]["frameIndex"] != result.frame_meta.instance_meta.frame_index:
                     raise ValueError(_msg("analysis.sourceMismatch"))
+            if analysis or verify_stack:
                 _verify_analysis_header(catalog, request, renderer._stack_loader)
+            if expected_pixels := picture["source"].get("annotationPixels"):
+                actual_pixels = result.source_pixel_fingerprint or result.pixel_fingerprint
+                if actual_pixels != expected_pixels:
+                    raise ValueError(_msg("analysis.sourceMismatch"))
             if cpr is None and picture["source"].get("pixelFingerprint"):
-                import hashlib
                 pixels = result.image if result.frame_meta.pixel_value_meta.quantification == "color" else result.modality_pixel
-                actual_hash = hashlib.blake2b(np.ascontiguousarray(pixels).view(np.uint8), digest_size=16).hexdigest()
-                if actual_hash != picture["source"]["pixelFingerprint"]:
+                native = picture["source"].get("sourcePixelFingerprint")
+                if ((native and native != getattr(result, "source_pixel_fingerprint", ""))
+                        or pixel_fingerprint(pixels) != picture["source"]["pixelFingerprint"]):
                     raise ValueError(_msg("analysis.sourceMismatch"))
             if not picture.get("verify_only"):
                 array = np.ascontiguousarray(result.image, dtype=np.uint8)
@@ -92,7 +107,12 @@ def render_references(pictures, catalog, cancelled, progress):
         except Exception as exc:
             # A missing illustration is recoverable. An unverified quantitative
             # result must never be written, even to a report without images.
-            if analysis:
+            # A previously archived illustration without a revision can still
+            # be shown as missing. Never substitute a different image for it.
+            missing_legacy_image = (verify_stack and not picture.get("verify_only")
+                                    and expected is not None and expected.source_revision is None
+                                    and not expected.path.exists())
+            if analysis or check_plane or (verify_stack and not missing_legacy_image):
                 raise ValueError(_msg("report.analysisUnavailable", id=picture["rows"][0]["id"])) from exc
             reason = _msg("report.imageUnavailable")
             # Decoder and OS messages can contain patient names or full paths.

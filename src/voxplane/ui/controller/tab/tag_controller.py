@@ -49,7 +49,7 @@ class TagController(QObject):
     def modality(self):
         return self._series.modality or "DICOM"
 
-    @Property(int, constant=True)
+    @Property(int, notify=stateChanged)
     def pageCount(self):
         return len(self._series.instances)
 
@@ -154,6 +154,15 @@ class TagController(QObject):
         if not self._loading:
             self._load()
 
+    def refresh_series(self, series, change):
+        from dataclasses import replace
+        state = self.browsing_state()
+        state["page"] = change.tag_page(self._page)
+        self._series = replace(series, instances=tuple({i.file_identity: i for i in series.instances}.values()))
+        self._page = state["page"]
+        self._load()
+        self.restore_browsing_state(state)
+
     def browsing_state(self):
         return dict(page=self._page, query=self._query, scroll=self._scroll,
                     selected=self._selected, expanded=self._model.expanded_nodes)
@@ -183,7 +192,8 @@ class TagController(QObject):
         self._selected = ""
         self._model.set_nodes(())
         instance = self._series.instances[self._page - 1]
-        self._request = TagReadRequest(str(uuid4()), self._tab_id, instance.sop_instance_uid, instance.path)
+        self._request = TagReadRequest(str(uuid4()), self._tab_id, instance.sop_instance_uid,
+                                       instance.path, instance.source_revision)
         self.stateChanged.emit()
         self.viewStateChanged.emit()
         self.instanceChanged.emit()

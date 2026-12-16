@@ -14,7 +14,7 @@ from voxplane.ui.workers.dicom_scan_worker import DicomScanWorker
 from test_local_import import make_series
 from test_pacs_qml import scene
 from test_dicom_tags import wait_until, qt_app
-from test_tag_qml import click
+from test_tag_qml import click, find
 
 
 def test_twenty_thousand_files_do_not_rebuild_all_series_per_file(tmp_path, monkeypatch):
@@ -133,6 +133,53 @@ def test_import_task_reports_limit_and_retry_without_restoring_banner(scene, tmp
     wait_until(lambda: not panel.scanning)
     assert not panel.importError and panel.hasSeries
     wait_until(lambda: not dialog.property("visible"), timeout=6000)
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_ordinary_import_has_inline_feedback_and_one_click_cancel(scene, tmp_path, monkeypatch, compact):
+    """An import can cross the old 300 ms popup boundary and still finish quickly."""
+    window, app, warnings = scene
+    panel = app.panelController
+    sidebar = find(window, "sidebarContainer")
+    sidebar.setProperty("compactRequired", False)
+    sidebar.setProperty("collapsed", compact)
+    sidebar.setProperty("expandedWidth", sidebar.property("maximumExpandedWidth"))
+    action = find(window, "compactSidebarImport" if compact else "sidebarOpenFolder")
+    toolbar = action.parentItem()
+    initial = toolbar.property("shortLabel")
+    entered, released = Event(), Event()
+
+    def hold_import(*args, **kwargs):
+        entered.set()
+        assert released.wait(5)
+        assert kwargs["cancelled"]()
+        raise ImportCancelled()
+
+    monkeypatch.setattr(panel._import_store, "prepare", hold_import)
+    dialog = window.findChild(QObject, "importTaskDialog")
+    opened = []
+    dialog.visibleChanged.connect(lambda: opened.append(dialog.property("visible")))
+    try:
+        assert panel.importUrls([QUrl.fromLocalFile(str(tmp_path))])
+        wait_until(entered.is_set)
+        QTest.qWait(410)
+        assert panel.scanning and not any(opened)
+        assert toolbar.property("iconName") == "close"
+        assert toolbar.property("shortLabel") == "取消"
+        assert toolbar.property("tooltipText") == "取消导入"
+        assert find(window, "homeOpenImport").property("iconName") == "close"
+        bar = find(window, "sidebarImportProgress")
+        assert bar.property("indeterminate")
+        panel._handle_import_progress(2, 5, 2, 0)
+        assert not bar.property("indeterminate") and bar.property("value") == pytest.approx(.4)
+        click(window, action)
+        assert panel._scan_thread.isInterruptionRequested()
+    finally:
+        released.set()
+        wait_until(lambda: not panel.scanning)
+    assert not any(opened) and not bar.isVisible()
+    assert toolbar.property("shortLabel") == initial and toolbar.property("iconName") == "nav-load-file"
     assert not warnings, warnings
 
 
@@ -318,3 +365,34 @@ def test_import_feedback_matches_outcome(scene, tmp_path, outcome):
         assert button.property("text") == "确定"
         dismiss_import_result(window, panel)
     assert not warnings, warnings
+
+
+def test_reconstruction_conflict_enter_acknowledges_without_repeat_import(scene, tmp_path):
+    """Rescanning the same paths cannot fix an incompatible grid."""
+    import pydicom
+    from PySide6.QtCore import Qt
+    from test_mpr_refresh import ready
+    from test_source_integrity import scanned_ct
+    window, app, warnings = scene
+    panel = app.panelController
+    full = scanned_ct(tmp_path)
+    assert panel.importUrls([QUrl.fromLocalFile(str(i.path)) for i in full.instances[1:]])
+    wait_until(lambda: not panel.scanning)
+    panel.openSeriesView(full.series_instance_uid, "mpr")
+    ready(app.workspaceController.activeTab)
+    incoming = full.instances[0].path
+    ds = pydicom.dcmread(incoming)
+    ds.ImagePositionPatient = [0, 0, -12]
+    ds.save_as(incoming, enforce_file_format=True)
+    assert panel.importUrls([QUrl.fromLocalFile(str(incoming))])
+    wait_until(lambda: not panel.scanning and panel.importError)
+    dialog = task_dialog(window)
+    retry = dialog.findChild(QObject, "importTaskRetry")
+    close = dialog.findChild(QObject, "importTaskClose")
+    assert not retry.isVisible() and close.isVisible() and close.isEnabled()
+    assert close.property("actionRole") == "primary"
+    starts = []
+    panel.scanningChanged.connect(lambda: starts.append(panel.scanning))
+    QTest.keyClick(close.window(), Qt.Key_Enter)
+    wait_until(lambda: not panel.importTaskOpen)
+    assert not starts and not warnings

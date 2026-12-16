@@ -266,3 +266,84 @@ def test_new_registration_gesture_interrupts_full_mip_without_rolling_back(qt_ap
         release.set()
         service.shutdown()
         workspace.shutdown()
+
+
+def test_pet_stack_measurements_and_text_survive_display_unit_switch(qt_app, paired_series):
+    from test_workspace_persistence import draw_length
+    from voxplane.model import ImagePoint, MeasurementKind
+    from voxplane.ui.controller.measurement_report_controller import capture_results
+    from voxplane.ui.report_reference_images import render_references
+    from voxplane.ui.workers.dicom_render_worker import DicomRenderWorker
+
+    catalog, _, pet = paired_series
+    workspace = WorkspaceController(catalog, DicomImageProvider())
+    worker = DicomRenderWorker(catalog, VolumeManager())
+    worker.render_finished.connect(workspace.handleRenderResult)
+    workspace.renderRequested.connect(worker.handleRenderRequest)
+    try:
+        workspace.createTab(pet.series_instance_uid, "PET", "2d")
+        view = workspace.activeViewport
+        assert view.petActiveUnitId == "suvbw" and view.loadState == "ready"
+        measure = view._measure_controller
+        mid = draw_length(view)
+        context = view._measurement_context(1, 1, kind=MeasurementKind.RECT)
+        roi = measure.paste_points([ImagePoint(0, 0), ImagePoint(3, 3)], context)
+        annotation = view._text_annotation_controller
+        annotation.setAnnotationText("marker")
+        assert annotation.beginAnnotation(1, 1)
+        annotation.finishAnnotation(3, 2)
+        label, = annotation._annotations.values()
+        original = measure._measurements[mid]
+        assert measure._visible(original) and annotation._matches(label)
+        for unit in ("kbqml", "source", "suvbw"):
+            if unit == "source":
+                measure.update_presentation(roi, hidden=True)
+            view.setPetUnit(unit)
+            if unit == "source":
+                measure.update_presentation(roi, hidden=False)
+            assert view.petActiveUnitId == unit and not view.render_pending
+            assert measure._visible(original)
+            assert annotation._matches(label)
+            assert measure._measurements[mid] == original
+            metrics = measure._measurements[roi].metrics
+            assert metrics.unit == view._frame_meta.pixel_value_meta.unit
+            assert metrics.maximum == pytest.approx(float(view._modality_pixel.max()))
+            rows, pictures, _ = capture_results(workspace, catalog, include_images=True, verify_analyses=True)
+            row, = [r for r in rows if r.get("pixel_count")]
+            assert row["unit"] == metrics.unit and row["maximum"] == metrics.maximum
+            assert measure.source(roi)["parameters"]["value_unit"] == unit
+            images, warnings = render_references(pictures, catalog, Event(), lambda p: None)
+            assert images and not warnings
+    finally:
+        workspace.shutdown()
+
+
+def test_pet_overlay_provenance_tracks_calibration_but_not_display_choices(tmp_path):
+    from test_dicom_tags import catalog_for
+    from voxplane.core.dicom_scanner import DicomFolderScanner
+    from voxplane.ui.workers.dicom_render_worker import DicomRenderWorker
+
+    ds = _pet_dataset()
+    path = tmp_path / "pet.dcm"
+
+    def render(unit):
+        _write_dataset(ds, path)
+        scan = next(DicomFolderScanner().scan_files([path], folder=tmp_path, can_publish=lambda: False))
+        series = scan.series[0]
+        worker = DicomRenderWorker(catalog_for(series, tmp_path), VolumeManager())
+        results = []
+        worker.render_finished.connect(results.append)
+        worker.handleRenderRequest(StackRenderRequest(request_id="a", viewport_id="v",
+            series_uid=series.series_instance_uid, slice_index=0, window=None, inverted=False,
+            value_unit=unit))
+        result, = results
+        return result
+
+    original = render("suvbw")
+    source = render("source")
+    assert original.pixel_fingerprint != source.pixel_fingerprint
+    assert original.source_pixel_fingerprint == source.source_pixel_fingerprint
+    ds.PatientWeight = 61
+    recalibrated = render("source")
+    assert source.pixel_fingerprint == recalibrated.pixel_fingerprint
+    assert source.source_pixel_fingerprint != recalibrated.source_pixel_fingerprint

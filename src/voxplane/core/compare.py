@@ -41,7 +41,9 @@ def compatible_patient_space(first, second):
     return bool(first.frame_of_reference_uid and
                 first.frame_of_reference_uid == second.frame_of_reference_uid and
                 first.study_uid and first.study_uid == second.study_uid and
-                first.patient_id == second.patient_id)
+                first.patient_id == second.patient_id and
+                first.patient_id_issuer == second.patient_id_issuer and
+                (first.patient_id or first.patient_name == second.patient_name))
 
 
 def plane_basis(geometry):

@@ -338,6 +338,50 @@ def test_independent_2d_plane_location_restores_hidden_mode(qt_app, tmp_path):
         app.shutdown()
 
 
+@pytest.mark.parametrize("background", ["#000000", "#ffffff"])
+def test_reference_marks_match_viewer_pixel_centres_and_contrast(qt_app, background):
+    from PySide6.QtGui import QColor, QImage
+    from voxplane.model import ImagePoint, LengthMeasurement, PixelSpacing
+    from voxplane.ui.controller.measurement_report_controller import report_images
+
+    image = QImage(16, 16, QImage.Format_RGB32)
+    image.fill(QColor(background))
+    mark = LengthMeasurement("1", "s", "f", 0, (ImagePoint(1, 3), ImagePoint(14, 3)), 13.)
+    result = report_images([("Reference", image, [("M1", mark)], PixelSpacing(2, 1))])[0][1]
+    assert result.size().toTuple() == (256, 512)
+    # Centres (1.5, 3.5) to (14.5, 3.5), with display scaling 16 x 32.
+    pixels = [result.pixelColor(128, y) for y in range(result.height())]
+    changed = [y for y, color in enumerate(pixels) if color != QColor(background)]
+    assert changed and (min(changed) + max(changed) + 1) / 2 == pytest.approx(112, abs=.5)
+    assert max(pixels[y].red() - pixels[y].blue() for y in changed) > 55
+    if background == "#ffffff":
+        assert min(pixels[y].green() for y in changed) < 180
+        assert any(result.pixelColor(x, y).red() < 160 for x in range(20, 60) for y in range(88, 109))
+    assert result.pixelColor(18,112) == result.pixelColor(239,112) == QColor(background)
+    assert image.pixelColor(8,3) == QColor(background)
+
+
+def test_reference_ids_avoid_crossing_arrows_and_other_measurements(qt_app):
+    from PySide6.QtGui import QColor, QImage
+    from voxplane.model import ImagePoint, LengthMeasurement, PixelSpacing
+    from voxplane.ui.controller.measurement_report_controller import report_images
+
+    source = QImage(16, 16, QImage.Format_RGB32)
+    source.fill(QColor("white"))
+    line = LengthMeasurement("L", "s", "f", 0, (ImagePoint(1, 7), ImagePoint(6, 5)), 6.4, MeasurementKind.ARROW)
+    other = replace(line, measurement_id="B", points=(ImagePoint(1, 7), ImagePoint(14, 7)))
+    spacing = PixelSpacing(2, 1)
+    plain, marked = [result for _, result in report_images([
+        ("Plain", source, [line, other], spacing),
+        ("Marked", source, [("M001", line), ("M002", other)], spacing),
+    ])]
+    assert plain != marked
+    for y in range(168, 248):
+        for x in range(16, 245):
+            if plain.pixelColor(x, y) != QColor("white"):
+                assert plain.pixelColor(x, y) == marked.pixelColor(x, y), (x, y)
+
+
 def test_reference_image_preserves_anisotropic_physical_aspect(qt_app):
     from PySide6.QtGui import QImage
     from voxplane.model import PixelSpacing

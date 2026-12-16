@@ -43,6 +43,10 @@ CT 使用独立 WL/WW 和 HU；融合工作区的 PET 单独视图和 MIP 默认
 
 强度窗使用 `Display range`，区别于实际像素统计范围；`DICOM units` 与 `SUV type` 保留源代码和真实定量类型。`Corrections` 与 `Decay correction` 分行，分别对应 DICOM Corrected Image 和 Decay Correction。源层厚使用 `Source thickness`，不作为重建层厚或 MIP 投影厚度；`Matrix` 与 `Pixel spacing` 描述当前采样图像，按行、列顺序。缺失元数据不占行；未指向影像时游标仍显示 `--`。整数窗值取整后保留末尾零（如 1999.72 显示 2000）。这些标签遵循 [DICOM PET Image 模块](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.9.html) 对校正、源单位和 SUV 类型的区分，不改变定量计算。
 
+在 2D 原始切片上切换 PET 显示单位时，同一源影像和定量标定下的测量及文字标注会保留。ROI 统计随当前单位更新。切换单位后请核对单位标签和数值。若源像素或标定发生变化，请重新核对原始影像。
+
+补片时，未编辑的 PET 重建及融合视图会一并更新，关联的 3D 视图跟随新的融合结果。若已有配准或其他编辑无法安全沿用，先保存当前工作区，再新建工作区导入完整检查。
+
 ## 手动配准
 
 CT 固定，4×4 矩阵的方向始终是 `PET LPS → CT LPS`。采样使用逆映射，不按切片号或矩阵尺寸配对。空间参考依据 [DICOM Frame of Reference 模块](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.4.html)。

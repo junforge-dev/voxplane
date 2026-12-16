@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import "../LabelPlacement.js" as LabelPlacement
-import QtQuick.Shapes
 import "../../../../theme"
 
 Item {
@@ -93,20 +92,12 @@ Item {
     readonly property real leftEdge: (corners?.length ?? 0) ? Math.min(...corners.map(p => p.x)) : 0
     readonly property real topEdge: (corners?.length ?? 0) ? Math.min(...corners.map(p => p.y)) : 0
 
-    Shape {
-        preferredRendererType: Shape.CurveRenderer
-        antialiasing: true
+    MeasurementStroke {
         anchors.fill: parent
-        ShapePath {
-            strokeColor: root.lineColor
-            strokeWidth: root.styleSettings.lineWidth ?? 1.5
-            fillColor: "transparent"
-            capStyle: ShapePath.RoundCap
-            joinStyle: ShapePath.RoundJoin
-            strokeStyle: root.dashed ? ShapePath.DashLine : ShapePath.SolidLine
-            dashPattern: [4, 2]
-            PathSvg { path: root.outlinePath }
-        }
+        ink: root.lineColor
+        lineWidth: root.styleSettings.lineWidth ?? 1.5
+        dashed: root.dashed
+        pathData: root.outlinePath
     }
     Repeater {
         model: root.measurement?.type === "freehand" ? root.controlPoints : root.corners

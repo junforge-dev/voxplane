@@ -105,6 +105,7 @@ def test_workspace_restores_every_colliding_source_without_modification(tmp_path
         if legacy:
             for signature in manifest['instances']:
                 signature.pop('media_storage_sop_instance_uid')
+                signature.pop('content_digest')
         document = loads(dumps({'series': [manifest]}))
         restored, missing = load_referenced_series(document, target, store)
         assert missing == []
@@ -128,6 +129,7 @@ def test_legacy_workspace_does_not_guess_between_ambiguous_sources(tmp_path):
         manifest = source_manifest(series, store, target)
         for signature in manifest['instances']:
             signature.pop('media_storage_sop_instance_uid')
+            signature.pop('content_digest')
         restored, missing = load_referenced_series({'series': [manifest]}, target, store)
         assert missing == [series.series_instance_uid]
         assert restored.series == []
@@ -188,6 +190,7 @@ def test_legacy_missing_file_meta_never_selects_one_of_two_valid_geometry_matche
         manifest = source_manifest(series, store, target)
         manifest['instances'] = [next(sig for sig in manifest['instances']
                                       if 'media_storage_sop_instance_uid' not in sig)]
+        manifest['instances'][0].pop('content_digest')  # pre-digest manifest
         restored, missing = load_referenced_series({'series': [manifest]}, target, store)
         assert missing == [series.series_instance_uid]
         assert restored.series == []

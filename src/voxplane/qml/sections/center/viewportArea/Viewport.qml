@@ -764,6 +764,13 @@ Item {
                 wrapMode: Text.Wrap
             }
             Components.AppButton {
+                objectName: "returnToVerifiedSlice"
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: viewportRoot.viewportController?.canReturnToVerifiedSlice === true
+                text: qsTrId("viewer.returnToSlice")
+                onClicked: viewportRoot.viewportController.returnToVerifiedSlice()
+            }
+            Components.AppButton {
                 objectName: "closeFailedViewport"
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: qsTrId("text.0897")

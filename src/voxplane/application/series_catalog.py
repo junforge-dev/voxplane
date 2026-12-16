@@ -1,19 +1,54 @@
+from pathlib import Path
+
 from voxplane.model import DicomFolderScanSnapshot, DicomSeriesRecord, SeriesDisplayMeta
 
 
 class SeriesCatalog:
     def __init__(self) -> None:
         self._series_by_uid: dict[str, DicomSeriesRecord] = {}
+        self._archives = frozenset()
 
-    def update(self, process: DicomFolderScanSnapshot) -> None:
+    def update(self, process: DicomFolderScanSnapshot, *, archives=()) -> None:
+        self._archives = self._archives.union(archives)
         for series in process.series:
             self._series_by_uid[series.series_instance_uid] = series
 
-    def replace(self, process: DicomFolderScanSnapshot | None) -> None:
+    def replace(self, process: DicomFolderScanSnapshot | None, *, archives=()) -> None:
+        self._archives = frozenset(archives)
         self._series_by_uid = {
             series.series_instance_uid: series
             for series in process.series
         } if process is not None else {}
+
+    def check_output_path(self, target):
+        """Guard all open inputs, independently of which results were selected."""
+        from voxplane.i18n import message
+        target = Path(target)
+        try:
+            destination = target.stat()
+        except FileNotFoundError:
+            return  # The usual new export needs no catalog walk.
+        resolved = target.resolve()
+        error = message("output.protectSource")
+
+        def matches(path, revision=None):
+            if path == target or path == resolved:
+                return True
+            if revision is not None and revision.inode and destination.st_ino:
+                return (revision.device, revision.inode) == (destination.st_dev, destination.st_ino)
+            try:
+                return path.samefile(target)
+            except OSError:
+                return False
+
+        if any(matches(path) for path in self._archives):
+            raise ValueError(error)
+        # Scans include a physical file ID. Avoid one stat per frame on
+        # large series, and include phases linked from other series.
+        for record in self.snapshot().values():
+            for group in (record, *record.phases):
+                if any(matches(i.path, i.source_revision) for i in group.instances):
+                    raise ValueError(error)
 
     def snapshot(self):
         """Copy the index for background import; records are replaced, not mutated."""
@@ -38,6 +73,7 @@ class SeriesCatalog:
             series_uid=series.series_instance_uid,
             patient_name=series.patient_name,
             patient_id=series.patient_id,
+            patient_id_issuer=series.patient_id_issuer,
             modality=series.modality,
             study_description=series.study_description,
             series_description=series.series_description,

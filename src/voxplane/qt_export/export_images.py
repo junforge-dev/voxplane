@@ -2,7 +2,6 @@
 from voxplane.i18n import message as _msg
 
 import numpy as np
-from pydicom.dataset import Dataset
 from PySide6.QtGui import QImage
 
 from voxplane.core.dicom_loader import DicomLoader, source_voi, source_voi_lut
@@ -31,6 +30,7 @@ def full_range_review_image(pixels, *, inverted):
 def frame_image(pixels, dataset, frame_index=0, *, thumbnail=False):
     """Render a decoded frame using its DICOM window and modality transform."""
     # Enhanced objects can override the shared transform/window per frame.
+    from pydicom.dataset import Dataset
     metadata = Dataset()
     metadata.update(dataset)
     if hasattr(dataset, "file_meta"):

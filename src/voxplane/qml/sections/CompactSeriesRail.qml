@@ -64,11 +64,11 @@ Item {
             visible: !rail.pacsController || rail.pacsController.localEnabled
             width: 40; height: rail.showLabels ? 44 : 32
             showLabel: rail.showLabels
-            shortLabel: qsTrId("sidebar.short.images")
+            shortLabel: rail.panelController.scanning ? qsTrId("sidebar.short.stopImport") : qsTrId("sidebar.short.images")
             label: rail.panelController.scanning ? qsTrId("text.0620") : qsTrId("text.0532")
             showInlineShortcut: false
             fixedShortcutAction: rail.panelController.scanning ? "" : "open"
-            iconName: "nav-load-file"
+            iconName: rail.panelController.scanning ? "close" : "nav-load-file"
             iconSize: 20
             actionEnabled: true
             onTriggered: rail.panelController.openImportDialog()

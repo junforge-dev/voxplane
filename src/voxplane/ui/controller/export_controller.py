@@ -12,9 +12,8 @@ from uuid import uuid4
 
 from PySide6.QtCore import QObject, Property, Signal, Slot, QRunnable, QThreadPool, QSaveFile, QIODevice, Qt, QPointF, QRectF
 from PySide6.QtGui import QImage, QPainter
-import pydicom
 from shiboken6 import isValid
-from voxplane.core.dicom_anonymizer import Anonymizer, check_pixel_identity
+from voxplane.core.series_export import ExportError, ExportSource, write_dicom
 from PySide6.QtQuick import QQuickItem
 from voxplane.ui.file_location import reveal_path
 from voxplane.settings.screenshot_presets import DEFAULTS, validate_options
@@ -23,6 +22,7 @@ from voxplane.i18n.widgets import QFileDialog
 
 def copy_dicom_series(series, destination, cancelled=None, progress=lambda value: None, *, anonymous=False):
     """Stage a new export directory; never overwrite or partially publish an export."""
+    from voxplane.core.dicom_anonymizer import Anonymizer
     destination = Path(destination)
     output = destination / ("dicom-export-" + datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid4().hex[:8])
     files, seen, counts, groups = [], set(), {}, {}
@@ -36,24 +36,19 @@ def copy_dicom_series(series, destination, cancelled=None, progress=lambda value
                 uid = getattr(instance, "series_instance_uid", record.series_instance_uid)
                 group = groups.setdefault(uid, len(groups) + 1)
                 counts[group] = counts.get(group, 0) + 1
-                files.append((source, group, counts[group]))
+                files.append((instance, group, counts[group]))
     anonymizer = Anonymizer() if anonymous else None
     staging = Path(tempfile.mkdtemp(prefix=".dicom-export-", dir=destination))
     try:
         if not files:
             raise ValueError(_msg('text.0449'))
-        for index, (source, series_number, number) in enumerate(files):
+        for index, (instance, series_number, number) in enumerate(files):
             if cancelled and cancelled.is_set():
                 raise InterruptedError(_msg('text.0450'))
             folder = staging / f"series-{series_number:02d}"
             folder.mkdir(exist_ok=True)
             target = folder / f"{number:06d}.dcm"
-            if anonymizer:
-                dataset = pydicom.dcmread(source)
-                anonymizer.apply(dataset)
-                dataset.save_as(target, enforce_file_format=True)
-            else:
-                shutil.copyfile(source, target)
+            write_dicom(instance.path, target, ExportSource(instance, None), anonymizer)
             progress((index + 1) / len(files))
         if cancelled and cancelled.is_set():
             raise InterruptedError(_msg('text.0450'))
@@ -86,6 +81,8 @@ class _CopyJob(QRunnable):
             result_path = str(path.resolve())
         except InterruptedError:
             message, error = _msg('text.0450'), False
+        except ExportError as exc:
+            message, error = error_message(exc), True
         except (OSError, ValueError) as exc:
             message, error = (error_message(exc) if error_message(exc).startswith(_msg('text.0141')) else _msg('text.0453')), True
         except Exception:
@@ -101,6 +98,8 @@ class _PixelCheckJob(QRunnable):
         self.signals = _ExportSignals()
 
     def run(self):
+        import pydicom
+        from voxplane.core.dicom_anonymizer import check_pixel_identity
         try:
             paths = set()
             for record in self.series:
@@ -144,7 +143,8 @@ class ExportController(QObject):
         self._screenshot_options = dict(DEFAULTS)
         self._preview_capture = False
         from .screenshot_preview_controller import ScreenshotPreviewController
-        self._screenshot_preview = ScreenshotPreviewController(self)
+        self._check_output = catalog.check_output_path if catalog is not None else None
+        self._screenshot_preview = ScreenshotPreviewController(self, check_output=self._check_output)
         self._screenshot_preview.saved.connect(lambda path: self._finish(_msg("text.0471"), path=path))
         self._capture_revisions = []
         self._native_captures = []
@@ -177,7 +177,7 @@ class ExportController(QObject):
             return ""
         settings = getattr(self._reading_registry.parent(), "_settings_controller", None)
         if settings and settings.section("privacy")["hideIdentity"]:
-            return _msg("reading.hiddenIdentity")
+            return self._reading_registry.tab_presentation(tab, force_private=True)["tabLabel"]
         presentation = self._reading_registry.tab_presentation(tab)
         return presentation.get("tabExportTarget", presentation["tabLabel"])
 
@@ -503,6 +503,12 @@ class ExportController(QObject):
                 self._finish('')
             except ValueError:
                 self._finish(_msg('text.0470'), True)
+            return
+        try:
+            if self._check_output:
+                self._check_output(path)
+        except (ValueError, OSError) as exc:
+            self._finish(error_message(exc), True)
             return
         output = QSaveFile(str(path))
         if image.isNull() or not output.open(QIODevice.WriteOnly):

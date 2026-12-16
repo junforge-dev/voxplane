@@ -22,7 +22,7 @@ def visible(root, name):
 
 
 def paths(root):
-    return [i for i in root.findChildren(QObject) if i.metaObject().className() == 'QQuickShapePath']
+    return [i for i in root.findChildren(QObject) if i.inherits('QQuickShapePath')]
 
 
 @pytest.mark.parametrize('kind', ['length', 'angle', 'rect', 'ellipse'])
@@ -92,8 +92,13 @@ def test_global_arrow_styles_reach_all_existing_annotations_and_preserve_local_e
         arrow = visible(view.rootObject(), 'textAnnotation-' + identifier)
         assert arrow.property('arrowHeadLength') == 24
         strokes = paths(arrow)
-        assert strokes and all(p.property('strokeWidth') == 4 for p in strokes)
-        assert QQmlExpression(QQmlEngine.contextForObject(strokes[0]), strokes[0], 'Number(strokeStyle)').evaluate()[0] == 2  # ShapePath.DashLine
+        ink = [p for p in strokes if p.property("strokeColor") == QColor("#ef4444")]
+        edging = [p for p in strokes if p not in ink]
+        assert len(ink) == len(edging) == 2  # stem and head, each with a contrasting outline
+        assert all(p.property("strokeWidth") == 4 for p in ink)
+        assert all(p.property("strokeWidth") > 4 for p in edging)
+        stem = next(p for p in ink if p.objectName() == "annotationStem")
+        assert QQmlExpression(QQmlEngine.contextForObject(stem), stem, 'Number(strokeStyle)').evaluate()[0] == 2  # ShapePath.DashLine
     # Editing a local arrow is preserved when only unrelated global line width changes.
     annotations.selectAnnotation(identifiers[0])
     annotations.setAnnotationColor('#a855f7')

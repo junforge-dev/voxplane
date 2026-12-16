@@ -479,3 +479,62 @@ def test_fusion_dialog_previews_and_confirmation(qt_app, paired_series, tmp_path
         delete(engine)
         workspace.shutdown()
         panel.shutdown()
+
+
+@pytest.mark.parametrize("width", [194, 250, 320])
+def test_pet_presets_show_full_clickable_values_in_each_unit(qt_app, paired_series, width):
+    from test_tag_qml import click, find
+    from voxplane.ui.workers.dicom_render_worker import DicomRenderWorker
+
+    catalog, _, pet = paired_series
+    workspace = WorkspaceController(catalog, DicomImageProvider())
+    worker = DicomRenderWorker(catalog, VolumeManager())
+    workspace.renderRequested.connect(worker.handleRenderRequest)
+    worker.render_finished.connect(workspace.handleRenderResult)
+    view = QQuickView()
+    try:
+        workspace.createTab(pet.series_instance_uid, "PET", "2d")
+        controller = workspace.activeViewport
+        warnings = []
+        view.engine().warnings.connect(lambda errors: warnings.extend(e.toString() for e in errors))
+        from voxplane.ui.svg_icon_provider import SvgIconProvider
+        view.engine().addImageProvider("navigation", SvgIconProvider())
+        view.setInitialProperties({"viewportController": controller})
+        view.setResizeMode(QQuickView.SizeRootObjectToView)
+        view.resize(width, 800)
+        source = Path(__file__).resolve().parents[1] / "src/voxplane/qml/sections/right/panels/PetIntensityPanel.qml"
+        view.setSource(QUrl.fromLocalFile(str(source)))
+        assert view.status() == QQuickView.Ready, view.errors()
+        view.show()
+        QTest.qWait(60)
+        for unit in ("suvbw", "kbqml", "source"):
+            if unit != "suvbw":
+                click(view, find(view, "petUnit-" + unit))
+                wait_until(lambda: controller.petActiveUnitId == unit)
+            for custom in (None, 12567.625):
+                if custom is not None:
+                    controller.setPetControlUpper(custom)
+                QTest.qWait(60)
+                buttons = [item for item in _visual_children(view.rootObject())
+                           if item.isVisible() and item.metaObject().indexOfProperty("displayedButtonCaption") >= 0
+                           and not item.objectName().startswith("petUnit-")]
+                options = controller.petControlUpperOptions
+                assert len(buttons) == len(options)
+                for field_name in ("petDisplayUpperInput", "petControlUpperInput"):
+                    field = find(view, field_name)
+                    label, = [item for item in field.parentItem().childItems()
+                              if item.metaObject().indexOfProperty("paintedWidth") >= 0 and item is not field]
+                    assert label.property("paintedWidth") <= label.width() + 1
+                assert all(b.property("displayedButtonCaption") for b in buttons), [
+                    (b.property("text"), b.width(), b.property("displayedButtonCaption")) for b in buttons]
+                assert sorted(float(b.property("displayedButtonCaption")) for b in buttons) == pytest.approx(options)
+                assert all(0 <= b.mapToScene(QPointF()).x() <= width - b.width() + 1 for b in buttons)
+                target = buttons[1]
+                value = float(target.property("displayedButtonCaption"))
+                click(view, target)
+                assert controller.petControlUpper == pytest.approx(value)
+        assert not warnings, warnings
+    finally:
+        view.hide()
+        delete(view)
+        workspace.shutdown()

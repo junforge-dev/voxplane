@@ -7,6 +7,7 @@ from PySide6.QtCore import Property, Signal, Slot
 from voxplane.core.pseudocolor import color_map_options
 from voxplane.model import ToolType
 from voxplane.model.render_models import VolumeLoadRequest
+from .controller.pet_display_controller import pet_unit_label
 from .palette_volume_controller import PaletteVolumeController
 
 
@@ -66,8 +67,10 @@ class StandalonePetVolumeController(PaletteVolumeController):
 
     @_TextProperty('QVariantList', notify=_i18n_petUnitOptions, notify_name='_i18n_petUnitOptions', source_notify='petDisplayChanged')
     def petUnitOptions(self):
-        return [dict(unitId=o.unit_id, label=o.label) for o in self.volume.pixel_value_meta.unit_options
-                if o.available] if self.volume else []
+        if self.volume is None:
+            return []
+        meta = self.volume.pixel_value_meta
+        return [dict(unitId=o.unit_id, label=pet_unit_label(meta, o)) for o in meta.unit_options if o.available]
 
     @_TextProperty('QVariantList', notify=_i18n_colorMapOptions, notify_name='_i18n_colorMapOptions')
     def colorMapOptions(self): return color_map_options()

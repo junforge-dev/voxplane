@@ -401,6 +401,12 @@ def test_csv_error_is_visible_for_original_mask_without_replacing_job_status(mpr
     analysis = app.ctAnalysisController
     open_analysis(window)
     analysis._set_message("Background task status")
+    target = analysis.catalog.get_series(tab.activeViewport._voi_volume.series_uid).instances[0].path
+    calls = []
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(target), ""))
+    monkeypatch.setattr("voxplane.core.ct_radiomics.export_csv", lambda *args: calls.append(args[0]))
+    click(window, find(window, "ctAiExportCsv"))
+    assert not calls and find(window, "radiomicsCsvError").isVisible()
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(tmp_path), ""))
     def deny(*args):
         raise PermissionError("read-only folder")

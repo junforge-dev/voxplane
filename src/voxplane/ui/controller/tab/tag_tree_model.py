@@ -1,6 +1,5 @@
 """Flatten only visible nodes; filtering traverses the complete metadata tree."""
 
-from pydicom.uid import HTJ2K, HTJ2KLossless, HTJ2KLosslessRPCL
 
 from voxplane.i18n import localize, message
 from voxplane.i18n.qt import translated_model_data
@@ -10,6 +9,7 @@ from voxplane.model.dicom_tags import TagNode
 
 
 def _compression_label(node):
+    from pydicom.uid import HTJ2K, HTJ2KLossless, HTJ2KLosslessRPCL
     if node.keyword == "LossyImageCompression" and node.value == "01":
         return message("tags.lossyHistory")
     if node.keyword == "LossyImageCompressionMethod" and "ISO_15444_15" in node.value.split("\\"):

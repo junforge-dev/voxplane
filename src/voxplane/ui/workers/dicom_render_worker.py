@@ -7,11 +7,12 @@ from dataclasses import replace
 import numpy as np
 from PySide6.QtCore import QObject, Signal, Slot
 
+from voxplane.ui.measurement_source import pixel_fingerprint, pet_frame_fingerprint
 from voxplane.core.color_maps import apply_color_map
 from voxplane.core.display_mapping import map_display
 from voxplane.model.display_mapping import SourcePalette
 from voxplane.core.render_cancellation import render_cancellation, check_render_cancelled
-from isotome_core.source_identity import file_revision
+from isotome_core.source_identity import check_source_revision
 from voxplane.core.volume_manager import VolumeManager
 from voxplane.core.dicom_scanner import stack_phase_key
 from voxplane.core.dicom_loader import DicomLoader
@@ -118,10 +119,19 @@ class DicomRenderWorker(QObject):
         super().__init__()
         self.series_catalog = series_catalog
         self._volume_manager = volume_manager
+        self._reset_decoders()
+
+    def _reset_decoders(self):
         self._mpr_reslicer = MprReslicer()
         self._montage_cache = _MontageFrameCache()
         self._stack_loader = DicomLoader()
-        self._pet_reconstructor = PetReconstructor(series_catalog, volume_manager)
+        self._pet_reconstructor = PetReconstructor(self.series_catalog, self._volume_manager)
+
+    @Slot()
+    def clear_caches(self):
+        # Queued between requests so no render can see partially cleared caches.
+        self._volume_manager.clear_cache()
+        self._reset_decoders()
 
     @Slot(object)
     def handleRenderRequest(self, request: RenderRequest):
@@ -196,13 +206,14 @@ class DicomRenderWorker(QObject):
 
         slice_index = min(max(0, request.slice_index), len(instances) - 1)
         instance = instances[slice_index]
-        cache_key = (request.series_uid, instance.frame_identity, file_revision(instance.path),
+        cache_key = (request.series_uid, instance.frame_identity, check_source_revision(instance),
                      series.pet_series_start)
         cached = self._montage_cache.get(cache_key)
         loader = DicomLoader()
 
         if cached is None:
-            dataset, modality_pixels = self._stack_loader.read_frame(instance.path, instance.frame_index)
+            dataset, modality_pixels = self._stack_loader.read_frame(
+                instance.path, instance.frame_index, expected_instance=instance)
             loaded = loader.load_dataset(dataset, None, False, modality_pixels=modality_pixels,
                                          pet_series_start=series.pet_series_start)
             cached = _CachedMontageFrame(
@@ -310,7 +321,7 @@ class DicomRenderWorker(QObject):
 
             instance = instances[actual_slice_index]
             dicom_load_result = self._stack_loader.load_a_dicom(
-                instance_path=instance.path,
+                instance_path=instance.path, expected_instance=instance,
                 render_request=request,
                 frame_index=instance.frame_index,
                 pet_series_start=series.pet_series_start,
@@ -319,14 +330,27 @@ class DicomRenderWorker(QObject):
                 raise ValueError(
                     _msg('text.0550', value1=instance.path.name)
                 )
+            image = map_display(dicom_load_result.image, dicom_load_result.modality_pixel,
+                dicom_load_result.pixel_value_meta, dicom_load_result.supplemental_overlay,
+                dicom_load_result.source_palette, request.display_mapping, request.color_map)
+            # Do the linear pixel scan on the worker. Keep the exact quantitative
+            # domain for reports and the native PET plane for overlay matching.
+            pixels = dicom_load_result.modality_pixel
+            displayed = pixel_fingerprint(pixels if pixels is not None else image)
+            native = dicom_load_result.source_pixels
+            calibrated = ""
+            if native is not None:
+                native_hash = displayed if native is pixels else pixel_fingerprint(native)
+                calibrated = pet_frame_fingerprint(native_hash, dicom_load_result.pixel_value_meta)
             result = StackRenderResult(
+                source_revision=instance.source_revision,
+                pixel_fingerprint=displayed,
+                source_pixel_fingerprint=calibrated,
                 response_id=request.request_id,
                 series_uid=request.series_uid,
                 viewport_id=request.viewport_id,
                 view_type=request.view_type,
-                image=map_display(dicom_load_result.image, dicom_load_result.modality_pixel,
-                    dicom_load_result.pixel_value_meta, dicom_load_result.supplemental_overlay,
-                    dicom_load_result.source_palette, request.display_mapping, request.color_map),
+                image=image,
                 modality_pixel=dicom_load_result.modality_pixel,
                 frame_meta=FrameDisplayMeta(
                     slice_index=actual_slice_index,

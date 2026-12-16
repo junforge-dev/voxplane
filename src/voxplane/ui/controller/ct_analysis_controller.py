@@ -816,6 +816,7 @@ class CtAnalysisController(QObject):
         if path:
             from voxplane.core.ct_radiomics import export_csv
             try:
+                self.catalog.check_output_path(path)
                 export_csv(Path(path), result)
             except (OSError, ValueError) as exc:
                 self._csv_failure = (*scope,

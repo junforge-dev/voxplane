@@ -26,10 +26,8 @@ ColumnLayout {
     function formatValue(value) {
         if (!Number.isFinite(value))
             return "--"
-        const precision = Math.abs(value) >= 1000 ? 0
-            : Math.abs(value) >= 10 ? 2 : 3
-        const result = Number(value).toFixed(precision)
-        return precision === 0 ? result : result.replace(/\.?0+$/, "")
+        // Match the editable upper-limit fields, including fractional custom values.
+        return Number(value).toFixed(3).replace(/\.?0+$/, "")
     }
 
     Text {
@@ -65,6 +63,7 @@ ColumnLayout {
 
                 Text {
                     Layout.fillWidth: true
+                    wrapMode: Text.Wrap
                     text: qsTrId("text.1148")
                     color: Theme.textMuted
                     font.pixelSize: 12
@@ -136,6 +135,7 @@ ColumnLayout {
 
                 Text {
                     Layout.fillWidth: true
+                    wrapMode: Text.Wrap
                     text: qsTrId("text.1149")
                     color: Theme.textMuted
                     font.pixelSize: 12
@@ -162,18 +162,43 @@ ColumnLayout {
 
             GridLayout {
                 Layout.fillWidth: true
-                columns: petPanel.width < 240 ? 4 : 5
+                id: presetGrid
+                readonly property var values: petPanel.viewportController?.petControlUpperOptions ?? []
+                readonly property int labelSize: 13
+                // Budget for the bold checked state without making column
+                // widths depend on which preset is currently selected.
+                readonly property int buttonWidth: {
+                    let widest = 40
+                    for (const value of values) {
+                        const text = petPanel.formatValue(Number(value))
+                        widest = Math.max(widest, Math.ceil(presetFont.advanceWidth(text)) + 14)
+                    }
+                    return widest
+                }
+                columns: {
+                    const n = Math.max(1, values.length)
+                    const fit = Math.max(1, Math.floor((width + columnSpacing) / (buttonWidth + columnSpacing)))
+                    return Math.ceil(n / Math.ceil(n / fit))
+                }
                 columnSpacing: 6
                 rowSpacing: 6
+                uniformCellWidths: true
+
+                FontMetrics {
+                    id: presetFont
+                    font.pixelSize: presetGrid.labelSize
+                    font.weight: Font.DemiBold
+                }
 
                 Repeater {
-                    model: petPanel.viewportController
-                        ? petPanel.viewportController.petControlUpperOptions
-                        : []
+                    model: presetGrid.values
 
                     delegate: Components.AppButton {
                         required property var modelData
+                        required property int index
+                        objectName: "petControlPreset-" + index
                         Layout.fillWidth: true
+                        fontPixelSize: presetGrid.labelSize
                         compact: true
                         checkable: true
                         checked: petPanel.viewportController !== null && Math.abs(
@@ -214,6 +239,9 @@ ColumnLayout {
                 }
 
                 Text {
+                    Layout.maximumWidth: unitContent.width * 0.72
+                    wrapMode: Text.Wrap
+                    horizontalAlignment: Text.AlignRight
                     text: petPanel.viewportController
                         ? petPanel.viewportController.petActiveUnitLabel
                         : ""

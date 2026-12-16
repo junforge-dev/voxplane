@@ -457,6 +457,16 @@ class CprTabController(TabController):
         for view in self._viewport_dict.values():
             view.cprChanged.emit()
 
+    def refresh_references(self, meta):
+        """Only a browsing session without paths or edits can change its source grid."""
+        self._generation += 1
+        self._volume = self._result = self._fingerprinted_volume = None
+        self._fingerprint = self._session["source"]["fingerprint"] = ""
+        for view in self._viewport_dict.values():
+            view.viewport_config = replace(view.viewport_config, series_meta=meta)
+            view.clear_cpr()
+        self.init_render()
+
     def init_render(self):
         self._volume_request_id = str(uuid4())
         self.renderRequested.emit(VolumeLoadRequest(request_id=self._volume_request_id,

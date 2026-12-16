@@ -2,12 +2,14 @@
 
 .venv/bin/python tests/manual/benchmark_volume_assembly.py OUTPUT.json
 Generated inputs stay in build/. Timing uses warm filesystem caches and excludes
-data generation/scanning. tracemalloc measures Python/NumPy allocations, not RSS.
+data generation/scanning. tracemalloc excludes mapped buffers. Report them separately
+from tracked allocations and total retained pixels. Neither measure represents process RSS.
 """
 from dataclasses import asdict
 import gc
 from hashlib import sha256
 import json
+import mmap
 from pathlib import Path
 import platform
 from statistics import median
@@ -61,7 +63,8 @@ def generate_case(folder, kind, slices=128, size=512):
             if kind == "pet-fallback" and z == slices - 1:
                 del d.PatientWeight
         y, x = np.indices((size, size), dtype=np.uint16)
-        d.PixelData = ((x * 3 + y * 7 + z * 17) % 8192).astype(np.uint16).tobytes()
+        # Reduce Python integers first: NumPy 2 rejects out-of-range uint16 scalars.
+        d.PixelData = ((x * 3 + y * 7 + (z * 17) % 8192) % 8192).astype(np.uint16).tobytes()
         d.save_as(path, enforce_file_format=True)
     return files
 
@@ -71,6 +74,16 @@ def fingerprint(volume):
                 source=None if volume.source_pixels is None else sha256(volume.source_pixels.tobytes()).hexdigest(),
                 geometry=asdict(volume.geometry), window=asdict(volume.default_window),
                 value_meta=asdict(volume.pixel_value_meta))
+
+
+def mapped_pixel_bytes(volume):
+    buffers = {}
+    for array in (volume.modality_pixels, volume.source_pixels, volume.suv_pixels):
+        while isinstance(array, np.ndarray):
+            array = array.base
+        if isinstance(array, mmap.mmap):
+            buffers[id(array)] = len(array)
+    return sum(buffers.values())
 
 
 def main():
@@ -104,13 +117,13 @@ def main():
         assert fingerprint(volume) == reference
         results["cases"][kind] = dict(median_ms=median(samples[1:]), samples_ms=samples[1:],
             peak_allocated_mib=peak / 1024**2, retained_pixels_mib=manager.cache_bytes / 1024**2,
-            result=reference,
+            mapped_pixels_mib=mapped_pixel_bytes(volume) / 1024**2, result=reference,
             input_sha256=sha256(b"".join(sha256(p.read_bytes()).digest() for p in files)).hexdigest())
         del volume, manager
     output = Path(sys.argv[1])
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n")
-    print(json.dumps({k: {n: v[n] for n in ("median_ms", "peak_allocated_mib", "retained_pixels_mib")}
+    print(json.dumps({k: {n: v[n] for n in ("median_ms", "peak_allocated_mib", "mapped_pixels_mib", "retained_pixels_mib")}
                       for k, v in results["cases"].items()}, indent=2))
 
 

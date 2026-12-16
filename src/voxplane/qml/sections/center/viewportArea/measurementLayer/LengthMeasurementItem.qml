@@ -1,6 +1,5 @@
 import QtQuick
 import "../LabelPlacement.js" as LabelPlacement
-import QtQuick.Shapes
 import "../../../../theme"
 
 Item {
@@ -39,49 +38,29 @@ Item {
     readonly property real endY:
         (mappedPoints?.length ?? 0) > 1 ? mappedPoints[mappedPoints.length - 1].y : 0
 
-    Shape {
-        preferredRendererType: Shape.CurveRenderer
-        antialiasing: true
+    MeasurementStroke {
         anchors.fill: parent
-
-        ShapePath {
-            strokeColor: root.measurementColor
-            strokeWidth: root.styleSettings.lineWidth ?? 1.5
-            fillColor: "transparent"
-            capStyle: ShapePath.RoundCap
-            joinStyle: ShapePath.RoundJoin
-            strokeStyle: root.dashed
-                ? ShapePath.DashLine
-                : ShapePath.SolidLine
-            dashPattern: [4, 2]
-            startX: root.startX
-            startY: root.startY
-
-            PathSvg {
-                path: (root.renderedPoints?.length ?? 0) > 0 ? "M " + root.renderedPoints.map(p => p.x + " " + p.y).join(" L ") : ""
-            }
-        }
+        ink: root.measurementColor
+        lineWidth: root.styleSettings.lineWidth ?? 1.5
+        dashed: root.dashed
+        pathData: root.renderedPoints?.length > 0
+            ? "M " + root.renderedPoints.map(p => p.x + " " + p.y).join(" L ") : ""
     }
 
-    Shape {
-        preferredRendererType: Shape.CurveRenderer
-        antialiasing: true
-        id: arrowHead
+    MeasurementStroke {
         anchors.fill: parent
         visible: root.measurement?.type === "arrow"
+        ink: root.measurementColor
+        lineWidth: root.styleSettings.lineWidth ?? 1.5
+        filled: true
         readonly property real angle: Math.atan2(root.endY - root.startY, root.endX - root.startX)
         readonly property real headSize: root.styleSettings.annotationSize ?? 14
-        ShapePath {
-            strokeColor: root.measurementColor
-            strokeWidth: root.styleSettings.lineWidth ?? 1.5
-            fillColor: root.measurementColor
-            joinStyle: ShapePath.RoundJoin
-            startX: root.endX
-            startY: root.endY
-            PathLine { x: root.endX - arrowHead.headSize * Math.cos(arrowHead.angle - 0.45); y: root.endY - arrowHead.headSize * Math.sin(arrowHead.angle - 0.45) }
-            PathLine { x: root.endX - arrowHead.headSize * Math.cos(arrowHead.angle + 0.45); y: root.endY - arrowHead.headSize * Math.sin(arrowHead.angle + 0.45) }
-            PathLine { x: root.endX; y: root.endY }
+        function wing(offset) {
+            return (root.endX - headSize * Math.cos(angle + offset)) + " "
+                + (root.endY - headSize * Math.sin(angle + offset))
         }
+        pathData: visible ? "M " + root.endX + " " + root.endY
+            + " L " + wing(-0.45) + " L " + wing(0.45) + " Z" : ""
     }
 
     Repeater {
@@ -91,6 +70,7 @@ Item {
             objectName: "measurementControlPoint"
             width: 6; height: 6; radius: 1
             color: root.measurementColor
+            border.color: Theme.drawingOutline(root.measurementColor)
             visible: root.isDraft || root.isSelected
             x: modelData.x - width / 2
             y: modelData.y - height / 2
@@ -112,6 +92,6 @@ Item {
         font.bold: true
 
         style: Text.Outline
-        styleColor: Theme.overlayOutline
+        styleColor: Theme.drawingOutline(root.measurementColor)
     }
 }

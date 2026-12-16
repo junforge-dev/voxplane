@@ -130,7 +130,7 @@ class WaterQaController(QObject):
         self._token = 0
         self._closed = False
         self._enabled = False
-        self._frame = self._pixels = self._key = None
+        self._frame = self._pixels = self._key = self._source_revision = None
         self._status, self._error, self._result = "empty", "", None
         self._display_result = None
         self._drag = self._draft_centers = None
@@ -153,6 +153,21 @@ class WaterQaController(QObject):
             self.historyChanged.emit()
         else:
             self._history_baseline.setdefault(key, self._records[key])
+        self.recordsChanged.emit()
+
+    def index_history_frames(self, change):
+        for collection in (self._history_baseline, self._records):
+            for record in collection.values():
+                change.index_qa_frame(record["key"])
+
+    def reindex_stack(self, change):
+        self.set_current_slice(None)
+        self._cache.clear()
+        self._history_baseline = change.qa_records(self._history_baseline)
+        self._records = change.qa_records(self._records)
+        self._history_overrides = change.qa_records(self._history_overrides)
+        self._air_attempted = {change.qa_token(k) for k in self._air_attempted}
+        self._air_unavailable = {change.qa_token(k) for k in self._air_unavailable}
         self.recordsChanged.emit()
 
     def history_state(self):
@@ -652,7 +667,7 @@ class WaterQaController(QObject):
             self._draft_radii = self._resize_handle = None
             self.stateChanged.emit()
 
-    def set_frame(self, series_uid, frame, pixels):
+    def set_frame(self, series_uid, frame, pixels, *, source_revision=None):
         if self._closed:
             return
         array = None if pixels is None else np.ascontiguousarray(pixels)
@@ -660,7 +675,7 @@ class WaterQaController(QObject):
         key = (series_uid, frame.instance_meta.sop_instance_uid, frame.slice_index,
                frame.instance_meta.pixel_spacing, None if array is None else array.shape, fingerprint,
                frame.geometry.image_position_patient, frame.geometry.image_orientation_patient, frame.instance_meta.frame_index)
-        self._frame, self._pixels = frame, array
+        self._frame, self._pixels, self._source_revision = frame, array, source_revision
         if key == self._key:
             return  # Window/level and inversion do not alter the original HU data.
         self._invalidate()
@@ -678,7 +693,7 @@ class WaterQaController(QObject):
         if self._closed:
             return
         self._invalidate()
-        self._frame = self._pixels = self._key = None
+        self._frame = self._pixels = self._key = self._source_revision = None
         self._status = "waiting" if self._enabled else "empty"
         self.stateChanged.emit()
 
@@ -884,6 +899,7 @@ class WaterQaController(QObject):
             return None
         from voxplane.i18n.messages import snapshot
         return dict(result=self._result, slice_number=self._frame.slice_index+1,
+                    _source_revision=self._source_revision,
                     report_kind=report_kind,
                     spacing=self._frame.instance_meta.pixel_spacing,
                     screenshot=screenshot.copy() if screenshot is not None else None,
@@ -1004,13 +1020,24 @@ class WaterQaController(QObject):
         except Exception as exc:
             self._report_message, self._report_error = error_message(exc), True
 
+    def _report_sources(self, frozen):
+        from voxplane.core.report_sources import ReportSources
+        tab = getattr(self.parent(), "workspaceTab", None)
+        catalog = getattr(tab.parent(), "_series_catalog", None) if tab is not None else None
+        return ReportSources.frame(frozen.pop("_source_revision", None),
+                                   catalog.check_output_path if catalog is not None else None)
+
     def _show_report_preview(self, frozen):
         from pathlib import Path
         from voxplane.qt_export.water_qa_report import pdf_bytes
         category = "Air-QA" if frozen["report_kind"] == "air" else "Water-QA"
         filename = f"{category}-slice-{frozen['slice_number']:03d}.pdf"
         path = Path(self._settings_controller.exportDirectory) / filename
-        return self._preview.set_pdf(pdf_bytes(**frozen), suggested_path=path)
+        frozen = dict(frozen)
+        original = self._report_sources(frozen)
+        data = pdf_bytes(**frozen)
+        original.verify()
+        return self._preview.set_pdf(data, suggested_path=path, source_guard=original.verify)
 
     def _save_report_snapshot(self, frozen):
         from voxplane.i18n.widgets import QFileDialog
@@ -1036,7 +1063,8 @@ class WaterQaController(QObject):
         if options is not None: frozen["options"] = options
         if content is not None: frozen["content"] = content
         try:
-            atomic_write(Path(path), pdf_bytes(**frozen))
+            original = self._report_sources(frozen)
+            atomic_write(Path(path), pdf_bytes(**frozen), before_replace=lambda: original.verify(path))
         except Exception as exc:
             self._report_message, self._report_error = error_message(exc), True
             self.reportChanged.emit()
@@ -1067,4 +1095,4 @@ class WaterQaController(QObject):
         self._pool.clear()
         self._pool.waitForDone()
         self._tasks.clear()
-        self._frame = self._pixels = self._key = None
+        self._frame = self._pixels = self._key = self._source_revision = None

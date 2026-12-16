@@ -55,15 +55,15 @@ def main() -> None:
     app = QApplication(sys.argv)
     configure_application_identity(app)
 
-    log_path = configure_logging(debug=os.environ.get("VOXPLANE_DEBUG") == "1")
+    configure_logging(debug=os.environ.get("VOXPLANE_DEBUG") == "1")
 
     logger.info("Application starting")
-    logger.info("Log file: %s", log_path)
     engine = bind_controller()
     app.aboutToQuit.connect(engine.app_controller.shutdown)
 
     qml_path = files("voxplane").joinpath("qml/Main.qml")
     try:
+        engine.app_controller.render_service.prepare_decoder()
         engine.load(qml_path)
 
         if not engine.rootObjects():

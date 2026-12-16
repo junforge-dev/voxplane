@@ -28,7 +28,8 @@ Basic.TabBar {
     }
 
     function widthForTab(tab) {
-        return ["settings", "manual"].includes(tab?.tabType) ? Math.min(160, tabWidth) : tabWidth
+        if (tab?.tabType === "settings") return Math.min(180, tabWidth)
+        return tab?.tabType === "manual" ? Math.min(160, tabWidth) : tabWidth
     }
 
     function insertionOffset(index) {

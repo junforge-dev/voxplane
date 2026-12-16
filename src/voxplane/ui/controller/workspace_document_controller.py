@@ -5,6 +5,7 @@ from voxplane.i18n.qt import translated_property as _TextProperty
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from hashlib import file_digest, sha256
 import logging
 from pathlib import Path
 from threading import Event
@@ -14,10 +15,12 @@ from weakref import WeakSet
 
 from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer, QStandardPaths, QCoreApplication, QEvent, QLockFile
 
+from isotome_core.source_identity import file_revision
 from voxplane import __version__
 from voxplane.core.local_import import LocalImportStore, ImportCancelled
 from voxplane.core.workspace_document import (
-    FORMAT, VERSION, source_manifest, read_document, validate_document, load_referenced_series)
+    FORMAT, VERSION, SourceDigests, source_manifest, read_document_version,
+    validate_document, load_referenced_series)
 from voxplane.core.workspace_state import atomic_write, dumps, loads
 from voxplane.model import TabType
 from voxplane.ui.workspace_snapshot import tab_snapshot, apply_tab_snapshot, apply_fusion_source
@@ -36,27 +39,58 @@ def _reserved_recovery_path(target, recovery):
         return target.parent.resolve() == recovery.parent.resolve()
 
 
-def _recovery_identity(path):
+def _file_identity(path):
     """atomic_write replaces the file, even if a new snapshot has the same size."""
     try:
-        status = path.stat()
+        return file_revision(path)
     except FileNotFoundError:
         return None
-    return status.st_dev, status.st_ino, status.st_mtime_ns, status.st_size
 
 
 @contextmanager
-def _recovery_lock(path):
+def _workspace_lock(path, *, recovery=True):
     # Serialize only the identity check and replacement, never the capture or
     # DICOM reads. Another viewer can be using this profile at the same time.
     path.parent.mkdir(parents=True, exist_ok=True)
     lock = QLockFile(str(path) + ".lock")
     if not lock.tryLock(0):
-        raise OSError(_msg("workspace.recovery.locked"))
+        raise OSError(_msg("workspace.recovery.locked" if recovery else "workspace.save.locked"))
     try:
         yield
     finally:
         lock.unlock()
+
+
+def _same_workspace(target, current):
+    if not current:
+        return False
+    if target.resolve() == Path(current).resolve():
+        return True
+    try:
+        return target.samefile(current)
+    except FileNotFoundError:
+        return False
+
+
+def _save_manual_workspace(target, data, initial, expected_digest, digests):
+    def check_destination():
+        if _file_identity(target) != initial:
+            raise ValueError(_msg("workspace.save.changed"))
+
+    def validate():
+        digests.verify_unchanged()
+        check_destination()
+
+    with _workspace_lock(target, recovery=False):
+        check_destination()
+        if expected_digest is not None:
+            if initial is None:
+                raise ValueError(_msg("workspace.save.changed"))
+            with target.open("rb") as stream:
+                if file_digest(stream, "sha256").digest() != expected_digest:
+                    raise ValueError(_msg("workspace.save.changed"))
+        atomic_write(target, data, before_replace=validate)
+    return sha256(data).digest()
 
 
 class WorkspaceDocumentController(QObject):
@@ -75,6 +109,8 @@ class WorkspaceDocumentController(QObject):
         super().__init__(app)
         self.app, self.workspace, self.panel = app, app.workspaceController, app.panelController
         self._path, self._message, self._error = "", "", False
+        self._document_digest = None
+        self._source_hashes = {}
         self._dirty = self._busy = self._closed = self._restoring = False
         self._recovery_dirty = False
         self._pending = None
@@ -410,6 +446,8 @@ class WorkspaceDocumentController(QObject):
             target = Path(path)
             if not recovery and _reserved_recovery_path(target, self._recovery_path):
                 raise ValueError(_msg("workspace.recovery.reserved"))
+            initial = None if recovery else _file_identity(target)
+            expected_digest = self._document_digest if not recovery and _same_workspace(target, self._path) else None
             document, records, resolver = self._capture(path)
             if recovery:
                 self._claim_recovery()
@@ -435,20 +473,31 @@ class WorkspaceDocumentController(QObject):
 
         expected = self._owned_identity if self._owns_recovery else None
 
+        digests = SourceDigests(self._source_hashes)
+        check_output = self.app._series_catalog.check_output_path
+
         def save():
-            document["series"] += [source_manifest(record, resolver, path) for record in records]
+            check_output(target)
+            document["series"] += [source_manifest(record, resolver, path, digests=digests) for record in records]
             validate_document(document)
             data = dumps(document)
             saved = {"kind": "save", "path": str(path), "recovery": recovery}
             if recovery:
-                with _recovery_lock(target):
-                    current = _recovery_identity(target)
+                with _workspace_lock(target):
+                    current = _file_identity(target)
                     if current is not None and current != expected:
                         return {"kind": "other-recovery"}
-                    atomic_write(path, data)
-                    saved["identity"] = _recovery_identity(target)
+
+                    def validate_recovery():
+                        digests.verify_unchanged()
+                        if _file_identity(target) != current:
+                            raise ValueError(_msg("workspace.recovery.locked"))
+
+                    atomic_write(path, data, before_replace=validate_recovery)
+                    saved["identity"] = _file_identity(target)
             else:
-                atomic_write(path, data)
+                saved["digest"] = _save_manual_workspace(target, data, initial, expected_digest, digests)
+            saved["hashes"] = digests.by_revision
             return saved
         self._submit(save, "save")
         return True
@@ -466,6 +515,10 @@ class WorkspaceDocumentController(QObject):
             else:
                 self.completed.emit(payload)
         future.add_done_callback(done)
+
+    @Property(bool, notify=changed)
+    def saveConflict(self):
+        return self._error and getattr(self._message, "key", "") == "workspace.save.changed"
 
     @Slot()
     def save(self):
@@ -523,8 +576,8 @@ class WorkspaceDocumentController(QObject):
         if not self._owns_recovery:
             self._recovery_owner.unlock()
             return
-        with _recovery_lock(self._recovery_path):
-            current = _recovery_identity(self._recovery_path)
+        with _workspace_lock(self._recovery_path):
+            current = _file_identity(self._recovery_path)
             if current is not None and current != self._owned_identity:
                 self._previous_recovery = True
             else:
@@ -561,6 +614,9 @@ class WorkspaceDocumentController(QObject):
             self.workspace._unresolved_tabs.clear()
             self.workspace._session_only_closed.clear()
             self._retained_source_manifests.clear()
+            self._source_hashes = {}
+            self._document_digest = None
+            self.app.render_service.reset_workspace()
             self.app._series_catalog.replace(None)
             self.panel.reset_workspace_session()
             old_store = self.panel._import_store
@@ -625,14 +681,16 @@ class WorkspaceDocumentController(QObject):
         def load():
             store = LocalImportStore()
             try:
-                identity = _recovery_identity(Path(path)) if recovering else None
-                document = read_document(path)
-                snapshot, missing = load_referenced_series(document, path, store, extra_paths=extra_paths,
+                identity = _file_identity(Path(path)) if recovering else None
+                document, digest = read_document_version(path)
+                digests = SourceDigests(cancelled=self._cancel.is_set)
+                snapshot, missing = load_referenced_series(document, path, store, extra_paths=extra_paths, digests=digests,
                     cancelled=self._cancel.is_set, progress=self.progress.emit)
                 if self._cancel.is_set():
                     raise ImportCancelled(_msg('text.0421'))
                 return dict(kind="load", document=document, snapshot=snapshot, missing=missing,
-                            store=store, path=str(path), identity=identity)
+                            store=store, path=str(path), identity=identity,
+                            digest=digest, hashes=digests.by_revision)
             except BaseException:
                 store.cleanup()
                 raise
@@ -670,9 +728,11 @@ class WorkspaceDocumentController(QObject):
             self._previous_recovery = self._recovery_dirty = True
         elif payload["kind"] == "save":
             self._busy = False
+            self._source_hashes = payload["hashes"]
             if not payload["recovery"]:
                 self._message = _msg('text.0422')
                 self._path = payload["path"]
+                self._document_digest = payload["digest"]
                 self._remember_recent(self._path)
                 if self._dirty:
                     self._close_after_save = False
@@ -757,7 +817,9 @@ class WorkspaceDocumentController(QObject):
         # A workspace replaces the complete registry, including records retained
         # for previously open or detached tabs. Incremental imports may merge
         # only against sources belonging to the newly restored workspace.
-        self.app._series_catalog.replace(snapshot)
+        self.app.render_service.reset_workspace()
+        self.app._series_catalog.replace(snapshot, archives=payload["store"]._archive_sources.values())
+        self._source_hashes = payload.get("hashes", {})
         old_store = self.panel._import_store
         self.panel._import_store = payload["store"]
         self._retired_stores = getattr(self, "_retired_stores", []) + [old_store]
@@ -959,6 +1021,7 @@ class WorkspaceDocumentController(QObject):
                 if active:
                     self.workspace.activateTabId(active)
                 self._path = "" if error or Path(payload["path"]) == self._recovery_path else payload["path"]
+                self._document_digest = payload.get("digest") if self._path else None
                 if self._path:
                     self._remember_recent(self._path)
                 if Path(payload["path"]) == self._recovery_path:
@@ -1007,7 +1070,7 @@ class WorkspaceDocumentController(QObject):
         if not self._busy and self.recoveryAvailable:
             try:
                 self._claim_recovery()
-                with _recovery_lock(self._recovery_path):
+                with _workspace_lock(self._recovery_path):
                     self._recovery_path.unlink(missing_ok=True)
             except OSError as error:
                 self._message, self._error = error_message(error), True

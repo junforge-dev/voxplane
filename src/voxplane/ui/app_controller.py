@@ -64,6 +64,7 @@ class AppController(QObject):
             image_provider=image_provider, workspace=self._workspace_controller)
         self._panel_controller = PanelController(parent=self, series_catalog=self._series_catalog, image_provider=image_provider,
             import_blocker=lambda: self._series_import_blocker("local"),
+            prepare_refresh=self._workspace_controller.prepare_series_refresh,
             favorite_path=(self._settings_controller._path.with_name("favorite-directories.json")
                            if self._settings_controller._path else None),
             recent_path=(self._settings_controller._path.with_name("recent-image-paths.json")
@@ -72,10 +73,10 @@ class AppController(QObject):
         self._window_manager = WindowManager(self, self._workspace_controller)
         self._export_controller = self._window_manager.mainWorkspace.exportController
         self._pacs_controller = PacsController(self, config_path=pacs_config_path, import_root=pacs_import_root,
-            series_catalog=self._series_catalog, import_blocker=lambda: self._series_import_blocker("pacs"))
+            series_catalog=self._series_catalog, import_blocker=lambda: self._series_import_blocker("pacs"),
+            publish_import=self._panel_controller.acceptPacsImport)
         self._panel_controller.seriesChanged.connect(self._workspace_controller.check_review_sources)
         self._pacs_controller.importStarted.connect(self._panel_controller.preparePacsImport)
-        self._pacs_controller.imported.connect(self._panel_controller.acceptPacsImport)
         self._volume_manager = VolumeManager()
         self.render_service = RenderService(self._series_catalog, self._volume_manager, self)
         from voxplane.ui.controller.local_segmentation_controller import LocalSegmentationController
@@ -100,7 +101,8 @@ class AppController(QObject):
         self._update_controller = UpdateController(self._settings_controller, self,
             cache=Path(settings_path).parent / "updates" if settings_path else None)
         from voxplane.ui.controller.feedback_controller import FeedbackController
-        self._feedback_controller = FeedbackController(self._settings_controller, self)
+        self._feedback_controller = FeedbackController(
+            self._settings_controller, self, check_output=self._series_catalog.check_output_path)
         # The workspace document event filter handles save/discard/cancel for all
         # windows before accepting this normal Qt quit request.
         self._update_controller.exitRequested.connect(QCoreApplication.quit)

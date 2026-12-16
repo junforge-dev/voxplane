@@ -544,3 +544,24 @@ def test_typed_file_never_falls_back_to_importing_parent(qt_app, tmp_path, kind)
         assert Path(dialog.paths[0]).is_file()
     finally:
         dialog.close(); delete(dialog)
+
+
+@pytest.mark.parametrize("language", ["en-US", "pt-BR"])
+def test_stop_import_fits_compact_toolbar(scene, language):
+    window, app, warnings = scene
+    panel = app.panelController
+    app.settingsController.setValue("appearance", "language", language)
+    sidebar = find(window, "sidebarContainer")
+    sidebar.setProperty("collapsed", True)
+    target = find(window, "compactSidebarImport")
+    settled_point(target)
+    caption = next(i for i in descendants(target) if i.objectName() == "toolbarLabel")
+    try:
+        panel._set_scanning(True)
+        QTest.qWait(50)
+        assert caption.isVisible() and not caption.property("truncated")
+        assert caption.property("text") in ("Stop", "Parar")
+    finally:
+        panel._set_scanning(False)
+        app.settingsController.setValue("appearance", "language", "zh-CN")
+    assert not warnings, warnings

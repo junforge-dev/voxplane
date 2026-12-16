@@ -64,9 +64,11 @@ class PacsController(QObject):
     importStarted = Signal(object)
     imported = Signal(object)
 
-    def __init__(self, parent=None, *, config_path=None, import_root=None, series_catalog=None, import_blocker=None):
+    def __init__(self, parent=None, *, config_path=None, import_root=None, series_catalog=None, import_blocker=None,
+                 publish_import=None):
         super().__init__(parent)
         self._series_catalog = series_catalog
+        self._publish_import = publish_import
         self._import_blocker = import_blocker or (lambda: "")
         config_root = Path(QStandardPaths.writableLocation(QStandardPaths.AppConfigLocation))
         self._store = PacsConfigStore(Path(config_path) if config_path else config_root / "pacs.json")
@@ -490,6 +492,12 @@ class PacsController(QObject):
         base_series = self._series_catalog.snapshot() if self._series_catalog is not None else {}
         self.importStarted.emit(tuple(row["uid"] for row in rows))
         def done(result):
+            if self._publish_import:
+                error = self._publish_import(result.snapshot)
+                if error:
+                    result.discard()
+                    self._notify(error, True)
+                    return
             self.imported.emit(result.snapshot)
             self._notify(_msg('text.0519', value1=len(rows), value2=result.snapshot.dicom_file_count))
             self._selected.clear()

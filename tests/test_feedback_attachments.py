@@ -132,3 +132,24 @@ def test_mac_native_service_prepares_items_without_sending(qt_app, tmp_path):
     finally:
         composer.close()
     assert not composer._retained
+
+
+def test_feedback_local_copy_cannot_replace_an_open_image(qt_app, tmp_path, monkeypatch):
+    from test_workspace_persistence import populated_app
+    from voxplane.i18n import message
+
+    app, series = populated_app(tmp_path)
+    try:
+        source = series.instances[0].path
+        original = source.read_bytes()
+        controller = app.feedbackController
+        controller.prepare(None, "")
+        controller.add_attachments([str(f) for f in make_files(tmp_path)])
+        controller.setAttachmentsReviewed(True)
+        monkeypatch.setattr("voxplane.ui.controller.feedback_controller.QFileDialog.getSaveFileName",
+                            lambda *args: (str(source), ""))
+        controller.saveEmail("Title", "bug", "Body", True)
+        assert source.read_bytes() == original
+        assert controller._status == message("feedback.saveFailed")
+    finally:
+        app.shutdown()

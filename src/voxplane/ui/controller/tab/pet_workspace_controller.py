@@ -266,6 +266,19 @@ class PetWorkspaceController(TabController):
                              and request.interaction_id == self._locator_interaction_id))
                     and request.revision > self._presented_revision)
 
+    def refresh_pet_series(self, change, meta):
+        # PET planes, MIP and linked 3D are one render transaction. Sending a
+        # generic single-plane MPR request would bypass unit and transform state.
+        if self.pet_series.series_instance_uid == change.uid:
+            self.pet_series = change.current
+        else:
+            self.ct_series = change.current
+        for view in self._viewport_dict.values():
+            if view.viewport_config.series_uid == change.uid:
+                view.viewport_config = replace(view.viewport_config, series_meta=meta)
+        if change.grid_changed:
+            self.request_render()
+
     def retry_initial_load(self):
         self.init_render()
 
@@ -686,6 +699,9 @@ class PetWorkspaceController(TabController):
 
     def save_registration_to(self, path):
         try:
+            catalog = getattr(self.parent(), "_series_catalog", None)
+            if catalog is not None:
+                catalog.check_output_path(path)
             data = json.dumps(self._document(), ensure_ascii=False, indent=2).encode()
             file = QSaveFile(str(path))
             if not file.open(QIODevice.WriteOnly) or file.write(data) != len(data) or not file.commit():

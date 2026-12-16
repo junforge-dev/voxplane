@@ -354,6 +354,46 @@ def test_pet_workspace_roundtrip(qt_app, tmp_path, paired_series, kind, monkeypa
     finally: app.shutdown()
 
 
+def test_pet_stack_measurements_follow_units_after_reopen(qt_app, tmp_path, paired_series):
+    _, ct, pet = paired_series
+    app = AppController(DicomImageProvider(), settings_path=False)
+    try:
+        snapshot = DicomFolderScanSnapshot(tmp_path, 6, 6, 0, [ct, pet])
+        panel = app.panelController
+        panel.update_series_session(snapshot)
+        panel._update_series_record(snapshot)
+        workspace = app.workspaceController
+        workspace.createTab(pet.series_instance_uid, "PET", "2d")
+        view = workspace.activeViewport
+        wait_until(lambda: view.loadState == "ready")
+        mid = draw_length(view)
+        context = view._measurement_context(1, 1, kind=MeasurementKind.RECT)
+        roi = view._measure_controller.paste_points([ImagePoint(0, 0), ImagePoint(3, 3)], context)
+        view.textAnnotationController.setAnnotationText("marker")
+        view.textAnnotationController.addAnnotation(1, 1, 3, 2)
+        view.setPetUnit("kbqml")
+        wait_until(lambda: not view.render_pending)
+        doc = app.workspaceDocumentController
+        path = tmp_path / "pet.voxworkspace"
+        for action in (doc.save_to, doc.restore_from):
+            assert action(path)
+            wait_until(lambda: not doc.busy, timeout=20000)
+            assert not doc.isError, doc.message
+        restored = workspace.activeViewport
+        assert restored is not view
+        wait_until(lambda: restored.loadState == "ready" and not restored.render_pending)
+        assert restored.petActiveUnitId == "kbqml"
+        for unit in ("kbqml", "source", "suvbw"):
+            restored.setPetUnit(unit)
+            wait_until(lambda: not restored.render_pending)
+            measure = restored._measure_controller
+            assert {m.measurement_id for m in measure.visible_measurements} == {mid, roi}
+            assert measure._measurements[roi].metrics.unit == restored._frame_meta.pixel_value_meta.unit
+            assert restored.textAnnotationController.annotationItems[0]["text"] == "marker"
+    finally:
+        app.shutdown()
+
+
 def test_four_d_phase_and_shared_window_restored(qt_app, tmp_path):
     from test_four_d import _cross_series_four_d
     from voxplane.model import WindowLevel, WindowLevelChange

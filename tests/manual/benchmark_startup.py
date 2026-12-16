@@ -50,6 +50,7 @@ def worker(qml_import_root=None):
         engine.rootContext().setContextProperty("appController", controller)
         sample = {}
         try:
+            controller.render_service.prepare_decoder()
             engine.load(QUrl.fromLocalFile(str(files("voxplane").joinpath("qml/Main.qml"))))
             loaded = time.perf_counter()
             if not engine.rootObjects():

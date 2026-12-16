@@ -26,8 +26,9 @@ class FeedbackController(QObject):
     mailFinished = Signal(str)
     changed = Signal()
 
-    def __init__(self, settings, parent=None):
+    def __init__(self, settings, parent=None, *, check_output=None):
         super().__init__(parent)
+        self._check_output = check_output
         self._settings = settings
         self._info = ''
         self._status = ''
@@ -120,6 +121,8 @@ class FeedbackController(QObject):
         try:
             payload = email_bytes(FEEDBACK_EMAIL, '[VoxPlane] ' + title[:160],
                                   self._body(kind, description, include_info), paths)
+            if self._check_output:
+                self._check_output(filename)
             file = QSaveFile(filename)
             if not file.open(QIODevice.WriteOnly) or file.write(payload) != len(payload) or not file.commit():
                 raise OSError('write failed')

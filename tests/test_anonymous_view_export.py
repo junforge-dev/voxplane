@@ -87,7 +87,7 @@ def test_header_check_cancellation_and_tab_changes_do_not_export_other_view(expo
     def check(_):
         entered.set()
         assert release.wait(5)
-    monkeypatch.setattr('voxplane.ui.controller.export_controller.check_pixel_identity', check)
+    monkeypatch.setattr('voxplane.core.dicom_anonymizer.check_pixel_identity', check)
     exporter.exportPng(view.rootObject(), 1.0)
     wait_until(entered.is_set)
     if action == 'cancel':
@@ -159,6 +159,9 @@ def test_current_dicom_anonymizes_all_instances_with_one_uid_map_and_rolls_back(
         ds.add_new((0x0011, 0x1010), 'LO', 'SECRET-PRIVATE')
         ds.save_as(instance.path, enforce_file_format=True)
         originals.append(instance.path.read_bytes())
+    from voxplane.core.dicom_scanner import DicomFolderScanner
+    series = next(DicomFolderScanner().scan_files(
+        [i.path for i in series.instances], folder=tmp_path, can_publish=lambda: False)).series[0]
     output, count = copy_dicom_series([series], target, anonymous=True)
     files = sorted(output.rglob('*.dcm'))
     assert count == 2 and len(files) == 2

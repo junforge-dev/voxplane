@@ -89,7 +89,10 @@ def _live(tab, mask_ids):
             current = measure._active_transaction
             draft = current.draft if current else None
             key = draft.measurement_id if draft else ""
-            views[view_key(view)] = dict(measure.persistent_state(), editing=key)
+            state = measure.persistent_state()
+            stale = {mid for mid, frame in state.get("frames", {}).items()
+                     if frame == measure.frame_key and not measure.matches_frame_pixels(mid)}
+            views[view_key(view)] = dict(state, editing=key, stale=stale)
             if draft and key not in measure._measurements:
                 kind = str(getattr(draft, "kind", "angle"))
                 if kind != "arrow":
@@ -301,6 +304,8 @@ class _Inventory:
             row["origin"] = " / ".join(f"{v:.7g}" for v in frame[5][2:5])
             row["orientation"] = " / ".join(f"{v:.7g}" for v in frame[5][5:11])
         series = self.catalog.get_series(item.series_uid)
+        if mid in state.get("stale", ()) and row["status"] == "ready":
+            row["status"] = "stale"
         if plane == "stack" and series and row["status"] == "ready":
             if not 0 <= item.slice_index < len(series.instances):
                 row["status"] = "stale"

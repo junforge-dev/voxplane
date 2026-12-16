@@ -109,6 +109,21 @@ class EditHistoryController(QObject):
         self.changed.emit()
         return True
 
+    def reindex_stack(self, change):
+        """Moving existing frames is not an undoable user edit."""
+        if not self.capture():
+            return
+
+        def remap(raw):
+            record = loads(raw)
+            change.edits(record)
+            return dumps(record)
+
+        self._undo = [remap(raw) for raw in self._undo]
+        self._redo = [remap(raw) for raw in self._redo]
+        self._current = remap(self._current)
+        self._signature = edit_signature(loads(self._current))
+
     def _apply(self, source, destination):
         if not self.capture():
             return

@@ -30,26 +30,20 @@ Item {
         Math.hypot(a.x - vertex.x, a.y - vertex.y) / 3,
         Math.hypot(b.x - vertex.x, b.y - vertex.y) / 3)
 
+    MeasurementStroke {
+        anchors.fill: parent
+        ink: root.lineColor
+        lineWidth: root.styleSettings.lineWidth ?? 1.5
+        dashed: root.dashed
+        pathData: "M " + root.a.x + " " + root.a.y + " L " + root.vertex.x + " "
+            + root.vertex.y + " L " + root.b.x + " " + root.b.y
+    }
     Shape {
         preferredRendererType: Shape.CurveRenderer
         antialiasing: true
         anchors.fill: parent
-        ShapePath {
-            strokeColor: root.lineColor
-            strokeWidth: root.styleSettings.lineWidth ?? 1.5
-            fillColor: "transparent"
-            capStyle: ShapePath.RoundCap
-            joinStyle: ShapePath.RoundJoin
-            strokeStyle: root.dashed ? ShapePath.DashLine : ShapePath.SolidLine
-            dashPattern: [4, 2]
-            startX: root.a.x
-            startY: root.a.y
-            PathLine { x: root.vertex.x; y: root.vertex.y }
-            PathLine { x: root.b.x; y: root.b.y }
-        }
-        ShapePath {
-            strokeColor: root.arcRadius > 1 ? root.lineColor : "transparent"
-            strokeWidth: root.styleSettings.lineWidth ?? 1.5
+        visible: root.arcRadius > 1
+        component Arc: ShapePath {
             fillColor: "transparent"
             PathAngleArc {
                 centerX: root.vertex.x
@@ -60,6 +54,14 @@ Item {
                 sweepAngle: root.sweepAngle
             }
         }
+        Arc {
+            strokeColor: Theme.drawingOutline(root.lineColor)
+            strokeWidth: (root.styleSettings.lineWidth ?? 1.5) + 1.6
+        }
+        Arc {
+            strokeColor: root.lineColor
+            strokeWidth: root.styleSettings.lineWidth ?? 1.5
+        }
     }
     Repeater {
         model: root.mappedPoints
@@ -69,6 +71,7 @@ Item {
             x: modelData.x - 3; y: modelData.y - 3
             visible: root.isDraft || root.isSelected
             color: root.lineColor
+            border.color: Theme.drawingOutline(root.lineColor)
         }
     }
     Text {
@@ -84,6 +87,6 @@ Item {
         font.pixelSize: root.styleSettings.fontSize ?? 13
         font.bold: true
         style: Text.Outline
-        styleColor: Theme.overlayOutline
+        styleColor: Theme.drawingOutline(root.lineColor)
     }
 }

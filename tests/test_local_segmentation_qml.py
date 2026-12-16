@@ -1,4 +1,5 @@
 import os
+import time
 
 import pytest
 from PySide6.QtTest import QTest
@@ -176,6 +177,29 @@ def test_one_click_totalseg_from_settings(scene, tmp_path, monkeypatch):
     assert not warnings, warnings
 
 
+def _pump_install():
+    from PySide6.QtWidgets import QApplication
+    QApplication.processEvents()
+    time.sleep(.025)  # Allow Python workers to receive bytes and emit progress.
+
+
+def _wait_for_model(predicate, analysis, *, clock=time.monotonic, pump=_pump_install, started=None):
+    """Bound real downloads by both progress and total time, independently of offline tests."""
+    last_progress = clock()
+    start = last_progress if started is None else started
+    previous = None
+    while not predicate():
+        state = (analysis.activeTool, analysis.downloadPercent, str(analysis.statusMessage))
+        now = clock()
+        if state != previous:
+            previous, last_progress = state, now
+        if now - last_progress >= 120 or now - start >= 900:
+            raise AssertionError(f"Model installation timed out after {now-start:.0f}s, "
+                                 f"unchanged for {now-last_progress:.0f}s, tool={state[0]}, "
+                                 f"progress={state[1]}%, last status={state[2]}")
+        pump()
+
+
 @pytest.mark.parametrize("missing_weights", [False, pytest.param(True, marks=pytest.mark.skipif(
     os.environ.get("VOXPLANE_TEST_AI_DOWNLOAD") != "1", reason="Enable the real model download"))])
 @pytest.mark.skipif(not all(os.environ.get(k) for k in ("VOXPLANE_TEST_EXISTING_TOTAL_PYTHON", "VOXPLANE_TEST_EXISTING_TOTAL_WEIGHTS")),
@@ -204,13 +228,20 @@ def test_one_click_reuses_existing_environment(scene, tmp_path, monkeypatch, mis
     click(window, find(window, "setting-services-aiEnabled"))
     click(window, find(window, "ctAiInstall_totalseg"))
     if missing_weights:
-        wait_until(lambda: ("MiB" in analysis.statusMessage and
-                            (analysis.downloadPercent < 0 or analysis.downloadPercent >= 10))
-                   or not analysis.activeTool, timeout=120000)
+        started = time.monotonic()
+        _wait_for_model(lambda: ("MiB" in analysis.statusMessage and
+                                 (analysis.downloadPercent < 0 or analysis.downloadPercent >= 10))
+                        or not analysis.activeTool, analysis, started=started)
         assert "MiB" in analysis.statusMessage, analysis.statusMessage
         assert find(window, "installProgress_totalseg").isVisible()
         assert window.grabWindow().save(str(tmp_path / "model-download.png"))
-    wait_until(lambda: not analysis.activeTool and not app.localSegmentationController.busy, timeout=120000)
+    def completed():
+        return not analysis.activeTool and not app.localSegmentationController.busy
+
+    if missing_weights:
+        _wait_for_model(completed, analysis, started=started)
+    else:
+        wait_until(completed, timeout=120000)
     paths = managed_ai.paths("totalseg", root=analysis.root)
     assert paths and paths.python == Path(python) and app.localSegmentationController.ready, analysis.statusMessage
     if missing_weights:
@@ -222,3 +253,30 @@ def test_one_click_reuses_existing_environment(scene, tmp_path, monkeypatch, mis
     assert find(window, "installStatus_totalseg").property("text") == "已使用本机已有的 TotalSegmentator。"
     assert window.grabWindow().save(str(tmp_path / "settings-reused.png"))
     assert not warnings, warnings
+
+
+@pytest.mark.parametrize("mode", ["progressing", "stalled", "endless"])
+def test_real_install_wait_recognizes_progress_and_still_has_deadlines(mode):
+    # Exercise minutes of download time without a network or sleeping.
+    from types import SimpleNamespace
+    state = SimpleNamespace(activeTool="totalseg", downloadPercent=0, statusMessage="starting")
+    seconds = 0
+
+    def advance():
+        nonlocal seconds
+        seconds += 45
+        if mode != "stalled":
+            state.statusMessage = f"{seconds / 100:.1f} MiB"
+        if mode == "progressing" and seconds >= 360:
+            state.activeTool = ""
+
+    def wait():
+        _wait_for_model(lambda: not state.activeTool, state, clock=lambda: seconds, pump=advance)
+
+    if mode == "progressing":
+        wait()
+        assert seconds == 360
+    else:
+        with pytest.raises(AssertionError, match="totalseg"):
+            wait()
+        assert seconds == (135 if mode == "stalled" else 900)

@@ -173,7 +173,6 @@ def test_preview_picker_uses_frozen_report_filename(qt_app, tmp_path, monkeypatc
     from voxplane.ui.controller.settings_controller import SettingsController
     from voxplane.ui.controller.language_controller import LanguageController
     from voxplane.i18n.widgets import QFileDialog
-    from types import SimpleNamespace
     settings = SettingsController(path=False)
     settings.setValue('appearance', 'language', language_code)
     if kind == 'measurement' and language_code == 'zh-CN': filename = '测量结果.pdf'
@@ -182,7 +181,7 @@ def test_preview_picker_uses_frozen_report_filename(qt_app, tmp_path, monkeypatc
     data = pdf_bytes([])
     suggested = []
     monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *args: suggested.append(args[2]) or ('', ''))
-    report = MeasurementReportController(None, None)
+    report = MeasurementReportController(None, None) if kind == 'measurement' else WaterQaController('CT')
     report._settings_controller = settings
     try:
         if kind == 'measurement':
@@ -190,8 +189,7 @@ def test_preview_picker_uses_frozen_report_filename(qt_app, tmp_path, monkeypatc
         else:
             from voxplane.core import water_qa_report
             monkeypatch.setattr(water_qa_report, 'pdf_bytes', lambda **kwargs: data)
-            qa = SimpleNamespace(_preview=report.previewController, _settings_controller=settings)
-            WaterQaController._show_report_preview(qa, {'report_kind': kind, 'slice_number': 12})
+            report._show_report_preview({'report_kind': kind, 'slice_number': 12})
         assert report.previewController.ready
         settings.setValue('export', 'directory', str(tmp_path/'changed-after-preview'))
         assert not report.previewController.save()

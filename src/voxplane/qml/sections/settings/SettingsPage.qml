@@ -141,7 +141,20 @@ Rectangle {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         spacing: 3
-                        Text { Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight; Layout.minimumHeight: implicitHeight; text: qsTrId("text.0694"); color: Theme.textPrimary; font.pixelSize: 15; font.bold: true }
+                        Text {
+                            id: heading
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.minimumHeight: implicitHeight
+                            readonly property string fullTitle: qsTrId("text.0694")
+                            FontMetrics { id: titleMetrics; font: heading.font }
+                            text: titleMetrics.advanceWidth(fullTitle) <= width ? fullTitle : qsTrId("settings.shortTitle")
+                            Accessible.name: fullTitle
+                            elide: Text.ElideRight
+                            color: Theme.textPrimary
+                            font.pixelSize: 15
+                            font.bold: true
+                        }
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 4

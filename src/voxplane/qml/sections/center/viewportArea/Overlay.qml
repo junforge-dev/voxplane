@@ -101,6 +101,14 @@ Item {
     // Corner field labels stay English regardless of UI or external language packs.
     // Patient and series values are source metadata and are never translated.
     function field(key) {
+        // Descriptions, manufacturer strings and UIDs can all identify a case.
+        // A custom corner layout must respect the same masking as defaults.
+        if (hideSensitiveInfo) {
+            if (!["viewPosition", "slice", "modality", "exposure", "sliceThickness", "window",
+                   "cursor", "zoom", "transform", "instanceNumber", "matrix", "spacing",
+                   "cprDistance", "cprSampling"].includes(key)) return ""
+            if (key === "exposure" && value("modality") === "PT") return ""
+        }
         switch (key) {
         case "viewPosition": {
             if (value("cprRole") === "curved") return value("cprReconstruction") || "CPR"
@@ -119,13 +127,13 @@ Item {
                     + " (" + (value("viewRole") === "ct" ? "CT" : "PET") + ")") : ""
             return label("sliceIndex", "Slice: ") + (value("sliceCount") ? " / " + value("sliceCount") : "")
         }
-        case "studyDate": return hideSensitiveInfo ? "" : value("viewRole") === "fusion"
+        case "studyDate": return value("viewRole") === "fusion"
             ? [label("ctStudyDate", "CT study date: "), label("petStudyDate", "PET study date: ")].filter(Boolean).join("\n")
             : label("studyDate", "Study date: ")
-        case "patientName": return hideSensitiveInfo ? "" : label("patientName", "Patient: ")
-        case "patientId": return hideSensitiveInfo || overlay.suppressIdentifiers ? "" : label("patientId", "ID: ")
+        case "patientName": return label("patientName", "Patient: ")
+        case "patientId": return overlay.suppressIdentifiers ? "" : label("patientId", "ID: ")
         case "seriesDescription": return value("viewRole") === "fusion"
-            ? (hideSensitiveInfo ? "" : [label("ctSeries", "CT series: "), label("petSeries", "PET series: ")].filter(Boolean).join("\n"))
+            ? [label("ctSeries", "CT series: "), label("petSeries", "PET series: ")].filter(Boolean).join("\n")
             : value(key)
         case "exposure": return value("modality") === "MR" ? value("mrParameters") : value("modality") === "PT"
             ? [label("radiopharmaceutical", "Tracer: "),

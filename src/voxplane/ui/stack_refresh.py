@@ -1,0 +1,308 @@
+"""Keep existing 2D work on its original frames when an import adds slices."""
+from dataclasses import replace
+
+from voxplane.core.workspace_state import dumps, loads
+from voxplane.i18n import message
+from voxplane.model import TabType
+
+
+class StackRefresh:
+    def __init__(self, previous, current):
+        self.uid = current.series_instance_uid
+        self.current = current
+        self.old = previous.instances
+        self._pages = None
+        self.orthogonal = None
+        self.count = len(current.instances)
+        self._qa_tokens = {}
+        # The import merger keeps distinct objects with reused UIDs
+        # separate. A source may be renamed or replaced by a verified copy.
+        lookup = {(i.path, i.frame_index): (index, i) for index, i in enumerate(current.instances)}
+        identities = None
+        self.positions = {}
+        for index, before in enumerate(self.old):
+            entry = lookup.get((before.path, before.frame_index))
+            if entry is None:
+                if identities is None:
+                    identities = {i.frame_identity: (n, i) for n, i in enumerate(current.instances)}
+                entry = identities.get(before.frame_identity)
+                if entry is None:
+                    continue
+                # Only the path and its scan revision may change here.
+                before = replace(before, path=entry[1].path, source_revision=entry[1].source_revision)
+            new_index, after = entry
+            if not before.content_digest and after.content_digest:
+                # The scanner adds a digest to the existing file on its first
+                # UID collision. Its scan revision and all other fields must match.
+                before = replace(before, content_digest=after.content_digest)
+            if before == after:
+                self.positions[index] = new_index
+        self.moved = any(i != j for i, j in self.positions.items())
+        self.grid_changed = self.moved or len(self.positions) != len(self.old) or len(self.old) != self.count
+
+    def tag_page(self, page):
+        # Tag pages enumerate physical objects, not Enhanced frames.
+        if self._pages is None:
+            old = {item.file_identity: i for i, item in enumerate(self.old)}
+            new = {key: i for i, key in enumerate(
+                dict.fromkeys(item.file_identity for item in self.current.instances), 1)}
+            self._pages = {
+                p: new[self.current.instances[self.positions[i]].file_identity]
+                for p, i in enumerate(old.values(), 1) if i in self.positions
+            }
+            # Old, unversioned tag snapshots only navigate documents. A
+            # rescan can add a revision without changing that document key.
+            for number, (key, index) in enumerate(old.items(), 1):
+                if self.old[index].source_revision is None and key in new:
+                    self._pages.setdefault(number, new[key])
+        if page not in self._pages:
+            raise ValueError(message("results.changedSource"))
+        return self._pages[page]
+
+    def matches(self, view_key):
+        return view_key.startswith(self.uid + "|stack|")
+
+    def frame(self, key):
+        if not key or len(key) < 3 or key[0] != self.uid:
+            return key
+        index = key[2]
+        if index not in self.positions or self.old[index].sop_instance_uid != key[1]:
+            return key
+        return (*key[:2], self.positions[index], *key[3:])
+
+    def measurements(self, record):
+        changed = False
+        for mid, item in record.get("measurements", {}).items():
+            key = record.get("frames", {}).get(mid)
+            source = record.get("sources", {}).get(mid, {})
+            new = self.frame(key)
+            if (key == new or key[1:3] != (item.sop_instance_uid, item.slice_index)
+                    or source.get("frameIndex", self.old[key[2]].frame_index) != self.old[key[2]].frame_index):
+                continue
+            record["measurements"][mid] = replace(item, slice_index=new[2])
+            record["frames"][mid] = new
+            if source.get("kind") == "stack":
+                record["sources"][mid] = dict(source, parameters=dict(source["parameters"], slice_index=new[2]))
+            changed = True
+        return changed
+
+    def annotations(self, annotations):
+        result = {}
+        for mid, note in annotations.items():
+            frame = self.frame(note.frame_key)
+            result[mid] = note if frame == note.frame_key else replace(note, slice_index=frame[2], frame_key=frame)
+        return result
+
+    def index_qa_frame(self, frame):
+        new = self.frame(frame)
+        if new != frame:
+            self._qa_tokens[repr(frame)] = repr(new)
+        return new
+
+    def qa_token(self, token):
+        return self._qa_tokens.get(token, token)
+
+    def qa_record(self, record):
+        if record is None:
+            return None
+        return dict(record, key=self.index_qa_frame(record["key"]))
+
+    def qa_records(self, records):
+        # Removed ROIs leave a tombstone in undo history. Resolve its token
+        # from the original record without parsing arbitrary workspace strings.
+        indexed = [(token, self.qa_record(record)) for token, record in records.items()]
+        return {self.qa_token(token): record for token, record in indexed}
+
+    def edits(self, state):
+        if self.orthogonal:
+            self.orthogonal.edits(state)
+        for key, record in state.get("views", {}).items():
+            if self.matches(key):
+                self.measurements(record)
+                if "qa" in record:
+                    record["qa"]["records"] = self.qa_records(record["qa"].get("records", {}))
+                if "annotations" in record:
+                    record["annotations"] = self.annotations(record["annotations"])
+
+    def analysis(self, state):
+        if not self.measurements(state.get("roi", {})):
+            return False
+        for mid, record in state.get("records", {}).items():
+            roi = state["roi"]["measurements"].get(mid)
+            if roi is not None and record["roi"].slice_index != roi.slice_index:
+                state["records"][mid] = dict(record, roi=roi, frame=self.frame(record["frame"]),
+                    source=dict(record.get("source", {}), sliceIndex=roi.slice_index))
+        return True
+
+    def closed(self, snapshot):
+        if self.uid not in snapshot["series"]:
+            return False
+        if "tag" in snapshot:
+            snapshot["tag"]["page"] = self.tag_page(snapshot["tag"].get("page", 1))
+            return True
+        touched = False
+        for key, view in snapshot.get("views", {}).items():
+            if self.orthogonal and key.startswith(self.uid + "|") and "sliceFrame" in view:
+                self.orthogonal.preserve_cell_grid(snapshot, key, view)
+                touched = True
+            if not self.matches(key):
+                continue
+            touched = True
+            if "image" in view:
+                image = view["image"]
+                view["image"] = replace(image, slice_index=self.positions.get(image.slice_index, image.slice_index),
+                                        slice_count=self.count)
+            analyses = view.get("analyses", {})
+            for kind in ("mtf", "fwhm"):
+                self.analysis(analyses.get(kind, {}))
+            if qa := analyses.get("qa"):
+                qa["records"] = [self.qa_record(record) for record in qa.get("records", ())]
+                qa["airAttempted"] = [self.qa_token(key) for key in qa.get("airAttempted", ())]
+        if touched:
+            self.edits(snapshot.get("edits", {}))
+        return touched
+
+
+def _validate_phases(previous, current, tabs, saved):
+    """A 4D tab can represent a subset, even after new phases arrive."""
+    pinned = {i for t in tabs if t.tab_config.tab_type == TabType.FOUR_D for i in t._phase_identifiers}
+    for record in saved:
+        if record["type"] == TabType.FOUR_D:
+            pinned.update(record.get("phaseIdentifiers", previous.phase_identifiers))
+    for identifier in pinned:
+        old, new = previous.phase_by_identifier(identifier), current.phase_by_identifier(identifier)
+        if old is None or new is None or len(old.instances) != len(new.instances):
+            raise ValueError(message("import.keepReconstruction"))
+        # Physical paths can change on a verified PACS reimport. A new
+        # phase may also cause a digest to be added to a prior UID.
+        for a, b in zip(old.instances, new.instances):
+            if (a.series_instance_uid != b.series_instance_uid or
+                    (a.frame_identity != b.frame_identity and
+                     (a.path, a.frame_index) != (b.path, b.frame_index))):
+                raise ValueError(message("import.keepReconstruction"))
+
+
+def _validate_volume_edits(workspace, tabs, saved):
+    """Do not apply a different voxel grid to path, crop or registration history."""
+    for tab in tabs:
+        kind = tab.tab_config.tab_type
+        if kind == TabType.THREE_D:
+            view = tab.activeViewport
+            if (view.editBusy or getattr(view, "_drawing", False) or
+                    (getattr(view, "isFusionVolume", False) and not view.source_workspace)):
+                raise ValueError(message("import.keepReconstruction"))
+        elif kind == TabType.CPR:
+            if tab._edit_transaction_active:
+                raise ValueError(message("import.keepReconstruction"))
+        elif hasattr(tab, "pet_display"):
+            if tab._registration_dragging:
+                raise ValueError(message("import.keepReconstruction"))
+        elif kind == TabType.MPR and getattr(tab, "_ct_analysis", None):
+            raise ValueError(message("import.keepReconstruction"))
+        else:
+            continue
+        if workspace._has_editing_work(tab):
+            raise ValueError(message("import.keepReconstruction"))
+    for key, record in saved.items():
+        if key in workspace._session_only_closed:
+            continue
+        if record["type"] in (TabType.THREE_D, TabType.CPR) or "pet" in record or record.get("ctAnalysis"):
+            raise ValueError(message("import.keepReconstruction"))
+
+
+def prepare_refresh(workspace, replacements):
+    """Validate every changed grid before publishing any of the new catalog."""
+    from voxplane.core.volume_manager import VolumeBuildError
+    from voxplane.ui.reconstruction_refresh import ReconstructionRefresh
+
+    closed = {}
+    changes = []
+    for previous, current in replacements:
+        uid = current.series_instance_uid
+        tabs = [tab for tab in workspace._tab_dict.values()
+                if any(m.series_uid == uid for m in tab.tab_config.series_metas)]
+        saved = {}
+        for key, data in workspace._closed_tab_snapshots.items():
+            if key in workspace._unresolved_tabs or uid.encode() not in data:
+                continue
+            record = loads(closed.get(key, data))
+            if uid in record["series"]:
+                saved[key] = record
+        if previous.phases != current.phases:
+            _validate_phases(previous, current, tabs, saved.values())
+        if previous.instances == current.instances:
+            continue
+        change = StackRefresh(previous, current)
+        for tab in tabs:
+            if tab.tab_config.tab_type == TabType.TAG:
+                change.tag_page(tab.tagController.currentPage)
+        kinds = {t.tab_config.tab_type for t in tabs} | {r["type"] for r in saved.values()}
+        reconstruction = None
+        if change.grid_changed:
+            _validate_volume_edits(workspace, tabs, saved)
+        has_planes = any(hasattr(view, "slice_frame") and view.viewport_config.series_uid == uid
+                         for tab in tabs for view in tab.viewports_by_id.values()) or any(
+            key.startswith(uid + "|") and "sliceFrame" in view
+            for record in saved.values() for key, view in record.get("views", {}).items())
+        if has_planes or kinds & {TabType.MPR, TabType.COMPARE_MPR, TabType.PETCT_FUSION, TabType.THREE_D, TabType.CPR}:
+            try:
+                reconstruction = ReconstructionRefresh(previous, current, change.positions)
+            except (ValueError, VolumeBuildError) as exc:
+                raise ValueError(message("import.keepReconstruction")) from exc
+            if reconstruction.offset is None:
+                raise ValueError(message("import.keepReconstruction"))
+        if has_planes:
+            change.orthogonal = reconstruction
+        for key, record in saved.items():
+            if record["type"] == TabType.CPR and change.grid_changed:
+                record["edits"]["cpr"]["source"]["fingerprint"] = ""
+            elif not (change.closed(record) or (reconstruction and reconstruction.closed(record))):
+                continue
+            closed[key] = dumps(record)
+        changes.append((tabs, change, reconstruction))
+
+    def apply():
+        workspace._closed_tab_snapshots.update(closed)
+        for tabs, change, reconstruction in changes:
+            meta = workspace._series_catalog.get_series_display_meta(change.uid)
+            for tab in tabs:
+                kind = tab.tab_config.tab_type
+                if kind == TabType.FOUR_D:
+                    # The session owns an explicit, ordered subset of phase identifiers.
+                    continue
+                tab._tab_config = replace(tab.tab_config, series_metas=tuple(
+                    meta if m.series_uid == change.uid else m for m in tab.tab_config.series_metas))
+                if kind == TabType.TAG:
+                    tab.tagController.refresh_series(change.current, change)
+                    continue
+                if kind == TabType.MONTAGE:
+                    tab.activeViewport.refresh_montage(meta)
+                    continue
+                if hasattr(tab, "pet_display"):
+                    tab.refresh_pet_series(change, meta)
+                    continue
+                if kind in (TabType.MPR, TabType.COMPARE_MPR):
+                    reconstruction.refresh(tab, meta)
+                    continue
+                if kind == TabType.CPR:
+                    if change.grid_changed:
+                        tab.refresh_references(meta)
+                    continue
+                if kind == TabType.THREE_D:
+                    view = tab.activeViewport
+                    if change.grid_changed and not getattr(view, "isFusionVolume", False):
+                        view.refresh_volume(meta)
+                    continue
+                views = [v for v in tab.viewports_by_id.values()
+                         if v.viewport_config.series_uid == change.uid and hasattr(v, "refresh_stack")]
+                planes = [v for v in tab.viewports_by_id.values()
+                          if v.viewport_config.series_uid == change.uid and hasattr(v, "slice_frame")]
+                if (planes or views and change.moved) and tab.historyController is not None:
+                    for view in views:
+                        view.qaController.index_history_frames(change)
+                    tab.historyController.reindex_stack(change)
+                for view in views:
+                    view.refresh_stack(meta, change)
+                for view in planes:
+                    reconstruction.refresh_plane(view, meta)
+    return apply

@@ -263,6 +263,37 @@ def test_report_fields_remain_searchable_after_page_split(scene,locale,query):
     assert not warnings,warnings
 
 
+@pytest.mark.parametrize("category,kind", [("export", "screenshot"), ("report", "report")])
+def test_live_preview_stays_with_its_options_during_scroll(scene, category, kind, tmp_path):
+    from PySide6.QtCore import QPointF
+
+    window, app, warnings = scene
+    window.resize(1280, 750)
+    app.languageController.selectLanguage("pt-BR")
+    app.workspaceController.openSettings()
+    app.settingsController.selectCategory(category)
+    preview = find(window, "presetPreview-" + kind)
+    scroll = find(window, "displaySettingsScroll").property("contentItem")
+    wait_until(lambda: preview.property("ready") and scroll.property("contentHeight") > scroll.height())
+    QTest.qWait(100)
+    assert preview.height() < scroll.height()
+    for fraction in (1., .7, .3, 0.):
+        scroll.setProperty("contentY", fraction * (scroll.property("contentHeight") - scroll.height()))
+        QTest.qWait(50)
+        top = preview.mapToItem(scroll, QPointF()).y()
+        assert top >= -1, (kind, top, preview.height(), scroll.height())
+        assert preview.mapToItem(preview.parentItem(), QPointF()).y() + preview.height() <= preview.parentItem().height() + 1
+        if fraction == 1.:
+            assert top + preview.height() <= scroll.height() + 1
+            assert window.grabWindow().save(str(tmp_path / (kind + "-scrolled.png")))
+            click(window, find(window, "presetPreviewEnlarge-" + kind))
+            dialog = preview.findChild(QObject, "presetPreviewDialog-" + kind)
+            wait_until(lambda: dialog.property("visible"))
+            QTest.keyClick(window, Qt.Key_Escape)
+            wait_until(lambda: not dialog.property("visible"))
+    assert not warnings, warnings
+
+
 @pytest.mark.parametrize('kind,category', [('screenshot','export'),('report','report')])
 def test_preset_picker_only_appears_after_saving_and_hides_after_last_delete(scene,kind,category):
     from test_settings_redesign import reveal_setting

@@ -315,3 +315,37 @@ def test_same_visible_identity_different_patient_ids_remains_distinguishable(ide
 def test_malformed_partial_study_time_remains_literal():
     from voxplane.ui.reading_identity import format_study_time
     assert format_study_time('0912.5') == '0912.5'
+
+
+def test_private_tabs_have_distinct_stable_window_labels(sidebar_scene):
+    window, app, records, warnings = sidebar_scene
+    app.settingsController.setValue("privacy", "hideIdentity", True)
+    app.languageController.selectLanguage("en-US")
+    tabs = open_tabs(app, records[:2])
+    ws = app.workspaceController
+    rows = ws.tabs
+    assert len(rows) == 2 and rows[0]["tabLabel"] != rows[1]["tabLabel"]
+    for row, record in zip(rows, records):
+        label = row["tabLabel"]
+        primary, context = row["tabPrimary"], row["tabSecondary"]
+        assert primary.startswith("Tab ") and context == "Identity hidden"
+        assert label == row["tabTooltip"] == primary + " · " + context
+        assert primary == find(window, "tabPrimary-" + row["tabId"]).property("text")
+        assert context == find(window, "tabSecondary-" + row["tabId"]).property("text")
+        assert record.series_instance_uid not in label and record.patient_name not in label
+    assert app.exportController.targetDescription == rows[1]["tabLabel"]
+    second = tabs[1]
+    session, other = detached(app, second)
+    assert session.tabs[0]["tabLabel"] == rows[1]["tabLabel"]
+    assert ws.closeTab(rows[0]["tabId"])
+    assert session.tabs[0]["tabLabel"] == rows[1]["tabLabel"]
+    app.languageController.selectLanguage("zh-CN")
+    title = "页签 " + rows[1]["tabPrimary"].split()[-1]
+    wait_until(lambda: title == find(other, "tabPrimary-" + rows[1]["tabId"]).property("text"))
+    assert session.tabs[0]["tabLabel"] == title + " · 身份信息已隐藏"
+    view = second.activeViewport
+    view.setViewportSetting("hide-sensitive-info", False)
+    assert records[1].patient_name in session.tabs[0]["tabLabel"]
+    view.setViewportSetting("hide-sensitive-info", True)
+    assert session.tabs[0]["tabPrimary"] == title
+    assert not warnings, warnings

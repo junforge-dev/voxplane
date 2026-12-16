@@ -672,7 +672,7 @@ def test_pet_tools_presets_cursor_roi_and_overlay_are_modality_aware() -> None:
     assert controller.petControlUpper == 30
     assert controller.petActiveUnitId == "suvbw"
     assert [option["label"] for option in controller.petUnitOptions] == [
-        "Source (BQML)",
+        "原始单位 (BQML)",
         "kBq/ml",
         "g/ml (SUVbw)",
     ]

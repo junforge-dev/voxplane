@@ -2,6 +2,7 @@ from voxplane.i18n import message as _msg
 from voxplane.i18n.qt import translated_property as _TextProperty
 import logging
 from dataclasses import replace
+from itertools import count
 from weakref import WeakKeyDictionary
 from uuid import uuid4
 
@@ -68,6 +69,8 @@ class WorkspaceController(QObject):
         self._unresolved_tabs = {}
         self._session_only_closed = []
         self._identity_views = WeakKeyDictionary()
+        self._private_tab_numbers = WeakKeyDictionary()
+        self._next_private_tab = count(1)
         self.tabPresentationChanged.connect(self._i18n_tabs.emit)
         settings = getattr(parent, "_settings_controller", None)
         if settings is not None:
@@ -288,14 +291,22 @@ class WorkspaceController(QObject):
         sources.extend(meta for tab in self._tab_dict.values() for meta in tab.tab_config.series_metas)
         return [self.tab_presentation(tab, sources=sources) for tab in self._tab_dict.values()]
 
-    def tab_presentation(self, tab, *, sources=None):
+    def tab_presentation(self, tab, *, sources=None, force_private=False):
         from voxplane.ui.reading_identity import tab_presentation, tab_hides_identity
         if sources is None:
             sources = list(self._series_catalog.snapshot().values())
             sources.extend(meta for current in self._tab_dict.values() for meta in current.tab_config.series_metas)
         settings = getattr(self.parent(), "_settings_controller", None)
-        hidden = tab_hides_identity(tab, default=bool(settings and settings.section("privacy")["hideIdentity"]))
-        return tab_presentation(tab, sources=sources, hide_identity=hidden)
+        hidden = force_private or tab_hides_identity(
+            tab, default=bool(settings and settings.section("privacy")["hideIdentity"]))
+        return tab_presentation(tab, sources=sources, private_label=self._private_tab_title(tab) if hidden else None)
+
+    def _private_tab_title(self, tab):
+        # Numbers identify open tabs only. Never derive them from a patient,
+        # a series UID or the current tab order across windows.
+        if tab not in self._private_tab_numbers:
+            self._private_tab_numbers[tab] = next(self._next_private_tab)
+        return _msg("reading.privateTab", number=self._private_tab_numbers[tab])
 
     def hides_export_identity(self, uid):
         from voxplane.ui.reading_identity import tab_hides_identity
@@ -483,6 +494,10 @@ class WorkspaceController(QObject):
         self.activateTabId(tab_id)
         return tab, new_tab is not None
 
+
+    def prepare_series_refresh(self, replacements):
+        from voxplane.ui.stack_refresh import prepare_refresh
+        return prepare_refresh(self, replacements)
 
     @Slot(object)
     def check_review_sources(self, changed):
@@ -675,6 +690,8 @@ class WorkspaceController(QObject):
         tab = self._find_tab_by_viewport_id(failure.viewport_id)
         if tab is None:
             return
+        if isinstance(failure.error, OSError):
+            failure = replace(failure, error=ValueError(_msg("viewer.sourceUnavailable")))
         # Interactive PET previews can already be visible when refinement fails.
         # Restore pixels before the controller refreshes the committed frame URLs.
         if (isinstance(tab, PetWorkspaceController) and not tab._closed
@@ -686,6 +703,9 @@ class WorkspaceController(QObject):
         if state is not None:
             state.accept_failure(failure)
         tab.handleRenderFailure(failure)
+        view = tab.viewports_by_id.get(failure.viewport_id)
+        if getattr(view, "loadState", None) == "error" and not getattr(view, "imageSource", None):
+            self._image_provider.remove_image(failure.viewport_id)
 
     def createFusionVolumeTab(self, source, *, target_id=None):
         from voxplane.ui.controller.tab.pet_volume_tab_controller import PetVolumeTabController

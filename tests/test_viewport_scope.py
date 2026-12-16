@@ -142,13 +142,13 @@ def test_recover_closes_popup_immediately_and_errors_can_reopen_it(sidebar_scene
     manager.changed.emit()
     monkeypatch.setattr(manager, '_confirm_replace', lambda path: True)
     import voxplane.ui.controller.workspace_document_controller as module
-    real_read = module.read_document
+    real_read = module.read_document_version
     entered, release = Event(), Event()
     def slow_read(path):
         entered.set()
         release.wait(5)
         return real_read(path)
-    monkeypatch.setattr(module, 'read_document', slow_read)
+    monkeypatch.setattr(module, 'read_document_version', slow_read)
     click(window, find(window, 'sidebarWorkspace'))
     dialog = window.findChild(QObject, 'workspaceDocumentDialog')
     wait_until(lambda: dialog.property('visible'))

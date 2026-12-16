@@ -11,7 +11,7 @@ from copy import deepcopy
 from voxplane.ui.measurement_source import display_parameters, capture_request
 
 from PySide6.QtCore import QObject, Property, Signal, Slot, QPointF, QRectF, Qt
-from PySide6.QtGui import QImage, QPainter, QPen, QColor, QPolygonF, QFont
+from PySide6.QtGui import QImage, QPainter, QPen, QColor, QPolygonF, QFont, QPainterPath
 
 from voxplane.qt_export.measurement_report import csv_bytes, pdf_bytes
 from voxplane.core.mtf_quality import actual_method_text
@@ -36,7 +36,7 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
     picture_groups = {}
     patients, series_names = {}, {}
 
-    def base(uid, view, kind, slice_index=None, frame=None, sop=None):
+    def base(uid, view, kind, slice_index=None, frame=None, sop=None, *, stack=False):
         series = catalog.get_series(uid)
         if series is None:
             raise ValueError(_msg('text.0380'))
@@ -46,7 +46,12 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
         label = series_names.setdefault(uid, _msg('text.0382', value1=len(series_names) + 1))
         phase = next((i+1 for i, p in enumerate(series.phases)
                       if any(instance.sop_instance_uid == sop for instance in p.instances)), None)
-        row = dict(_study_owner=owner, _patient_key=patient_key, _source=(uid, sop, repr(frame)),
+        context = frame[6] if frame and len(frame) > 6 else ()
+        identifier = context[-1] if len(context) >= 2 and context[-2] == "phase" else None
+        if identifier in series.phase_identifiers:
+            phase = series.phase_identifiers.index(identifier) + 1
+        row = dict(_series_uid=uid, _stack_index=slice_index if stack else None, _phase_identifier=identifier,
+                   _study_owner=owner, _patient_key=patient_key, _source=(uid, sop, repr(frame)),
                    patient=patient if anonymous else series.patient_name,
                    patient_id="" if anonymous else series.patient_id,
                    series=label if anonymous else series.series_description,
@@ -57,26 +62,30 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
             row["orientation"] = " / ".join(f"{v:.7g}" for v in frame[5][5:11])
         return row
 
-    def add_reference(view, row, item, frame, source, *, analysis=False):
+    def add_reference(view, row, item, frame, source, *, analysis=False, annotation=False):
         if not source.get("kind") and str(view.viewport_config.viewport_type.value) == "stack":
             request = replace(view._build_render_request(initial=False), slice_index=item.slice_index)
             source = capture_request(request) | source
         key = (view.viewportId, repr(frame), source.get("parameters", {}).get("phase_identifier"),
-               source.get("pixelFingerprint"), analysis, source.get("frameIndex"))
+               source.get("pixelFingerprint"), source.get("sourcePixelFingerprint"),
+               source.get("annotationPixels"), analysis, annotation, source.get("frameIndex"), source.get("checkPlane"))
         picture = picture_groups.get(key)
         if picture is None:
             picture = dict(source=source, frame=frame, display=display_parameters(view), rows=[], measurements=[],
-                analysis=analysis, verify_only=not include_images, anonymous=anonymous,
+                analysis=analysis, verify_only=annotation or not include_images, anonymous=anonymous,
+                verify_stack=verify_analyses and not analysis and source.get("kind") == "stack",
                 caption=_msg("text.0389", value1=row["patient"], value2=row["series"], value3=row["view"], value4=row["slice"]))
             picture_groups[key] = picture
             pictures.append(picture)
         picture["rows"].append(row)
-        if not include_images:
+        # Text is a table row, never burned into the reference illustration.
+        if annotation or not include_images:
             return
         picture["measurements"].append((row["id"], item))
-        series = catalog.get_series(item.series_uid)
-        picture.setdefault("source_paths", set()).update(i.path for group in (series, *series.phases) for i in group.instances)
-        sources.update(picture["source_paths"])
+        if "source_paths" not in picture:
+            from voxplane.core.report_sources import report_instances
+            picture["source_paths"] = {i.path for i in report_instances(catalog, row)}
+            sources.update(picture["source_paths"])
 
     for tab in tabs:
         if tab is None: continue
@@ -85,13 +94,24 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
             if measure is None: continue
             if measure.has_active_transaction or getattr(view._text_annotation_controller, "_draft_id", None):
                 raise ValueError(_msg('text.0383'))
-            role = {"left": _msg("compare.leftImage"), "right": _msg("compare.rightImage"), "image": "2D", "axial": _msg('text.0384'), "coronal": _msg('text.0385'), "sagittal": _msg('text.0386'),
-                    "fusion": _msg('text.0387'), "ct": "CT", "pet": "PET", "mip": "MIP"}.get(view.viewportRole or view.viewport_config.viewport_type.value, view.viewportRole or view.viewport_config.viewport_type.value)
+            view_type = view.viewport_config.viewport_type.value
+            stack = view_type == "stack"
+            # The default viewport role "image" is shared by a stack and
+            # all three MPR views. Keep a comparison side if one is present.
+            key = view.viewportRole or view_type
+            role = {"left": _msg("compare.leftImage"), "right": _msg("compare.rightImage"),
+                    "image": "2D", "stack": "2D", "fusion": _msg("text.0387"),
+                    "ct": "CT", "pet": "PET", "mip": "MIP"}.get(key, key)
+            if view_type in ("axial", "coronal", "sagittal"):
+                plane = _msg("plane." + view_type)
+                if key in ("a", "b"):
+                    role = key.upper()
+                role = f"{role} / {plane}" if key in ("a", "b", "left", "right", "ct", "pet", "fusion") else plane
             for item in measure.committed_measurements:
                 mid = item.measurement_id
                 kind = "angle" if isinstance(item, AngleMeasurement) else str(item.kind)
                 row = base(item.series_uid, role, kind, item.slice_index,
-                           measure.frame_for(mid), item.sop_instance_uid)
+                           measure.frame_for(mid), item.sop_instance_uid, stack=stack)
                 row["result_id"] = result_id(kind, mid)
                 row["revision"] = fingerprint((item, measure.source(mid), measure.presentation(mid))).hex()
                 if isinstance(item, LengthMeasurement) and kind in ("length", "curve"):
@@ -102,12 +122,14 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                         row[key] = getattr(item.metrics, key)
                 phase_identifier = measure.source(mid).get("parameters", {}).get("phase_identifier")
                 identifiers = catalog.get_series(item.series_uid).phase_identifiers
+                if phase_identifier is not None:
+                    row["_phase_identifier"] = phase_identifier
                 if phase_identifier in identifiers:
                     row["phase"] = identifiers.index(phase_identifier) + 1
                 # User-entered names may contain identity, like text annotations.
                 row["name"] = "" if anonymous else measure.measurement_name(item)
                 rows.append(row)
-                if include_images:
+                if include_images or (verify_analyses and (stack or measure.source(mid).get("checkPlane"))):
                     add_reference(view, row, item, measure.frame_for(mid), measure.source(mid))
             for kind, controller in (("MTF", getattr(view, "mtfController", None)),
                                      ("FWHM", getattr(view, "fwhmController", None))):
@@ -117,7 +139,7 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                     raise ValueError(_msg('text.0383'))
                 for record in controller.completed_records:
                     roi, result = record["roi"], record["presented"]
-                    row = base(roi.series_uid, role, kind, roi.slice_index, record["frame"], roi.sop_instance_uid)
+                    row = base(roi.series_uid, role, kind, roi.slice_index, record["frame"], roi.sop_instance_uid, stack=True)
                     row["result_id"] = result_id(kind, roi.measurement_id)
                     row["revision"] = fingerprint((roi, record.get("fingerprint"), record.get("timestamp"))).hex()
                     row.update(actual_method=actual_method_text(result.analysis_method),
@@ -139,11 +161,17 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                             "verifySourceSpacing": True, "pixelFingerprint": record.get("fingerprint", ""),
                             "frameIndex": record.get("source", {}).get("frameIndex")}, analysis=True)
             for item in view._text_annotation_controller._annotations.values():
-                row = base(view.viewport_config.series_uid, role, "text", item.slice_index, item.frame_key)
+                row = base(view.viewport_config.series_uid, role, "text", item.slice_index, item.frame_key, stack=stack)
                 row["result_id"] = result_id("text", item.annotation_id)
-                row["revision"] = fingerprint(item).hex()
+                pixels = view._text_annotation_controller.source_pixels(item.annotation_id)
+                plane = view._text_annotation_controller.plane_source(item.annotation_id)
+                row["revision"] = fingerprint((item, pixels, plane) if plane else (item, pixels)).hex()
                 row["text"] = "" if anonymous else item.text
                 rows.append(row)
+                if verify_analyses and view.viewport_config.viewport_type.value == "stack":
+                    add_reference(view, row, item, item.frame_key, {"annotationPixels": pixels}, annotation=True)
+                elif verify_analyses and plane.get("checkPlane"):
+                    add_reference(view, row, item, item.frame_key, plane, annotation=True)
         voi = getattr(tab, "_voi_controller", None)
         if voi is not None:
             if voi.busy or voi._draft:
@@ -163,6 +191,7 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                     catalog_identifiers = catalog.get_series(item["series"]).phase_identifiers
                     if phase_identifier not in catalog_identifiers:
                         raise ValueError(_msg("results.changedSource"))
+                    row["_phase_identifier"] = phase_identifier
                     row["phase"] = catalog_identifiers.index(phase_identifier) + 1
                 row["result_id"] = result_id(item["kind"], item["id"])
                 row["revision"] = fingerprint((item, phase_identifier)).hex()
@@ -196,6 +225,26 @@ def evaluate_report_regions(jobs, catalog, cancelled):
             row.update(region_metrics(result))
 
 
+def _reference_label(start, text, metrics, image, occupied, gap):
+    """Fit the ID close to the first sample, clear of lines and earlier IDs."""
+    w, h = metrics.horizontalAdvance(text) + 6, metrics.height() + 2
+    right = start.x() + gap
+    left = start.x() - gap - w
+    bounds = image.rect()
+    fallback = None
+    for row in range(3):
+        offset = gap + row * (h + 3)
+        for x in (right, left):
+            for y in (start.y() - h - offset, start.y() + offset):
+                box = QRectF(min(max(0, bounds.width() - w), max(0., x)),
+                             min(max(0, bounds.height() - h), max(0., y)), w, h)
+                if not occupied.intersects(box.adjusted(1-gap, 1-gap, gap-1, gap-1)):
+                    return box
+                if fallback is None:
+                    fallback = box
+    return fallback
+
+
 def report_images(pictures):
     output = []
     for picture in pictures:
@@ -216,14 +265,23 @@ def report_images(pictures):
         font.setPixelSize(max(12, round(image.width() / 50)))
         painter.setFont(font)
         painter.setRenderHint(QPainter.Antialiasing)
-        pen = QPen(QColor("#ffe161"), max(1.0, image.width()/450))
-        pen.setJoinStyle(Qt.RoundJoin)
-        painter.setPen(pen)
+        ink = QColor("#ffe161")
+        width = max(1.0, image.width() / 450)
+        edge = QColor(0, 0, 0, 190)
+        pens = (QPen(edge, width + max(1.6, width)), QPen(ink, width))
+        for pen in pens:
+            pen.setJoinStyle(Qt.RoundJoin)
+            pen.setCapStyle(Qt.RoundCap)
+
+        def centre(point):
+            # ImagePoint(0, 0) is the centre of the first sample, whereas the
+            # painter's origin is the corner of the scaled reference image.
+            return QPointF((point.column + .5) * sx, (point.row + .5) * sy)
+
+        occupied = QPainterPath()
+        labels = []
         for entry in measurements:
             identifier, item = entry if isinstance(entry, tuple) else ("", entry)
-            if identifier:
-                painter.drawText(QPointF(min(image.width()-35, max(2, item.points[0].column*sx + 4)),
-                                        max(14, min(image.height()-3, item.points[0].row*sy - 4))), identifier)
             geometry = item.points
             if getattr(item, "kind", None) == "curve":
                 from voxplane.core.curve_geometry import sample_curve
@@ -231,15 +289,21 @@ def report_images(pictures):
             if isinstance(item, RoiMeasurement) and item.kind == "freehand":
                 from voxplane.core.freehand_roi import roi_outline
                 geometry = roi_outline(geometry, item.smooth)
-            points = [QPointF(p.column*sx, p.row*sy) for p in geometry]
+            points = [centre(point) for point in geometry]
+            outline = QPainterPath()
+            head = None
             if isinstance(item, RoiMeasurement):
-                if str(item.kind) == "freehand":
-                    painter.drawPolygon(QPolygonF(points))
-                    continue
-                rect = QRectF(points[0], points[1]).normalized()
-                painter.drawEllipse(rect) if str(item.kind) == "ellipse" else painter.drawRect(rect)
+                if item.kind == "freehand":
+                    outline.addPolygon(QPolygonF(points))
+                    outline.closeSubpath()
+                else:
+                    rect = QRectF(points[0], points[1]).normalized()
+                    if item.kind == "ellipse":
+                        outline.addEllipse(rect)
+                    else:
+                        outline.addRect(rect)
             else:
-                for a, b in zip(points, points[1:]): painter.drawLine(a, b)
+                outline.addPolygon(QPolygonF(points))
                 if getattr(item, "kind", None) == "arrow" and len(points) >= 2:
                     import math
                     a, tip = points[-2:]
@@ -247,9 +311,26 @@ def report_images(pictures):
                     size = max(8., image.width()/45)
                     wings = [QPointF(tip.x()-size*math.cos(angle+d), tip.y()-size*math.sin(angle+d))
                              for d in (-.45, .45)]
+                    head = QPolygonF([tip, *wings])
+            for pen in pens:
+                painter.strokePath(outline, pen)
+                if head is not None:
+                    painter.setPen(pen)
                     painter.setBrush(pen.color())
-                    painter.drawPolygon(QPolygonF([tip, *wings]))
+                    painter.drawPolygon(head)
                     painter.setBrush(Qt.NoBrush)
+            occupied.addPath(outline)
+            if head is not None:
+                occupied.addPolygon(head)
+            if identifier:
+                labels.append((centre(item.points[0]), identifier))
+        gap = max(4, pens[0].widthF() / 2 + 2)
+        for start, identifier in labels:
+            box = _reference_label(start, identifier, painter.fontMetrics(), image, occupied, gap)
+            painter.fillRect(box, edge)
+            painter.setPen(ink)
+            painter.drawText(box, Qt.AlignCenter, identifier)
+            occupied.addRect(box)
         painter.end()
         output.append((caption, image))
     return output
@@ -259,7 +340,7 @@ class MeasurementReportController(QObject):
     _i18n_message = Signal()
     changed = Signal()
     completed = Signal(object, bool, str)
-    previewReady = Signal(bytes, object)
+    previewReady = Signal(bytes, object, object)
     progressChanged = Signal(float)
 
     def __init__(self, workspace, catalog, parent=None):
@@ -287,13 +368,13 @@ class MeasurementReportController(QObject):
     def _preview_saved(self, path):
         self._finish(self._preview_saved_message, False, path)
 
-    @Slot(bytes, object)
-    def _accept_preview(self, data, saved_message=""):
+    @Slot(bytes, object, object)
+    def _accept_preview(self, data, saved_message="", source_guard=None):
         if not self._closed and not self._cancel.is_set():
             from voxplane.i18n.messages import localize
             path = Path(self._settings_controller.exportDirectory) / localize(_msg('text.0396', value1='pdf'))
             self._preview_saved_message = saved_message
-            self._preview.set_pdf(data, suggested_path=path, guard=self._preview_guard)
+            self._preview.set_pdf(data, suggested_path=path, guard=self._preview_guard, source_guard=source_guard)
 
     def _current_study_rows(self, rows):
         view = self.workspace.activeViewport
@@ -434,6 +515,7 @@ class MeasurementReportController(QObject):
         from voxplane.application.series_catalog import SeriesCatalog
         catalog = SeriesCatalog()
         catalog._series_by_uid = self.catalog.snapshot()
+        check_output = self.catalog.check_output_path
         self._cancel = Event()
         self._progress = 0.0
         translations = snapshot()
@@ -443,6 +525,8 @@ class MeasurementReportController(QObject):
         self._result_path = ""
         self.changed.emit()
         def write():
+            from voxplane.core.report_sources import ReportSources
+            original = ReportSources.capture(rows, catalog, self._cancel, check_output)
             evaluate_report_regions(region_jobs, catalog, self._cancel)
             if anonymous and sources:
                 import pydicom
@@ -479,9 +563,10 @@ class MeasurementReportController(QObject):
                 if self._cancel.is_set():
                     raise InterruptedError()
                 if path is None:
-                    self.previewReady.emit(data, saved)
+                    original.verify()
+                    self.previewReady.emit(data, saved, original.verify)
                     return notice
-                atomic_write(path, data)
+                atomic_write(path, data, before_replace=lambda: original.verify(path))
             return saved
         def done(future):
             try: message, error = future.result(), False

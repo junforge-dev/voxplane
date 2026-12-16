@@ -407,6 +407,10 @@ def test_stale_batches_failure_rollback_and_registration_files(qt_app, paired_se
     matrix, pivot = tab.matrix.copy(), tab.pivot.copy()
     path = tmp_path / "registration.json"
     tab.save_registration_to(path)
+    source = ct.instances[0].path
+    original = source.read_bytes()
+    tab.save_registration_to(source)
+    assert source.read_bytes() == original and tab._error
     tab.resetRegistration()
     tab.load_registration_from(path)
     np.testing.assert_array_equal(tab.matrix, matrix)

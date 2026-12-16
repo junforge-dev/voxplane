@@ -54,6 +54,7 @@ ColumnLayout {
     Repeater {
         model: ["pageNumbers", "anonymous", "includeImages"]
         delegate: Components.AppCheckBox {
+            wrapLabel: true
             required property string modelData
             Layout.fillWidth: true
             objectName: "reportOption_" + modelData

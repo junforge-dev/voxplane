@@ -7,6 +7,7 @@ import "../../theme"
 ColumnLayout {
     id: page
     required property var settingsController
+    property Flickable settingsScroll: null
     spacing: 12
     SettingsSection {
         sectionKey: "export-report"
@@ -21,6 +22,7 @@ ColumnLayout {
             columnSpacing: 18
             rowSpacing: 14
             PresetPreview {
+                settingsScroll: reportLayout.columns === 2 ? page.settingsScroll : null
                 Layout.row: reportLayout.columns === 2 ? 0 : 1
                 Layout.column: reportLayout.columns === 2 ? 1 : 0
                 Layout.fillWidth: true

@@ -7,6 +7,7 @@ import "../../theme"
 ColumnLayout {
     id: page
     required property var settingsController
+    property Flickable settingsScroll: null
     spacing: 12
     SettingsSection {
         sectionKey: "export-directory"
@@ -47,6 +48,10 @@ ColumnLayout {
         Layout.fillWidth: true
         title: qsTrId("screenshot.settingsTitle")
         description: qsTrId("preset.defaultsHint")
-        ScreenshotSettingsPage { Layout.fillWidth: true; settingsController: page.settingsController }
+        ScreenshotSettingsPage {
+            Layout.fillWidth: true
+            settingsController: page.settingsController
+            settingsScroll: page.settingsScroll
+        }
     }
 }

@@ -114,6 +114,10 @@ def test_final_press_uses_completed_style_while_remaining_selected(viewport, tmp
         assert geometry.parentItem().property("arrowColor") == QColor("#ff0088")
         # Access the real ShapePath to distinguish selected from editing.
         stem = geometry.findChild(QObject, "annotationStem")
+        outline = geometry.findChild(QObject, "annotationStemOutline")
+        assert outline is not None
+        assert outline.property("strokeWidth") > stem.property("strokeWidth")
+        assert outline.property("strokeColor") != stem.property("strokeColor")
         assert QQmlExpression(QQmlEngine.contextForObject(stem), stem, "strokeStyle === ShapePath.SolidLine").evaluate()[0] is True
     else:
         assert not geometry.property("isDraft") and geometry.property("isSelected")
@@ -152,10 +156,47 @@ def test_final_press_uses_completed_style_while_remaining_selected(viewport, tmp
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("line_width", [1, 1.5, 3, 6])
+def test_outline_preserves_real_draft_gaps_on_matching_background(qt_app, line_width):
+    # Draft visibility matters even if both editing and completed colors
+    # match this part of the image. Test the actual rendered gaps.
+    view = QQuickView()
+    view.setResizeMode(QQuickView.SizeRootObjectToView)
+    view.setColor(QColor("white"))
+    view.resize(408, 100)
+    style = dict(lineWidth=line_width, editingDash=True, completedDash=False,
+                 editingColor="#ffffff", completedColor="#ffffff")
+    view.setInitialProperties(dict(preferences={"measurement": style}, measurement={"type": "length", "label": ""},
+                                   mappedPoints=[QPointF(12, 50.5), QPointF(396, 50.5)],
+                                   isDraft=True, isSelected=False))
+    view.setSource(QUrl.fromLocalFile(str(ROOT / "src/voxplane/qml/sections/center/viewportArea/"
+                                         "measurementLayer/LengthMeasurementItem.qml")))
+    try:
+        assert view.status() == QQuickView.Ready
+        view.show()
+        for draft in (True, False):
+            view.rootObject().setProperty("isDraft", draft)
+            QTest.qWait(90)
+            frame = view.grabWindow()
+            assert not frame.isNull()
+            scale = frame.devicePixelRatio()
+            gaps = [min(frame.pixelColor(x, y).red() for y in range(round(42*scale), round(59*scale))) > 218
+                    for x in range(round(24*scale), round(384*scale))]
+            count = sum(gap and not prev for prev, gap in zip(gaps, gaps[1:]))
+            if draft:
+                assert count == pytest.approx(360 / (6 * line_width), abs=1)
+            else:
+                assert not any(gaps)
+    finally:
+        view.hide()
+        delete(view)
+
+
 @pytest.mark.parametrize("kind", ["length", "arrow", "angle", "rect", "ellipse"])
-def test_thin_diagonal_and_curved_geometry_has_antialiased_pixels(qt_app, tmp_path, kind):
+@pytest.mark.parametrize("ink,background", [("#ffffff", "#000000"), ("#ffffff", "#ffffff"), ("#000000", "#000000")])
+def test_thin_diagonal_and_curved_geometry_has_antialiased_pixels(qt_app, tmp_path, kind, ink, background):
     name = "LengthMeasurementItem" if kind in ("length", "arrow") else "AngleMeasurementItem" if kind == "angle" else "RoiMeasurementItem"
-    properties = dict(preferences={"measurement": {"lineWidth": 1.0, "completedColor": "#ffffff", "annotationColor": "#ffffff"}},
+    properties = dict(preferences={"measurement": {"lineWidth": 1.0, "completedColor": ink, "annotationColor": ink}},
                       measurement={"type": kind, "label": ""}, isDraft=False, isSelected=False)
     if kind in ("rect", "ellipse"):
         properties.update(showMetrics=False, corners=[QPointF(50.25, 40.75), QPointF(350.5, 100.35), QPointF(305.5, 252.65), QPointF(5.25, 193.05)])
@@ -168,7 +209,7 @@ def test_thin_diagonal_and_curved_geometry_has_antialiased_pixels(qt_app, tmp_pa
     warnings = []
     view.engine().warnings.connect(lambda errors: warnings.extend(e.toString() for e in errors))
     view.setResizeMode(QQuickView.SizeRootObjectToView)
-    view.setColor(QColor("#000000"))
+    view.setColor(QColor(background))
     view.resize(400, 300)
     view.setInitialProperties(properties)
     view.setSource(QUrl.fromLocalFile(str(ROOT / "src/voxplane/qml/sections/center/viewportArea/measurementLayer" / (name + ".qml"))))
@@ -179,6 +220,11 @@ def test_thin_diagonal_and_curved_geometry_has_antialiased_pixels(qt_app, tmp_pa
         frame = view.grabWindow()
         assert not frame.isNull()
         gray = [frame.pixelColor(x, y).red() for y in range(frame.height()) for x in range(frame.width())]
+        # A stroke matching the local image intensity must still show its
+        # contour, including curved paths, without recoloring the chosen ink.
+        if ink == background:
+            level = QColor(ink).red()
+            assert sum(abs(v - level) >= 55 for v in gray) > 160, (kind, ink)
         # Without edge coverage these thin strokes have only black/white staircase pixels.
         assert sum(0 < v < 255 for v in gray) > 100, (kind, view.rendererInterface().graphicsApi())
         assert len(set(gray)) > 32

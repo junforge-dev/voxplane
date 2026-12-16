@@ -13,8 +13,9 @@ class ScreenshotPreviewController(QObject):
     changed = Signal()
     saved = Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, check_output=None):
         super().__init__(parent)
+        self._check_output = check_output
         self.clear()
 
     @Property(bool, notify=changed)
@@ -49,10 +50,11 @@ class ScreenshotPreviewController(QObject):
     def save_to(self, path):
         if not self.ready: return False
         try:
-            atomic_write(Path(path), self._data)
+            check = (lambda: self._check_output(path)) if self._check_output else None
+            atomic_write(Path(path), self._data, before_replace=check)
             self.saved.emit(str(Path(path).resolve()))
             return True
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             self._error = str(exc); self.changed.emit()
             return False
 

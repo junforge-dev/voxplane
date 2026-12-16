@@ -7,6 +7,7 @@ from threading import Event
 
 from PySide6.QtCore import QObject, Slot, Signal, QThread
 
+from isotome_core.errors import IsotomeValueError
 from voxplane.core.dicom_scanner import DicomFolderScanner
 from voxplane.core.local_import import LocalImportStore, ImportCancelled, ImportErrorDetail
 from voxplane.core.series_import import merge_import_snapshot
@@ -78,18 +79,28 @@ class DicomScanWorker(QObject):
                     last_progress = now
                     self.progress.emit(processed, len(files), dicom, skipped)
 
+            existing_studies = {s.study_instance_uid for s in self._base_series.values()}
+            deferred = None
             for result in DicomFolderScanner().scan_files(
                 files, folder=Path(self.paths[0]).parent, cancelled=cancelled,
                 snapshot_interval=self.process_report_interval,
-                can_publish=lambda: not self._process_pending.is_set(), progress=report,
+                can_publish=lambda: deferred is None and not self._process_pending.is_set(), progress=report,
                 image_found=image_found,
             ):
+                # Extending an existing study can affect an open reconstruction
+                # or its temporal peers. Only publish the validated final grid,
+                # never a prefix which a later slice might invalidate.
+                if deferred is not None or any(s.study_instance_uid in existing_studies for s in result.series):
+                    deferred = result
+                    continue
                 latest = self._merge_snapshot(result)
                 if not self._process_pending.is_set():
                     # At most one preview waits in the GUI event queue.
                     self._process_pending.set()
                     self.process.emit(latest)
             if not cancelled():
+                if deferred is not None:
+                    latest = self._merge_snapshot(deferred)
                 accepted = [path for path in selected if path in found]
                 self.recent_paths = [str(path) for path in accepted]
                 if accepted:
@@ -98,6 +109,8 @@ class DicomScanWorker(QObject):
             self.finished.emit(latest)
         except ImportCancelled:
             self.finished.emit(latest)
+        except IsotomeValueError as error:
+            self.failed.emit(error_message(error))
         except ImportErrorDetail as error:
             logger.exception("Local import rejected")
             self.failed.emit(error_message(error))

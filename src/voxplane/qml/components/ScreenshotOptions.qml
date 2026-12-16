@@ -80,6 +80,7 @@ ColumnLayout {
     Repeater {
         model: ["measurements", "directions", "scale", "parameters"]
         delegate: AppCheckBox {
+            wrapLabel: true
             required property string modelData
             objectName: modelData === "anonymous" ? "viewportExportAnonymous" : "screenshot-" + modelData
             Layout.fillWidth: true
@@ -90,6 +91,7 @@ ColumnLayout {
     }
     Text { text: qsTrId("screenshot.privacyAndSave"); color: Theme.textPrimary; font.bold: true; Layout.topMargin: 4 }
     AppCheckBox {
+        wrapLabel: true
         objectName: "viewportExportAnonymous"
         Layout.fillWidth: true
         visible: root.showAnonymous
@@ -106,6 +108,7 @@ ColumnLayout {
         font.pixelSize: 12
     }
     AppCheckBox {
+        wrapLabel: true
         objectName: "screenshot-revealAfter"
         Layout.fillWidth: true
         text: qsTrId("screenshot.revealAfter")

@@ -6,7 +6,9 @@ Basic.CheckBox {
     id: control
     // Match a pointer/keyboard activation: update state and emit the action.
     Accessible.onToggleAction: control.click()
-    implicitHeight: Theme.controlHeight
+    property bool wrapLabel: false
+    implicitHeight: wrapLabel ? Math.max(Theme.controlHeight, implicitContentHeight + topPadding + bottomPadding)
+                              : Theme.controlHeight
     spacing: 8
     padding: 4
     hoverEnabled: true
@@ -40,7 +42,8 @@ Basic.CheckBox {
         font.pixelSize: Theme.bodyFontSize
         verticalAlignment: Text.AlignVCenter
         leftPadding: control.indicator.width + control.spacing
-        elide: Text.ElideRight
+        wrapMode: control.wrapLabel ? Text.Wrap : Text.NoWrap
+        elide: control.wrapLabel ? Text.ElideNone : Text.ElideRight
     }
     background: Rectangle {
         radius: Theme.controlRadius

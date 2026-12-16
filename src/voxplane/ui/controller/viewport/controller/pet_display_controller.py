@@ -4,7 +4,14 @@ from math import floor, isfinite, log10
 
 from PySide6.QtCore import QObject, Signal
 
+from voxplane.i18n import message as _msg
 from voxplane.model import PixelValueMeta, WindowLevel
+
+
+def pet_unit_label(meta, option):
+    if option.unit_id == "source" and meta.source_unit:
+        return _msg("pet.sourceUnit", unit=meta.source_unit)
+    return option.label
 
 
 @dataclass(frozen=True)

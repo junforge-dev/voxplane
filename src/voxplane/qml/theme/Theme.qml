@@ -197,6 +197,11 @@ QtObject {
         return completedOverride ?? settings.completedColor ?? measurementPrimary
     }
 
+    function drawingOutline(ink) {
+        const darkInk = 0.213 * ink.r + 0.715 * ink.g + 0.072 * ink.b < 0.45
+        return darkInk ? Qt.rgba(1, 1, 1, 0.78) : Qt.rgba(0, 0, 0, 0.72)
+    }
+
     function drawingLineDashed(settings, editing) {
         return editing ? (settings.editingDash ?? true) : (settings.completedDash ?? false)
     }

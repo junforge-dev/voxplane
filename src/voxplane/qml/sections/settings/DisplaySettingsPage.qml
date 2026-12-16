@@ -234,8 +234,8 @@ Item {
     Component { id: servicesPage; ServiceToolsSettingsPage { settingsController: page.settingsController } }
     Component { id: aiPage; AiSettingsPage { settingsController: page.settingsController } }
     Component { id: roiPage; RoiSettingsPage { settingsController: page.settingsController } }
-    Component { id: reportPage; ReportSettingsPage { settingsController: page.settingsController } }
-    Component { id: exportPage; ExportSettingsPage { settingsController: page.settingsController } }
+    Component { id: reportPage; ReportSettingsPage { settingsController: page.settingsController; settingsScroll: scroll.contentItem } }
+    Component { id: exportPage; ExportSettingsPage { settingsController: page.settingsController; settingsScroll: scroll.contentItem } }
     Component { id: workspacePage; WorkspaceSettingsPage { settingsController: page.settingsController } }
     Component { id: appearancePage; AppearanceSettingsPage { settingsController: page.settingsController } }
     Component { id: updatesPage; UpdateSettingsPage { settingsController: page.settingsController } }

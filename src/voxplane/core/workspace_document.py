@@ -1,7 +1,9 @@
 """Workspace manifests reference original files/archives, never temporary extracts."""
 from voxplane.i18n import message as _msg
 from collections import defaultdict
-from hashlib import file_digest
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import file_digest, sha256
+from isotome_core.source_identity import check_source_revision, file_revision
 from pathlib import Path
 from sys import float_info
 from dataclasses import replace
@@ -38,7 +40,78 @@ def _signature_file_identity(signature):
     return (uid, signature.get("media_storage_sop_instance_uid") or uid, signature.get("content_digest", ""))
 
 
-def _resolve_signature(signature, candidates):
+class SourceDigests:
+    """One content check per physical file per operation, even for multi-frame studies."""
+
+    def __init__(self, previous=None, cancelled=lambda: False):
+        self._previous = previous or {}
+        self._seen = {}
+        self.by_revision = {}
+        self._cancelled = cancelled
+
+    def verify_unchanged(self):
+        # Earlier sources can change while hashing a later one or flushing a
+        # large workspace. Check each physical file only once at publication.
+        for path, revision in self._seen.items():
+            self._check_cancelled()
+            if file_revision(path) != revision:
+                raise ValueError(_msg("results.changedSource"))
+
+    def _check_cancelled(self):
+        if self._cancelled():
+            from voxplane.core.local_import import ImportCancelled
+            raise ImportCancelled(_msg("text.0421"))
+
+    def _read(self, instance):
+        self._check_cancelled()
+        path = instance.path
+        revision = check_source_revision(instance)
+        digest = self._previous.get(revision)
+        if not digest:
+            with path.open("rb") as stream:
+                digest = file_digest(stream, "sha256").hexdigest()
+            if file_revision(path) != revision:
+                raise ValueError(_msg("results.changedSource"))
+        return path, revision, digest
+
+    def prepare(self, instances):
+        # Only parallelize sizeable sets of new physical files. The caller
+        # still validates each frame's scan revision and writes manifest order.
+        pending = {}
+        for item in instances:
+            if item.path not in self._seen and item.source_revision not in self._previous:
+                pending.setdefault(item.path, item)
+        if len(pending) < 32:
+            return
+
+        def read_batch(batch):
+            return [self._read(item) for item in batch]
+
+        # Bound both open files and queued work, including when the input is
+        # a large folder. Only this thread publishes results to the cache.
+        files = list(pending.values())
+        with ThreadPoolExecutor(max_workers=4, thread_name_prefix="workspace-hash") as pool:
+            for start in range(0, len(files), 256):
+                self._check_cancelled()
+                end = min(start + 256, len(files))
+                batches = (files[i:i + 8] for i in range(start, end, 8))
+                for results in pool.map(read_batch, batches):
+                    for path, revision, digest in results:
+                        self.by_revision[revision] = digest
+                        self._seen[path] = revision
+
+    def digest(self, instance):
+        if instance.path in self._seen:
+            self._check_cancelled()
+            revision = check_source_revision(instance, self._seen[instance.path])
+            return self.by_revision[revision]
+        path, revision, digest = self._read(instance)
+        self.by_revision[revision] = digest
+        self._seen[path] = revision
+        return digest
+
+
+def _resolve_signature(signature, candidates, digests):
     # Older documents may omit the file-meta UID and content digest. Compare
     # every candidate for this SOP/frame before accepting a unique match.
     matches = []
@@ -48,15 +121,16 @@ def _resolve_signature(signature, candidates):
             actual.pop("media_storage_sop_instance_uid", None)
         if "content_digest" not in signature:
             actual.pop("content_digest", None)
-        elif not candidate.content_digest:
-            with candidate.path.open("rb") as stream:
-                actual["content_digest"] = file_digest(stream, "sha256").hexdigest()
+        else:
+            actual["content_digest"] = digests.digest(candidate)
         if actual == signature:
             matches.append(candidate)
     return matches[0] if len(matches) == 1 else None
 
 
-def source_manifest(series, store, document_path):
+def source_manifest(series, store, document_path, *, digests=None):
+    if digests is None:
+        digests = SourceDigests()
     instances = {i.frame_identity: i for group in (series, *series.phases) for i in group.instances}
     paths = {store.source_for(i.path) for i in instances.values()}
     sources = []
@@ -67,8 +141,10 @@ def source_manifest(series, store, document_path):
         except ValueError:
             pass
         sources.append({"path": str(source), "relative": relative})
+    digests.prepare(instances.values())
     result = {"uid": series.series_instance_uid, "sources": sources,
-              "instances": [instance_signature(i) for i in instances.values()]}
+              "instances": [dict(instance_signature(i), content_digest=digests.digest(i))
+                            for i in instances.values()]}
     if series.phases:
         indexes = {identity: index for index, identity in enumerate(instances)}
         result["phases"] = [{"identifier": phase.phase_identifier,
@@ -98,11 +174,15 @@ def _validate_phase_manifest(record):
         raise ValueError(_msg('text.0215'))
 
 
+def read_document_version(path):
+    """The returned digest identifies the exact bytes parsed by this load."""
+    with Path(path).open("rb") as stream:
+        data = stream.read(MAX_DOCUMENT_BYTES + 1)
+    return validate_document(loads(data)), sha256(data).digest()
+
+
 def read_document(path):
-    path = Path(path)
-    if path.stat().st_size > MAX_DOCUMENT_BYTES:
-        raise ValueError(_msg('text.0127'))
-    return validate_document(loads(path.read_bytes()))
+    return read_document_version(path)[0]
 
 
 def validate_document(document):
@@ -301,6 +381,11 @@ def _validate_tab(tab):
                     raise ValueError("Invalid independent source")
             except (KeyError, TypeError, ValueError):
                 raise ValueError(_msg('text.0222')) from None
+        if (grid := state.get("sliceGrid")) is not None:
+            from voxplane.model.dicom_core import MprGridSpec
+            if (not isinstance(grid, MprGridSpec) or type(grid.rows) is not int or type(grid.columns) is not int
+                    or max(grid.rows, grid.columns) > 1024):
+                raise ValueError(_msg('text.0222'))
         if state.get("sliceFrame") is not None and not isinstance(state["sliceFrame"], MprFrame):
             raise ValueError(_msg('text.0222'))
         from voxplane.core.analysis_records import validate_analysis_records
@@ -322,6 +407,25 @@ def _validate_tab(tab):
         sources = state.get("sources", {})
         if not isinstance(sources, dict) or any(not isinstance(v, dict) for v in sources.values()):
             raise ValueError(_msg('text.0225'))
+        planes = state.get("annotationPlanes", {})
+        if not isinstance(planes, dict):
+            raise ValueError(_msg("text.0225"))
+        for key, plane in planes.items():
+            from voxplane.ui.measurement_source import restore_request
+            try:
+                if (not isinstance(plane, dict) or plane.get("kind") != "mpr" or plane.get("cpr")
+                        or key not in state.get("annotations", {})):
+                    raise ValueError
+                request = restore_request(plane, "validate")
+                if (request.series_uid not in tab["series"] or not isinstance(request.mpr_frame, MprFrame)
+                        or not isinstance(plane.get("pixelFingerprint"), str) or len(plane["pixelFingerprint"]) != 32):
+                    raise ValueError
+            except (KeyError, TypeError, ValueError):
+                raise ValueError(_msg("text.0225")) from None
+        pixels = state.get("annotationPixels", {})
+        if (not isinstance(pixels, dict) or any(not isinstance(v, str) or len(v) != 32
+                or not all(c in "0123456789abcdef" for c in v) for v in pixels.values())):
+            raise ValueError(_msg('text.0225'))
         from voxplane.ui.measurement_source import validate_cpr_source
         for source in sources.values():
             metadata = validate_cpr_source(source)
@@ -336,7 +440,10 @@ def _validate_tab(tab):
                 raise ValueError(_msg('text.0225'))
 
 
-def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=lambda: False, progress=lambda text: None):
+def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=lambda: False,
+                           progress=lambda text: None, digests=None):
+    if digests is None:
+        digests = SourceDigests(cancelled=cancelled)
     paths = set(map(Path, extra_paths))
     for record in document["series"]:
         for source in record["sources"]:
@@ -370,8 +477,10 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         candidates = defaultdict(list)
         for instance in current.values():
             candidates[instance.sop_instance_uid, instance.frame_index].append(instance)
-        resolved = [_resolve_signature(sig, candidates[sig["sop_instance_uid"], sig.get("frame_index")])
-                    for sig in record["instances"]]
+        groups = [(sig, candidates[sig["sop_instance_uid"], sig.get("frame_index")])
+                  for sig in record["instances"]]
+        digests.prepare(item for sig, group in groups if "content_digest" in sig for item in group)
+        resolved = [_resolve_signature(sig, group, digests) for sig, group in groups]
         if series is None or any(instance is None for instance in resolved):
             missing.append(record["uid"])
             continue
@@ -402,5 +511,6 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             if identities(phases) != identities(record.phases):
                 raise ValueError(_msg('results.changedSource'))
             series[index] = replace(record, phases=phases)
+    digests.verify_unchanged()
     file_count = len({i.path for i in all_instances.values()})
     return DicomFolderScanSnapshot(Path(path).parent, len(files), file_count, 0, series), missing

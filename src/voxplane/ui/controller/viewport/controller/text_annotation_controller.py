@@ -40,6 +40,10 @@ class TextAnnotationController(QObject):
         self._annotations: dict[str, TextAnnotation] = {}
         self._current_slice: int | None = None
         self._frame_key: tuple | None = None
+        self._pixel_fingerprint = ""
+        self._source_pixels: dict[str, str] = {}
+        self._plane_source = {}
+        self._plane_sources: dict[str, dict] = {}
         self._selected_id = ""
         self._draft_id = ""
         self._text = _msg('text.0307')
@@ -59,7 +63,8 @@ class TextAnnotationController(QObject):
             self.editorChanged.emit()
         self.annotationsChanged.emit()
 
-    def set_frame(self, series_uid: str, frame: FrameDisplayMeta, *, source_context: tuple = ()) -> None:
+    def set_frame(self, series_uid: str, frame: FrameDisplayMeta, *, source_context: tuple = (),
+                  pixel_fingerprint: str = "", plane_source=None) -> None:
         geometry = frame.geometry
         pose = (
             geometry.pixel_spacing.row,
@@ -84,12 +89,60 @@ class TextAnnotationController(QObject):
         # Preserve the existing key for ordinary 2D workspace annotations.
         if source_context:
             frame_key += (source_context,)
-        if frame_key == self._frame_key and frame.slice_index == self._current_slice:
+        self._plane_source = plane_source or {}
+        if (frame_key == self._frame_key and frame.slice_index == self._current_slice
+                and pixel_fingerprint == self._pixel_fingerprint):
             return
         self.cancelDraft()
+        self._pixel_fingerprint = pixel_fingerprint
         self._frame_key = frame_key
         self.set_current_slice(frame.slice_index)
         self.clearSelection()
+        self.annotationsChanged.emit()
+
+    def source_pixels(self, annotation_id):
+        return self._source_pixels.get(annotation_id)
+
+    def plane_source(self, annotation_id):
+        return self._plane_sources.get(annotation_id, {})
+
+    def _matches(self, annotation):
+        expected = self.source_pixels(annotation.annotation_id)
+        source = self.plane_source(annotation.annotation_id)
+        if source.get("checkPlane"):
+            expected = source["pixelFingerprint"]
+            return (annotation.frame_key == self._frame_key
+                    and self._plane_source.get("pixelFingerprint") == expected)
+        return (annotation.frame_key == self._frame_key
+                and (expected is None or expected == self._pixel_fingerprint))
+
+    def _add(self, annotation):
+        self._annotations[annotation.annotation_id] = annotation
+        if self._plane_source:
+            self._plane_sources[annotation.annotation_id] = self._plane_source
+        if self._pixel_fingerprint:
+            self._source_pixels[annotation.annotation_id] = self._pixel_fingerprint
+
+    def _remove(self, annotation_id):
+        self._annotations.pop(annotation_id, None)
+        self._source_pixels.pop(annotation_id, None)
+        self._plane_sources.pop(annotation_id, None)
+
+    def persistent_state(self):
+        # Released readers validate the exact fields of each TextAnnotation.
+        # Store the optional proof alongside the annotations in the view.
+        saved = {k: v for k, v in self._annotations.items() if k != self._draft_id}
+        pixels = {k: v for k, v in self._source_pixels.items() if k in saved}
+        planes = {k: v for k, v in self._plane_sources.items() if k in saved}
+        return dict(annotations=saved, **({"annotationPixels": pixels} if pixels else {}),
+                    **({"annotationPlanes": planes} if planes else {}))
+
+    def restore_state(self, record):
+        self.cancelDraft()
+        self.clearSelection()
+        self._annotations = dict(record.get("annotations", {}))
+        self._source_pixels = dict(record.get("annotationPixels", {}))
+        self._plane_sources = dict(record.get("annotationPlanes", {}))
         self.annotationsChanged.emit()
 
     @Property('QVariantList', notify=annotationsChanged)
@@ -113,7 +166,7 @@ class TextAnnotationController(QObject):
             }
             for annotation in self._annotations.values()
             if annotation.slice_index == self._current_slice
-            and annotation.frame_key == self._frame_key
+            and self._matches(annotation)
         ]
 
     @Property(str, notify=editorChanged)
@@ -238,14 +291,14 @@ class TextAnnotationController(QObject):
             frame_key=self._frame_key,
             follows_default_color=self._follows_default_color,
         )
-        self._annotations[annotation.annotation_id] = annotation
+        self._add(annotation)
         self._selected_id = annotation.annotation_id
         self.annotationsChanged.emit()
         self.selectionChanged.emit()
 
     def selected_copy(self) -> dict | None:
         annotation = self._annotations.get(self._selected_id)
-        if (self._draft_id or annotation is None or annotation.frame_key != self._frame_key
+        if (self._draft_id or annotation is None or not self._matches(annotation)
                 or annotation.slice_index != self._current_slice):
             return None
         return {"kind": "text", "points": [[annotation.tail_column, annotation.tail_row],
@@ -260,7 +313,7 @@ class TextAnnotationController(QObject):
             return ""
         annotation = TextAnnotation(str(uuid4()), self._current_slice, tail_column, tail_row,
             head_column, head_row, payload["text"], payload["color"], payload["fontSize"], self._frame_key)
-        self._annotations[annotation.annotation_id] = annotation
+        self._add(annotation)
         self.selectAnnotation(annotation.annotation_id)
         self.annotationsChanged.emit()
         return annotation.annotation_id
@@ -298,7 +351,7 @@ class TextAnnotationController(QObject):
             frame_key=self._frame_key,
             follows_default_color=self._follows_default_color,
         )
-        self._annotations[annotation.annotation_id] = annotation
+        self._add(annotation)
         self._draft_id = annotation.annotation_id
         self._selected_id = annotation.annotation_id
         self.annotationsChanged.emit()
@@ -337,7 +390,7 @@ class TextAnnotationController(QObject):
             annotation.head_row - annotation.tail_row,
         )
         if arrow_length < 0.5:
-            del self._annotations[annotation.annotation_id]
+            self._remove(annotation.annotation_id)
             self._selected_id = ""
             self.selectionChanged.emit()
         self.annotationsChanged.emit()
@@ -347,7 +400,7 @@ class TextAnnotationController(QObject):
             return
         draft_id = self._draft_id
         self._draft_id = ""
-        self._annotations.pop(draft_id, None)
+        self._remove(draft_id)
         if self._selected_id == draft_id:
             self._selected_id = ""
             self.selectionChanged.emit()
@@ -368,7 +421,7 @@ class TextAnnotationController(QObject):
         for annotation in self._annotations.values():
             if (
                 annotation.slice_index != self._current_slice
-                or annotation.frame_key != self._frame_key
+                or not self._matches(annotation)
                 or annotation.annotation_id == self._draft_id
             ):
                 continue
@@ -393,7 +446,7 @@ class TextAnnotationController(QObject):
         if (
             annotation is None
             or annotation.slice_index != self._current_slice
-            or annotation.frame_key != self._frame_key
+            or not self._matches(annotation)
         ):
             return
         selection_changed = annotation_id != self._selected_id
@@ -427,7 +480,7 @@ class TextAnnotationController(QObject):
             return
         if self._draft_id == self._selected_id:
             self._draft_id = ""
-        del self._annotations[self._selected_id]
+        self._remove(self._selected_id)
         self._selected_id = ""
         self.annotationsChanged.emit()
         self.selectionChanged.emit()
@@ -437,6 +490,8 @@ class TextAnnotationController(QObject):
         if not self._annotations:
             return
         self._annotations.clear()
+        self._source_pixels.clear()
+        self._plane_sources.clear()
         self._selected_id = ""
         self._draft_id = ""
         self.annotationsChanged.emit()

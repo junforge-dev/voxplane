@@ -47,9 +47,12 @@ class PanelController(QObject):
     fusionDialogChanged = Signal()
 
     # parent=self 是 Qt 的对象所有权关系，不是业务上的“父子 Controller 调用关系”。
-    def __init__(self, parent=None, series_catalog=None, *, image_provider=None, import_blocker=None, favorite_path=None, recent_path=None) -> None:
+    def __init__(self, parent=None, series_catalog=None, *, image_provider=None, import_blocker=None,
+                 favorite_path=None, recent_path=None, prepare_refresh=None) -> None:
         super().__init__(parent)
         self._import_blocker = import_blocker or (lambda: "")
+        self._prepare_refresh = prepare_refresh
+        self._refresh_error = ""
         from .favorite_directories_controller import FavoriteDirectoriesController
         self._favorite_directories = FavoriteDirectoriesController(self, favorite_path)
         from .recent_image_paths_controller import RecentImagePathsController
@@ -61,13 +64,16 @@ class PanelController(QObject):
         self._scanning = False
         self._status_message = ""
         self._import_error = False
+        self._import_conflict = False
         self._import_task_open = False
         self._import_progress = -1.0
         self._import_outcome = 'review'
         self._import_restored_series = False
         self._progress_delay = QTimer(self)
         self._progress_delay.setSingleShot(True)
-        self._progress_delay.setInterval(300)
+        # Inline progress and cancellation are immediately available. Creating
+        # and tearing down a native dialog can stall short folder imports.
+        self._progress_delay.setInterval(900)
         self._progress_delay.timeout.connect(self._show_import_task)
         self._last_import_paths = []
         self._last_import_directory = self._recent_image_paths.last_directory
@@ -129,6 +135,7 @@ class PanelController(QObject):
         if self._import_task_open:
             self.closeImportTask()
         self._last_import_snapshot = None
+        self._refresh_error = ""
         self._import_outcome = 'review'
         self._import_restored_series = False
         self._last_import_paths = list(paths)
@@ -188,6 +195,10 @@ class PanelController(QObject):
         if self._closing or result is None: return
         self._last_import_snapshot = result
         try:
+            # A partial scan may not yet form a regular grid. Do not
+            # publish it or fail the whole scan until the final snapshot.
+            if self.update_series_session(result) is False:
+                return
             requested = result.incoming_series_uids
             if requested is None:
                 requested = {s.series_instance_uid for s in result.series}
@@ -199,7 +210,6 @@ class PanelController(QObject):
             visible = set(self._scan_series_record) | requested
             self._update_series_record(replace(result, series=[s for s in result.series
                                        if s.series_instance_uid in visible]))
-            self.update_series_session(result)
         finally:
             if self._scan_worker:
                 self._scan_worker.acknowledge_process()
@@ -242,9 +252,21 @@ class PanelController(QObject):
     def update_series_session(self, dicom_scan_snapshot:DicomFolderScanSnapshot):
         changed = [s for s in dicom_scan_snapshot.series
                    if self._series_catalog.get_series(s.series_instance_uid) is not s]
-        self._series_catalog.update(dicom_scan_snapshot)
+        replacements = [(previous, series) for series in changed
+                        if (previous := self._series_catalog.get_series(series.series_instance_uid)) is not None]
+        self._refresh_error = ""
+        try:
+            apply = self._prepare_refresh(replacements) if replacements and self._prepare_refresh else None
+        except ValueError as exc:
+            self._refresh_error = error_message(exc)
+            return False
+        self._series_catalog.update(dicom_scan_snapshot,
+                                    archives=tuple(self._import_store._archive_sources.values()))
+        if apply:
+            apply()
         if changed:
             self.seriesChanged.emit(changed)
+        return True
 
 
     @Slot(object)
@@ -258,6 +280,8 @@ class PanelController(QObject):
             self._set_status(_msg('text.0474'))
             if not self._import_restored_series and (final is None or final.dicom_file_count == final.existing_file_count):
                 self._import_outcome = 'complete'
+        elif self._refresh_error:
+            self._set_status(self._refresh_error, True, conflict=True)
         elif final is None or not final.dicom_file_count:
             self._set_status(_msg('text.0475'), True)
         else:
@@ -298,9 +322,13 @@ class PanelController(QObject):
     @Property(bool, notify=statusMessageChanged)
     def importError(self): return self._import_error
 
+    @Property(bool, notify=statusMessageChanged)
+    def importConflict(self): return self._import_conflict
+
     @Slot(object)
-    def _set_status(self, message, error=False):
+    def _set_status(self, message, error=False, *, conflict=False):
         if self._closing: return
+        self._import_conflict = conflict
         self._status_message, self._import_error = message, error
         self.statusMessageChanged.emit()
 
@@ -727,9 +755,13 @@ class PanelController(QObject):
                      any(i.series_instance_uid in sources for i in s.instances)}
         if sources is None and snapshot.incoming_series_uids is not None:
             requested = snapshot.incoming_series_uids
+        if self.update_series_session(snapshot) is False:
+            self._last_import_paths = []
+            self._set_status(self._refresh_error, True, conflict=True)
+            self._show_import_task()
+            return self._refresh_error
         if sources is None:
             self._removed_series_uids.difference_update(requested)
-        self.update_series_session(snapshot)
         # Rebuilt phase peers update the catalog, but only already-visible or
         # explicitly requested sources belong in the sidebar.
         visible = set(self._scan_series_record) | requested

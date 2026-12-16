@@ -20,6 +20,7 @@ class ReportPreviewController(QObject):
         super().__init__(parent)
         self._suggested_path = ''
         self._guard = None
+        self._source_guard = None
         self._data = b''
         self._temporary = None
         self._pages = []
@@ -38,6 +39,7 @@ class ReportPreviewController(QObject):
     def clear(self):
         self._suggested_path = ''
         self._guard = None
+        self._source_guard = None
         self._data = b''
         self._pages = []
         if self._temporary:
@@ -46,7 +48,7 @@ class ReportPreviewController(QObject):
         self._error = ''
         self.changed.emit()
 
-    def set_pdf(self, data, *, suggested_path=None, guard=None):
+    def set_pdf(self, data, *, suggested_path=None, guard=None, source_guard=None):
         self.clear()
         self._suggested_path = str(suggested_path or localize(_msg('text.0396', value1='pdf')))
         document = QPdfDocument(self)
@@ -79,6 +81,7 @@ class ReportPreviewController(QObject):
                 document.close()
                 delete(document)
             self._guard = guard
+            self._source_guard = source_guard
             self._data = bytes(data)
             self.changed.emit()
             return True
@@ -93,7 +96,10 @@ class ReportPreviewController(QObject):
         try:
             if self._guard:
                 self._guard()
-            atomic_write(Path(path), self._data)
+            if self._source_guard:
+                atomic_write(Path(path), self._data, before_replace=lambda: self._source_guard(path))
+            else:
+                atomic_write(Path(path), self._data)
         except ValueError as exc:
             from voxplane.i18n import error_message
             self._error = localize(error_message(exc))

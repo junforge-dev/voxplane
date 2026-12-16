@@ -320,10 +320,10 @@ def test_recovery_snapshot_status_and_edits_during_save(qt_app, tmp_path, monkey
     manager._autosave.stop()
     original_write = module.atomic_write
     entered, release = Event(), Event()
-    def delayed(path, data):
+    def delayed(path, data, **kwargs):
         entered.set()
         assert release.wait(5)
-        original_write(path, data)
+        original_write(path, data, **kwargs)
     monkeypatch.setattr(module, 'atomic_write', delayed)
     try:
         assert manager.workspaceName == '临时工作区'
@@ -345,7 +345,7 @@ def test_recovery_snapshot_status_and_edits_during_save(qt_app, tmp_path, monkey
         assert manager.recoveryPath == str(tmp_path / 'workspace-recovery.voxworkspace')
         assert read_document(manager.recoveryPath)['tabs']
         good = Path(manager.recoveryPath).read_bytes()
-        def fail(*args): raise OSError('磁盘空间不足')
+        def fail(*args, **kwargs): raise OSError('磁盘空间不足')
         monkeypatch.setattr(module, 'atomic_write', fail)
         manager.mark_dirty(); manager._save_recovery()
         wait_until(lambda: not manager.busy)

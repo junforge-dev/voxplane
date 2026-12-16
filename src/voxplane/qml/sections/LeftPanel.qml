@@ -109,6 +109,7 @@ Rectangle {
 
         required property var actionData
         readonly property bool isFileAction: actionData.type === "file"
+        readonly property bool cancellingAvailable: isFileAction && leftPanel.panelController.scanning
         readonly property bool isPacsAction: actionData.type === "pacs"
 
         Layout.fillWidth: true
@@ -122,16 +123,16 @@ Rectangle {
             buttonObjectName: isFileAction
                 ? "sidebarOpenFolder"
                 : isPacsAction ? "sidebarPacs" : "openView-" + actionData.type
-            label: isFileAction && leftPanel.panelController.scanning ? qsTrId("text.0620") : actionData.label
+            label: cancellingAvailable ? qsTrId("text.0620") : actionData.label
             showLabel: leftPanel.showNavigationLabels
-            shortLabel: actionData.shortLabel
+            shortLabel: cancellingAvailable ? qsTrId("toolbar.cancel") : actionData.shortLabel
             iconSize: Theme.navigationIconSize
             hoverWhenDisabled: true
             checked: (isFileAction || isPacsAction) && leftPanel.activeSource === actionData.type
             segmented: isFileAction || isPacsAction
             normalIconColor: segmented ? Theme.folderAccent : Theme.iconDefault
             disabledIconColor: normalIconColor
-            iconName: actionData.icon
+            iconName: cancellingAvailable ? "close" : actionData.icon
             readonly property string viewError: leftPanel.panelController.activeMrViewErrors[actionData.type] ?? ""
             fixedShortcutAction: isFileAction && !leftPanel.panelController.scanning ? "open" : ""
             shortcutAction: "open-view-" + actionData.type
@@ -168,6 +169,19 @@ Rectangle {
         }
 
 
+    }
+
+    Components.AppProgressBar {
+        objectName: "sidebarImportProgress"
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: 3
+        z: 1
+        visible: leftPanel.panelController.scanning && !leftPanel.panelController.importTaskOpen
+        indeterminate: leftPanel.panelController.importProgress < 0
+        value: Math.max(0, leftPanel.panelController.importProgress)
+        Accessible.name: qsTrId("text.0917")
     }
 
     CompactSeriesRail {
@@ -359,6 +373,7 @@ Rectangle {
                 }
                 Accessible.role: Accessible.Button
                 Accessible.name: modelData.label + (modelData.subtitle ? " · " + modelData.subtitle : "")
+                                 + (isSeries ? " · " + modelData.countLabel : "")
                 Accessible.focusable: true
                 Accessible.checkable: isSeries
                 Accessible.checked: selected
@@ -423,9 +438,11 @@ Rectangle {
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 5
+                        Layout.minimumWidth: 0
+                        spacing: 2
                         Text {
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 0
                             text: entry.modelData.label
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
@@ -451,20 +468,30 @@ Rectangle {
                             Text {
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
-                                text: entry.modelData.seriesNumber >= 0 ? "Series " + entry.modelData.seriesNumber : ""
+                                text: entry.modelData.seriesNumber >= 0 ? "#" + entry.modelData.seriesNumber : ""
                                 textFormat: Text.PlainText
                                 elide: Text.ElideRight
                                 font.pixelSize: 10
                                 color: Theme.textMuted
                             }
                         }
-                    }
-                    Text {
-                        visible: entry.isSeries
-                        objectName: "seriesCount-" + entry.modelData.seriesInstanceUid
-                        text: entry.modelData.countLabel
-                        color: entry.selected ? Theme.textSecondary : Theme.textMuted
-                        font.pixelSize: 12
+                        Item {
+                            visible: entry.isSeries
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.ceil(fullCount.height)
+                            TextMetrics { id: fullCount; font.pixelSize: 11; text: entry.modelData.countLabel }
+                            Text {
+                                anchors.fill: parent
+                                objectName: "seriesCount-" + entry.modelData.seriesInstanceUid
+                                text: fullCount.advanceWidth <= parent.width ? entry.modelData.countLabel : entry.modelData.shortCountLabel
+                                Accessible.name: entry.modelData.countLabel
+                                color: entry.selected ? Theme.textSecondary : Theme.textMuted
+                                font.pixelSize: 11
+                                fontSizeMode: Text.HorizontalFit
+                                minimumPixelSize: 10
+                                elide: Text.ElideRight
+                            }
+                        }
                     }
                 }
 
@@ -511,6 +538,7 @@ Rectangle {
                     requested: mouse.containsMouse
                     delay: 900
                     text: entry.modelData.label + (entry.modelData.subtitle ? "\n" + entry.modelData.subtitle : "")
+                          + (entry.isSeries ? "\n" + entry.modelData.countLabel : "")
                 }
             }
 

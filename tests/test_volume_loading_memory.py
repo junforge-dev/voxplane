@@ -106,6 +106,10 @@ def test_interrupted_rebuild_keeps_last_complete_volume(tmp_path, monkeypatch, s
     path = series.instances[0].path
     stat = path.stat()
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+    # A changed source now needs a fresh scan before any decoding is allowed.
+    from voxplane.core.dicom_scanner import DicomFolderScanner
+    series = next(DicomFolderScanner().scan_files(
+        [i.path for i in series.instances], folder=tmp_path, can_publish=lambda: False)).series[0]
     read = DicomLoader.read_frame
     event = Event()
     reads = 0

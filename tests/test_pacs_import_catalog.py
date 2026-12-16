@@ -196,3 +196,40 @@ def test_pacs_sequential_first_import_links_cross_series_phases(importing_app):
         assert not pacs.isError, pacs.message
     assert set(panel._scan_series_record) == {r.series_instance_uid for r in records}
     assert all(r.phase_identifiers == (0, 1, 2) for r in panel._scan_series_record.values())
+
+
+def test_downloaded_copy_refreshes_active_mpr_without_moving_a_measurement(importing_app):
+    from test_workspace_persistence import draw_length
+    app, records, _, _ = importing_app
+    ws = app.workspaceController
+    uid = records[0].series_instance_uid
+    ws.createTab(uid, "MPR", "mpr")
+    tab, view = ws.activeTab, ws.activeViewport
+    wait_until(lambda: view.loadState == "ready" and not tab._active_mpr_requests)
+    marker = draw_length(view)
+    measure = view.measurementController
+    original = measure.frame_for(marker)
+    app.pacsController.importSelected()
+    wait_until(lambda: not app.pacsController.busy and not tab._active_mpr_requests)
+    assert not app.pacsController.isError and not app.panelController.importError
+    copied = app._series_catalog.get_series(uid).instances
+    assert all(item.path.parent.parent == app.pacsController._import_root for item in copied)
+    assert measure.frame_for(marker) == original and measure._visible(measure._measurements[marker])
+
+
+def test_rejected_pacs_refresh_never_announces_success_or_leaves_new_files(importing_app, monkeypatch):
+    from voxplane.i18n import message
+    app, records, _, _ = importing_app
+    panel, pacs = app.panelController, app.pacsController
+    prior = app._series_catalog.snapshot()
+    def reject(_):
+        raise ValueError(message("import.keepReconstruction"))
+    monkeypatch.setattr(panel, "_prepare_refresh", reject)
+    imported = []
+    pacs.imported.connect(imported.append)
+    pacs.importSelected()
+    wait_until(lambda: not pacs.busy)
+    assert pacs.isError and pacs.message == message("import.keepReconstruction")
+    assert pacs.selectedCount and not imported
+    assert not list(pacs._import_root.iterdir())
+    assert app._series_catalog.snapshot() == prior

@@ -20,23 +20,36 @@ Item {
     }
     readonly property real barPixels: lengthMm * pixelsPerMm
     visible: options.enabled !== false && lengthMm > 0
-    readonly property real inkWidth: Math.max(barPixels, scaleText.implicitWidth)
-    readonly property rect inkRect: Qt.rect((width - inkWidth)/2, scaleText.y, inkWidth, height - scaleText.y + 4)
+    readonly property color ink: options.color ?? Theme.scaleText
+    readonly property color outline: ink.r * 0.299 + ink.g * 0.587 + ink.b * 0.114 < 0.5
+                                     ? Theme.overlayLightOutline : Theme.scaleOutline
+    readonly property real inkWidth: Math.max(barPixels, scaleText.implicitWidth) + 2
+    readonly property rect inkRect: Qt.rect((width - inkWidth)/2, scaleText.y - 1, inkWidth, height - scaleText.y + 6)
     readonly property var occupiedRegions: visible ? [inkRect] : []
     property var reservedRegions: []
     readonly property bool overlapsLabels: reservedRegions.some(r =>
         x + inkRect.x < r.x + r.width && x + inkRect.x + inkRect.width > r.x
         && y + inkRect.y < r.y + r.height && y + inkRect.y + inkRect.height > r.y)
     height: 28
-    Rectangle {
+    // Keep the physical length on the foreground stroke, independent of
+    // the contrasting edge over high- or low-intensity image content.
+    component Stroke: Rectangle {
+        color: root.ink
+        Rectangle {
+            z: -1
+            anchors.fill: parent
+            anchors.margins: -1
+            color: root.outline
+        }
+    }
+    Stroke {
         id: line
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         width: root.barPixels
         height: 1
-        color: root.options.color ?? Theme.scaleText
-        Rectangle { width: 1; height: 7; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; color: line.color }
-        Rectangle { width: 1; height: 7; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; color: line.color }
+        Stroke { width: 1; height: 7; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter }
+        Stroke { width: 1; height: 7; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter }
     }
     Text {
         id: scaleText
@@ -48,6 +61,6 @@ Item {
         color: line.color
         font.pixelSize: 11
         style: Text.Outline
-        styleColor: Theme.scaleOutline
+        styleColor: root.outline
     }
 }

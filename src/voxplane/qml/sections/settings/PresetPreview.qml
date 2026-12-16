@@ -10,6 +10,22 @@ Rectangle {
     id: root
     required property var settingsController
     required property string kind
+    // Only side-by-side pages opt in. Leave the layout's natural height
+    // unchanged and never cover the section below the options.
+    property Flickable settingsScroll: null
+    transform: Translate {
+        y: {
+            const view = root.settingsScroll
+            const grid = root.parent
+            if (!view || !grid || root.height + 12 > view.height || root.collapsed)
+                return 0
+            const remaining = grid.height - root.height - root.y
+            if (remaining <= 0)
+                return 0
+            const origin = grid.mapToItem(view.contentItem, 0, root.y).y
+            return Math.min(remaining, Math.max(0, view.contentY + 6 - origin))
+        }
+    }
     readonly property var controller: settingsController.createPresetPreview(root, kind)
     property int pageIndex: 0
     readonly property bool ready: previewImage.status === Image.Ready

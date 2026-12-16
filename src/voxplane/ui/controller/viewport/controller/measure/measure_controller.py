@@ -211,10 +211,31 @@ class MeasurementController(QObject):
         self._visible_slice = index
         self.measurementsChanged.emit()
 
-    def _visible(self, measurement: Measurement) -> bool:
-        return (self.source_valid and not self.presentation(measurement.measurement_id)["hidden"]
+    def matches_frame_pixels(self, measurement_id: str) -> bool:
+        # A local rename can retain the file ID, dimensions, SOP and even
+        # mtime. Results made on a different set of pixels must stay hidden.
+        source = self._sources.get(measurement_id, {})
+        if source.get("kind") == "mpr" and source.get("checkPlane"):
+            return bool(source.get("pixelFingerprint") and
+                        self.current_source.get("pixelFingerprint") == source["pixelFingerprint"])
+        if source.get("kind") != "stack" or not source.get("pixelFingerprint"):
+            return True
+        current = self.current_source
+        # Old workspaces only recorded the displayed domain, so require that
+        # same domain until it can be verified against the current frame.
+        key = "sourcePixelFingerprint" if source.get("sourcePixelFingerprint") else "pixelFingerprint"
+        return (current.get(key) == source[key]
+                and current.get("frameIndex") == source.get("frameIndex", current.get("frameIndex")))
+
+    def _on_current_frame(self, measurement: Measurement) -> bool:
+        return (self.source_valid
                 and (self._visible_slice is None or measurement.slice_index == self._visible_slice)
-                and self._measurement_frames.get(measurement.measurement_id) == self._frame_key)
+                and self._measurement_frames.get(measurement.measurement_id) == self._frame_key
+                and self.matches_frame_pixels(measurement.measurement_id))
+
+    def _visible(self, measurement: Measurement) -> bool:
+        return (self._on_current_frame(measurement)
+                and not self.presentation(measurement.measurement_id)["hidden"])
 
     @property
     def frame_key(self) -> tuple | None:
@@ -831,7 +852,21 @@ class MeasurementController(QObject):
         if pixels is None:
             return
         changed = False
-        for measurement in self.visible_measurements:
+        for measurement in self._measurements.values():
+            # Hidden measurements remain in reports and can be shown again.
+            if not self._on_current_frame(measurement):
+                continue
+            mid = measurement.measurement_id
+            old = self._sources.get(mid, {})
+            current = self.current_source
+            if current.get("sourcePixelFingerprint") and old.get("pixelFingerprint"):
+                # Rebind only after the native plane and calibration matched.
+                # Window adjustments alone must not become measurement edits.
+                previous_unit = old.get("parameters", {}).get("value_unit")
+                if (old["pixelFingerprint"] != current["pixelFingerprint"]
+                        or previous_unit != current["parameters"].get("value_unit")):
+                    self._sources[mid] = dict(current)
+                    changed = True
             if isinstance(measurement, LengthMeasurement) and measurement.kind == MeasurementKind.CURVE:
                 from voxplane.core.curve_geometry import curve_length_mm
                 spacing = frame.geometry.pixel_spacing

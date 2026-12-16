@@ -20,8 +20,10 @@ ColumnLayout {
                 chooser.currentIndex = 0
         }
     }
-    RowLayout {
+    GridLayout {
+        id: existingRow
         visible: root.entries.length > 0
+        columns: width >= deleteButton.implicitWidth + columnSpacing + 154 ? 2 : 1
         Layout.fillWidth: true
         Components.AppComboBox {
             id: chooser
@@ -32,6 +34,8 @@ ColumnLayout {
             onActivated: if (root.chosen) root.selected(JSON.parse(JSON.stringify(root.chosen.options)))
         }
         Components.AppButton {
+            id: deleteButton
+            Layout.fillWidth: existingRow.columns === 1
             objectName: root.kind + "DeletePreset"
             text: qsTrId("preset.delete")
             enabled: !!root.chosen
@@ -41,8 +45,13 @@ ColumnLayout {
             }))
         }
     }
-    RowLayout {
+    GridLayout {
+        id: presetRow
         Layout.fillWidth: true
+        FontMetrics { id: metrics; font: nameField.font }
+        readonly property real nameWidth: Math.max(110, Math.ceil(metrics.advanceWidth(nameField.placeholderText))
+            + nameField.leftPadding + nameField.rightPadding + 4)
+        columns: width >= saveButton.implicitWidth + columnSpacing + nameWidth ? 2 : 1
         Components.AppTextField {
             id: nameField
             objectName: root.kind + "PresetName"
@@ -52,6 +61,8 @@ ColumnLayout {
             Accessible.name: placeholderText
         }
         Components.AppButton {
+            id: saveButton
+            Layout.fillWidth: presetRow.columns === 1
             objectName: root.kind + "SavePreset"
             text: qsTrId("preset.saveAs")
             enabled: nameField.text.trim().length > 0

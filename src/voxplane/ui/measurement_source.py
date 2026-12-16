@@ -1,12 +1,33 @@
 """Data-only sampling records shared by navigation and independent report rendering."""
 from dataclasses import fields, replace
+from hashlib import blake2b
 from uuid import uuid4
 import math
 import re
 
+import numpy as np
+
 from voxplane.model.render_models import StackRenderRequest, MprRenderRequest
 
 REQUESTS = {"stack": StackRenderRequest, "mpr": MprRenderRequest}
+
+
+def pixel_fingerprint(pixels):
+    return blake2b(np.ascontiguousarray(pixels).view(np.uint8), digest_size=16).hexdigest()
+
+
+def pet_frame_fingerprint(pixels_hash, meta):
+    # Use all available transformations, independent of the selected option
+    # or the current language. A change in calibration must invalidate ROIs
+    # even if the native counts and geometric plane are unchanged.
+    units = sorted((unit.unit_id, unit.unit, unit.scale_from_source, unit.offset_from_source)
+                   for unit in meta.unit_options if unit.available)
+    return blake2b(repr((pixels_hash, meta.source_unit, units)).encode(), digest_size=16).hexdigest()
+
+
+def stack_pixel_key(source):
+    """Display unit changes do not move geometric overlays to a different frame."""
+    return source.get("sourcePixelFingerprint") or source.get("pixelFingerprint", "")
 
 
 def validate_cpr_source(source):

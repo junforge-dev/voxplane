@@ -8,11 +8,8 @@ from voxplane.application.series_catalog import SeriesCatalog
 from voxplane.core.volume_manager import VolumeManager
 from voxplane.model import (
     DicomFolderScanSnapshot,
-    DicomInstanceMeta,
-    DicomSeriesRecord,
     MontageRenderRequest,
     MontageRenderResult,
-    PixelSpacing,
     WindowLevel,
 )
 from voxplane.ui.workers.dicom_render_worker import DicomRenderWorker
@@ -38,6 +35,8 @@ def _dataset() -> FileDataset:
     dataset.RescaleIntercept = 0
     dataset.WindowCenter = 40
     dataset.WindowWidth = 400
+    dataset.StudyInstanceUID = "2.25.40"
+    dataset.SeriesInstanceUID = "2.25.41"
     dataset.SOPInstanceUID = generate_uid()
     dataset.InstanceNumber = 1
     dataset.PixelSpacing = [1.0, 1.0]
@@ -45,48 +44,10 @@ def _dataset() -> FileDataset:
 
 
 def _catalog(tmp_path) -> SeriesCatalog:
-    instance = DicomInstanceMeta(
-        path=tmp_path / "slice.dcm",
-        patient_name="Patient",
-        patient_id="P001",
-        study_description="Study",
-        study_instance_uid="study-1",
-        series_description="Series",
-        series_instance_uid="series-1",
-        series_number=1,
-        instance_number=1,
-        sop_instance_uid="sop-1",
-        pixel_spacing=PixelSpacing(row=1.0, column=1.0),
-        modality="CT",
-        rows=2,
-        columns=2,
-        transfer_syntax="Explicit VR Little Endian",
-        image_position_patient=None,
-        image_orientation_patient=None,
-        slice_thickness=None,
-    )
+    from voxplane.core.dicom_scanner import DicomFolderScanner
     catalog = SeriesCatalog()
-    catalog.update(
-        DicomFolderScanSnapshot(
-            folder=tmp_path,
-            total_file_count=1,
-            dicom_file_count=1,
-            skipped_file_count=0,
-            series=[
-                DicomSeriesRecord(
-                    patient_name=instance.patient_name,
-                    patient_id=instance.patient_id,
-                    study_description=instance.study_description,
-                    study_instance_uid=instance.study_instance_uid,
-                    series_description=instance.series_description,
-                    series_instance_uid=instance.series_instance_uid,
-                    series_number=1,
-                    modality="CT",
-                    instances=(instance,),
-                )
-            ],
-        )
-    )
+    catalog.update(next(DicomFolderScanner().scan_files(
+        [tmp_path / "slice.dcm"], folder=tmp_path, can_publish=lambda: False)))
     return catalog
 
 
@@ -94,7 +55,7 @@ def _request(request_id: str, window=None) -> MontageRenderRequest:
     return MontageRenderRequest(
         request_id=request_id,
         viewport_id="montage-1",
-        series_uid="series-1",
+        series_uid="2.25.41",
         slice_index=0,
         window=window,
         inverted=False,

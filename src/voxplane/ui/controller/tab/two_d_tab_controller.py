@@ -17,6 +17,7 @@ class PlaneViewportController(MprViewportController):
     """Use the existing reslicer and 2D operations without a shared MPR locator."""
     def __init__(self, *args, **kwargs):
         self.slice_frame = None
+        self.slice_grid = None
         super().__init__(*args, **kwargs)
         self.crosshairCenterChangeRequested.connect(self._move_center)
 
@@ -28,7 +29,7 @@ class PlaneViewportController(MprViewportController):
 
     def _build_render_request(self, *, initial):
         request = self.build_mpr_render_request(mpr_frame=self.slice_frame, initial=initial)
-        return replace(request, value_unit=self.pet_active_unit_id or None,
+        return replace(request, mpr_grid=self.slice_grid, value_unit=self.pet_active_unit_id or None,
                        window=self._pet_display.request_window if not initial and self.isPetViewport
                            and self._pet_display.target else request.window)
 

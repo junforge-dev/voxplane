@@ -2,7 +2,9 @@
 from voxplane.i18n.messages import error_message
 from voxplane.i18n import message as _msg
 
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
+import os
 from datetime import datetime
 from pathlib import Path
 import shutil
@@ -10,10 +12,8 @@ import tempfile
 from threading import Event
 import uuid
 
-import pydicom
-from voxplane.core.pixel_codecs import iter_decoded_pixels, PixelDecodeError
+from isotome_core.source_identity import check_frame_identity, file_revision
 
-from voxplane.core.dicom_anonymizer import Anonymizer, check_pixel_identity
 from voxplane.qt_export.export_images import frame_image
 from voxplane.model import DicomInstanceMeta
 
@@ -36,15 +36,59 @@ class ExportSource:
             return self.selected
         return range(self.instance.number_of_frames)
 
-    def check_header(self, header):
+    def check_header(self, header, revision=None):
         instance = self.instance
         identity = (("SOPInstanceUID", instance.sop_instance_uid), ("StudyInstanceUID", instance.study_instance_uid),
                     ("SeriesInstanceUID", instance.series_instance_uid), ("PatientID", instance.patient_id),
-                    ("PatientName", instance.patient_name), ("StudyDate", instance.study_date),
+                    ("IssuerOfPatientID", instance.patient_id_issuer), ("PatientName", instance.patient_name), ("StudyDate", instance.study_date),
                     ("SeriesDescription", instance.series_description), ("StudyDescription", instance.study_description))
+        if (instance.source_revision is not None
+                and (revision or file_revision(instance.path)) != instance.source_revision):
+            raise ExportError(_msg("export.sourceChanged"))
         if (any(str(header.get(key) or "") != value for key, value in identity)
                 or max(1, int(header.get("NumberOfFrames", 1))) != instance.number_of_frames):
             raise ExportError(_msg("export.sourceChanged"))
+
+        if instance.source_revision is None and instance.frame_index is None:
+            try:
+                check_frame_identity(instance, header)
+            except ValueError as exc:
+                raise ExportError(_msg("export.sourceChanged")) from exc
+
+
+@contextmanager
+def checked_source(path, source, *, anonymous=False, full=False, revision=None):
+    """Read metadata and payload from one open file; reject any revision change."""
+    import pydicom
+    from voxplane.core.dicom_anonymizer import check_pixel_identity
+    before = file_revision(path)
+    if revision is not None and revision != before:
+        raise ExportError(_msg("export.sourceChanged"))
+    with path.open("rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if (opened.st_dev, opened.st_ino) != (before.device, before.inode):
+            raise ExportError(_msg("export.sourceChanged"))
+        dataset = pydicom.dcmread(stream, stop_before_pixels=not full)
+        if anonymous:
+            check_pixel_identity(dataset)
+        if source is not None:
+            source.check_header(dataset, before)
+        stream.seek(0)
+        yield dataset, stream, before
+        if before != file_revision(path):
+            raise ExportError(_msg("export.sourceChanged"))
+
+
+def write_dicom(path, output, source, anonymizer, *, revision=None):
+    """Shared by full-series and current-tab export. The caller stages the batch."""
+    with checked_source(path, source, anonymous=anonymizer is not None,
+                        full=anonymizer is not None, revision=revision) as (dataset, stream, _):
+        if anonymizer is not None:
+            anonymizer.apply(dataset)
+            dataset.save_as(output, enforce_file_format=True)
+        else:
+            with output.open("xb") as destination:
+                shutil.copyfileobj(stream, destination, length=1024 * 1024)
 
 
 def export_sources(instances):
@@ -84,6 +128,8 @@ class ExportResult:
 
 
 def export_series(request: ExportRequest, *, cancel=None, progress=None):
+    from voxplane.core.pixel_codecs import iter_decoded_pixels, PixelDecodeError
+    from voxplane.core.dicom_anonymizer import Anonymizer
     cancel = cancel or Event()
     progress = progress or (lambda completed, total: None)
 
@@ -108,18 +154,20 @@ def export_series(request: ExportRequest, *, cancel=None, progress=None):
     try:
         # Validate all inputs before publishing any output, including late-series
         # burned-in annotations and multi-frame image counts.
-        frame_counts = []
+        frame_counts, revisions = [], []
+        if request.sources and tuple(i.instance.path for i in request.sources) != paths:
+            raise ExportError(_msg("export.sourceChanged"))
         for index, path in enumerate(paths, 1):
             check_cancelled()
             try:
-                header = pydicom.dcmread(path, stop_before_pixels=True)
-                if request.sources:
-                    request.sources[index - 1].check_header(header)
-                if request.anonymous:
-                    check_pixel_identity(header)
-                count = max(1, int(getattr(header, "NumberOfFrames", 1)))
-                if path in selections and max(selections[path]) >= count: raise ValueError("Invalid frame index")
-                frame_counts.append(len(selections[path]) if request.format == "png" and path in selections else count)
+                source = request.sources[index - 1] if request.sources else None
+                with checked_source(path, source, anonymous=request.anonymous) as (header, _, revision):
+                    count = max(1, int(getattr(header, "NumberOfFrames", 1)))
+                    if path in selections and max(selections[path]) >= count:
+                        raise ValueError("Invalid frame index")
+                    selected_count = len(selections[path]) if request.format == "png" and path in selections else count
+                    frame_counts.append(selected_count)
+                    revisions.append(revision)
             except ExportError:
                 raise
             except ValueError as exc:
@@ -132,39 +180,37 @@ def export_series(request: ExportRequest, *, cancel=None, progress=None):
         progress(0, total)
         root.mkdir(parents=True, exist_ok=True)
         stage = Path(tempfile.mkdtemp(prefix=".export-", dir=root))
-        anonymizer = Anonymizer()
+        anonymizer = Anonymizer() if request.anonymous else None
         completed = 0
         for index, path in enumerate(paths, 1):
             check_cancelled()
             try:
+                source = request.sources[index - 1] if request.sources else None
+                revision = revisions[index - 1]
                 if request.format == "dicom":
                     output = stage / f"instance-{index:06d}.dcm"
-                    if request.anonymous:
-                        dataset = pydicom.dcmread(path)
-                        anonymizer.apply(dataset)
-                        dataset.save_as(output, enforce_file_format=True)
-                    else:
-                        shutil.copyfile(path, output)
+                    write_dicom(path, output, source, anonymizer, revision=revision)
                     completed += 1
                     progress(completed, total)
                 else:
-                    dataset = pydicom.dcmread(path, stop_before_pixels=True)
-                    count = 0
-                    indices = sorted(selections[path]) if path in selections else list(range(frame_counts[index - 1]))
-                    for frame_index, pixels in zip(indices, iter_decoded_pixels(path, header=dataset, indices=indices)):
-                        check_cancelled()
-                        image = frame_image(pixels, dataset, frame_index)
-                        if not request.anonymous:
-                            for key in ("PatientName", "PatientID", "StudyInstanceUID", "SeriesInstanceUID"):
-                                image.setText(key, str(getattr(dataset, key, "")))
-                        output = stage / f"instance-{index:06d}-frame-{frame_index + 1:06d}.png"
-                        if not image.save(str(output), "PNG"):
-                            raise ExportError(_msg('text.0143'))
-                        completed += 1
-                        count += 1
-                        progress(completed, total)
-                    if count != frame_counts[index - 1]:
-                        raise ExportError(_msg('text.0144', value1=index))
+                    with checked_source(path, source, anonymous=request.anonymous, revision=revision) as (dataset, stream, _):
+                        count = 0
+                        indices = sorted(selections[path]) if path in selections else list(range(frame_counts[index - 1]))
+                        with closing(iter_decoded_pixels(stream, header=dataset, indices=indices)) as frames:
+                            for pixels, frame_index in zip(frames, indices):
+                                check_cancelled()
+                                image = frame_image(pixels, dataset, frame_index)
+                                if not request.anonymous:
+                                    for key in ("PatientName", "PatientID", "StudyInstanceUID", "SeriesInstanceUID"):
+                                        image.setText(key, str(getattr(dataset, key, "")))
+                                output = stage / f"instance-{index:06d}-frame-{frame_index + 1:06d}.png"
+                                if not image.save(str(output), "PNG"):
+                                    raise ExportError(_msg('text.0143'))
+                                completed += 1
+                                count += 1
+                                progress(completed, total)
+                        if count != frame_counts[index - 1]:
+                            raise ExportError(_msg('text.0144', value1=index))
             except PixelDecodeError as exc:
                 raise ExportError(error_message(exc)) from exc
             except (ExportCancelled, ExportError):

@@ -1,5 +1,6 @@
 from voxplane.i18n.qt import translated_property as _TextProperty
 from voxplane.i18n.messages import error_message
+from isotome_core.errors import error_code
 import logging
 from voxplane.core.dicom_loader import DicomLoader
 from dataclasses import replace
@@ -9,6 +10,7 @@ from voxplane.core.zoom_anchor import anchored_pan
 import numpy as np
 from PySide6.QtCore import QObject, Signal, Slot, Property, QPointF, Qt
 
+from voxplane.ui.measurement_source import pixel_fingerprint, stack_pixel_key
 from voxplane.ui.controller.viewport.point_click import PendingPointClick
 from voxplane.ui.controller.viewport.mouse_bindings import drag_interaction
 
@@ -43,7 +45,7 @@ from voxplane.ui.controller.viewport.operation.zoom_operation import ZoomOperati
 from voxplane.ui.controller.viewport.operation.rotation_operation import RotationOperation
 from .palette_viewport_controller import PaletteViewportController
 
-from voxplane.ui.controller.viewport.controller.pet_display_controller import PetDisplayController
+from voxplane.ui.controller.viewport.controller.pet_display_controller import PetDisplayController, pet_unit_label
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +171,7 @@ class Image2DViewportController(PaletteViewportController):
         self._latest_request_id: str | None = None
         self.render_pending = False
         self._has_image = False
+        self._last_good_slice = None
         self._load_state = "idle"
         self._error_message = ""
         self._frame_meta: FrameDisplayMeta | None = None
@@ -518,17 +521,25 @@ class Image2DViewportController(PaletteViewportController):
         if phase_identifier is not None:
             source_context += ("phase", phase_identifier)
         source = dict(getattr(self, "_measurement_requests", {}).get(result.response_id, {}))
+        if source.get("kind") == "stack":
+            source["frameIndex"] = result.frame_meta.instance_meta.frame_index
         if source and (result.modality_pixel is not None or result.frame_meta.pixel_value_meta.quantification == "color"):
-            import hashlib
-            fingerprint_pixels = result.image if result.frame_meta.pixel_value_meta.quantification == "color" else result.modality_pixel
-            source["pixelFingerprint"] = hashlib.blake2b(
-                np.ascontiguousarray(fingerprint_pixels).view(np.uint8), digest_size=16).hexdigest()
+            pixels = result.image if result.frame_meta.pixel_value_meta.quantification == "color" else result.modality_pixel
+            source["pixelFingerprint"] = getattr(result, "pixel_fingerprint", "") or pixel_fingerprint(pixels)
+            if native := getattr(result, "source_pixel_fingerprint", ""):
+                source["sourcePixelFingerprint"] = native
             if source.get("kind") == "mpr" and getattr(result, "mpr_frame", None) is not None:
                 source["parameters"] = dict(source["parameters"], mpr_frame=result.mpr_frame)
                 if source.get("navigation") is None:
                     from voxplane.model.dicom_core import MprState, MprViewAnchors
                     source["navigation"] = MprState(frame=result.mpr_frame, view_grids=result.mpr_view_grids,
                         view_anchors=MprViewAnchors.centered(result.mpr_view_grids) if result.mpr_view_grids else None)
+        previous_source = self._measure_controller.current_source
+        if (source.get("kind") == "stack" and previous_source.get("kind") == "stack"
+                and stack_pixel_key(previous_source) != stack_pixel_key(source)
+                and self._measure_controller.frame_key is not None
+                and self._measure_controller.frame_key[2] == result.frame_meta.slice_index):
+            self._measure_controller.hide_frame()
         self._measure_controller.current_source = source
         self._measure_controller.set_frame(result.series_uid, result.frame_meta,
                                            source_context=source_context)
@@ -536,6 +547,8 @@ class Image2DViewportController(PaletteViewportController):
             result.series_uid,
             result.frame_meta,
             source_context=source_context,
+            pixel_fingerprint=stack_pixel_key(source) if source.get("kind") == "stack" else "",
+            plane_source=source if source.get("kind") == "mpr" and not source.get("cpr") else None,
         )
         if self.isPetViewport:
             self._measure_controller.refresh_roi_metrics(result.modality_pixel, result.frame_meta)
@@ -571,10 +584,29 @@ class Image2DViewportController(PaletteViewportController):
             return
         self.render_pending = False
         self._pet_display.fail()
-        if self.isPetViewport:
+        # A failed PET unit switch can roll back to the same verified frame.
+        # A failed read of a different or changed source must retire old pixels.
+        rollback = (self.isPetViewport and self._has_image and self._frame_meta is not None
+                    and self._frame_meta.slice_index == self.sliceIndex
+                    and not isinstance(failure.error, OSError)
+                    and error_code(failure.error) not in ("results.changedSource", "viewer.sourceUnavailable"))
+        if rollback:
             self.refresh_window_image()
-        self._set_load_state("ready" if self.isPetViewport and self._has_image else "error",
-                             error_message(failure.error))
+        elif self.viewport_config.viewport_type == TwoDViewType.STACK:
+            self._has_image = False
+            self._modality_pixel = self._frame_meta = None
+            self._refresh_scalar_display()
+            self._measure_controller.hide_frame()
+            self._text_annotation_controller.set_current_slice(None)
+            self._cursor_controller.clearPosition()
+            for service in (self._mtf_controller, self._fwhm_controller, self._qa_controller):
+                if service is not None:
+                    service.set_current_slice(self.sliceIndex)
+            self.imageSourceChanged.emit()
+            self.overlayChanged.emit()
+            self.imageDimensionChanged.emit()
+            self.directionLabelsChanged.emit()
+        self._set_load_state("ready" if rollback else "error", error_message(failure.error))
 
     def _set_load_state(self, state: str, message: str = "") -> None:
         if state == self._load_state and message == self._error_message:
@@ -622,7 +654,7 @@ class Image2DViewportController(PaletteViewportController):
         visible = self._pet_display.visible
         if visible is None:
             return ""
-        return next((o.label for o in visible.meta.unit_options
+        return next((pet_unit_label(visible.meta, o) for o in visible.meta.unit_options
                      if o.unit_id == visible.meta.unit_id), visible.meta.unit)
 
     @Property(float, notify=petDisplayChanged)
@@ -654,7 +686,7 @@ class Image2DViewportController(PaletteViewportController):
     def petUnitOptions(self):
         visible = self._pet_display.visible
         return [] if visible is None else [
-            dict(unitId=o.unit_id, label=o.label, unit=o.unit,
+            dict(unitId=o.unit_id, label=pet_unit_label(visible.meta, o), unit=o.unit,
                  enabled=o.available, warning=o.warning or "",
                  active=o.unit_id == visible.meta.unit_id)
             for o in visible.meta.unit_options
@@ -764,7 +796,7 @@ class Image2DViewportController(PaletteViewportController):
             endpoint_tolerance: float,
             line_tolerance: float,
     ) -> None:
-        logger.debug(f'beginInteraction,x:{x},y:{y},btn:{buttons}, col:{column}, row:{row}')
+        logger.debug("Begin image interaction")
         position = _make_pointer_position(
             viewport_x=x,
             viewport_y=y,
@@ -1376,6 +1408,16 @@ class Image2DViewportController(PaletteViewportController):
         """返回当前序列的切片总数；尚未加载时返回 0。"""
         count = self._state.slice_count
         return 0 if count is None else count
+
+    @Property(bool, notify=loadStateChanged)
+    def canReturnToVerifiedSlice(self):
+        return (self.loadState == "error" and self._last_good_slice is not None
+                and self._last_good_slice != self.sliceIndex and self._last_good_slice < self.sliceCount)
+
+    @Slot()
+    def returnToVerifiedSlice(self):
+        if self.canReturnToVerifiedSlice:
+            self.setSliceIndex(self._last_good_slice)
 
     @Slot(int)
     def setSliceIndex(self, index: int) -> None:

@@ -86,7 +86,11 @@ class MontageSliceModel(QAbstractListModel):
 
     def __init__(self, slice_count: int, parent: QObject | None = None) -> None:
         super().__init__(parent)
-        self._items = [
+        self._items = self._empty_cells(slice_count)
+
+    @staticmethod
+    def _empty_cells(slice_count):
+        return [
             {
                 "sliceIndex": index,
                 "imageSource": "",
@@ -95,6 +99,11 @@ class MontageSliceModel(QAbstractListModel):
             }
             for index in range(max(0, int(slice_count)))
         ]
+
+    def reset_cells(self, count):
+        self.beginResetModel()
+        self._items = self._empty_cells(count)
+        self.endResetModel()
 
     def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
         return 0 if parent.isValid() else len(self._items)
@@ -174,6 +183,7 @@ class MontageViewportController(PaletteViewportController):
 
 
     columnCountChanged = Signal()
+    sliceCountChanged = Signal()
     detailsExpandedChanged = Signal()
     displayStateChanged = Signal()
     transformChanged = Signal()
@@ -283,8 +293,10 @@ class MontageViewportController(PaletteViewportController):
     def seriesUid(self) -> str:
         return self.viewport_config.series_uid
 
-    @_TextProperty(str, notify=_i18n_seriesDescription, notify_name='_i18n_seriesDescription')
+    @_TextProperty(str, notify=_i18n_seriesDescription, notify_name='_i18n_seriesDescription', source_notify='transformChanged')
     def seriesDescription(self) -> str:
+        if self._state.display_settings.hide_sensitive_info:
+            return "—"
         return self.viewport_config.series_meta.series_description
 
     @_TextProperty(str, notify=_i18n_patientName, notify_name='_i18n_patientName', source_notify='transformChanged')
@@ -317,8 +329,10 @@ class MontageViewportController(PaletteViewportController):
             values.append(age)
         return " / ".join(value for value in values if value) or "—"
 
-    @_TextProperty(str, notify=_i18n_descriptionSummary, notify_name='_i18n_descriptionSummary')
+    @_TextProperty(str, notify=_i18n_descriptionSummary, notify_name='_i18n_descriptionSummary', source_notify='transformChanged')
     def descriptionSummary(self) -> str:
+        if self._state.display_settings.hide_sensitive_info:
+            return "—"
         meta = self.viewport_config.series_meta
         series_description = meta.series_description.strip()
         if meta.series_number is not None:
@@ -350,8 +364,10 @@ class MontageViewportController(PaletteViewportController):
             )
         return " / ".join(values) or "—"
 
-    @Property(str, constant=True)
+    @Property(str, notify=transformChanged)
     def acquisitionDateTime(self) -> str:
+        if self._state.display_settings.hide_sensitive_info:
+            return "—"
         return (
             self.viewport_config.series_meta.acquisition_datetime
             or "—"
@@ -372,7 +388,7 @@ class MontageViewportController(PaletteViewportController):
     def modality(self) -> str:
         return self.viewport_config.series_meta.modality
 
-    @Property(int, constant=True)
+    @Property(int, notify=sliceCountChanged)
     def sliceCount(self) -> int:
         return self._state.slice_count or 0
 
@@ -470,6 +486,32 @@ class MontageViewportController(PaletteViewportController):
     @property
     def viewport_state(self) -> ViewportState:
         return self._state
+
+    def refresh_montage(self, meta):
+        """Discard cached cells and pending deliveries from the old index order."""
+        if self._disposed:
+            return
+        visible = self._visible_indices
+        self._display_revision += 1
+        self._active_request = None
+        for index in self._retained_indices:
+            if self._slice_model.item(index)["imageSource"]:
+                self.imageRemovalRequested.emit(self.image_key(index))
+        self._display_samples.clear()
+        self._display_palettes.clear()
+        self._display_values.clear()
+        self._display_frames.clear()
+        self._dirty_indices.clear()
+        self._retained_indices = set()
+        self._visible_indices = set()
+        self.viewport_config = replace(self.viewport_config, series_meta=meta)
+        self._state = replace(self._state, slice_count=meta.slice_count)
+        self._slice_model.reset_cells(meta.slice_count)
+        self.sliceCountChanged.emit()
+        if visible:
+            self.setVisibleRange(min(visible), max(visible))
+        elif self._baseline_window is None:
+            self.request_first_loader()
 
     def request_first_loader(self) -> None:
         if self.sliceCount <= 0 or self._disposed:

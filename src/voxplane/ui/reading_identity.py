@@ -48,16 +48,18 @@ def source_code(uid):
     return sha256(uid.encode('utf-8')).hexdigest()[:8]
 
 
-def tab_presentation(tab, *, sources=(), hide_identity=False):
+def tab_presentation(tab, *, sources=(), private_label=None):
     config = tab.tab_config
     metas = tuple(meta for meta in config.series_metas if meta is not None)
     row = dict(tabId=config.tab_id, tabType=config.tab_type)
     if not metas:
         return dict(row, tabLabel=config.tab_label, tabPrimary=config.tab_label,
                     tabSecondary='', tabTooltip=config.tab_label, tabPatient='', tabDescription=config.tab_label)
-    if hide_identity:
-        hidden = _msg('reading.hiddenIdentity')
-        return dict(row, tabLabel=hidden, tabPrimary=hidden, tabSecondary='', tabTooltip=hidden, tabPatient='', tabDescription=hidden)
+    if private_label is not None:
+        hidden = _msg("reading.hiddenIdentity")
+        label = _join((private_label, hidden))
+        return dict(row, tabLabel=label, tabPrimary=private_label, tabSecondary=hidden,
+                    tabTooltip=label, tabPatient='', tabDescription=private_label)
     primary, secondary, details, patients, targets = [], [], [], [], []
     for meta in metas:
         patient = meta.patient_name or _msg('text.0258')

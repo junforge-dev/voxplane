@@ -2,9 +2,11 @@
 
 from collections import OrderedDict
 
+from isotome_core.source_identity import file_revision
+from voxplane.i18n import message
+
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
-from voxplane.core.dicom_tag_reader import read_dicom_tags
 from voxplane.model.dicom_tags import TagReadRequest, TagReadResult
 
 
@@ -18,9 +20,20 @@ class _TagReadWorker(QObject):
     @Slot(object)
     def read(self, request: TagReadRequest) -> None:
         try:
-            result = TagReadResult(request, self._reader(request.path))
+            if self._reader is None:
+                from voxplane.core.dicom_tag_reader import read_dicom_tags
+                self._reader = read_dicom_tags
+            revision = request.source_revision
+            if revision is not None and file_revision(request.path) != revision:
+                result = TagReadResult(request, error=message("results.changedSource"))
+            else:
+                nodes = self._reader(request.path)
+                if revision is not None and file_revision(request.path) != revision:
+                    result = TagReadResult(request, error=message("results.changedSource"))
+                else:
+                    result = TagReadResult(request, nodes)
         except Exception as error:
-            result = TagReadResult(request, error=f"{type(error).__name__}: {error}")
+            result = TagReadResult(request, error=f"{message('viewer.sourceUnavailable')} ({type(error).__name__})")
         self.finished.emit(result)
 
 
@@ -28,7 +41,7 @@ class TagReadService(QObject):
     finished = Signal(object)
     _readRequested = Signal(object)
 
-    def __init__(self, parent=None, *, reader=read_dicom_tags):
+    def __init__(self, parent=None, *, reader=None):
         super().__init__(parent)
         self._reader = reader
         self._thread = None

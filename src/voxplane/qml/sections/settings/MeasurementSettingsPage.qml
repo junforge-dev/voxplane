@@ -70,42 +70,54 @@ SettingsSplit {
             spacing: 10
             MeasurementCardPreview { Layout.fillWidth: true; settingsController: root.settingsController }
             Text { text: qsTrId("text.0841"); color: Theme.textMuted; font.pixelSize: 12 }
-            Canvas {
+            Rectangle {
                 id: preview
                 objectName: "measurementStylePreview"
-                Layout.fillWidth: true; Layout.preferredHeight: 180
-                property var options: root.values
-                onOptionsChanged: requestPaint()
-                onWidthChanged: requestPaint()
-                onPaint: {
-                    const ctx = getContext("2d")
-                    ctx.clearRect(0, 0, width, height)
-                    ctx.fillStyle = Theme.canvasBackground; ctx.fillRect(0, 0, width, height)
-                    const rows = [
-                        {y: 48, editing: true, label: qsTrId("text.0857")},
-                        {y: 108, editing: false, label: qsTrId("text.0859")},
-                        {y: 164, editing: false, reference: true, label: qsTrId("measurement.cprReference")}
-                    ]
-                    for (const row of rows) {
-                        ctx.save()
-                        ctx.font = "11px sans-serif"; ctx.fillStyle = Theme.overlayText
-                        ctx.fillText(row.label, 16, row.y - 26)
-                        ctx.globalAlpha = row.reference ? Theme.referencePathOpacity : 1
-                        ctx.strokeStyle = ctx.fillStyle = Theme.drawingLineColor(options, row.editing)
-                        ctx.lineWidth = options.lineWidth
-                        ctx.setLineDash(Theme.drawingLineDashed(options, row.editing)
-                            ? [4, 2] : [])
-                        ctx.beginPath(); ctx.moveTo(22, row.y); ctx.lineTo(width - 22, row.y); ctx.stroke()
-                        ctx.setLineDash([])
-                        for (const x of [22, width - 22]) {
-                            ctx.beginPath(); ctx.arc(x, row.y, 3, 0, Math.PI * 2); ctx.fill()
+                Layout.fillWidth: true
+                Layout.preferredHeight: 180
+                color: Theme.canvasBackground
+                radius: 4
+                Repeater {
+                    model: ["edit", "complete", "reference"]
+                    delegate: Item {
+                        id: row
+                        required property string modelData
+                        required property int index
+                        readonly property bool editing: modelData === "edit"
+                        readonly property bool reference: modelData === "reference"
+                        width: preview.width
+                        height: 60
+                        y: index * height
+
+                        Text {
+                            x: 16; y: 6
+                            text: row.editing ? qsTrId("text.0857") : row.reference
+                                ? qsTrId("measurement.cprReference") : qsTrId("text.0859")
+                            color: Theme.overlayText
+                            font.pixelSize: 11
                         }
-                        if (!row.reference) {
-                            ctx.font = options.fontSize + "px sans-serif"; ctx.textAlign = "center"
-                            ctx.fillText(root.settingsController.formatMeasurement(32.456, options.decimalPlaces)
-                                + " mm", width / 2, row.y - 7)
+                        Measurements.MeasurementStroke {
+                            id: stroke
+                            anchors.fill: parent
+                            objectName: "previewStroke-" + row.modelData
+                            ink: Theme.drawingLineColor(root.values, row.editing)
+                            lineWidth: root.values.lineWidth
+                            dashed: Theme.drawingLineDashed(root.values, row.editing)
+                            opacity: row.reference ? Theme.referencePathOpacity : 1
+                            pathData: "M 22 49 L " + Math.max(22, width - 22) + " 49"
                         }
-                        ctx.restore()
+                        Text {
+                            visible: !row.reference
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 17
+                            text: root.settingsController.formatMeasurement(32.456, root.values.decimalPlaces) + " mm"
+                            color: stroke.ink
+                            font.pixelSize: root.values.fontSize
+                            font.bold: true
+                            style: Text.Outline
+                            styleColor: Theme.drawingOutline(stroke.ink)
+                        }
                     }
                 }
             }

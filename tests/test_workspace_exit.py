@@ -133,10 +133,10 @@ def test_save_choice_waits_for_file_before_exit(exit_app, tmp_path, monkeypatch,
     # contract: no quit until the file has been successfully saved.
     release, entered = Event(), Event()
     write = module.atomic_write
-    def held_write(path, payload):
+    def held_write(path, payload, **kwargs):
         entered.set()
         assert release.wait(5)
-        write(path, payload)
+        write(path, payload, **kwargs)
     monkeypatch.setattr(module, 'atomic_write', held_write)
     try:
         assert not manager.requestClose()
@@ -164,12 +164,12 @@ def test_incomplete_save_does_not_quit_or_remember(exit_app, tmp_path, monkeypat
         monkeypatch.setattr(module.QFileDialog, 'getSaveFileName', lambda *a: ('', ''))
     else:
         manager._path = str(tmp_path / 'work.voxworkspace')
-        def save(path, payload):
+        def save(path, payload, **kwargs):
             if failure == 'write':
                 raise OSError('磁盘空间不足')
             entered.set()
             assert release.wait(5)
-            write(path, payload)
+            write(path, payload, **kwargs)
         monkeypatch.setattr(module, 'atomic_write', save)
     try:
         assert not manager.requestClose()

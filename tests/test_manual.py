@@ -19,6 +19,19 @@ ROOT = Path(__file__).resolve().parents[1]
 QML = ROOT / 'src/voxplane/qml'
 
 
+@pytest.mark.parametrize("locale", ["zh-CN", "en-US", "pt-BR"])
+def test_offline_manual_describes_decoding_recent_sources_and_zoom(locale):
+    from voxplane.i18n.messages import builtin
+
+    messages = builtin(locale)["messages"]
+    formats = messages["manual.supported-images.section5.body"]
+    assert all(term in formats for term in ("JPEG 2000", "HTJ2K", "RPCL", "NIfTI", "NRRD"))
+    recent = messages["manual.local-import.section0.body"]
+    assert all(term in recent for term in ("10", "Delete", "Backspace"))
+    orientation = messages["manual.2d.section2.body"]
+    assert all(term in orientation for term in ("90°", "20×", "MPR", "CPR"))
+
+
 def test_manual_content_and_bundled_resources(qt_app):
     content = manual_content()
     categories = {c['id'] for c in content['categories']}

@@ -57,10 +57,23 @@ with tempfile.TemporaryDirectory() as directory:
     try:
         assert not any(m.startswith("vtkmodules.vtk") for m in sys.modules)
         assert "highdicom" not in sys.modules
+        # The empty workspace has not requested a dataset or a decoder.
+        assert not ({"pydicom", "gdcm", "_gdcm"} & sys.modules.keys())
         assert controller.workspaceController.tabs == []
         assert controller.exportController.dicomResults is not None
+        import threading
+        imports = []
+        def record(event, args):
+            if event == "import" and args[0] == "pydicom":
+                imports.append(threading.get_ident())
+        sys.addaudithook(record)
+        controller.render_service.prepare_decoder()
     finally:
         controller.shutdown()
+    assert imports and threading.get_ident() not in imports
+    assert "pydicom.pixels" in sys.modules
+    assert "highdicom" not in sys.modules
+    assert controller.render_service._read_ahead.activeThreadCount() == 0
 '''
     result = subprocess.run([sys.executable, "-c", code], cwd=root,
                             env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},

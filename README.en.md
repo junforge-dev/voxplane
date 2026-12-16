@@ -18,6 +18,17 @@ VoxPlane is an open-source desktop DICOM viewer. Browse CT, MR and PET studies, 
 
 ![Linked MR planes](docs/screenshots/2.13/reader-dark-en-US.png)
 
+## Local CT viewing speed
+
+In a macOS test build on an Apple M5 with 32 GiB of memory, we opened 1,000 synthetic CT slices from a folder and a ZIP containing identical files. Each column gives the **median seconds from import to a visible image** in six fresh sessions with the app already running.
+
+| Slices | Source | MB | 2D first image | MPR, all 3 planes | 3D volume |
+| ---: | :--- | ---: | ---: | ---: | ---: |
+| 1,000 | Folder | 525.2 | 0.568 | 1.266 | 1.722 |
+| 1,000 | ZIP | 299.7 | 0.865 | 1.499 | 2.013 |
+
+We measured development build `593ae712` with warm system caches. ZIP times include extraction. The first 3D view can take longer. [See timings for single files, 100–2,000 slices, view changes and startup](docs/performance.en.md).
+
 ## Architecture and Ecosystem
 
 - **Native Desktop Workstation:** Built with Qt 6 / QML and local OpenGL rendering for low-latency viewing, interactive 3D reconstruction, and offline quantitative analysis.

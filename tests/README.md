@@ -24,6 +24,17 @@ PET 基准使用接近实际规模的体积，需要足够内存。各项验收�
 
 Windows 构建完成后，`manual/verify_windows_icons.py --icon <ICO> <EXE...>` 逐帧检查 PE 图标资源与品牌 ICO 一致，需要 build 依赖组；Windows 自动打包工作流会执行此检查。
 
+### 本地 CT 阅片速度
+
+[测试条件、逐次数据和完整复测命令](../docs/performance.md)覆盖单文件、同一批 DICOM 的文件夹与 ZIP、六种传输语法和切换视图。以下命令可用少量样本检查本机是否能完成测量，请使用新的输出路径。
+
+```sh
+VOXPLANE_TEST_SCREEN=T27qs-20 uv run --locked --group dev python tests/manual/benchmark_study.py build/ct-smoke.json --slices 100 --repeats 2 --routes 2d-mpr-3d 2d-3d-mpr mpr 3d
+VOXPLANE_TEST_SCREEN=T27qs-20 uv run --locked --group dev python tests/manual/benchmark_individual.py build/single-smoke.json --repeats 2
+```
+
+找不到指定显示器时使用主屏。运行时请保持测试窗口可见，不向其发送其他输入。脚本会检查打开的视图、图像像素和 MPR 的实际覆盖范围。首轮系统缓存、硬件和压缩编码都会影响用时，避免把单机数据作为跨平台的通过阈值。
+
 ## PACS 联调
 
 入口为 `uv run python tests/manual/pacs_lab.py --help`。工具仍使用 `docker/pacs/` 下的 Compose、配置和产物目录，迁移不改变已有实验环境。启动服务及选择性运行端到端用例的步骤见 [PACS 联调说明](../docs/pacs-lab.md)。

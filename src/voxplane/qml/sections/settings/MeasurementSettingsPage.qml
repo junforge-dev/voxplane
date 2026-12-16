@@ -67,6 +67,9 @@ SettingsSplit {
     }
     preview: Component {
         ColumnLayout {
+            // Keep software Shape draws in the scrollable preview. Without
+            // a layer, scrolling can leave stale arrows below the clip.
+            layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
             spacing: 10
             MeasurementCardPreview { Layout.fillWidth: true; settingsController: root.settingsController }
             Text { text: qsTrId("text.0841"); color: Theme.textMuted; font.pixelSize: 12 }

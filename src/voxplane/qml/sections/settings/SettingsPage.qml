@@ -82,6 +82,7 @@ Rectangle {
     ]
     // Include the appearance/workspace entries when fitting the full navigation.
     readonly property bool compactNavigation: height < 720
+    readonly property bool narrowNavigation: navigationWidth < 156
     property real dragWidth: -1
     readonly property real navigationLimit: Math.max(132, Math.min(300, width - 360 - 8))
     readonly property real navigationWidth: Math.min(navigationLimit,
@@ -131,6 +132,8 @@ Rectangle {
             ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: 8
+                anchors.leftMargin: page.narrowNavigation ? 5 : 8
+                anchors.rightMargin: anchors.leftMargin
                 spacing: page.compactNavigation ? 8 : 10
                 RowLayout {
                     Layout.fillWidth: true
@@ -269,6 +272,8 @@ Rectangle {
                                     Layout.minimumHeight: implicitHeight
                                     Layout.preferredHeight: implicitHeight
                                     Layout.maximumHeight: implicitHeight
+                                    leftPadding: page.narrowNavigation ? 7 : 12
+                                    rightPadding: leftPadding
                                     topPadding: 4
                                     bottomPadding: 4
                                     checked: page.selectedCategory === entry.modelData.key

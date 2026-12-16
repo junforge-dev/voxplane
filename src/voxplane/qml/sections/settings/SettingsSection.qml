@@ -74,8 +74,6 @@ Rectangle {
             text: root.description.split("\n")[0]
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
-            maximumLineCount: 2
-            elide: Text.ElideRight
             color: Theme.textSecondary
             font.pixelSize: 12
         }

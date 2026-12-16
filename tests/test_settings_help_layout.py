@@ -95,3 +95,65 @@ def test_english_window_headers_and_narrow_navigation_do_not_clip(scene):
         assert not text.property('truncated'), category
         assert text.property('paintedHeight') <= text.height() + 0.5, (category, text.property('implicitHeight'), text.property('lineCount'), text.parentItem().height())
     assert not warnings, warnings
+
+
+@pytest.mark.parametrize("locale, category", [
+    ("en-US", "measurement"), ("pt-BR", "window"), ("pt-BR", "updates"),
+])
+def test_narrow_category_keeps_words_together(scene, locale, category):
+    from PySide6.QtGui import QFontMetricsF
+
+    scene[1].languageController.selectLanguage(locale)
+    window, app, warnings = open_page(scene, category, 1280)
+    app.settingsController.setValue("layout", "settingsNavigationWidth", 132)
+    QTest.qWait(100)
+    label = find_any(window, "settingsCategory-" + category).property("contentItem")
+    font = QFontMetricsF(label.property("font"))
+    for word in label.property("text").split():
+        assert font.horizontalAdvance(word) <= label.width() + .5, (word, label.width())
+    assert not label.property("truncated")
+    assert not warnings, warnings
+
+
+def test_measurement_style_help_shows_full_summary(scene):
+    from test_tag_qml import descendants
+
+    scene[1].languageController.selectLanguage("en-US")
+    window, app, warnings = open_page(scene, "measurement", 1280)
+    window.resize(window.minimumWidth(), 814)
+    form = find_any(window, "settingsParameterColumn")
+    tip = find_any(window, "settingsHelp-measurement-lines")
+    text = tip.property("explanation").splitlines()[0]
+    for width in (132, 155, 210, 300):
+        app.settingsController.setValue("layout", "settingsNavigationWidth", width)
+        QTest.qWait(90)
+        labels = [item for item in descendants(form) if item.isVisible()
+                  and item.metaObject().indexOfProperty("truncated") >= 0 and item.property("text") == text]
+        assert len(labels) == 1
+        assert not labels[0].property("truncated"), (width, labels[0].width(), text)
+    assert not warnings, warnings
+
+
+def test_scrolling_does_not_leave_preview_strokes_below_settings(scene):
+    from test_settings_redesign import reveal_setting
+
+    scene[1].languageController.selectLanguage("en-US")
+    window, app, warnings = open_page(scene, "measurement", 1280)
+    app.settingsController.setValue("layout", "settingsNavigationWidth", 132)
+    window.resize(window.minimumWidth(), 814)
+    preview = find_any(window, "measurementStylePreview")
+    scroll = find_any(window, "displaySettingsScroll")
+    QTest.qWait(90)
+    window.grabWindow()
+    reveal_setting(window, preview)
+    image = window.grabWindow()
+    ratio = image.devicePixelRatio()
+    top = round(scroll.mapToScene(QPointF(0, scroll.height())).y() * ratio) + 1
+    left = round(preview.mapToScene(QPointF()).x() * ratio)
+    right = min(image.width(), left + round(preview.width() * ratio))
+    assert top < image.height() and 0 < left < right
+    for y in range(top, image.height()):
+        for x in range(left, right):
+            pixel = image.pixelColor(x, y)
+            assert pixel.blue() - pixel.green() < 65, (x, y, pixel.name())
+    assert not warnings, warnings

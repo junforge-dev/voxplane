@@ -1173,7 +1173,7 @@
         "text.0853": "Shown in rectangle and ellipse ROI information cards.",
         "text.0854": "Information card preview",
         "text.0855": "Shared line styles",
-        "text.0856": "Measurements, annotations and CPR share editing color, line style and width. Arrows have a separate completed color and can optionally use the shared color.",
+        "text.0856": "Measurements, annotations and CPR share editing color, line style and width. Completed arrows can use their own color.",
         "text.0857": "Drawing / Editing",
         "text.0858": "Use dashed lines while drawing / editing",
         "text.0859": "Completed",

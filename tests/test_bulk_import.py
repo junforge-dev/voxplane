@@ -367,8 +367,9 @@ def test_import_feedback_matches_outcome(scene, tmp_path, outcome):
     assert not warnings, warnings
 
 
-def test_reconstruction_conflict_enter_acknowledges_without_repeat_import(scene, tmp_path):
-    """Rescanning the same paths cannot fix an incompatible grid."""
+@pytest.mark.parametrize("reason", ["grid", "version", "ownership"])
+def test_conflict_enter_acknowledges_without_repeat_import(scene, tmp_path, reason):
+    """Rescanning the same paths cannot resolve a conflict with the open study."""
     import pydicom
     from PySide6.QtCore import Qt
     from test_mpr_refresh import ready
@@ -380,9 +381,14 @@ def test_reconstruction_conflict_enter_acknowledges_without_repeat_import(scene,
     wait_until(lambda: not panel.scanning)
     panel.openSeriesView(full.series_instance_uid, "mpr")
     ready(app.workspaceController.activeTab)
-    incoming = full.instances[0].path
+    incoming = full.instances[1 if reason == "version" else 0].path
     ds = pydicom.dcmread(incoming)
-    ds.ImagePositionPatient = [0, 0, -12]
+    if reason == "grid":
+        ds.ImagePositionPatient = [0, 0, -12]
+    elif reason == "version":
+        ds.PixelData = bytes(len(ds.PixelData))
+    else:
+        ds.PatientID = "UNRELATED"
     ds.save_as(incoming, enforce_file_format=True)
     assert panel.importUrls([QUrl.fromLocalFile(str(incoming))])
     wait_until(lambda: not panel.scanning and panel.importError)

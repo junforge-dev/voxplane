@@ -2231,7 +2231,7 @@
         "import.changedVersion": "The original file changed or could not be compared with the new file. The merge stopped. Open the new file in a new workspace.",
         "pet.sourceUnit": "Source ({unit})",
         "import.conflictingSeries": "Import stopped because the same series has conflicting patient or study information. Verify the sources and import them separately.",
-        "results.changedSource": "Source images changed or the selected phase is unavailable. Reimport and check the source.",
+        "results.changedSource": "Source images changed or the selected phase is unavailable. Check the source. Use a new workspace to reimport.",
         "results.invalidReferenceUID": "A source DICOM image lacks a valid Frame of Reference UID (FrameOfReferenceUID). Use the original series with this identifier. Segmentation masks can also be exported as NRRD.",
         "results.mixedReferenceUID": "The source DICOM images have different Frame of Reference UIDs (FrameOfReferenceUID). Select an original series with a single frame of reference. Segmentation masks can also be exported as NRRD.",
         "results.geometryMismatch": "The segment grid does not match the original DICOM. Recompute on the untransformed source images before exporting.",

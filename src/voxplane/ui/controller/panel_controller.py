@@ -241,7 +241,7 @@ class PanelController(QObject):
 
     @Slot()
     def retryImport(self):
-        if not self._scanning:
+        if not self._scanning and not self._import_conflict:
             if self._last_import_paths:
                 self._start_import(self._last_import_paths)
             else:
@@ -314,7 +314,12 @@ class PanelController(QObject):
     def _handle_scan_failed(self, error) -> None:
         if not self._closing:
             self._progress_delay.stop()
-            self._set_status(error_message(error), True)
+            reason = error_message(error)
+            # Repeating the same merge cannot resolve an identity conflict.
+            conflict = getattr(reason, "key", None) in {
+                "import.changedVersion", "import.conflictingSeries", "results.changedSource",
+            }
+            self._set_status(reason, True, conflict=conflict)
 
     @_TextProperty(str, notify=_i18n_statusMessage, notify_name='_i18n_statusMessage', source_notify='statusMessageChanged')
     def statusMessage(self): return self._status_message

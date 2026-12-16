@@ -261,3 +261,33 @@ def test_label_distinguishes_all_reduced_grids_and_reuses_pixels(qt_app):
     assert 0 < w <= 120 and 0 < h <= 80
     overlay.hide()
     assert not overlay.actor.GetVisibility()
+
+
+def test_preview_label_keeps_every_dimension_at_fractional_font_advances(qt_app, monkeypatch):
+    """A width rounded down by less than a pixel must not turn 2048 into “20…”."""
+    from PySide6.QtGui import QFontMetricsF, QPainter
+    from voxplane.ui import volume_preview_label as label
+
+    painted = []
+
+    class CaptureText(QPainter):
+        def drawText(self, x, y, text):
+            measured = QFontMetricsF(self.font()).horizontalAdvance(text)
+            painted.append((text, measured, self.device().width() - 2*x))
+            super().drawText(x, y, text)
+
+    monkeypatch.setattr(label, "QPainter", CaptureText)
+    grid = ((3600, 512, 512), (2048, 512, 512))
+    for scale in (1., 1.25, 1.5, 1.75, 2., 2.5, 3.):
+        for name in ("", "CT", "PET"):
+            painted.clear()
+            title = "3D preview"
+            expected = f"{name} 512×512×3600 → 512×512×2048".strip()
+            label._image(title, ((name, *grid),), 2400, 800, scale)
+            assert [text for text, _, _ in painted] == [title, expected], (name, scale)
+            assert all(measured <= available for _, measured, available in painted)
+
+    # Only the warning may be shortened. A partial resolution can mislead.
+    painted.clear()
+    label._image("3D preview", (("", *grid),), 80, 100, 2.)
+    assert len(painted) == 1 and "512" not in painted[0][0]

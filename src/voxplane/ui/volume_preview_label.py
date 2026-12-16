@@ -1,7 +1,9 @@
 """Permanent resolution notice in the native 3D surface, including screenshots."""
+from math import ceil
+
 import numpy as np
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter
 from vtkmodules.util.numpy_support import numpy_to_vtk
 from vtkmodules.vtkCommonDataModel import vtkImageData
 from vtkmodules.vtkRenderingCore import vtkActor2D, vtkImageMapper
@@ -17,25 +19,30 @@ def _image(title, grids, width, height, scale):
     # Rasterize with the platform fonts. VTK's built-in fonts lack CJK glyphs.
     font = QFont()
     font.setPixelSize(max(10, round(13 * scale)))
-    metrics = QFontMetrics(font)
+    # Integer advances can round down by half a pixel. Qt would then elide
+    # the last digits of a resolution even on a wide Retina viewport.
+    metrics = QFontMetricsF(font)
+    line_height = ceil(metrics.height())
     pad = round(7*scale)
     lines = [title]
     for name, source, display in grids:
         line = f"{name} {_dimensions(source)} → {_dimensions(display)}".strip()
         if metrics.horizontalAdvance(line) + 2*pad <= width:
             lines.append(line)
-    if len(lines)*metrics.height() + 2*pad > height:
+    if len(lines)*line_height + 2*pad > height:
         lines = [title]
-    w = min(width, max(metrics.horizontalAdvance(line) for line in lines)+2*pad)
-    h = min(height, metrics.height()*len(lines)+2*pad)
+    w = min(width, ceil(max(metrics.horizontalAdvance(line) for line in lines))+2*pad)
+    h = min(height, line_height*len(lines)+2*pad)
     image = QImage(w, h, QImage.Format_RGBA8888)
     image.fill(QColor("#142330"))
     painter = QPainter(image)
     painter.setFont(font)
     for i, line in enumerate(lines):
         painter.setPen(QColor("#ffdb95" if i == 0 else "#e8f2fb"))
-        visible = metrics.elidedText(line, Qt.ElideRight, max(1, w-2*pad))
-        painter.drawText(pad, pad+metrics.ascent()+i*metrics.height(), visible)
+        # Never draw a partial dimension. Only the warning may need elision.
+        if i == 0 and metrics.horizontalAdvance(line) > w-2*pad:
+            line = metrics.elidedText(line, Qt.ElideRight, max(1, w-2*pad))
+        painter.drawText(pad, pad+ceil(metrics.ascent())+i*line_height, line)
     painter.end()
     pixels = np.frombuffer(image.constBits(), np.uint8).reshape(h, w, 4)
     data = vtkImageData()

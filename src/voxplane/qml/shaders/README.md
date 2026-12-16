@@ -25,5 +25,16 @@ QT_QPA_PLATFORM=cocoa QT_QUICK_BACKEND=rhi QSG_RHI_BACKEND=metal \
   .venv/bin/python -m pytest tests/test_scalar_display.py -q
 ```
 
-The Metal run asserts that the shader is actually active. Fusion compositing,
-color images and supplemental overlays retain their dedicated display path.
+For a native X11 session with OpenGL, use the same reference test.
+
+```sh
+QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=rhi QSG_RHI_BACKEND=opengl \
+  .venv/bin/python -m pytest tests/test_scalar_display.py -q
+```
+
+These runs assert that the shader is actually active. Keep uniform names clear
+of GLSL built-ins. The translator renamed `imageSize` to `_imageSize`, so Qt
+could not bind the grid dimensions by name on OpenGL. The rendering test checks
+the resulting pixels and the portable test checks the packaged GLSL variants.
+Fusion compositing, color images and supplemental overlays retain their
+dedicated display path.

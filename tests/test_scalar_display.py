@@ -5,6 +5,25 @@ from voxplane.model import WindowLevel
 from voxplane.core.scalar_display import ScalarDisplayFrame, pack_scalar, unpack_scalar, resample_display
 
 
+def test_opengl_variants_preserve_qml_uniform_names():
+    """A GLSL built-in such as imageSize gets renamed silently by the translator."""
+    import re
+    from pathlib import Path
+    from PySide6.QtGui import QShader
+
+    qml = Path(__file__).resolve().parents[1] / "src/voxplane/qml"
+    component = (qml / "sections/center/viewportArea/ScalarImage.qml").read_text(encoding="utf-8")
+    effect = component.split("ShaderEffect {", 1)[1].split("fragmentShader:", 1)[0]
+    names = set(re.findall(r"\bproperty\s+\w+\s+(\w+):", effect))
+    shader = QShader.fromSerialized((qml / "shaders/scalar_display.frag.qsb").read_bytes())
+    variants = [key for key in shader.availableShaders() if key.source() == QShader.Source.GlslShader]
+    assert names and variants
+    for key in variants:
+        source = bytes(shader.shader(key).shader()).decode("utf-8")
+        declarations = set(re.findall(r"\b(\w+)\s*;", source))
+        assert not (names - declarations), (key.sourceVersion().version(), names - declarations)
+
+
 def test_scalar_interpolation_precedes_window_clipping():
     frame = ScalarDisplayFrame(np.array([[-50.,-302.],[-50.,-302.]],dtype=np.float32),WindowLevel(-30,200))
     image = resample_display(frame, 3, 3)
@@ -128,7 +147,7 @@ Item {
             root=view.rootObject().findChild(QObject,'scalarImage')
             fallback=view.rootObject().findChild(QObject,'scalarDisplayFallback')
             import os
-            if os.environ.get('QSG_RHI_BACKEND') in ('metal', 'd3d11'):
+            if os.environ.get('QSG_RHI_BACKEND') in ('metal', 'd3d11', 'opengl'):
                 assert root.property('useShader') == (function != 'LINEAR' or width > 1)
             if root.property('useShader'):
                 assert not fallback.property('source').toString()

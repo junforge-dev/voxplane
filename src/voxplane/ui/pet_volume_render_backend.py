@@ -149,7 +149,10 @@ class PetVolumeRenderBackend(VolumeRenderBackend):
                        preview_ray_step(scene.pet_volume, index_grid=False))
         self.mapper.SetSampleDistance(step)
 
-    def dispose(self):
-        super().dispose()
+    def _input_images(self):
+        return [pair[0] for pair in self._buffers if pair is not None]
+
+    def _release_scene(self):
+        super()._release_scene()
         self._sources, self._buffers = [None, None], [None, None]
         self.controller = None

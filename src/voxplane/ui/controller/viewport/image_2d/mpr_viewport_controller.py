@@ -108,6 +108,10 @@ class MprViewportController(Image2DViewportController):
             self.mprSlabGuidesChanged.emit
         )
 
+    def shutdown(self):
+        super().shutdown()
+        self._voi_volume = None
+
     def build_mpr_render_request(
             self,
             *,

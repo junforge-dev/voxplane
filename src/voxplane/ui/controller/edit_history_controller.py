@@ -166,5 +166,9 @@ class EditHistoryController(QObject):
     def dispose(self):
         self._restoring = True
         self._timer.stop()
+        # The tab owns its history. Break the Python back-reference on close
+        # so the last viewer can release its committed records normally.
+        self.tab = None
         self._undo.clear()
         self._redo.clear()
+        self._current = self._signature = None

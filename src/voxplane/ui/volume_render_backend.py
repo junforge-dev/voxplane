@@ -460,7 +460,22 @@ class VolumeRenderBackend:
         self.window.Render()
         return True
 
+    def _input_images(self):
+        return self._image, self._mask_image
+
     def dispose(self):
+        if self.mapper is None:
+            return
+        # numpy_to_vtk(deep=False) attaches the NumPy owner to the Python
+        # scalar wrapper. Keep that wrapper alive until VTK has dropped its
+        # native references, otherwise it can retain a whole study until the
+        # next collection or VTK call. Include mask and fusion inputs.
+        scalars = [image.GetPointData().GetScalars()
+                   for image in self._input_images() if image is not None]
+        self._release_scene()
+        del scalars
+
+    def _release_scene(self):
         if self._initialized:
             self.marker.SetEnabled(False)
         self.marker.SetInteractor(None)
@@ -471,6 +486,9 @@ class VolumeRenderBackend:
         self._preview_overlay = None
         self.mapper.RemoveAllInputs()
         self.mapper.SetMaskInput(None)
+        # A rendered mapper can still own a shallow copy of the input.
+        self.actor.SetMapper(None)
+        self.mapper = None
         self.window.RemoveRenderer(self.renderer)
         self.widget.Finalize()
         self.volume = self._image = self._pixels = self._sample_distance = None

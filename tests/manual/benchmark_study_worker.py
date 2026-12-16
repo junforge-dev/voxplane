@@ -10,6 +10,12 @@ from tempfile import TemporaryDirectory
 from time import perf_counter, sleep
 
 
+def source_kind(path):
+    if path.is_dir():
+        return "folder"
+    return "zip" if path.suffix.lower() == ".zip" else "dicom"
+
+
 def wait(condition, seconds=180):
     from PySide6.QtWidgets import QApplication
     deadline = perf_counter() + seconds
@@ -45,6 +51,18 @@ def check_plane(image, canvas):
         levels.extend(image.pixelColor(point).getRgb()[:3])
     assert all(abs(n - 112) <= 2 for n in levels), levels
     return levels
+
+
+def check_mpr_grid(plane, count, shape, row_mm, column_mm):
+    from math import isclose
+    # The standard reslicer limits each output dimension to 1024. Its
+    # sampling interval grows so both ends of a long series remain in view.
+    native_rows = 512 if plane == "axial" else count
+    assert shape == (min(native_rows, 1024), 512), (plane, count, shape)
+    rows, columns = shape
+    assert isclose((rows - 1) * row_mm, (native_rows - 1) * .75, abs_tol=1e-5), (shape, row_mm)
+    assert isclose((columns - 1) * column_mm, 511 * .75, abs_tol=1e-5), (shape, column_mm)
+    return dict(rows=rows, columns=columns, row_mm=row_mm, column_mm=column_mm)
 
 
 def vtk_pixels(view, count):
@@ -152,7 +170,7 @@ def run(root, source, count, route, shots):
         assert not workspace.tabs and manager.cache_bytes == 0
         result = dict(platform=app.platformName(), qt=qt_version, size=[window.width(), window.height()],
                       dpr=window.devicePixelRatio(), route=route, slices=count,
-                      source="zip" if source.is_file() else "folder")
+                      source=source_kind(source))
         listed = []
         def mark_listed():
             if not listed and panel.seriesItems:
@@ -208,22 +226,31 @@ def run(root, source, count, route, shots):
                 if kind == "2d":
                     assert view.sliceCount == count and view.sliceIndex == view._frame_meta.slice_index == 0
                     assert view._modality_pixel[256, 256] == 112 and view._modality_pixel[0, 0] == 0
-                    assert int(visible(window.contentItem(), "sliceControl").property("value")) == 1
+                    slider = visible(window.contentItem(), "sliceControl")
+                    if count == 1:
+                        assert slider is None
+                    else:
+                        assert slider and int(slider.property("value")) == 1
                     step["pixels"] = check_plane(image, window.contentItem())
                 else:
                     planes = list(workspace.activeTab.viewports_by_id.values())
                     assert len(planes) == 3 and {v.viewportType for v in planes} == {"axial","sagittal","coronal"}
                     step["pixels"] = {}
+                    step["grid"] = {}
                     for v in planes:
                         canvas = visible(window.contentItem(), "imageViewport-" + v.viewportId)
                         assert canvas is not None
                         height, width = v._modality_pixel.shape
-                        assert height == (512 if v.viewportType == "axial" else count) and width == 512
+                        spacing = v._frame_meta.geometry.pixel_spacing
+                        step["grid"][v.viewportType] = check_mpr_grid(
+                            v.viewportType, count, (height, width), spacing.row, spacing.column
+                        )
                         assert v._modality_pixel[height//2, width//2] == 112
                         step["pixels"][v.viewportType] = check_plane(image, canvas)
             if kind in ("mpr", "3d"):
                 current = manager.get_volume(uid)
                 assert current is not None and (volume is None or volume is current)
+                assert current.modality_pixels.shape == (count, 512, 512)
                 step["reused_volume"] = volume is current
                 volume = current
             assert window.isExposed() and app.screenAt(window.geometry().center()) == screen

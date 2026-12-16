@@ -2,7 +2,7 @@
 
 Run in a desktop session. Example from the repository root:
     uv run --locked --group dev python tests/manual/benchmark_study.py build/study.json \
-        --slices 100 500 1000 --repeats 5
+        --slices 100 500 1000 --repeats 6 --routes 2d-mpr-3d 2d-3d-mpr mpr 3d
 
 Each route starts a new process with an empty workspace. The directory and ZIP
 hold exactly the same DICOM bytes. No clinical data, network, disk cache flush
@@ -21,6 +21,8 @@ from time import monotonic
 import zipfile
 
 import psutil
+
+from benchmark_study_worker import source_kind
 
 
 def make_case(root, count):
@@ -101,7 +103,7 @@ def worker(source, count, route, shots, profile):
             out.seek(0)
             run = json.load(out)
     assert [s["view"] for s in run["steps"]] == route.split("-")
-    assert run["slices"] == count and run["source"] == ("zip" if source.is_file() else "folder")
+    assert run["slices"] == count and run["source"] == source_kind(source)
     run["sampled_rss_bytes"] = peak
     return run
 
@@ -128,7 +130,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--slices", nargs="+", type=int, default=[100,500,1000])
-    parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--repeats", type=int, default=6)
     parser.add_argument("--routes", nargs="+", choices=["2d-mpr-3d","2d-3d-mpr","mpr","3d","2d"],
                         default=["2d-mpr-3d","2d-3d-mpr"])
     args = parser.parse_args()
@@ -151,8 +153,11 @@ def main():
             print("Verified", case, flush=True)
             for i in range(args.repeats):
                 routes = args.routes[i%len(args.routes):]+args.routes[:i%len(args.routes)]
-                for j, route in enumerate(routes):
-                    for src in ((folder,archive) if (i+j)%2 == 0 else (archive,folder)):
+                for route in routes:
+                    # Keep a stable route index. Using the rotated position here
+                    # always tested one source first for an even number of routes.
+                    folder_first = (i + args.routes.index(route)) % 2 == 0
+                    for src in ((folder, archive) if folder_first else (archive, folder)):
                         shots = dest / f"{count}-{src.suffix[1:] or 'folder'}-{route}" if i == 0 else None
                         with TemporaryDirectory(prefix="study-profile-") as home:
                             row = worker(src, count, route, shots, Path(home))

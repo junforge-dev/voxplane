@@ -70,3 +70,66 @@ def test_study_summary_separates_routes_and_preserves_slow_first_run(monkeypatch
     assert len(summary) == 3
     assert summary[0]["from_drop_ms"] == {"low": 13, "median": 15, "high": 9005, "n": 3}
     assert [s["3d_ms"]["median"] for s in summary] == [11, 52, 61]
+
+
+def test_study_rotates_views_and_balances_input_order_for_each_route(tmp_path, monkeypatch):
+    import sys
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "manual"))
+    import benchmark_study as study
+
+    seen = []
+    routes = ["2d-mpr-3d", "2d-3d-mpr", "mpr", "3d"]
+    def fake_read(source, count, route, shots, profile):
+        seen.append((route, source.name))
+        return dict(source=source.name, import_ms=1, steps=[], sampled_rss_bytes=0)
+
+    monkeypatch.setattr(study, "make_case", lambda root, count: (root/"folder", root/"test.zip", {}))
+    monkeypatch.setattr(study, "worker", fake_read)
+    monkeypatch.setattr(study, "summarize", lambda rows: [])
+    monkeypatch.setattr(sys, "argv", ["bench", str(tmp_path/"report.json"), "--repeats", "6",
+                                      "--slices", "100", "--routes", *routes])
+    study.main()
+    assert [route for route, _ in seen[::8]] == routes + routes[:2]
+    for route in routes:
+        names = [name for current, name in seen if current == route]
+        assert len(names) == 12
+        assert sorted(names[::2]) == ["folder"] * 3 + ["test.zip"] * 3
+        assert all(a != b for a, b in zip(names[::2], names[1::2], strict=True))
+
+
+def test_benchmark_single_dicoms_are_not_archives(tmp_path, monkeypatch):
+    import numpy as np
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "manual"))
+    from benchmark_individual import cases
+    from benchmark_study_worker import source_kind
+
+    files = list(cases(tmp_path, 3))
+    assert [count for _, count in files] == [1, 1, 3]
+    assert all(source_kind(path) == "dicom" for path, _ in files)
+    assert source_kind(tmp_path / "ct.zip") == "zip"
+    assert source_kind(tmp_path / "ct") == "folder"
+    first, rle, enhanced = (pydicom.dcmread(path) for path, _ in files)
+    assert not first.file_meta.TransferSyntaxUID.is_compressed
+    assert rle.file_meta.TransferSyntaxUID == pydicom.uid.RLELossless
+    assert enhanced.SOPClassUID == pydicom.uid.EnhancedCTImageStorage
+    np.testing.assert_array_equal(first.pixel_array, rle.pixel_array)
+    np.testing.assert_array_equal(first.pixel_array, enhanced.pixel_array[0])
+    np.testing.assert_array_equal(enhanced.pixel_array[:, 0, 0], [1024, 1025, 1026])
+
+
+def test_benchmark_long_mpr_preserves_full_physical_length(monkeypatch):
+    import pytest
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "manual"))
+    from benchmark_study_worker import check_mpr_grid
+
+    for kind in ("coronal", "sagittal"):
+        check_mpr_grid(kind, 2000, (1024, 512), 1999 * .75 / 1023, .75)
+        with pytest.raises(AssertionError):
+            check_mpr_grid(kind, 2000, (1024, 512), .75, .75)
+        with pytest.raises(AssertionError):
+            check_mpr_grid(kind, 2000, (2000, 512), .75, .75)
+    check_mpr_grid("axial", 2000, (512, 512), .75, .75)
+    check_mpr_grid("coronal", 1000, (1000, 512), .75, .75)

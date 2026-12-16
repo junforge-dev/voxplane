@@ -2332,6 +2332,7 @@
         "manual.measurement.section5.body": "在 MPR / 4D 选中已完成的自由形状 ROI，点击该条结果上的 **转换为分割**。转换反馈显示在列表下方。按原体素中心生成最接近当前切面的单层掩膜，保留原测量，不向其他层延伸。暂不支持斜切或投影轮廓。之后修改轮廓不会更新已转换掩膜；掩膜可保存及导出 SEG。",
         "results.slicerHint": "Slicer 可读取分割统计报告。自由形状等平面测量 SR 在 Slicer 5.12.4 中仍受限，可使用上方 PDF／CSV 查看测量结果。",
         "volume.surfaceUnavailable": "无法创建或显示 3D 绘图窗口。请关闭此页签，并检查显卡驱动及远程桌面的图形支持。",
+        "volume.reducedPreview": "3D 预览 · 已降采样",
         "volume.openGLUnavailable": "当前图形环境不支持 3D 所需的 OpenGL。请更新显卡驱动，或在支持硬件加速的本机环境中打开。",
         "mtf.taperOffCenter": "{direction} 方向主峰偏离 ROI 中央区域，无法进行边缘加权。请将目标居中并保留周围背景。",
         "mtf.taperSignal": "{direction} 方向加权区存在显著响应，建议扩大 ROI 复核。",

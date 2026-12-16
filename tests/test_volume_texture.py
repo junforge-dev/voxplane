@@ -1,0 +1,263 @@
+"""The GPU's 3D texture limit must never change the source grid or silently crop the display."""
+from dataclasses import replace
+from unittest.mock import Mock
+
+import numpy as np
+import pytest
+from vtkmodules.util.numpy_support import vtk_to_numpy
+from vtkmodules.vtkRenderingOpenGL2 import vtkGenericOpenGLRenderWindow
+from vtkmodules.vtkRenderingUI import vtkGenericRenderWindowInteractor
+
+from test_dicom_tags import qt_app
+from test_volume_view import volume
+from voxplane.ui.volume_render_backend import VolumeRenderBackend
+from voxplane.ui.volume_texture import resize_grid, texture_shape
+from voxplane.ui.pet_volume_render_backend import PetVolumeRenderBackend
+
+
+def new_backend(controller=None):
+    window = vtkGenericOpenGLRenderWindow()
+    interactor = vtkGenericRenderWindowInteractor()
+    interactor.SetRenderWindow(window)
+    widget = Mock(GetRenderWindow=lambda: window)
+    return VolumeRenderBackend(widget) if controller is None else PetVolumeRenderBackend(widget, controller)
+
+
+@pytest.mark.parametrize(("size", "expected"), [
+    ((3600, 512, 512), (2048, 512, 512)),
+    ((2048, 512, 512), (2048, 512, 512)),
+    ((34, 4097, 2150), (34, 2048, 2048)),
+])
+def test_limit_only_changes_oversize_axes(size, expected):
+    assert texture_shape(size, 2048) == expected
+    assert texture_shape(size, None) == size
+    assert texture_shape(size, 8192) == size
+
+
+def test_render_grid_uses_endpoints_and_interpolates_without_mutating_input():
+    y, x, z = np.indices((17, 7, 11), dtype=np.float32)
+    pixels = y + x*20 + z*160
+    pixels.flags.writeable = False
+    assert resize_grid(pixels, pixels.shape) is pixels
+    result = resize_grid(pixels, (8, 4, 6))
+    assert result.flags.c_contiguous and result.dtype == np.float32
+    y, x, z = np.ogrid[:16:8j, :6:4j, :10:6j]
+    np.testing.assert_allclose(result, y+x*20+z*160, rtol=2e-7)
+    assert pixels[0,0,0] == result[0,0,0] and pixels[-1,-1,-1] == result[-1,-1,-1]
+
+
+def test_interpolation_never_uses_a_hidden_neighbour():
+    mask = np.ones((8, 3, 5), dtype=bool)
+    mask[1] = False
+    mask[5, 1, 4] = False
+    # Sample positions are 0, 1.75, 3.5, 5.25, 7.
+    result = resize_grid(mask, (5, 3, 5))
+    assert result[0].all() and not result[1].any() and result[2].all()
+    assert result[3].sum() == 14 and not result[3, 1, 4] and result[4].all()
+    assert mask[2].all()
+
+
+def test_physical_corners_crop_mask_and_transition_back_to_original(volume):
+    b = new_backend()
+    original = volume.modality_pixels.copy()
+    try:
+        native = b.preparation_key(volume)
+        b._texture_limit = 3
+        assert native != b.preparation_key(volume)
+        prepare, args = b.preparation_request(volume)
+        prepared = prepare(*args)
+        b.set_volume(volume, prepared)
+        assert b.volume is volume and b._image.GetDimensions() == (3, 3, 3)
+        # VTK accumulates X-ray opacity in the mapper's data coordinates.
+        # Preserve those ray lengths as well as the final patient-space bounds.
+        assert b._image.GetSpacing() == (2.,1.5,1.)
+        camera = b.actor.GetMatrix()
+        for ijk in [(0,0,0), (2,2,2), (1,1,1), (0,1,2)]:
+            i,j,k = ijk
+            xyz = np.multiply(b._image.GetSpacing(), ijk)
+            np.testing.assert_allclose(camera.MultiplyPoint((*xyz, 1)),
+                                       volume.geometry.voxel_to_patient @ (k,j*1.5,i*2,1))
+        assert b._pixels[1,1,1] == pytest.approx(original[1,1:3,2].mean())
+        crop = np.ones_like(original, dtype=bool)
+        crop[:,2,2] = False
+        b.apply_mask(crop)
+        mask = vtk_to_numpy(b.mapper.GetMaskInput().GetPointData().GetScalars()).reshape(3,3,3)
+        assert np.all(mask[:,1,1] == 0) and np.all(mask[:,0,1] == 255)
+        b.apply_mask(None)
+        assert b.mapper.GetMaskInput() is None
+        np.testing.assert_array_equal(volume.modality_pixels, original)
+        b._texture_limit = 10
+        b.set_volume(volume)
+        assert b._image.GetDimensions() == (5, 4, 3) and b._pixels is volume.modality_pixels
+        assert b.preparation_key(volume) == native
+    finally:
+        b.dispose()
+
+
+def test_invalid_voxels_cannot_reappear_when_preview_is_cropped_and_reset(volume):
+    pixels = volume.modality_pixels.copy()
+    pixels[:,2,2] = np.nan
+    volume = replace(volume, modality_pixels=pixels)
+    b = new_backend()
+    b._texture_limit = 3
+    try:
+        b.set_volume(volume)
+        assert np.isfinite(b._pixels).all()
+        for crop in [None, np.zeros_like(pixels, bool), None]:
+            b.apply_mask(crop)
+            assert not b._mask_pixels[:,1,1].any()
+            assert b._mask_pixels[:,2,2].all() == (crop is None)
+        assert np.isnan(volume.modality_pixels[:,2,2]).all()
+    finally:
+        b.dispose()
+
+
+def test_two_fusion_inputs_keep_independent_grids_and_physical_bounds(volume):
+    pet = replace(volume, modality_pixels=volume.modality_pixels[:,:,:3].copy(),
+                  geometry=replace(volume.geometry, columns=3))
+    controller = Mock(scene=Mock(ct_volume=volume, pet_volume=pet))
+    b = new_backend(controller)
+    try:
+        old = b.preparation_key(volume)
+        b._texture_limit = 4
+        assert b.preparation_key(volume) != old
+        prepare,args = b.preparation_request(volume)
+        prepared = prepare(*args)
+        assert prepared[1].pixels is pet.modality_pixels
+        b.set_volume(volume, prepared)
+        for src, (image, rendered) in zip((volume,pet), b._buffers, strict=True):
+            assert image.GetDimensions() == (min(4,src.geometry.columns),4,3)
+            final = [0.,0.,0.]
+            image.TransformIndexToPhysicalPoint([image.GetDimensions()[0]-1,3,2], final)
+            expected = src.geometry.voxel_to_patient @ (2,3,src.geometry.columns-1,1)
+            np.testing.assert_allclose(final, expected[:3])
+            assert rendered[2,3,-1] == src.modality_pixels[2,3,-1]
+    finally:
+        b.dispose()
+
+
+def test_current_device_limit_requeues_the_first_draw_and_only_resizes_once(volume, monkeypatch):
+    b = new_backend()
+    try:
+        b.set_volume(volume)
+        key = b.preparation_key(volume)
+        read_limit = Mock(return_value=3)
+        monkeypatch.setattr(b, "_read_texture_limit", read_limit)
+        assert b._update_texture_limit()
+        assert b.preparation_key(volume) != key
+        b.set_volume(volume)
+        assert b._preview_grids == (("", (3,4,5), (3,3,3)),)
+        assert not b._update_texture_limit()
+        read_limit.assert_called_once()
+        b._texture_limit = 2048
+        b.set_volume(volume)
+        assert b._preview_grids == ()
+    finally:
+        b.dispose()
+
+
+def test_unknown_cap_does_not_assume_a_smaller_device(volume, monkeypatch):
+    b = new_backend()
+    try:
+        b.set_volume(volume)
+        monkeypatch.setattr(b, "_read_texture_limit", lambda: -1)
+        assert not b._update_texture_limit()
+        assert b.preparation_key(volume) and b._preview_grids == ()
+        assert b._pixels is volume.modality_pixels
+    finally:
+        b.dispose()
+
+
+def test_long_xray_changes_only_final_preview_contrast_and_resets_on_turn(volume):
+    from voxplane.core.volume_view import VolumeViewState, face_rotation
+    from voxplane.model.volume_models import VolumeDisplayState
+    g = replace(volume.geometry, slice_spacing=20., slice_index_direction_patient=(0.,0.,1.),
+                column_index_direction_patient=(1.,0.,0.))
+    v = replace(volume, geometry=g)
+    b = new_backend()
+    b.widget.width.return_value = 640
+    b.widget.height.return_value = 480
+    b._texture_limit = 3
+    try:
+        b.set_volume(v)
+        b.apply_display(VolumeDisplayState("xray"))
+        b.apply_state(VolumeViewState(rotation=face_rotation("A")))
+        window = b.mapper.GetFinalColorWindow()
+        assert 0 < window < 1
+        assert b.mapper.GetFinalColorLevel() == pytest.approx(window / 2)
+        b.apply_state(VolumeViewState(rotation=face_rotation("S")))
+        assert b.mapper.GetFinalColorWindow() == 1.
+        b.apply_state(VolumeViewState(rotation=face_rotation("P")))
+        assert b.mapper.GetFinalColorWindow() == pytest.approx(window)
+        for preset in ("mip", "general"):
+            b.apply_display(VolumeDisplayState(preset))
+            b.apply_state(VolumeViewState(rotation=face_rotation("A")))
+            assert b.mapper.GetFinalColorWindow() == 1.
+            assert b.mapper.GetFinalColorLevel() == .5
+        assert b.volume is v
+    finally:
+        b.dispose()
+
+
+def test_preview_ray_budget_covers_long_axis_with_bounded_work():
+    from types import SimpleNamespace
+
+    from voxplane.ui.volume_texture import preview_ray_step
+    v = SimpleNamespace(modality_pixels=SimpleNamespace(shape=(3600, 512, 512)),
+                        geometry=SimpleNamespace(slice_spacing=.75, row_spacing=.75, column_spacing=.75))
+    assert 1.15 < preview_ray_step(v, index_grid=True) < 1.25
+    assert preview_ray_step(v, index_grid=False) == pytest.approx(preview_ray_step(v, index_grid=True)*.75)
+
+
+def test_fusion_padding_does_not_generate_a_false_intensity(volume):
+    from voxplane.core.volume_render_data import prepare_volume_data
+    from voxplane.ui.volume_texture import fit_texture
+    pixels = volume.modality_pixels.copy()
+    pixels[0, 2, 0] = np.nan
+    v = replace(volume, modality_pixels=pixels)
+    for kind in ("ct", "pet"):
+        full = prepare_volume_data(v, kind)
+        texture = fit_texture(full, 3, fusion_source=pixels)
+        assert texture.pixels[0, 1, 0] == full.pixels[0, 2, 0]
+        assert texture.pixels[0, 0, 0] == pixels[0, 0, 0]
+        assert np.isfinite(texture.pixels).all()
+
+
+def test_host_never_publishes_or_exports_the_oversized_first_frame():
+    from voxplane.ui.volume_viewport_host import VolumeViewportHost
+    host = Mock(_disposed=False, _active=True, _dirty=True, _rendering=False,
+                _prepared_key="full", _presented_key=None)
+    host.controller.loadState = "ready"
+    host.controller._layout_owner = None
+    host.backend.preparation_key.return_value = "full"
+    host.surface_ready.return_value = True
+    host.backend.render.return_value = False
+    VolumeViewportHost._render(host)
+    host.sync_status.assert_called_once()
+    host.controller.render_failed.assert_not_called()
+    host._update_export_readiness.assert_not_called()
+    assert host._presented_key is None
+    host._dirty = True
+    host.backend.preparation_key.return_value = host._prepared_key = "preview"
+    host.backend.render.return_value = True
+    VolumeViewportHost._render(host)
+    assert host._presented_key == "preview"
+    host._update_export_readiness.assert_called_once()
+
+
+def test_label_distinguishes_all_reduced_grids_and_reuses_pixels(qt_app):
+    from vtkmodules.vtkRenderingCore import vtkRenderer
+    from voxplane.ui.volume_preview_label import PreviewLabel
+    overlay = PreviewLabel(vtkRenderer())
+    layers = (("CT", (3600,512,512), (2048,512,512)), ("PET", (2500,96,96), (2048,96,96)))
+    overlay.show(layers, 800, 500, 1.)
+    image = overlay.mapper.GetInput()
+    assert image.GetDimensions()[0] > 130 and overlay.actor.GetVisibility()
+    assert vtk_to_numpy(image.GetPointData().GetScalars()).shape[1] == 4
+    overlay.show(layers, 800, 500, 1.)
+    assert overlay.mapper.GetInput() is image
+    overlay.show(layers, 160, 120, 2.)
+    w, h, _ = overlay.mapper.GetInput().GetDimensions()
+    assert 0 < w <= 120 and 0 < h <= 80
+    overlay.hide()
+    assert not overlay.actor.GetVisibility()

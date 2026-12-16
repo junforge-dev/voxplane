@@ -1,0 +1,69 @@
+"""Permanent resolution notice in the native 3D surface, including screenshots."""
+import numpy as np
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter
+from vtkmodules.util.numpy_support import numpy_to_vtk
+from vtkmodules.vtkCommonDataModel import vtkImageData
+from vtkmodules.vtkRenderingCore import vtkActor2D, vtkImageMapper
+
+from voxplane.i18n import message as _msg
+
+
+def _dimensions(shape):
+    return "×".join(str(n) for n in reversed(shape))
+
+
+def _image(title, grids, width, height, scale):
+    # Rasterize with the platform fonts. VTK's built-in fonts lack CJK glyphs.
+    font = QFont()
+    font.setPixelSize(max(10, round(13 * scale)))
+    metrics = QFontMetrics(font)
+    pad = round(7*scale)
+    lines = [title]
+    for name, source, display in grids:
+        line = f"{name} {_dimensions(source)} → {_dimensions(display)}".strip()
+        if metrics.horizontalAdvance(line) + 2*pad <= width:
+            lines.append(line)
+    if len(lines)*metrics.height() + 2*pad > height:
+        lines = [title]
+    w = min(width, max(metrics.horizontalAdvance(line) for line in lines)+2*pad)
+    h = min(height, metrics.height()*len(lines)+2*pad)
+    image = QImage(w, h, QImage.Format_RGBA8888)
+    image.fill(QColor("#142330"))
+    painter = QPainter(image)
+    painter.setFont(font)
+    for i, line in enumerate(lines):
+        painter.setPen(QColor("#ffdb95" if i == 0 else "#e8f2fb"))
+        visible = metrics.elidedText(line, Qt.ElideRight, max(1, w-2*pad))
+        painter.drawText(pad, pad+metrics.ascent()+i*metrics.height(), visible)
+    painter.end()
+    pixels = np.frombuffer(image.constBits(), np.uint8).reshape(h, w, 4)
+    data = vtkImageData()
+    data.SetDimensions(w, h, 1)
+    data.GetPointData().SetScalars(numpy_to_vtk(pixels[::-1].reshape(-1, 4), deep=True))
+    return data
+
+
+class PreviewLabel:
+    def __init__(self, renderer):
+        self.mapper = vtkImageMapper()
+        self.mapper.SetColorWindow(255)
+        self.mapper.SetColorLevel(127.5)
+        self.actor = vtkActor2D()
+        self.actor.SetMapper(self.mapper)
+        self.actor.PickableOff()
+        renderer.AddViewProp(self.actor)
+        self._key = None
+
+    def show(self, grids, width, height, scale):
+        margin = round(10*scale)
+        area = max(1, width-2*margin), max(1, height-2*margin)
+        key = (_msg("volume.reducedPreview"), grids, *area, scale)
+        if key != self._key:
+            self.mapper.SetInputData(_image(*key))
+            self.actor.SetPosition(margin, margin)
+            self._key = key
+        self.actor.VisibilityOn()
+
+    def hide(self):
+        self.actor.VisibilityOff()

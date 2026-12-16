@@ -116,7 +116,24 @@ def vtk_pixels(view, count):
     host = view._host
     assert host.isVisible() and host.vtk_widget.isVisible() and host.surface_ready()
     assert view.volume is host.backend.volume
-    assert host.backend._image.GetDimensions() == (512, 512, count)
+    backend = host.backend
+    limit = backend._texture_limit
+    expected = tuple(min(n, limit) if limit else n for n in (512, 512, count))
+    assert backend._image.GetDimensions() == expected
+    assert backend._pixels.shape == expected[::-1]
+    if expected != (512, 512, count):
+        assert backend._preview_grids and backend._preview_overlay.actor.GetVisibility()
+        # Read through the displayed lattice and its patient-space transform.
+        steps = backend._image.GetSpacing()
+        matrix = backend.actor.GetMatrix()
+        for corner, source in ((np.zeros(3), np.zeros(3)),
+                               (np.subtract(expected, 1), np.array([count-1, 511, 511]))):
+            np.testing.assert_allclose(
+                matrix.MultiplyPoint((*np.multiply(corner, steps), 1)),
+                view.volume.geometry.voxel_to_patient @ [*source, 1], atol=1e-6,
+            )
+    else:
+        assert not backend._preview_grids
     data = view.volume.modality_pixels
     assert data.shape == (count, 512, 512)
     assert np.all(data[:, 256, 256] == 112)
@@ -267,7 +284,11 @@ def run(root, source, count, route, shots):
             view = workspace.activeViewport
             if kind == "3d":
                 image = vtk_pixels(view, count)
-                step["mapper"] = view._host.backend.mapper.GetClassName()
+                backend = view._host.backend
+                step["mapper"] = backend.mapper.GetClassName()
+                step["texture"] = backend._image.GetDimensions()
+                step["device_limit"] = backend._texture_limit
+                step["preview"] = bool(backend._preview_grids)
             else:
                 image = window.grabWindow()
                 if kind == "2d":

@@ -447,8 +447,11 @@ class VolumeViewportHost(QWidget):
                 self.backend.mpr_reference.update(self.controller.volume.geometry,
                     owner.tab._target_mpr_state, owner.referenceMode,
                     [settings[key + "Color"] for key in ("axial", "coronal", "sagittal")])
-            self.backend.render(self.controller.state, self._interactive, self.controller.display_state,
-                                self.controller.visible_mask)
+            drawn = self.backend.render(self.controller.state, self._interactive, self.controller.display_state,
+                                        self.controller.visible_mask)
+            if drawn is False:
+                self.sync_status()
+                return
             self._presented_key = self._prepared_key
             self._update_export_readiness()
         except Exception as error:

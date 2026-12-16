@@ -3422,6 +3422,7 @@
         "manual.measurement.section5.body": "Selecione uma ROI de desenho livre concluída em MPR / 4D e escolha **Converter em segmentação** no cartão do resultado. A mensagem de conversão aparece abaixo da lista. Os centros de voxels nativos criam uma camada mais próxima do plano atual, mantendo a medição sem se estender por outras fatias. Contornos oblíquos e projetados não são suportados. Edições posteriores no contorno não atualizam a máscara, que pode ser salva e exportada como SEG.",
         "results.slicerHint": "O Slicer pode ler relatórios de estatísticas de segmentação. Os relatórios (SRs) de medição planar, incluindo ROIs de desenho livre, permanecem limitados no Slicer 5.12.4. Use PDF/CSV acima para visualizar essas medições.",
         "volume.surfaceUnavailable": "A janela de desenho 3D não pôde ser criada ou exibida. Feche esta aba e verifique o driver gráfico e o suporte a gráficos de área de trabalho remota.",
+        "volume.reducedPreview": "Prévia 3D · resolução reduzida",
         "volume.openGLUnavailable": "O ambiente gráfico atual não suporta o OpenGL necessário para o 3D. Atualize o driver de vídeo ou abra o aplicativo localmente com aceleração de hardware.",
         "mtf.taperOffCenter": "O pico em {direction} está fora da região da ROI central. Centralize o alvo e inclua o fundo circundante antes de aplicar o decaimento nas bordas (edge tapering).",
         "mtf.taperSignal": "{direction}: resposta significativa na região suavizada nas bordas; verifique com uma ROI maior.",

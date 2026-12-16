@@ -1,0 +1,110 @@
+"""Build a display grid within the active device's 3D texture limit.
+
+These arrays belong exclusively to VTK. All edits, measurements and the reslicer
+continue to use the source volume, including its original geometry and padding.
+"""
+from dataclasses import replace
+
+import numpy as np
+
+
+def texture_shape(shape, limit):
+    if limit is None or max(shape) <= limit:
+        return shape
+    if limit < 2:
+        raise ValueError("Cannot preserve both endpoints of the volume")
+    return tuple(min(n, limit) for n in shape)
+
+
+def resize_grid(values, shape):
+    """Separable linear interpolation at matching physical positions, bounded temporary storage.
+
+    A point is visible only if every contributing source point is visible. Using
+    nearest-neighbour masking next to a linearly interpolated intensity could
+    reintroduce an excluded or padding voxel in the preview.
+    """
+    if values.shape == shape:
+        return values
+    if values.ndim != 3 or len(shape) != 3:
+        raise ValueError("Expected a 3D display grid")
+    binary = values.dtype == np.bool_
+    for axis, count in enumerate(shape):
+        length = values.shape[axis]
+        if count == length:
+            continue
+        if not 2 <= count < length:
+            raise ValueError("Invalid 3D display extent")
+        dims = list(values.shape)
+        dims[axis] = count
+        result = np.empty(dims, dtype=values.dtype)
+        source = np.moveaxis(values, axis, 0)
+        target = np.moveaxis(result, axis, 0)
+        temp = None if binary else np.empty(source.shape[1:], dtype=source.dtype)
+        for j, plane in enumerate(target):
+            i, remainder = divmod(j * (length - 1), count - 1)
+            if not remainder:
+                plane[:] = source[i]
+            elif binary:
+                np.logical_and(source[i], source[i+1], out=plane)
+            else:
+                weight = remainder / (count - 1)
+                np.multiply(source[i], 1.0 - weight, out=plane)
+                np.multiply(source[i+1], weight, out=temp)
+                np.add(plane, temp, out=plane)
+        values = result
+    return values
+
+
+def fit_texture(prepared, limit, *, fusion_source=None):
+    shape = texture_shape(prepared.pixels.shape, limit)
+    if shape == prepared.pixels.shape:
+        return prepared
+    pixels = resize_grid(prepared.pixels, shape)
+    if prepared.validity is not None:
+        valid = resize_grid(prepared.validity, shape)
+        return replace(prepared, pixels=pixels, validity=valid, mask_pixels=valid.astype(np.uint8)*255)
+    if fusion_source is not None and prepared.pixels is not fusion_source:
+        # The fusion mapper uses the layer's padding value instead of a mask.
+        # Do not interpolate that sentinel into an otherwise valid intensity.
+        valid = np.isfinite(fusion_source)
+        if not valid.all():
+            first_invalid = valid.argmin()
+            pixels[~resize_grid(valid, shape)] = prepared.pixels.flat[first_invalid]
+    return replace(prepared, pixels=pixels)
+
+
+def display_steps(source_shape, display_shape):
+    """Distance between texture samples in original IJK units, ordered x, y, z."""
+    return tuple((n-1)/(m-1) if n != m else 1.0
+                 for n, m in zip(source_shape[::-1], display_shape[::-1], strict=True))
+
+
+def preview_ray_step(volume, *, index_grid):
+    # A hardware-limited preview may still span thousands of source voxels.
+    # Keep the work per ray bounded even when the camera looks along that axis.
+    extent = np.asarray(volume.modality_pixels.shape, dtype=float) - 1
+    if not index_grid:
+        g = volume.geometry
+        extent *= (g.slice_spacing, g.row_spacing, g.column_spacing)
+    return float(np.linalg.norm(extent) / 3072)
+
+
+def projection_window(geometry, direction):
+    # The additive preset scales opacity by the volume diagonal. Looking
+    # across a long stack, no ray can traverse more than the box chord.
+    # Allow twofold variation before lifting very dark side projections.
+    lengths = np.array([(geometry.columns-1)*geometry.column_spacing,
+                        (geometry.rows-1)*geometry.row_spacing,
+                        (geometry.slice_count-1)*geometry.slice_spacing])
+    axes = np.array([geometry.column_index_direction_patient,
+                     geometry.row_index_direction_patient,
+                     geometry.slice_index_direction_patient])
+    cosines = np.abs(axes @ np.asarray(direction))
+    valid = (lengths > 0) & (cosines > 1e-8)
+    if not valid.any():
+        return 1.0
+    chord = np.min(lengths[valid] / cosines[valid])
+    # Increase exposure continuously as the untraversed length exceeds
+    # the chord. Keep black fixed and cap the gain on very thin views.
+    gain = np.clip((lengths.max() - chord) / chord, 1.0, 8.0)
+    return float(1.0 / gain)

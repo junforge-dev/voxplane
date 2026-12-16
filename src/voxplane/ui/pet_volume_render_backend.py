@@ -9,11 +9,12 @@ from vtkmodules.vtkRenderingCore import vtkVolume, vtkVolumeProperty, vtkColorTr
 from vtkmodules.vtkRenderingVolume import vtkMultiVolume
 
 from voxplane.core.pet_fusion import rigid_matrix
-from voxplane.core.volume_render_data import prepare_volume_data, prepare_fusion_data, volume_data_key
+from voxplane.core.volume_render_data import prepare_volume_data, prepare_fusion_data
 from voxplane.core.pseudocolor import COLOR_MAP_SPECS
 from voxplane.model.dicom_core import VolumeGeometry
 from voxplane.volume_presets import VOLUME_PRESET_BY_ID
 from .volume_render_backend import VolumeRenderBackend, volume_to_vtk, create_transfer_functions
+from .volume_texture import fit_texture, preview_ray_step
 
 
 def fusion_camera_geometry(ct, pet, transform):
@@ -53,6 +54,12 @@ def padding_safe_vtk(volume, pet=False, prepared=None):
     return image, pixels
 
 
+def _prepare_fusion_textures(ct, pet, limit):
+    prepared = prepare_fusion_data(ct, pet)
+    return tuple(fit_texture(data, limit, fusion_source=volume.modality_pixels)
+                 for data, volume in zip(prepared, (ct, pet), strict=True))
+
+
 class PetVolumeRenderBackend(VolumeRenderBackend):
     def __init__(self, widget, controller):
         super().__init__(widget)
@@ -73,25 +80,34 @@ class PetVolumeRenderBackend(VolumeRenderBackend):
 
     def preparation_key(self, volume):
         scene = self.controller.scene
-        return (volume_data_key(scene.ct_volume), volume_data_key(scene.pet_volume))
+        return self._texture_key(scene.ct_volume), self._texture_key(scene.pet_volume)
 
     def preparation_request(self, volume):
         scene = self.controller.scene
-        return prepare_fusion_data, (scene.ct_volume, scene.pet_volume)
+        return _prepare_fusion_textures, (scene.ct_volume, scene.pet_volume, self._texture_limit)
 
     def set_volume(self, volume, prepared=None):
         self.volume = volume
         if prepared is not None:
-            scene = self.controller.scene
-            self._install_layers(scene, prepared)
+            self._install_layers(self.controller.scene, prepared)
 
-    def _install_layers(self, scene, prepared):
+    def _install_layers(self, scene, prepared=None):
+        previews = []
         for port, volume in enumerate((scene.ct_volume, scene.pet_volume)):
-            key = (id(volume.modality_pixels), volume.geometry)
+            key = self._texture_key(volume)
             if key != self._sources[port]:
-                image, pixels = padding_safe_vtk(volume, bool(port), prepared[port])
+                if prepared is None:
+                    data = prepare_volume_data(volume, "pet" if port else "ct")
+                    data = fit_texture(data, self._texture_limit, fusion_source=volume.modality_pixels)
+                else:
+                    data = prepared[port]
+                image, pixels = padding_safe_vtk(volume, bool(port), data)
                 self.mapper.SetInputDataObject(port, image)
                 self._sources[port], self._buffers[port] = key, (image, pixels)
+            source, display = volume.modality_pixels.shape, self._buffers[port][1].shape
+            if source != display:
+                previews.append(("PET" if port else "CT", source, display))
+        self._preview_grids = tuple(previews)
 
     def apply_mask(self, mask):
         pass  # The 3D tab has no destructive crop/edit tools.
@@ -100,12 +116,7 @@ class PetVolumeRenderBackend(VolumeRenderBackend):
         c, scene = self.controller, self.controller.scene
         if scene is None:
             return
-        for port, volume in enumerate((scene.ct_volume, scene.pet_volume)):
-            key = (id(volume.modality_pixels), volume.geometry)
-            if key != self._sources[port]:
-                image, pixels = padding_safe_vtk(volume, pet=bool(port))
-                self.mapper.SetInputDataObject(port, image)
-                self._sources[port], self._buffers[port] = key, (image, pixels)
+        self._install_layers(scene)
         transform = rigid_matrix(scene.request.transform)
         matrix = vtkMatrix4x4()
         matrix.DeepCopy(transform.ravel())
@@ -131,9 +142,12 @@ class PetVolumeRenderBackend(VolumeRenderBackend):
         pet_prop.ShadeOff()
         g = scene.pet_volume.geometry
         pet_prop.SetScalarOpacityUnitDistance(min(g.column_spacing, g.row_spacing, g.slice_spacing))
-        self.mapper.SetSampleDistance(min(scene.ct_volume.geometry.column_spacing,
-            scene.ct_volume.geometry.row_spacing, scene.ct_volume.geometry.slice_spacing,
-            g.column_spacing, g.row_spacing, g.slice_spacing))
+        step = min(scene.ct_volume.geometry.column_spacing, scene.ct_volume.geometry.row_spacing,
+                   scene.ct_volume.geometry.slice_spacing, g.column_spacing, g.row_spacing, g.slice_spacing)
+        if self._preview_grids:
+            step = max(step, preview_ray_step(scene.ct_volume, index_grid=False),
+                       preview_ray_step(scene.pet_volume, index_grid=False))
+        self.mapper.SetSampleDistance(step)
 
     def dispose(self):
         super().dispose()

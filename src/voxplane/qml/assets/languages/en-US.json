@@ -2332,6 +2332,7 @@
         "manual.measurement.section5.body": "Select a completed freehand ROI in MPR / 4D and choose **Convert to segmentation** on its result card. Conversion feedback appears below the list. Native voxel centers create one layer nearest the current plane, retaining the measurement without extending across slices. Oblique and projected contours are unsupported. Later contour edits do not update the mask, which can be saved and exported as SEG.",
         "results.slicerHint": "Slicer can read segmentation statistics reports. Planar measurement SRs, including freehand ROIs, remain limited in Slicer 5.12.4. Use PDF/CSV above to view these measurements.",
         "volume.surfaceUnavailable": "The 3D drawing window could not be created or displayed. Close this tab and check the graphics driver and remote desktop graphics support.",
+        "volume.reducedPreview": "3D preview · reduced resolution",
         "volume.openGLUnavailable": "The current graphics environment does not support the OpenGL required for 3D. Update the graphics driver or open the application locally with hardware acceleration.",
         "mtf.taperOffCenter": "The {direction} peak is outside the central ROI region. Center the target and include surrounding background before applying edge tapering.",
         "mtf.taperSignal": "{direction}: significant response in the tapered region; verify with a larger ROI.",

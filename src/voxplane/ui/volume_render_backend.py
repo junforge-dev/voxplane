@@ -16,11 +16,11 @@ from vtkmodules.vtkRenderingCore import (
     vtkActor2D, vtkPolyDataMapper2D, vtkCoordinate,
 )
 from vtkmodules.vtkCommonDataModel import vtkPiecewiseFunction
+from vtkmodules.vtkRenderingOpenGL2 import vtkOpenGLRenderWindow, vtkTextureObject
 from vtkmodules.vtkRenderingVolumeOpenGL2 import vtkOpenGLGPUVolumeRayCastMapper
 from vtkmodules.vtkRenderingAnnotation import vtkAnnotatedCubeActor
 from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget
 # Object-factory registration and font rendering; also visible to PyInstaller.
-import vtkmodules.vtkRenderingOpenGL2  # noqa: F401
 import vtkmodules.vtkRenderingFreeType  # noqa: F401
 import vtkmodules.vtkInteractionStyle  # noqa: F401
 
@@ -28,6 +28,7 @@ from voxplane.core.volume_view import camera_parameters
 from voxplane.core.volume_render_data import prepare_volume_data, volume_data_key
 from voxplane.model.volume_models import VOLUME_DIRECTIONS, VolumeBlendMode, VolumeDisplayState
 from voxplane.volume_presets import VOLUME_PRESET_BY_ID
+from .volume_texture import display_steps, fit_texture, preview_ray_step, projection_window, resize_grid, texture_shape
 
 logger = logging.getLogger(__name__)
 
@@ -91,8 +92,9 @@ def volume_to_vtk(volume, prepared=None):
     pixels = prepared.pixels
     spacing = (geometry.column_spacing, geometry.row_spacing, geometry.slice_spacing)
     image = vtkImageData()
-    image.SetDimensions(geometry.columns, geometry.rows, geometry.slice_count)
-    image.SetSpacing(*spacing)
+    steps = display_steps(volume.modality_pixels.shape, pixels.shape)
+    image.SetDimensions(*pixels.shape[::-1])
+    image.SetSpacing(*(np.asarray(spacing) * steps))
     image.SetOrigin(*geometry.origin_patient)
     directions = np.column_stack((geometry.column_index_direction_patient,
                                   geometry.row_index_direction_patient,
@@ -101,6 +103,10 @@ def volume_to_vtk(volume, prepared=None):
     # C-order data already has x (column) varying fastest. No transpose/quantization.
     image.GetPointData().SetScalars(numpy_to_vtk(pixels.reshape(-1), deep=False))
     return image, pixels
+
+
+def _prepare_texture(volume, padding, limit):
+    return fit_texture(_prepare_standalone_volume_data(volume, padding), limit)
 
 
 def _prepare_standalone_volume_data(volume, padding):
@@ -124,6 +130,9 @@ class VolumeRenderBackend:
     # Quantitative, unshaded PET keeps its physical image-grid convention.
     use_index_grid = True
     padding = "ct"
+    _texture_limit = None
+    _preview_grids = ()
+    _preview_overlay = None
 
     def __init__(self, widget):
         self.widget = widget
@@ -201,30 +210,54 @@ class VolumeRenderBackend:
             detail = self._error_details[-1][:1500] if self._error_details else ""
             raise RuntimeError(_msg('text.0019') + ("\n" + detail if detail else ""))
 
+    def _read_texture_limit(self):
+        if not isinstance(self.window, vtkOpenGLRenderWindow):
+            return None
+        # The interactor is ready but the first Render has not happened yet.
+        # Query this native context, not the one used by the Qt Quick scene.
+        if not self.window.IsCurrent():
+            self.window.Initialize()
+            self.window.MakeCurrent()
+        return vtkTextureObject.GetMaximumTextureSize3D(self.window)
+
+    def _update_texture_limit(self):
+        if self._texture_limit is not None:
+            return False
+        limit = self._read_texture_limit()
+        if limit is None or limit < 2:
+            return False
+        previous = self.preparation_key(self.volume)
+        self._texture_limit = limit
+        return self.preparation_key(self.volume) != previous
+
+    def _texture_key(self, volume):
+        return volume_data_key(volume), texture_shape(volume.modality_pixels.shape, self._texture_limit)
+
     def preparation_key(self, volume):
-        return volume_data_key(volume)
+        return self._texture_key(volume)
 
     def preparation_request(self, volume):
-        return _prepare_standalone_volume_data, (volume, self.padding)
+        return _prepare_texture, (volume, self.padding, self._texture_limit)
 
     def set_volume(self, volume, prepared=None):
         if prepared is None:
             prepare, args = self.preparation_request(volume)
             prepared = prepare(*args)
         image, pixels = volume_to_vtk(volume, prepared)
+        geometry = volume.geometry
         # Use the same GPU geometry convention as Slicer: a unit IJK grid
         # transformed into patient LPS by the actor. Encoding anisotropic
         # spacing in vtkImageData instead produces different gradient lighting
         # in the GPU mapper (particularly visible on thick CT slices).
         if self.use_index_grid:
             matrix = vtkMatrix4x4()
-            matrix.DeepCopy(volume.geometry.voxel_to_patient[:, [2, 1, 0, 3]].ravel())
+            matrix.DeepCopy(geometry.voxel_to_patient[:, [2, 1, 0, 3]].ravel())
             image.SetOrigin(0, 0, 0)
-            image.SetSpacing(1, 1, 1)
+            # Keep ray lengths in source index units for additive opacity.
+            image.SetSpacing(*display_steps(volume.modality_pixels.shape, pixels.shape))
             image.SetDirectionMatrix(1, 0, 0, 0, 1, 0, 0, 0, 1)
             self.actor.SetUserMatrix(matrix)
         self.mapper.SetInputData(image)
-        geometry = volume.geometry
         minimum_spacing = min(geometry.column_spacing, geometry.row_spacing, geometry.slice_spacing)
         # CT uses quarter-voxel sampling. MR uses half-voxel sampling, validated
         # against Slicer's Normal output: quarter-voxel steps can trigger macOS GPU
@@ -232,8 +265,12 @@ class VolumeRenderBackend:
         # Keep this fixed during interaction as well as after release.
         divisor = 2 if volume.representative_instance_meta.mr_parameters is not None else 4
         self._sample_distance = minimum_spacing / divisor if self.use_index_grid else minimum_spacing
+        if pixels.shape != volume.modality_pixels.shape:
+            self._sample_distance = max(self._sample_distance, preview_ray_step(volume, index_grid=self.use_index_grid))
         self.mapper.SetSampleDistance(self._sample_distance)
         self._image, self._pixels, self.volume = image, pixels, volume
+        native = volume.modality_pixels.shape
+        self._preview_grids = (("", native, pixels.shape),) if pixels.shape != native else ()
         self._applied_display = None
         self._source_validity_mask = prepared.validity
         self._source_validity_pixels = prepared.mask_pixels
@@ -245,6 +282,11 @@ class VolumeRenderBackend:
         if mask is self._mask_source:
             return
         source_mask = mask
+        if mask is not None:
+            if mask.shape != self.volume.modality_pixels.shape:
+                raise ValueError(_msg('text.0018'))
+            if mask.shape != self._pixels.shape:
+                mask = resize_grid(np.asarray(mask, dtype=bool), self._pixels.shape)
         validity = getattr(self, "_source_validity_mask", None)
         if validity is not None:
             mask = validity if mask is None else (np.asarray(mask, dtype=bool) & validity)
@@ -252,8 +294,6 @@ class VolumeRenderBackend:
             self.mapper.SetMaskInput(None)
             self._mask_image = self._mask_pixels = None
         else:
-            if mask.shape != self._pixels.shape:
-                raise ValueError(_msg('text.0018'))
             pixels = (self._source_validity_pixels if mask is validity
                       else np.ascontiguousarray(mask, dtype=np.uint8) * 255)
             image = vtkImageData()
@@ -333,6 +373,13 @@ class VolumeRenderBackend:
         camera.SetViewUp(*p["up"])
         camera.SetParallelScale(p["scale"])
         camera.SetClippingRange(*p["clipping"])
+        # Final display contrast only. Never change voxel data or the user's
+        # window, and reset immediately on a mode or grid change.
+        contrast = 1.0
+        if self._preview_grids and self.mapper.GetBlendMode() == self.mapper.ADDITIVE_BLEND:
+            contrast = projection_window(geometry, camera.GetDirectionOfProjection())
+        self.mapper.SetFinalColorWindow(contrast)
+        self.mapper.SetFinalColorLevel(contrast / 2)
         # Size in logical pixels: shrink the orientation aid with a small MPR
         # cell, retain readable labels normally, and cap its share in tiny cells.
         short_side = min(width, height)
@@ -351,8 +398,9 @@ class VolumeRenderBackend:
         output = vtkOutputWindow.GetInstance()
         observer = output.AddObserver("ErrorEvent", self._on_error)
         try:
-            self._render_frame(state, display_state, mask)
+            drawn = self._render_frame(state, display_state, mask)
             self._check_render_errors()
+            return drawn
         finally:
             output.RemoveObserver(observer)
 
@@ -386,6 +434,10 @@ class VolumeRenderBackend:
             self.marker.InteractiveOff()
             self._initialized = True
             logger.info("3D graphics capabilities: %s", self.window.ReportCapabilities())
+            if self._update_texture_limit():
+                # Skip the oversized draw. The host will prepare the changed
+                # display grid on the worker and only publish its real frame.
+                return False
         self.apply_state(state)
         if hasattr(self, "mpr_reference"):
             self.mpr_reference.project_marker(self.widget.devicePixelRatioF())
@@ -398,7 +450,15 @@ class VolumeRenderBackend:
         # Use the same setting during dragging and at rest to avoid popping.
         width, height = self.window.GetSize()
         self.mapper.SetImageSampleDistance(min(4.0, max(1.0, math.sqrt(width * height / 1_000_000))))
+        if self._preview_grids:
+            if self._preview_overlay is None:
+                from .volume_preview_label import PreviewLabel
+                self._preview_overlay = PreviewLabel(self.renderer)
+            self._preview_overlay.show(self._preview_grids, width, height, self.widget.devicePixelRatioF())
+        elif self._preview_overlay is not None:
+            self._preview_overlay.hide()
         self.window.Render()
+        return True
 
     def dispose(self):
         if self._initialized:
@@ -408,6 +468,7 @@ class VolumeRenderBackend:
             obj.RemoveObserver(observer)
         self._observers.clear()
         self.renderer.RemoveAllViewProps()
+        self._preview_overlay = None
         self.mapper.RemoveAllInputs()
         self.mapper.SetMaskInput(None)
         self.window.RemoveRenderer(self.renderer)

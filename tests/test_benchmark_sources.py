@@ -133,3 +133,26 @@ def test_benchmark_long_mpr_preserves_full_physical_length(monkeypatch):
             check_mpr_grid(kind, 2000, (2000, 512), .75, .75)
     check_mpr_grid("axial", 2000, (512, 512), .75, .75)
     check_mpr_grid("coronal", 1000, (1000, 512), .75, .75)
+
+
+def test_benchmark_stops_on_unexpected_view_and_filters_synthetic_input(monkeypatch):
+    import pytest
+    from PySide6.QtCore import QEvent, QObject
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "manual"))
+    from benchmark_study_worker import observe_route
+
+    window = QObject()
+    guard = observe_route(window)
+    guard.expect("2d")
+    guard.created("series", "2d")
+    guard.verify("2d")
+    for event_type in (QEvent.MouseButtonPress, QEvent.KeyPress, QEvent.Wheel, QEvent.TouchBegin):
+        assert guard.eventFilter(window, QEvent(event_type))
+    assert not guard.eventFilter(window, QEvent(QEvent.User))
+    assert guard.blocked == 4
+    guard.expect("3d")
+    guard.created("series", "3d")
+    guard.created("series", "montage")
+    with pytest.raises(RuntimeError, match="montage"):
+        guard.verify("montage")

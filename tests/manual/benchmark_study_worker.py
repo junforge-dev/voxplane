@@ -16,6 +16,49 @@ def source_kind(path):
     return "zip" if path.suffix.lower() == ".zip" else "dicom"
 
 
+def observe_route(window):
+    """Keep manual input out of a timed run and fail fast if the route changes."""
+    from PySide6.QtCore import QObject, QEvent
+
+    inputs = {
+        QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick,
+        QEvent.Wheel, QEvent.TouchBegin, QEvent.TouchEnd, QEvent.TouchUpdate,
+        QEvent.KeyPress, QEvent.KeyRelease, QEvent.ShortcutOverride,
+        QEvent.NativeGesture, QEvent.DragEnter, QEvent.Drop,
+    }
+
+    class RouteObserver(QObject):
+        def __init__(self):
+            super().__init__(window)
+            self.planned = []
+            self.requested = []
+            self.blocked = 0
+
+        def eventFilter(self, receiver, event):
+            if event.type() not in inputs:
+                return False
+            self.blocked += 1
+            event.accept()
+            return True
+
+        def expect(self, view):
+            self.planned.append(view)
+
+        def created(self, _uid, view):
+            self.requested.append(view)
+
+        def verify(self, active):
+            if self.planned != self.requested or (active and active != self.planned[-1]):
+                raise RuntimeError(
+                    f"Unexpected view. Planned {self.planned}, requested {self.requested}, "
+                    f"active {active}, ignored input count {self.blocked}"
+                )
+
+    observer = RouteObserver()
+    window.installEventFilter(observer)
+    return observer
+
+
 def wait(condition, seconds=180):
     from PySide6.QtWidgets import QApplication
     deadline = perf_counter() + seconds
@@ -154,6 +197,8 @@ def run(root, source, count, route, shots):
         engine.load(QUrl.fromLocalFile(str(files("voxplane").joinpath("qml/Main.qml"))))
         assert engine.rootObjects(), warnings
         window = engine.rootObjects()[0]
+        guard = observe_route(window)
+        panel.tabCreateRequested.connect(guard.created)
         window.resize(width, height)
         frames = []
         window.frameSwapped.connect(lambda: frames.append(perf_counter()))
@@ -189,11 +234,13 @@ def run(root, source, count, route, shots):
         result["steps"] = []
         volume = None
         for kind in route.split("-"):
+            guard.expect(kind)
             cache = int(manager.cache_bytes)
             started = start()
             panel.openSeriesView(uid, kind)
 
             def ready():
+                guard.verify(workspace.activeTabType)
                 if workspace.activeTabType == kind and workspace.activeViewport is not None:
                     if workspace.activeViewport.loadState == "error":
                         raise RuntimeError(workspace.activeViewport.errorMessage)
@@ -258,6 +305,9 @@ def run(root, source, count, route, shots):
             if shots:
                 assert image.save(str(shots / (kind+".png")))
             result["steps"].append(step)
+        guard.verify(workspace.activeTabType)
+        result["ignored_inputs"] = guard.blocked
+        result["observed_views"] = guard.requested
         assert not warnings, warnings[:3]
         return result
     finally:

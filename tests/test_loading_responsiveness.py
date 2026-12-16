@@ -465,6 +465,88 @@ def test_minimized_surface_wait_does_not_report_failure(host, monkeypatch):
     assert h._surface_wait_started is None
 
 
+def test_3d_import_in_background_is_shared_and_survives_page_close(sidebar_scene, monkeypatch):
+    from voxplane.ui import volume_runtime
+    from voxplane.ui.controller.viewport.volume_viewport_controller import VolumeViewportController
+    from test_tag_qml import descendants, click, find
+    from PySide6.QtCore import QThread
+
+    window, app, records, warnings = sidebar_scene
+    started, release = Event(), Event()
+    loads, attached = [], []
+
+    def slow_load():
+        loads.append(get_ident())
+        started.set()
+        assert release.wait(10)
+
+    def attach(self):
+        attached.append((self, QThread.currentThread()))
+
+    monkeypatch.setattr(volume_runtime, "_load_modules", slow_load)
+    runtime = volume_runtime.VolumeRuntime()
+    monkeypatch.setattr(volume_runtime, "native_runtime", lambda: runtime)
+    monkeypatch.setattr(VolumeViewportController, "ensureNativeView", attach)
+    workspace = app.workspaceController
+    uid = records[0].series_instance_uid
+    try:
+        # No library import on an empty workspace or for 2D.
+        workspace.createTab(uid, "CT", "2d")
+        wait_until(lambda: workspace.activeLoadState.status == "ready")
+        assert not started.is_set()
+        workspace.createTab(uid, "CT", "3d")
+        old = workspace.activeViewport
+        wait_until(started.is_set)
+        wait_until(lambda: old.loadState == "ready")
+        wait_until(lambda: any(c.objectName() == "volumeRuntimeLoading" and c.isVisible()
+                               for c in descendants(window.contentItem())))
+        panel = find(window, "volumeRuntimeLoading")
+        wait_until(lambda: any(c.objectName() == "cancelWorkspaceLoad" and c.isVisible()
+                               for c in descendants(panel)))
+        assert not old.exportReady and not attached
+        close = next(c for c in descendants(panel) if c.objectName() == "cancelWorkspaceLoad")
+        click(window, close)
+        wait_until(lambda: old._disposed and workspace.activeTabType == "2d")
+        workspace.createTab(uid, "CT", "3d")
+        current = workspace.activeViewport
+        wait_until(lambda: current.loadState == "ready")
+        assert not attached and len(loads) == 1 and loads[0] != get_ident()
+        release.set()
+        wait_until(lambda: len(attached) == 1)
+        assert attached == [(current, app.thread())]
+        assert not warnings, warnings
+    finally:
+        release.set()
+        runtime.shutdown()
+
+
+def test_3d_module_failure_preserves_error_and_allows_retry(sidebar_scene, monkeypatch):
+    from voxplane.ui import volume_runtime
+    from voxplane.ui.controller.viewport.volume_viewport_controller import VolumeViewportController
+
+    window, app, records, warnings = sidebar_scene
+    load = Mock(side_effect=[ImportError("missing backend"), None])
+    monkeypatch.setattr(volume_runtime, "_load_modules", load)
+    runtime = volume_runtime.VolumeRuntime()
+    monkeypatch.setattr(volume_runtime, "native_runtime", lambda: runtime)
+    attached = []
+    monkeypatch.setattr(VolumeViewportController, "ensureNativeView", lambda self: attached.append(self))
+    workspace = app.workspaceController
+    try:
+        workspace.createTab(records[0].series_instance_uid, "CT", "3d")
+        view = workspace.activeViewport
+        wait_until(lambda: view.loadState == "error")
+        assert not attached and not view.exportReady and view.errorMessage
+        assert load.call_count == 1
+        workspace.closeTab(workspace.activeTabId)
+        workspace.createTab(records[0].series_instance_uid, "CT", "3d")
+        wait_until(lambda: len(attached) == 1)
+        assert attached[0] is workspace.activeViewport and load.call_count == 2
+        assert not warnings, warnings
+    finally:
+        runtime.shutdown()
+
+
 def test_native_creation_exception_becomes_load_error(loaded_tab, monkeypatch):
     c = loaded_tab.activeViewport
     monkeypatch.setattr(c, 'ensureNativeView', Mock(side_effect=RuntimeError('context unavailable')))

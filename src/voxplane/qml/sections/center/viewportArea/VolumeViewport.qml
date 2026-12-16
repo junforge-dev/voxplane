@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
+import ".." as Center
 import "../../../components" as Components
 import "../../../theme"
 
@@ -12,13 +13,17 @@ Item {
     property bool capturingPng: false
     property var attachedController: null
     property bool presentationReported: false
+    property bool waitingForRuntime: false
     readonly property bool presentationWindowVisible: !!Window.window
         && Window.window.visibility !== Window.Hidden && Window.window.visibility !== Window.Minimized
     signal presentationReady(bool success)
 
     function attach() {
-        const next = viewportController && viewportController.viewportType === "volume"
-            && viewportController.loadState === "ready" ? viewportController : null
+        const view = viewportController?.viewportType === "volume" ? viewportController : null
+        const prepared = view && view.prepareNativeView()
+        const ready = view?.loadState === "ready"
+        waitingForRuntime = ready && !prepared
+        const next = ready && prepared ? view : null
         if (next !== attachedController) {
             presentationReported = false
             mountCheck.attempts = 0
@@ -77,6 +82,7 @@ Item {
         target: root.viewportController
         ignoreUnknownSignals: true
         function onLoadStateChanged() { attachCheck.restart() }
+        function onNativePreparationFinished() { attachCheck.restart() }
     }
     onViewportControllerChanged: attachCheck.restart()
     onVisibleChanged: syncVisibility()
@@ -114,6 +120,17 @@ Item {
                 checked: root.viewportController?.volumeMode === modelData.value
                 onClicked: root.viewportController?.setVolumeMode(modelData.value)
             }
+        }
+    }
+
+    Loader {
+        objectName: "volumeRuntimeLoading"
+        anchors.fill: parent
+        active: root.waitingForRuntime
+        sourceComponent: Center.WorkspaceLoadingState {
+            message: qsTrId("text.0008")
+            activityKey: root.viewportController
+            onCloseRequested: root.viewportController?.closeTab()
         }
     }
 

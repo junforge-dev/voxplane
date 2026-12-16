@@ -34,6 +34,7 @@ class VolumeViewportController(ViewportController):
 
     exportReadinessChanged = Signal()
     nativeWindowChanged = Signal()
+    nativePreparationFinished = Signal()
     stateChanged = Signal()
     loadStateChanged = Signal()
     activeInteractionChanged = Signal()
@@ -54,6 +55,8 @@ class VolumeViewportController(ViewportController):
         self._window_scalar_range = None
         self._request_id = None
         self._host = None
+        self._runtime_pending = False
+        self._runtime_error = False
         self._native_owner = None
         self._disposed = False
         self._drag = None
@@ -371,6 +374,35 @@ class VolumeViewportController(ViewportController):
             self.display_state = state
             self.displayStateChanged.emit()
 
+    @Slot(result=bool)
+    def prepareNativeView(self):
+        """Called by a mounted 3D page, including while its volume is decoding."""
+        if self._disposed or self._load_state == "error":
+            return False
+        if self._host is not None:
+            return True
+        if self._runtime_error:
+            if self._load_state == "ready":
+                self.render_failed(_msg("volume.surfaceUnavailable"))
+            return False
+        from voxplane.ui.volume_runtime import native_runtime
+        runtime = native_runtime()
+        if runtime is None or runtime.ready:
+            return True
+        if not self._runtime_pending:
+            self._runtime_pending = True
+            runtime.finished.connect(self._runtime_finished, Qt.SingleShotConnection)
+            runtime.start()
+        return False
+
+    @Slot(bool)
+    def _runtime_finished(self, success):
+        if not self._disposed:
+            self._runtime_pending = False
+            self._runtime_error = not success
+            # Only a still-mounted page may request the native widget.
+            self.nativePreparationFinished.emit()
+
     @Slot()
     def ensureNativeView(self):
         if self._host is not None or self._disposed:
@@ -480,6 +512,8 @@ class VolumeViewportController(ViewportController):
             self._set_status("error", message)
 
     def _set_status(self, state, error=""):
+        if state == "loading":
+            self._runtime_error = False
         if state != "ready":
             self.cancel_drag()
             self._cancel_edit()

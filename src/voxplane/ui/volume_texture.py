@@ -8,13 +8,15 @@ import math
 
 import numpy as np
 
+from isotome_core.volume_storage import empty_voxel_grid
 from voxplane.core.volume_render_data import PreparedVolumeData
 
 
 @dataclass(frozen=True, slots=True)
 class DisplayTexture(PreparedVolumeData):
     # Compute bounds on the worker, after any padding and resampling. They
-    # describe the final GPU input, never a window or a measurement range.
+    # describe the final GPU input. They match the source range only when
+    # the original voxel buffer itself is used without conversion.
     finite_range: tuple[float, float] | None = field(init=False, default=None)
 
     def __post_init__(self):
@@ -53,7 +55,7 @@ def resize_grid(values, shape):
             raise ValueError("Invalid 3D display extent")
         dims = list(values.shape)
         dims[axis] = count
-        result = np.empty(dims, dtype=values.dtype)
+        result = empty_voxel_grid(dims, dtype=values.dtype)
         source = np.moveaxis(values, axis, 0)
         target = np.moveaxis(result, axis, 0)
         temp = None if binary else np.empty(source.shape[1:], dtype=source.dtype)

@@ -150,3 +150,33 @@ def test_fusion_volume_window_is_independent_of_source(fusion_scene):
     assert view.windowWidth == 900
     view.reset_all_view_state()
     assert view.windowWidth == 1500
+
+
+def test_window_drag_uses_the_new_ct_values_after_a_fusion_snapshot_change(fusion_scene):
+    workspace, source, _, _ = fusion_scene
+    source.openVolumeView()
+    view = workspace.activeViewport
+    workspace.activeTab.toolController.activateTool("window")
+
+    def drag(span):
+        prior = view.windowCenter
+        view.begin_drag((160, 100), (320, 200))
+        view.update_drag((160, 140))
+        view.end_drag()
+        assert prior - view.windowCenter == pytest.approx(span / 10)
+
+    pixels = view.volume.modality_pixels
+    extent = float(np.nanmax(pixels)) - float(np.nanmin(pixels))
+    assert extent > 0
+    drag(extent)
+    updated = replace(view.volume, modality_pixels=pixels * 2)
+    view.accept_snapshot(replace(view.scene, ct_volume=updated))
+    drag(extent * 2)
+
+    # The scalar range from the PET layer must not drive the CT gesture.
+    from voxplane.ui.pet_volume_render_backend import _prepare_fusion_textures
+    newest = replace(view.volume, modality_pixels=pixels * 3)
+    view.accept_snapshot(replace(view.scene, ct_volume=newest))
+    view.cache_window_range(_prepare_fusion_textures(newest, view.scene.pet_volume, None))
+    assert view._window_scalar_range == pytest.approx(extent * 3)
+    drag(extent * 3)

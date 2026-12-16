@@ -139,6 +139,8 @@ class PetVolumeViewportController(PaletteVolumeController):
             return
         initial = self.scene is None
         self.scene = result
+        if self.volume is not result.ct_volume:
+            self._window_scalar_range = None
         self.volume = result.ct_volume
         if initial:
             self._reset_ct_window()

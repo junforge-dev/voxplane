@@ -363,6 +363,7 @@ class VolumeViewportHost(QWidget):
             return
         try:
             self.backend.set_volume(self.controller.volume, prepared)
+            self.controller.cache_window_range(prepared)
             self._prepared_key = key
             self._set_wait_feedback(False)
             self.stack.setCurrentWidget(self.vtk_widget)

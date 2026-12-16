@@ -73,9 +73,14 @@ ColumnLayout {
         Accessible.onPressAction: selector.click()
         Layout.fillWidth: true
         Layout.preferredWidth: 1
-        Layout.alignment: Qt.AlignVCenter
-        implicitHeight: Math.max(32, contentItem.implicitHeight + topPadding + bottomPadding)
+        Layout.fillHeight: true
+        leftPadding: 4
+        rightPadding: 4
+        topPadding: 4
+        bottomPadding: 4
+        implicitHeight: Math.max(32, caption.contentHeight + topPadding + bottomPadding)
         contentItem: Text {
+            id: caption
             text: selector.label
             color: selector.selected ? Theme.textPrimary : Theme.textSecondary
             font.pixelSize: 12
@@ -162,6 +167,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: !panel.rampMode
         enabled: Object.keys(panel.controller?.samplingGeometry ?? {}).length > 0
+        wrapLabel: true
         text: qsTrId("mtf.showSampling")
         checked: panel.controller?.showSampling ?? false
         onToggled: panel.controller?.setShowSampling(checked)

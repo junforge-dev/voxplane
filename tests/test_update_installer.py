@@ -56,7 +56,10 @@ def test_windows_helper_executes_after_launcher_exits(tmp_path):
 $ErrorActionPreference = 'Stop'
 $parent = Get-Process -Id $Owner -ErrorAction SilentlyContinue
 if ($parent) { $parent.WaitForExit() }
-Set-Content -LiteralPath $Marker -Value 'completed' -Encoding ASCII
+# Publish only after the writer closes. A reader can see an open file before Set-Content finishes.
+$pending = "$Marker.tmp"
+Set-Content -LiteralPath $pending -Value 'completed' -Encoding ASCII
+[System.IO.File]::Move($pending, $Marker)
 """, encoding='utf-8-sig')
     shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
     parent_code = """import os, sys
@@ -140,7 +143,10 @@ class ReadyApp { static int Main(string[] args) {
     if (args.Length != 2 || args[0] != "--voxplane-update-check") return 1;
     string json = File.ReadAllText(args[1]);
     string token = Regex.Match(json, "[a-f0-9]{32}").Value;
-    File.WriteAllText(Path.Combine(Path.GetDirectoryName(args[1]), "ready"), token);
+    // Match the real client's QSaveFile commit before the installer reads the token.
+    string ready = Path.Combine(Path.GetDirectoryName(args[1]), "ready");
+    File.WriteAllText(ready + ".tmp", token);
+    File.Move(ready + ".tmp", ready);
     System.Threading.Thread.Sleep(5000); return 0;
 }}'''
     script = stage / 'ready-app.ps1'

@@ -485,6 +485,22 @@ class VolumeViewportController(ViewportController):
                 and result.response_id == self._request_id
                 and result.series_uid == self.viewport_config.series_uid)
 
+    def cache_window_range(self, prepared):
+        from voxplane.ui.volume_texture import DisplayTexture
+
+        if not self.supportsCtWindow or self.volume is None:
+            return
+        # A fusion view prepares two layers. Only the exact source buffer has
+        # the right span for a CT drag. A preview or a padding replacement can
+        # lose extrema, even when the visible image looks the same.
+        textures = prepared if isinstance(prepared, tuple) else (prepared,)
+        for texture in textures:
+            if (isinstance(texture, DisplayTexture) and texture.pixels is self.volume.modality_pixels
+                    and texture.finite_range is not None):
+                low, high = texture.finite_range
+                self._window_scalar_range = high - low
+                return
+
     def handleRenderResult(self, result: VolumeLoadResult):
         if not self.accepts_result(result):
             return

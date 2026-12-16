@@ -14,7 +14,8 @@ from voxplane.core.volume_render_data import PreparedVolumeData
 @dataclass(frozen=True, slots=True)
 class DisplayTexture(PreparedVolumeData):
     # Compute bounds on the worker, after any padding and resampling. They
-    # describe the final GPU input, never a window or a measurement range.
+    # describe the final GPU input. They match the source range only when
+    # the original voxel buffer itself is used without conversion.
     finite_range: tuple[float, float] | None = field(init=False, default=None)
 
     def __post_init__(self):

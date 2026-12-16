@@ -380,3 +380,64 @@ def test_preview_label_keeps_every_dimension_at_fractional_font_advances(qt_app,
     painted.clear()
     label._image("3D preview", (("", *grid),), 80, 100, 2.)
     assert len(painted) == 1 and "512" not in painted[0][0]
+
+
+def test_ct_window_drag_reuses_only_the_unmodified_source_range(volume, monkeypatch):
+    from test_volume_view import make_tab
+    from voxplane.model.render_models import VolumeLoadResult
+    from voxplane.ui.volume_texture import DisplayTexture
+    from voxplane.ui.volume_viewport_host import VolumeViewportHost
+
+    tab = make_tab()
+    view = tab.activeViewport
+    requests = []
+    tab.renderRequested.connect(requests.append)
+
+    def load(source):
+        view.request_render()
+        request = requests[-1]
+        view.handleRenderResult(VolumeLoadResult(
+            response_id=request.request_id, viewport_id=request.viewport_id,
+            series_uid=request.series_uid, volume=source,
+        ))
+        assert view.volume is source
+
+    def deliver(pixels):
+        host = Mock(controller=view, _disposed=False, _prepare_token=1, _preparing_key="current")
+        host.backend.preparation_key.return_value = "current"
+        VolumeViewportHost._preparation_finished(host, 1, "prepare", DisplayTexture(pixels), None)
+        assert view.loadState == "ready"
+
+    def drag():
+        tab.toolController.activateTool("window")
+        initial = view.display_state.window
+        view.begin_drag((320, 240), (640, 480))
+        view.update_drag((320, 336))
+        view.end_drag()
+        return initial.center - view.display_state.window.center
+
+    # Only the original grid contains this high voxel. An adapter can submit a
+    # reduced grid after the first draw discovers the device texture limit.
+    volume.modality_pixels[1, 0, 0] = 1200.
+    load(volume)
+    deliver(volume.modality_pixels)
+    deliver(volume.modality_pixels[::2])
+    with monkeypatch.context() as m:
+        m.setattr(np, "nanmax", lambda *_: pytest.fail("rescanned the source during a drag"))
+        m.setattr(np, "nanmin", lambda *_: pytest.fail("rescanned the source during a drag"))
+        assert drag() == pytest.approx(123.)
+
+    # New volume, same series. A padded copy is not the original scalar domain.
+    source = replace(volume, modality_pixels=np.full_like(volume.modality_pixels, 25.))
+    source.modality_pixels[0, 0, 0] = -75.
+    source.modality_pixels[1, 2, 3] = np.nan
+    load(source)
+    deliver(np.nan_to_num(source.modality_pixels, nan=-4096.))
+    assert drag() == pytest.approx(10.)
+
+    # Starting directly with a preview must leave the full-source fallback
+    # available, including extrema not sampled by the device texture.
+    source = replace(volume, modality_pixels=volume.modality_pixels * 2)
+    load(source)
+    deliver(source.modality_pixels[::2])
+    assert drag() == pytest.approx(246.)

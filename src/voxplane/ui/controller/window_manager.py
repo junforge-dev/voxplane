@@ -139,15 +139,8 @@ class WindowManager(QObject):
             # an inactive page needs no native presentation until it is selected.
             self.pageReady(session.windowId, previous, True)
         self.focusWindow(session.windowId)
-        window = self.windows.get(session.windowId)
-        if raise_window and window and isValid(window):
-            if window.visibility() == QWindow.Minimized:
-                window.showNormal()
-            elif not window.isVisible():
-                # Re-showing a visible QQuickWindow can reset its window state.
-                window.show()
-            window.raise_()
-            window.requestActivate()
+        if raise_window:
+            self._present_window(session.windowId)
 
     @Slot(str)
     def focusWindow(self, window_id):
@@ -172,17 +165,28 @@ class WindowManager(QObject):
         if window_id in self.sessions:
             self.bars[window_id] = bar
 
-    @Slot()
-    def showMainWindow(self):
-        window = self.windows.get("main")
-        if window and isValid(window):
-            if window.visibility() == QWindow.Minimized:
-                window.showNormal()
-            elif not window.isVisible():
-                # Re-showing a visible QQuickWindow can reset its window state.
-                window.show()
+    def _present_window(self, window_id, *, explicit=False):
+        window = self.windows.get(window_id)
+        if window is None or not isValid(window):
+            return
+        document = getattr(self.app, "workspaceDocumentController", None)
+        # Restoring may finish after the user has switched apps or minimized
+        # the reader. Reveal a hidden destination but leave focus to the user.
+        restoring = not explicit and document is not None and document.restoring
+        if window.visibility() == QWindow.Minimized:
+            if restoring:
+                return
+            window.showNormal()
+        elif not window.isVisible():
+            # Re-showing a visible QQuickWindow can reset its window state.
+            window.show()
+        if not restoring:
             window.raise_()
             window.requestActivate()
+
+    @Slot()
+    def showMainWindow(self):
+        self._present_window("main", explicit=True)
 
     @Slot()
     def _show_document(self):
@@ -369,16 +373,27 @@ class WindowManager(QObject):
     def restore_to_main(self):
         self.cancelDrag()
         with self.changing():
+            main = self.mainWorkspace
             for session in self.sessions.values():
+                if session is main:
+                    continue
                 session._ids = []
                 session._mru = []
                 session._select("")
                 session.tabsChanged.emit()
-            self.mainWorkspace._ids = list(self.registry._tab_dict)
-            self.mainWorkspace.tabsChanged.emit()
+            # Finalizing a restore can reorder tabs. Clearing a surviving
+            # selection here would tear down its QML page and native surface
+            # just before the document selects the same tab again.
+            ids = list(self.registry._tab_dict)
+            if main.activeTabId not in ids:
+                main._select("")
+            main._mru = [main.activeTabId] if main.activeTabId else []
+            if main._ids != ids:
+                main._ids = ids
+                main.tabsChanged.emit()
         self._opening = self._focused = "main"
         self._transfers.clear()
-        self.showMainWindow()
+        self._present_window("main")
         self._close_empty_windows()
 
     @Slot(str, str, float, float)

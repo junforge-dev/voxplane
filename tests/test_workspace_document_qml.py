@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 from PySide6.QtCore import QObject, QMetaObject, Qt, QPointF
@@ -39,6 +41,91 @@ def test_skip_all_missing_sources_restores_settings_from_visible_button(sidebar_
     assert find(window, 'settingsPage').isVisible()
     QTest.qWait(80)
     assert window.grabWindow().save(str(tmp_path / 'skip-missing-restored-settings.png'))
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("kind", [
+    "2d", "mpr",
+    pytest.param("3d", marks=pytest.mark.skipif(
+        os.environ.get("VOXPLANE_NATIVE_QA") != "1", reason="Requires native desktop OpenGL")),
+])
+def test_restore_keeps_loaded_page_when_finalizing_main_window(sidebar_scene, tmp_path, kind, monkeypatch):
+    window, app, records, warnings = sidebar_scene
+    document, registry = app.workspaceDocumentController, app.workspaceController
+    session = app.windowManager.mainWorkspace
+    registry.createTab(records[0].series_instance_uid, "CT", kind)
+    wait_until(lambda: registry.activeLoadState.status == "ready")
+    path = tmp_path / "single-view.voxworkspace"
+    assert document.save_to(path)
+    wait_until(lambda: not document.busy)
+    assert not document.isError, document.message
+    assert document.newWorkspace()
+    assert not session.activeTabId
+    QTest.qWait(40)
+
+    # A spurious empty selection destroys the QML Loader and its native child
+    # even if the same tab is immediately reselected in the same event loop.
+    selections = []
+    pages = []
+    focus_requests = []
+    monkeypatch.setattr(window, "raise_", lambda: focus_requests.append("raise"))
+    monkeypatch.setattr(window, "requestActivate", lambda: focus_requests.append("activate"))
+    loader = window.findChild(QObject, "workspaceLoader")
+    assert loader is not None
+
+    def selection_changed():
+        selections.append(session.activeTabType)
+
+    def page_changed():
+        pages.append(bool(loader.property("item")))
+
+    session.activeTabChanged.connect(selection_changed)
+    loader.itemChanged.connect(page_changed)
+    try:
+        assert document.restore_from(path)
+        wait_until(lambda: not document.busy, timeout=20000)
+        assert not document.isError, document.message
+        wait_until(lambda: session.activeTabType == kind and loader.property("item") is not None)
+        QTest.qWait(60)
+        assert session.activeTab is registry.activeTab and session.activeLoadState.status == "ready"
+        assert selections == [kind]
+        assert pages == [True]
+        assert not focus_requests
+        assert not warnings, warnings
+    finally:
+        session.activeTabChanged.disconnect(selection_changed)
+        loader.itemChanged.disconnect(page_changed)
+
+
+def test_restore_respects_minimization_but_explicit_show_still_works(sidebar_scene, tmp_path, monkeypatch):
+    from PySide6.QtGui import QWindow
+
+    window, app, records, warnings = sidebar_scene
+    document, registry = app.workspaceDocumentController, app.workspaceController
+    registry.createTab(records[0].series_instance_uid, "CT", "2d")
+    wait_until(lambda: registry.activeLoadState.status == "ready")
+    first = registry.activeTabId
+    registry.openSettings()
+    registry.activateTabId(first)
+    path = tmp_path / "two-tabs.voxworkspace"
+    assert document.save_to(path)
+    wait_until(lambda: not document.busy)
+    assert not document.isError, document.message
+    assert document.newWorkspace()
+
+    calls = []
+    monkeypatch.setattr(window, "visibility", lambda: QWindow.Minimized)
+    for method in ("raise_", "requestActivate", "showNormal"):
+        monkeypatch.setattr(window, method, lambda key=method: calls.append(key))
+    assert document.restore_from(path)
+    wait_until(lambda: not document.busy)
+    assert not document.isError, document.message
+    session = app.windowManager.mainWorkspace
+    assert session.activeTabId == first and len(session.tabs) == 2
+    assert session.activeTab is registry.activeTab
+    assert not calls
+    app.windowManager.showMainWindow()
+    assert calls == ["showNormal", "raise_", "requestActivate"]
     assert not warnings, warnings
 
 

@@ -370,10 +370,18 @@ class VolumeRenderBackend:
             if not self.window.SupportsOpenGL():
                 logger.error("3D OpenGL unavailable: %s", self.window.GetOpenGLSupportMessage())
                 raise RuntimeError(_msg('volume.openGLUnavailable'))
-            self.widget.Initialize()
+            # Initialize normally requests a draw before the camera, orientation
+            # marker and ray budget are set. Present only the configured frame.
+            interactor = self.window.GetInteractor()
+            enabled = interactor.GetEnableRender()
+            interactor.EnableRenderOff()
+            try:
+                self.widget.Initialize()
+            finally:
+                interactor.SetEnableRender(enabled)
             self._check_render_errors()
             # Input is handled by the Python controller, not the default VTK style.
-            self.window.GetInteractor().SetInteractorStyle(None)
+            interactor.SetInteractorStyle(None)
             self.marker.SetEnabled(True)
             self.marker.InteractiveOff()
             self._initialized = True

@@ -3,6 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 from vtkmodules.vtkCommonCore import vtkOutputWindow
+from vtkmodules.vtkRenderingUI import vtkGenericRenderWindowInteractor
 
 from voxplane.ui.volume_render_backend import VolumeRenderBackend
 
@@ -56,6 +57,41 @@ def test_nested_shader_error_is_not_reported_as_a_successful_frame():
     b._error = False
     output.DisplayErrorText('unrelated render')
     assert not b._error  # scoped observer was removed even after failure
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_only_draw_after_initial_camera_is_ready(enabled):
+    b = backend()
+    interactor = vtkGenericRenderWindowInteractor()
+    interactor.SetEnableRender(enabled)
+    b.window.GetInteractor.return_value = interactor
+    frames = []
+
+    def initialize():
+        # QVTK's Initialize requests a render using the current camera.
+        if interactor.GetEnableRender():
+            b.window.Render()
+
+    b.widget.Initialize.side_effect = initialize
+    b.window.Render.side_effect = lambda: frames.append(b.apply_state.call_count)
+    b.render(None)
+    assert frames == [1]
+    assert interactor.GetEnableRender() == enabled
+    b.render(None)
+    assert frames == [1, 2]
+    b.widget.Initialize.assert_called_once()
+
+
+def test_interactor_render_setting_restored_after_initialize_exception():
+    b = backend()
+    interactor = vtkGenericRenderWindowInteractor()
+    b.window.GetInteractor.return_value = interactor
+    b.widget.Initialize.side_effect = RuntimeError('could not initialize')
+    with pytest.raises(RuntimeError, match='could not initialize'):
+        b.render(None)
+    assert interactor.GetEnableRender()
+    b.window.Render.assert_not_called()
+    assert not b._initialized
 
 
 def test_initialization_error_prevents_first_draw():

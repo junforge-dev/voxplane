@@ -9,7 +9,6 @@ from hashlib import sha256
 import importlib
 import json
 from pathlib import Path
-from statistics import median
 import sys
 from tempfile import TemporaryDirectory
 
@@ -117,10 +116,9 @@ def run(out, count, repeats, ic):
             draft.write_text(json.dumps(result, indent=2)+"\n")
             draft.replace(out)
             print(rep, name, view, sample["steps"][0]["from_drop_ms"], flush=True)
-    for name in SYNTAX:
-        times = [median(r["steps"][0]["from_drop_ms"] for r in runs
-                        if r["route"] == view and r["codec"] == name) for view in VIEWS]
-        print(name, *times)
+    # All codec inputs are directories. Keep the original source in the raw JSON.
+    summary = study.summarize([dict(row, source=row["codec"]) for row in runs])
+    print(study.format_summary(result["cases"], summary))
 
 
 if __name__ == "__main__":

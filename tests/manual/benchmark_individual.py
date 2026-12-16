@@ -116,6 +116,7 @@ def run(out, repeats):
                 tmp.write_text(json.dumps(result, indent=2) + "\n")
                 tmp.replace(out)
                 print(i + 1, p.name, data["import_ms"], data["steps"][0]["from_drop_ms"], flush=True)
+    print(study.format_summary(result["cases"], result["summary"]))
 
 
 if __name__ == "__main__":

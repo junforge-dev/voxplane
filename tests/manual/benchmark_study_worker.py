@@ -2,12 +2,36 @@
 
 This probe accepts synthetic data only. See benchmark_study.py for the driver.
 """
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter, sleep
+
+
+@contextmanager
+def observe_preparation(store):
+    """Time path expansion and archive extraction in the worker that performs them."""
+    samples = []
+    original = store.prepare
+    previous = vars(store).get("prepare")
+
+    def timed(*args, **kwargs):
+        started = perf_counter()
+        files = original(*args, **kwargs)
+        samples.append((started, perf_counter()))
+        return files
+
+    store.prepare = timed
+    try:
+        yield samples
+    finally:
+        if previous is None:
+            del store.prepare
+        else:
+            store.prepare = previous
 
 
 def source_kind(path):
@@ -238,16 +262,21 @@ def run(root, source, count, route, shots):
             if not listed and panel.seriesItems:
                 listed.append(perf_counter())
         panel.seriesItemsChanged.connect(mark_listed)
-        dropped = start()
-        assert panel.importUrls([QUrl.fromLocalFile(str(source))])
-        wait(lambda: not panel.scanning)
-        scanned = perf_counter()
+        with observe_preparation(panel._import_store) as samples:
+            dropped = start()
+            assert panel.importUrls([QUrl.fromLocalFile(str(source))])
+            wait(lambda: not panel.scanning)
+            scanned = perf_counter()
         result["scan_gap_ms"] = stop(scanned)
         assert panel.activeSeriesUid and not panel.importError, panel.statusMessage
         uid = panel.activeSeriesUid
         assert len(controller._series_catalog.get_series(uid).instances) == count
         assert listed and dropped <= listed[0] <= scanned
         result.update(import_ms=ms(scanned-dropped), list_ms=ms(listed[0]-dropped))
+        (before, after), = samples
+        assert dropped <= before <= after <= scanned
+        result.update(prepare_ms=ms(after-before), pre_scan_ms=ms(before-dropped),
+                      catalogue_ms=ms(scanned-after))
         result["steps"] = []
         volume = None
         for kind in route.split("-"):

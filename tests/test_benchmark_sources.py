@@ -72,7 +72,7 @@ def test_study_summary_separates_routes_and_preserves_slow_first_run(monkeypatch
     assert [s["3d_ms"]["median"] for s in summary] == [11, 52, 61]
 
 
-def test_study_rotates_views_and_balances_input_order_for_each_route(tmp_path, monkeypatch):
+def test_study_rotates_views_and_balances_input_order_for_each_route(tmp_path, monkeypatch, capsys):
     import sys
 
     monkeypatch.syspath_prepend(str(Path(__file__).parent / "manual"))
@@ -80,16 +80,25 @@ def test_study_rotates_views_and_balances_input_order_for_each_route(tmp_path, m
 
     seen = []
     routes = ["2d-mpr-3d", "2d-3d-mpr", "mpr", "3d"]
+
     def fake_read(source, count, route, shots, profile):
         seen.append((route, source.name))
-        return dict(source=source.name, import_ms=1, steps=[], sampled_rss_bytes=0)
+        steps = [dict(view=view, ms=100) for view in route.split("-")]
+        steps[0]["from_drop_ms"] = 350
+        return dict(slices=count, route=route, source="zip" if source.suffix else "folder",
+                    import_ms=250, list_ms=200, steps=steps, sampled_rss_bytes=0)
 
-    monkeypatch.setattr(study, "make_case", lambda root, count: (root/"folder", root/"test.zip", {}))
+    def fake_case(root, count):
+        sizes = dict(slices=count, dicom_bytes=52_500_000, zip_bytes=30_000_000)
+        return root/"folder", root/"test.zip", sizes
+
+    monkeypatch.setattr(study, "make_case", fake_case)
     monkeypatch.setattr(study, "worker", fake_read)
-    monkeypatch.setattr(study, "summarize", lambda rows: [])
     monkeypatch.setattr(sys, "argv", ["bench", str(tmp_path/"report.json"), "--repeats", "6",
                                       "--slices", "100", "--routes", *routes])
     study.main()
+    output = capsys.readouterr().out
+    assert output.count("folder 52.5 MB, n=6") == output.count("zip 30.0 MB, n=6") == len(routes)
     assert [route for route, _ in seen[::8]] == routes + routes[:2]
     for route in routes:
         names = [name for current, name in seen if current == route]
@@ -156,3 +165,81 @@ def test_benchmark_stops_on_unexpected_view_and_filters_synthetic_input(monkeypa
     guard.created("series", "montage")
     with pytest.raises(RuntimeError, match="montage"):
         guard.verify("montage")
+
+
+def test_preparation_timer_forwards_arguments_and_restores_store(monkeypatch):
+    import pytest
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "manual"))
+    import benchmark_study_worker as worker
+
+    class Inputs:
+        def prepare(self, paths, *, cancelled):
+            if cancelled():
+                raise RuntimeError("cancelled")
+            return paths
+
+    store = Inputs()
+    paths = ("1.dcm", "2.dcm")
+    clock = iter((1.5, 1.75, 4.0))
+    monkeypatch.setattr(worker, "perf_counter", lambda: next(clock))
+    with worker.observe_preparation(store) as timings:
+        assert store.prepare(paths, cancelled=lambda: False) is paths
+    assert timings == [(1.5, 1.75)]
+    assert "prepare" not in vars(store)
+    with pytest.raises(RuntimeError, match="cancelled"), worker.observe_preparation(store) as timings:
+        store.prepare(paths, cancelled=lambda: True)
+    assert not timings and "prepare" not in vars(store)
+
+
+def test_console_report_distinguishes_first_view_and_reuse(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "manual"))
+    import benchmark_study as study
+
+    case = dict(slices=3600, dicom_bytes=1890599124, zip_bytes=1079100116)
+    rows = [
+        dict(slices=3600, source="zip", route="2d-mpr-3d", list_ms=200, import_ms=1500,
+             prepare_ms=500, catalogue_ms=990, sampled_rss_bytes=4350000000,
+             steps=[dict(view="2d", ms=200, from_drop_ms=1700),
+                    dict(view="mpr", ms=3100, reused_volume=False),
+                    dict(view="3d", ms=1300, reused_volume=True,
+                         texture=[512, 512, 2048], preview=True)])
+    ]
+    summary = study.summarize(rows)
+    assert summary[0]["prepare_ms"]["median"] == 500
+    assert summary[0]["catalogue_ms"]["median"] == 990
+    text = study.format_summary([case], summary)
+    assert "1079.1 MB" in text and "1890.6 MB" not in text
+    assert "2D 1.700 s" in text and "2D 0.200 s" not in text
+    assert "2D -> MPR 3.100 s" in text and "MPR -> 3D 1.300 s" in text
+    assert "preview 512x512x2048" in text and "4.35 GB" in text
+    assert "n=1" in text
+
+    import pytest
+
+    # Mixing GPU texture resolutions must not produce a single "3D" measurement.
+    other = dict(rows[0], steps=[*rows[0]["steps"][:-1],
+                                dict(rows[0]["steps"][-1], texture=[512, 512, 3600], preview=False)])
+    with pytest.raises(ValueError, match="resolution changed"):
+        study.summarize([*rows, other])
+
+
+def test_console_preserves_single_file_and_codec_sizes(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "manual"))
+    import benchmark_study as study
+
+    def sample(source, count):
+        return dict(slices=count, source=source, route="2d", list_ms=50, import_ms=80,
+                    prepare_ms=0.095, sampled_rss_bytes=900_000_000, steps=[dict(view="2d", ms=120, from_drop_ms=200)])
+
+    singles = [dict(name="one", frames=1, bytes=525160), dict(name="rle", frames=1, bytes=293104)]
+    single_rows = study.summarize([sample("one", 1), sample("rle", 1)])
+    text = study.format_summary(singles, single_rows)
+    assert "one.dcm 0.53 MB" in text and "rle.dcm 0.29 MB" in text
+    assert text.count("1 frame,") == 2 and text.count("2D 0.200 s") == 2
+    assert text.count("input prep <0.001 s") == 2
+
+    series = [dict(name="jls", slices=100, bytes=25_200_000),
+              dict(name="htj2k", slices=100, bytes=26_900_000)]
+    text = study.format_summary(series, study.summarize([sample("htj2k", 100), sample("jls", 100)]))
+    assert "100 slices, htj2k 26.9 MB" in text and "100 slices, jls 25.2 MB" in text

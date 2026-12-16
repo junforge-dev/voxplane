@@ -33,6 +33,8 @@ VOXPLANE_TEST_SCREEN=T27qs-20 uv run --locked --group dev python tests/manual/be
 VOXPLANE_TEST_SCREEN=T27qs-20 uv run --locked --group dev python tests/manual/benchmark_individual.py build/single-smoke.json --repeats 2
 ```
 
+三个脚本都会列出输入大小、计时中位数和进程常驻内存的采样峰值。首个视图的时间包含导入，括号内为最短和最长时间。箭头后只计算切换视图的用时。若设备只能显示降采样的 3D 预览，摘要还会列出实际渲染网格。JSON 中的 `prepare_ms` 包含输入枚举和 ZIP 解压，`catalogue_ms` 包含准备完成后到扫描结束的时间。这两项均已计入首图用时。
+
 找不到指定显示器时使用主屏。运行时请保持测试窗口可见，不向其发送其他输入。脚本会检查打开的视图、图像像素和 MPR 的实际覆盖范围。首轮系统缓存、硬件和压缩编码都会影响用时，避免把单机数据作为跨平台的通过阈值。
 
 ## PACS 联调

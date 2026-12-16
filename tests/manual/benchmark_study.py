@@ -119,11 +119,56 @@ def summarize(rows):
         result = dict(slices=count, source=source, route=route)
         for key in ("import_ms", "list_ms", "sampled_rss_bytes"):
             result[key] = stats(row[key] for row in group)
+        for key in ("prepare_ms", "pre_scan_ms", "catalogue_ms"):
+            if all(key in r for r in group):
+                result[key] = stats(row[key] for row in group)
         result["from_drop_ms"] = stats(row["steps"][0]["from_drop_ms"] for row in group)
         for i, kind in enumerate(route.split("-")):
             result[kind+"_ms"] = stats(row["steps"][i]["ms"] for row in group)
+            if kind == "3d" and "preview" in group[0]["steps"][i]:
+                grids = {(bool(r["steps"][i]["preview"]), tuple(r["steps"][i]["texture"])) for r in group}
+                if len(grids) != 1:
+                    raise ValueError("3D display resolution changed between trials")
+                result["preview"], result["texture"] = grids.pop()
         out.append(result)
     return out
+
+
+def format_summary(cases, summary):
+    """Keep drop-to-first-frame and subsequent view-only medians distinct."""
+    inputs = {}
+    for case in cases:
+        if "frames" in case:
+            n, name = case["frames"], case["name"]
+            unit = "frame" if n == 1 else "frames"
+            inputs[n, name] = f'{n} {unit}, {name}.dcm {case["bytes"] / 1e6:.2f} MB'
+        elif "name" in case:
+            n, name = case["slices"], case["name"]
+            inputs[n, name] = f'{n} slices, {name} {case["bytes"] / 1e6:.1f} MB'
+        else:
+            n = case["slices"]
+            for name, key in (("zip", "zip_bytes"), ("folder", "dicom_bytes")):
+                inputs[n, name] = f"{n} slices, {name} {case[key] / 1e6:.1f} MB"
+    lines = ["Median seconds for synthetic CT. First view includes import. Arrows time only the switch."]
+    for row in summary:
+        label = inputs[row["slices"], row["source"]]
+        steps = row["route"].upper().split("-")
+        first = row["from_drop_ms"]
+        cells = [
+            f'{label}, n={first["n"]}',
+            f'{steps[0]} {first["median"] / 1000:.3f} s ({first["low"] / 1000:.3f}-{first["high"] / 1000:.3f})',
+        ]
+        for start, end in zip(steps, steps[1:]):
+            elapsed = row[end.lower() + "_ms"]["median"]
+            cells.append(f"{start} -> {end} {elapsed / 1000:.3f} s")
+        if "prepare_ms" in row:
+            prep = row["prepare_ms"]["median"]
+            cells.append("input prep <0.001 s" if prep < 1 else f"input prep {prep / 1000:.3f} s")
+        if row.get("preview"):
+            cells.append("3D preview " + "x".join(map(str, row["texture"])))
+        cells.append(f'sampled peak RSS {row["sampled_rss_bytes"]["median"] / 1e9:.2f} GB')
+        lines.append(" | ".join(cells))
+    return "\n".join(lines)
 
 
 def main():
@@ -169,6 +214,8 @@ def main():
                         print(count, i+1, route, row["source"], "scan", round(row["import_ms"]),
                               "then", [round(s["ms"]) for s in row["steps"]],
                               "MB", round(row["sampled_rss_bytes"]/1e6), flush=True)
+
+    print(format_summary(result["cases"], result["summary"]))
 
 
 if __name__ == "__main__":

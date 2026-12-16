@@ -68,39 +68,48 @@ class DicomScanWorker(QObject):
                     found.add(source)
                 found.update(parent for parent in source.parents if parent in directories)
 
-            files = self.store.prepare(self.paths, cancelled=cancelled, progress=self.status.emit)
-            self.status.emit(_msg('text.0546'))
-            last_progress = 0.0
+            with self.store.staged_inputs(
+                self.paths, cancelled=cancelled, progress=self.status.emit,
+            ) as (files, retain):
+                def retain_snapshot(snapshot):
+                    if snapshot is not None:
+                        retain(i.path for series in snapshot.series for group in (series, *series.phases)
+                               for i in group.instances)
 
-            def report(processed, dicom, skipped):
-                nonlocal last_progress
-                now = time.monotonic()
-                if now - last_progress >= 0.15 or processed == len(files):
-                    last_progress = now
-                    self.progress.emit(processed, len(files), dicom, skipped)
+                self.status.emit(_msg('text.0546'))
+                last_progress = 0.0
 
-            existing_studies = {s.study_instance_uid for s in self._base_series.values()}
-            deferred = None
-            for result in DicomFolderScanner().scan_files(
-                files, folder=Path(self.paths[0]).parent, cancelled=cancelled,
-                snapshot_interval=self.process_report_interval,
-                can_publish=lambda: deferred is None and not self._process_pending.is_set(), progress=report,
-                image_found=image_found,
-            ):
-                # Extending an existing study can affect an open reconstruction
-                # or its temporal peers. Only publish the validated final grid,
-                # never a prefix which a later slice might invalidate.
-                if deferred is not None or any(s.study_instance_uid in existing_studies for s in result.series):
-                    deferred = result
-                    continue
-                latest = self._merge_snapshot(result)
-                if not self._process_pending.is_set():
-                    # At most one preview waits in the GUI event queue.
-                    self._process_pending.set()
-                    self.process.emit(latest)
-            if not cancelled():
-                if deferred is not None:
+                def report(processed, dicom, skipped):
+                    nonlocal last_progress
+                    now = time.monotonic()
+                    if now - last_progress >= 0.15 or processed == len(files):
+                        last_progress = now
+                        self.progress.emit(processed, len(files), dicom, skipped)
+
+                existing_studies = {s.study_instance_uid for s in self._base_series.values()}
+                deferred = None
+                for result in DicomFolderScanner().scan_files(
+                    files, folder=Path(self.paths[0]).parent, cancelled=cancelled,
+                    snapshot_interval=self.process_report_interval,
+                    can_publish=lambda: deferred is None and not self._process_pending.is_set(), progress=report,
+                    image_found=image_found,
+                ):
+                    # Extending an existing study can affect an open reconstruction
+                    # or its temporal peers. Only publish the validated final grid,
+                    # never a prefix which a later slice might invalidate.
+                    if deferred is not None or any(s.study_instance_uid in existing_studies for s in result.series):
+                        deferred = result
+                        continue
+                    latest = self._merge_snapshot(result)
+                    if not self._process_pending.is_set():
+                        # At most one preview waits in the GUI event queue.
+                        self._process_pending.set()
+                        retain_snapshot(latest)
+                        self.process.emit(latest)
+                if deferred is not None and not cancelled():
                     latest = self._merge_snapshot(deferred)
+                retain_snapshot(latest)
+            if not cancelled():
                 accepted = [path for path in selected if path in found]
                 self.recent_paths = [str(path) for path in accepted]
                 if accepted:

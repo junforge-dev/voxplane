@@ -261,7 +261,7 @@ class PanelController(QObject):
             self._refresh_error = error_message(exc)
             return False
         self._series_catalog.update(dicom_scan_snapshot,
-                                    archives=tuple(self._import_store._archive_sources.values()))
+                                    archives=self._import_store.accepted_archives)
         if apply:
             apply()
         if changed:

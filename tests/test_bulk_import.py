@@ -77,6 +77,50 @@ def test_unreadable_directory_is_reported_instead_of_silently_skipped(tmp_path, 
         LocalImportStore().prepare([tmp_path])
 
 
+@pytest.mark.parametrize("mode", ["empty", "failure", "mixed", "late-failure"])
+def test_scan_releases_only_unpublished_archives(tmp_path, monkeypatch, mode):
+    import zipfile
+    from test_local_import import make_archive
+
+    previous = tmp_path / "previous.zip"
+    with zipfile.ZipFile(previous, "w") as out:
+        out.writestr("old.dat", b"prior")
+    store = LocalImportStore(tmp_path / "cache")
+    previous_file, = store.prepare([previous])
+    unknown = tmp_path / "text.zip"
+    with zipfile.ZipFile(unknown, "w") as out:
+        out.writestr("text.txt", b"not an image")
+    sources = [unknown]
+    if mode in ("mixed", "late-failure"):
+        good = make_archive(tmp_path, make_series(tmp_path, 1), "zip")
+        sources.insert(0, good)
+    original = scanner.DicomFolderScanner.scan_files
+
+    def simulate(self, *args, **kwargs):
+        if mode == "failure":
+            raise RuntimeError("scan failed after extraction")
+        yield from original(self, *args, **kwargs)
+        if mode == "late-failure":
+            raise RuntimeError("scan failed after preview")
+
+    monkeypatch.setattr(scanner.DicomFolderScanner, "scan_files", simulate)
+    worker = DicomScanWorker(sources, store)
+    visible, failed = [], []
+    worker.process.connect(visible.append)
+    worker.failed.connect(failed.append)
+    worker.run()
+    assert bool(failed) == ("failure" in mode)
+    assert previous_file.read_bytes() == b"prior"
+    assert not list(store.root.rglob("text.txt"))
+    assert unknown.resolve() not in store.accepted_archives
+    if mode in ("mixed", "late-failure"):
+        image = visible[-1].series[0].instances[0]
+        assert image.path.is_file() and store.source_for(image.path) == good.resolve()
+        assert len(list(store.root.iterdir())) == 2
+    else:
+        assert list(store.root.iterdir()) == [previous_file.parent]
+
+
 def test_worker_only_queues_one_preview_and_logs_unexpected_failures(tmp_path, monkeypatch, caplog):
     instance = make_series(tmp_path, 1).instances[0]
     monkeypatch.setattr(scanner, "_read_frames", lambda p: [replace(instance, path=p, sop_instance_uid=f"1.2.3.{int(p.stem) + 1}")])

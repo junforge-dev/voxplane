@@ -223,6 +223,95 @@ def test_fusion_padding_does_not_generate_a_false_intensity(volume):
         assert np.isfinite(texture.pixels).all()
 
 
+def _assert_texture_range(image, expected):
+    array = image.GetPointData().GetScalars()
+    assert array.GetInformation().Has(array.PER_FINITE_COMPONENT())
+    assert array.GetFiniteRange(0) == expected
+    assert array.GetRange(0) == expected
+    return array
+
+
+@pytest.mark.parametrize("limit", [None, 3])
+def test_worker_range_belongs_to_final_texture_and_vtk_invalidates_it(volume, limit):
+    pixels = np.full_like(volume.modality_pixels, -12.75)
+    # Only the full grid contains this peak. A downsampled column skips it.
+    pixels[0, 0, 1] = 1234.5
+    b = new_backend()
+    b._texture_limit = limit
+    try:
+        source = replace(volume, modality_pixels=pixels)
+        prepare, args = b.preparation_request(source)
+        prepared = prepare(*args)
+        expected = (-12.75, 1234.5 if limit is None else -12.75)
+        assert prepared.finite_range == expected
+        b.set_volume(source, prepared)
+        assert np.shares_memory(b._pixels, prepared.pixels)
+        array = _assert_texture_range(b._image, expected)
+        b.apply_mask(np.zeros_like(pixels, dtype=bool))
+        _assert_texture_range(b._image, expected)
+        mask = b._mask_image.GetPointData().GetScalars()
+        assert not mask.GetInformation().Has(array.PER_FINITE_COMPONENT())
+        array.SetValue(0, -456.25)
+        array.Modified()
+        assert not array.GetInformation().Has(array.PER_FINITE_COMPONENT())
+        assert array.GetFiniteRange(0) == (-456.25, expected[1])
+        assert pixels[0, 0, 1] == 1234.5
+    finally:
+        b.dispose()
+
+
+@pytest.mark.parametrize("photo,fill", [("MONOCHROME1", 29.), ("MONOCHROME2", -29.)])
+def test_mr_range_preserves_padding_mask_and_polarity(volume, photo, fill):
+    from voxplane.model.dicom_types import MrParameters
+
+    pixels = volume.modality_pixels.copy()
+    pixels[0, 0, 0] = np.nan
+    meta = replace(volume.representative_instance_meta, mr_parameters=MrParameters(),
+                   photometric_interpretation=photo)
+    b = new_backend()
+    try:
+        b.set_volume(replace(volume, modality_pixels=pixels, representative_instance_meta=meta))
+        _assert_texture_range(b._image, (-29., 29.))
+        assert b._pixels[0, 0, 0] == fill
+        assert b._mask_pixels[0, 0, 0] == 0 and b._mask_pixels[0, 0, 1] == 255
+        assert np.isnan(pixels[0, 0, 0])
+    finally:
+        b.dispose()
+
+
+def test_fusion_layer_ranges_follow_their_own_padding_and_scalar_name(volume):
+    ct = np.full_like(volume.modality_pixels, -7.125)
+    pet = np.full_like(ct, 23.5)
+    ct[1, 1, 1] = pet[0, 0, 0] = np.nan
+    scene = Mock(ct_volume=replace(volume, modality_pixels=ct), pet_volume=replace(volume, modality_pixels=pet))
+    b = new_backend(Mock(scene=scene))
+    try:
+        prepare, args = b.preparation_request(scene.ct_volume)
+        b.set_volume(scene.ct_volume, prepare(*args))
+        for (image, _), expected in zip(b._buffers, [(-4096., -7.125), (0., 23.5)], strict=True):
+            array = _assert_texture_range(image, expected)
+            assert array.GetName() == "Intensity"
+        assert np.isnan(ct[1, 1, 1]) and np.isnan(pet[0, 0, 0])
+    finally:
+        b.dispose()
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_nonfinite_values_leave_range_computation_to_vtk(volume, bad):
+    from voxplane.core.volume_render_data import PreparedVolumeData
+    from voxplane.ui.volume_render_backend import volume_to_vtk
+    from voxplane.ui.volume_texture import fit_texture
+
+    pixels = np.full_like(volume.modality_pixels, -5.25)
+    pixels[0, 0, 0] = bad
+    texture = fit_texture(PreparedVolumeData(pixels), None)
+    assert texture.finite_range is None
+    image, backing = volume_to_vtk(volume, texture)
+    array = image.GetPointData().GetScalars()
+    assert not array.GetInformation().Has(array.PER_FINITE_COMPONENT())
+    assert array.GetFiniteRange(0) == (-5.25, -5.25)
+
+
 def test_host_never_publishes_or_exports_the_oversized_first_frame():
     from voxplane.ui.volume_viewport_host import VolumeViewportHost
     host = Mock(_disposed=False, _active=True, _dirty=True, _rendering=False,

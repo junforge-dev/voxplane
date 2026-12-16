@@ -49,9 +49,7 @@ def pet_transfer_functions(upper, threshold, palette, alpha):
 
 def padding_safe_vtk(volume, pet=False, prepared=None):
     prepared = prepared if prepared is not None else prepare_volume_data(volume, "pet" if pet else "ct")
-    image, pixels = volume_to_vtk(volume, prepared)
-    image.GetPointData().GetScalars().SetName("Intensity")
-    return image, pixels
+    return volume_to_vtk(volume, prepared, scalar_name="Intensity")
 
 
 def _prepare_fusion_textures(ct, pet, limit):

@@ -294,7 +294,7 @@ ApplicationWindow {
         onActivated: window.editHistory.undo()
     }
     Shortcut {
-        sequences: [StandardKey.Redo]
+        sequences: window.shortcuts?.redoSequences ?? [StandardKey.Redo]
         context: Qt.WindowShortcut
         enabled: window.standardShortcutsAllowed && !workspaceDocumentDialog.showing && !window.editingText && !!window.editHistory?.canRedo && !window.documentController?.busy
         onActivated: window.editHistory.redo()

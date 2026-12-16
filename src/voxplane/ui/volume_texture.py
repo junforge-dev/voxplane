@@ -3,9 +3,26 @@
 These arrays belong exclusively to VTK. All edits, measurements and the reslicer
 continue to use the source volume, including its original geometry and padding.
 """
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
+import math
 
 import numpy as np
+
+from voxplane.core.volume_render_data import PreparedVolumeData
+
+
+@dataclass(frozen=True, slots=True)
+class DisplayTexture(PreparedVolumeData):
+    # Compute bounds on the worker, after any padding and resampling. They
+    # describe the final GPU input, never a window or a measurement range.
+    finite_range: tuple[float, float] | None = field(init=False, default=None)
+
+    def __post_init__(self):
+        if self.pixels.dtype != np.float32 or not self.pixels.size:
+            return
+        low, high = float(self.pixels.min()), float(self.pixels.max())
+        if math.isfinite(low) and math.isfinite(high):
+            object.__setattr__(self, "finite_range", (low, high))
 
 
 def texture_shape(shape, limit):
@@ -56,6 +73,11 @@ def resize_grid(values, shape):
 
 
 def fit_texture(prepared, limit, *, fusion_source=None):
+    data = _fit_grid(prepared, limit, fusion_source)
+    return DisplayTexture(data.pixels, data.validity, data.mask_pixels)
+
+
+def _fit_grid(prepared, limit, fusion_source):
     shape = texture_shape(prepared.pixels.shape, limit)
     if shape == prepared.pixels.shape:
         return prepared

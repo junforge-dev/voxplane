@@ -6,7 +6,9 @@ import math
 import numpy as np
 from vtkmodules.util.misc import calldata_type
 from vtkmodules.util.numpy_support import numpy_to_vtk
-from vtkmodules.vtkCommonCore import vtkUnsignedCharArray, vtkPoints, vtkOutputWindow, VTK_STRING
+from vtkmodules.vtkCommonCore import (
+    vtkInformationVector, vtkUnsignedCharArray, vtkPoints, vtkOutputWindow, VTK_STRING,
+)
 from vtkmodules.vtkCommonMath import vtkMatrix4x4
 from vtkmodules.vtkCommonDataModel import vtkImageData, vtkPolyData, vtkCellArray
 from vtkmodules.vtkFiltersSources import vtkCubeSource
@@ -28,7 +30,9 @@ from voxplane.core.volume_view import camera_parameters
 from voxplane.core.volume_render_data import prepare_volume_data, volume_data_key
 from voxplane.model.volume_models import VOLUME_DIRECTIONS, VolumeBlendMode, VolumeDisplayState
 from voxplane.volume_presets import VOLUME_PRESET_BY_ID
-from .volume_texture import display_steps, fit_texture, preview_ray_step, projection_window, resize_grid, texture_shape
+from .volume_texture import (
+    DisplayTexture, display_steps, fit_texture, preview_ray_step, projection_window, resize_grid, texture_shape,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +90,7 @@ def create_transfer_functions(preset, window, opacity_scale=1.0):
     return colors, opacity
 
 
-def volume_to_vtk(volume, prepared=None):
+def volume_to_vtk(volume, prepared=None, *, scalar_name=None):
     geometry = volume.geometry
     prepared = prepared if prepared is not None else prepare_volume_data(volume)
     pixels = prepared.pixels
@@ -101,7 +105,17 @@ def volume_to_vtk(volume, prepared=None):
                                   geometry.slice_index_direction_patient))
     image.SetDirectionMatrix(directions.ravel().tolist())
     # C-order data already has x (column) varying fastest. No transpose/quantization.
-    image.GetPointData().SetScalars(numpy_to_vtk(pixels.reshape(-1), deep=False))
+    scalars = numpy_to_vtk(pixels.reshape(-1), deep=False)
+    if scalar_name is not None:
+        scalars.SetName(scalar_name)
+    if isinstance(prepared, DisplayTexture) and prepared.finite_range is not None:
+        # Match the single-component GetFiniteRange cache, avoiding a second
+        # scan of the texture on the GUI thread. Modified() invalidates it.
+        ranges = vtkInformationVector()
+        ranges.SetNumberOfInformationObjects(1)
+        ranges.GetInformationObject(0).Set(scalars.COMPONENT_RANGE(), prepared.finite_range, 2)
+        scalars.GetInformation().Set(scalars.PER_FINITE_COMPONENT(), ranges)
+    image.GetPointData().SetScalars(scalars)
     return image, pixels
 
 

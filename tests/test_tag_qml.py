@@ -336,6 +336,13 @@ def test_full_value_is_plain_selectable_text(scene):
     displayed_text = QMetaObject.invokeMethod(
         value, "getText", Q_RETURN_ARG(str), Q_ARG(int, 0), Q_ARG(int, 3))
     assert displayed_text == "<b>"  # Markup is displayed literally, never interpreted.
+    # Metadata columns and the full value dialog need an actual fixed-pitch
+    # font. A generic "monospace" family can silently resolve to a UI font.
+    from PySide6.QtGui import QFontMetricsF
+    for item in (value, find(window, "tagValue-" + value_row["nodeId"]),
+                 find(window, "tagVr-" + value_row["nodeId"])):
+        metrics = QFontMetricsF(item.property("font"))
+        assert metrics.horizontalAdvance("1111") == pytest.approx(metrics.horizontalAdvance("WWWW"), abs=0.1)
     assert not warnings, "\n".join(warnings)
 
 

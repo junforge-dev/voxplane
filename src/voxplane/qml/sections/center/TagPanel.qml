@@ -21,6 +21,10 @@ Rectangle {
         270, (width - 28) * 0.45, 210 + tagController.tagModel.maxVisibleDepth * 16)
     readonly property real tableWidth: Math.max(width - 30, treeWidth + vrWidth + 220)
     readonly property real vrWidth: 66
+    // The generic family can fall back to proportional text after a costly
+    // alias scan on macOS. Use the desktop's installed monospace family.
+    readonly property string fixedFamily: Qt.platform.os === "osx" ? "Menlo"
+        : Qt.platform.os === "windows" ? "Consolas" : "monospace"
     color: Theme.workspaceBackground
     Components.DelayedActivity {
         id: readFeedback
@@ -378,7 +382,7 @@ Rectangle {
                                     visible: !row.isItem
                                     text: row.tagNumber
                                     color: Theme.primaryColor
-                                    font.family: "monospace"
+                                    font.family: panel.fixedFamily
                                     font.pixelSize: 12
                                 }
                                 Text {
@@ -395,7 +399,7 @@ Rectangle {
                                     width: parent.width
                                     text: row.keyword
                                     color: Theme.textMuted
-                                    font.family: "monospace"
+                                    font.family: panel.fixedFamily
                                     font.pixelSize: 11
                                     elide: Text.ElideRight
                                 }
@@ -407,7 +411,7 @@ Rectangle {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: row.vr
                                 color: Theme.warningColor
-                                font.family: "monospace"
+                                font.family: panel.fixedFamily
                                 font.pixelSize: 13
                                 font.weight: Font.DemiBold
                             }
@@ -420,7 +424,7 @@ Rectangle {
                                     : row.valueText.length > 500 ? row.valueText.slice(0, 500) + "…" : row.valueText
                                 textFormat: Text.PlainText
                                 color: Theme.textSecondary
-                                font.family: "monospace"
+                                font.family: panel.fixedFamily
                                 font.pixelSize: 13
                                 wrapMode: Text.WrapAnywhere
                                 maximumLineCount: 2
@@ -509,7 +513,7 @@ Rectangle {
                 color: Theme.textPrimary
                 selectionColor: Theme.selectionBackground
                 selectedTextColor: Theme.textPrimary
-                font.family: "monospace"
+                font.family: panel.fixedFamily
                 font.pixelSize: 13
                 background: null
                 Accessible.name: qsTrId("text.0915")

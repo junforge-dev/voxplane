@@ -1,5 +1,5 @@
 """Keep logical window sizes inside the current screen's usable desktop."""
-from PySide6.QtCore import QObject, QPoint, QSize, QTimer
+from PySide6.QtCore import QEvent, QObject, QPoint, QSize, QTimer
 from PySide6.QtGui import QGuiApplication, QWindow
 from shiboken6 import isValid
 
@@ -21,6 +21,17 @@ class WindowGeometry(QObject):
         # the screen through the application; screenChanged supplies later moves.
         self._screen_changed(QGuiApplication.screenAt(window.position()) or QGuiApplication.primaryScreen())
         self.initialize()
+        # X11 window managers can supply decorations only after mapping.
+        # Refit once when they arrive, then leave manual placement alone.
+        if QGuiApplication.platformName() == "xcb" and window.frameMargins().isNull():
+            window.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        if (watched is self.window and event.type() in (QEvent.Expose, QEvent.Resize)
+                and not watched.frameMargins().isNull()):
+            watched.removeEventFilter(self)
+            self.fit()
+        return False
 
     def _enforce_minimum(self, *_):
         # Native edge dragging honors QWindow limits; programmatic restores and
@@ -59,6 +70,7 @@ class WindowGeometry(QObject):
     def shutdown(self):
         if self.window is None:
             return
+        self.window.removeEventFilter(self)
         self._fit_timer.stop()
         if self._screen is not None and isValid(self._screen):
             self._screen.availableGeometryChanged.disconnect(self.fit)

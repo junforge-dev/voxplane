@@ -979,4 +979,12 @@ class MprVoiController(QObject):
         self._timer.stop()
         self._preview_timer.stop()
         self._executor.shutdown(wait=True, cancel_futures=True)
+        # A disposed tab can outlive its QML page. Keep no private references
+        # to source volumes, a brush in progress or evaluated mask arrays.
+        self.sources.clear()
+        self._draft = None
+        # The owner can still inspect committed records while closing the tab.
+        self.evaluations.clear()
+        self._overlay_cache.clear()
+        self._contour_cache.clear()
         self._mask_renderer.clear()

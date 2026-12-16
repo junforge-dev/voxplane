@@ -16,6 +16,7 @@ class TabLoadingController(QObject):
         self._completed = set()
         self._pending = {}
         self._closed = False
+        self._snapshot_pending = False
         self._status = "loading"
         self._error = ""
         self._tag = tab.tagController
@@ -25,13 +26,28 @@ class TabLoadingController(QObject):
         if self._tag is not None:
             self._tag.stateChanged.connect(self.sync_tag)
 
+    @property
+    def render_ready(self):
+        return self._status == "ready"
+
+    @Property(bool, notify=changed)
+    def snapshotPending(self):
+        return self._snapshot_pending
+
+    def set_snapshot_pending(self, pending):
+        # Loading the source can finish before the saved slice, layout and
+        # camera have been applied. Only the latter can be presented as ready.
+        if not self._closed and self._snapshot_pending != pending:
+            self._snapshot_pending = pending
+            self.changed.emit()
+
     @Property(bool, notify=changed)
     def loading(self):
-        return self._status == "loading"
+        return self.status == "loading"
 
     @Property(str, notify=changed)
     def status(self):
-        return self._status
+        return "loading" if self._snapshot_pending and self.render_ready else self._status
 
     @_TextProperty(str, notify=_i18n_errorMessage, notify_name='_i18n_errorMessage', source_notify='changed')
     def errorMessage(self):
@@ -80,7 +96,7 @@ class TabLoadingController(QObject):
             self._pending[request.viewport_id] = request.request_id
 
     def accept_result(self, result):
-        if (self._closed or not self.loading
+        if (self._closed or self._status != "loading"
                 or self._pending.get(result.viewport_id) != result.response_id):
             return
         frames = getattr(result, "frames", (result,))
@@ -91,7 +107,7 @@ class TabLoadingController(QObject):
         self.changed.emit()
 
     def accept_failure(self, failure):
-        if (not self._closed and self.loading
+        if (not self._closed and self._status == "loading"
                 and self._pending.get(failure.viewport_id) == failure.request_id):
             self._status = "error"
             self._error = error_message(failure.error) or _msg('text.0440')

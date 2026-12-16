@@ -55,6 +55,11 @@ def test_restore_keeps_loaded_page_when_finalizing_main_window(sidebar_scene, tm
     session = app.windowManager.mainWorkspace
     registry.createTab(records[0].series_instance_uid, "CT", kind)
     wait_until(lambda: registry.activeLoadState.status == "ready")
+    if kind == "2d":
+        view = registry.activeViewport
+        target = (view.sliceIndex + 1) % 3
+        view.setSliceIndex(target)
+        wait_until(lambda: view._frame_meta.slice_index == target and not view.render_pending)
     path = tmp_path / "single-view.voxworkspace"
     assert document.save_to(path)
     wait_until(lambda: not document.busy)
@@ -73,6 +78,18 @@ def test_restore_keeps_loaded_page_when_finalizing_main_window(sidebar_scene, tm
     loader = window.findChild(QObject, "workspaceLoader")
     assert loader is not None
 
+    # Opening the source and applying the saved slice are two reads. The
+    # default image must never appear between them, even for one frame.
+    cover = window.findChild(QObject, "workspaceLoadingState")
+    exposure = []
+
+    def cover_changed():
+        if session.activeTab and not cover.isVisible():
+            if kind == "2d":
+                exposure.append(getattr(registry.activeViewport._frame_meta, "slice_index", None))
+            else:
+                exposure.append(session.activeLoadState.status)
+
     def selection_changed():
         selections.append(session.activeTabType)
 
@@ -81,6 +98,7 @@ def test_restore_keeps_loaded_page_when_finalizing_main_window(sidebar_scene, tm
 
     session.activeTabChanged.connect(selection_changed)
     loader.itemChanged.connect(page_changed)
+    cover.visibleChanged.connect(cover_changed)
     try:
         assert document.restore_from(path)
         wait_until(lambda: not document.busy, timeout=20000)
@@ -90,11 +108,70 @@ def test_restore_keeps_loaded_page_when_finalizing_main_window(sidebar_scene, tm
         assert session.activeTab is registry.activeTab and session.activeLoadState.status == "ready"
         assert selections == [kind]
         assert pages == [True]
+        assert exposure == ([target] if kind == "2d" else ["ready"])
         assert not focus_requests
         assert not warnings, warnings
     finally:
         session.activeTabChanged.disconnect(selection_changed)
         loader.itemChanged.disconnect(page_changed)
+        cover.visibleChanged.disconnect(cover_changed)
+
+
+def test_restore_mounts_only_selected_page_and_keeps_background_views(sidebar_scene, tmp_path):
+    from test_workspace_persistence import draw_length
+
+    window, app, records, warnings = sidebar_scene
+    document, registry = app.workspaceDocumentController, app.workspaceController
+    uid = records[0].series_instance_uid
+    registry.createTab(uid, "CT", "2d")
+    wait_until(lambda: registry.activeLoadState.status == "ready")
+    first = registry.activeTabId
+    view = registry.activeViewport
+    view.setSliceIndex(2)
+    wait_until(lambda: view._frame_meta.slice_index == 2 and not view.render_pending)
+    draw_length(view)
+    registry.createTab(uid, "MPR", "mpr")
+    wait_until(lambda: registry.activeLoadState.status == "ready")
+    registry.createTab(uid, "Other", "2d", new_session=True)
+    wait_until(lambda: registry.activeLoadState.status == "ready")
+    registry.activeViewport.setSliceIndex(1)
+    wait_until(lambda: registry.activeViewport._frame_meta.slice_index == 1)
+    registry.activateTabId(first)
+    path = tmp_path / "multiple.voxworkspace"
+    assert document.save_to(path)
+    wait_until(lambda: not document.busy)
+    assert not document.isError, document.message
+    assert document.newWorkspace()
+    loader = window.findChild(QObject, "workspaceLoader")
+    wait_until(lambda: loader.property("item") is None)
+    mounted = []
+
+    def observe():
+        if loader.property("item") is not None:
+            mounted.append(loader.property("loadedTab").tab_config.tab_id)
+
+    loader.itemChanged.connect(observe)
+    try:
+        assert document.restore_from(path)
+        wait_until(lambda: not document.busy, timeout=10000)
+        assert not document.isError, document.message
+        wait_until(lambda: loader.property("item") is not None)
+        first, mpr, last = registry._tab_dict
+        assert mounted == [first] and registry.activeTabId == first
+        assert find(window, "sliceJumpButton").property("text") == "3"
+        assert len(registry.activeViewport._measure_controller._measurements) == 1
+        registry.activateTabId(mpr)
+        wait_until(lambda: loader.property("item") is not None and loader.property("loadedTab") is registry.activeTab)
+        assert len(registry.activeTab.viewports_by_id) == 3
+        assert registry.activeLoadState.status == "ready"
+        registry.activateTabId(last)
+        wait_until(lambda: loader.property("item") is not None and loader.property("loadedTab") is registry.activeTab)
+        assert find(window, "sliceJumpButton").property("text") == "2"
+        assert registry.activeViewport._frame_meta.slice_index == 1
+        assert mounted == [first, mpr, last]
+        assert not warnings, warnings
+    finally:
+        loader.itemChanged.disconnect(observe)
 
 
 def test_restore_respects_minimization_but_explicit_show_still_works(sidebar_scene, tmp_path, monkeypatch):
@@ -250,6 +327,68 @@ def test_report_controls_and_single_view_layout_binding(sidebar_scene, tmp_path)
     assert csv.mapToScene(QPointF(csv.width(), 0)).x() <= window.width()
     assert find(window, 'viewportExportAnonymous').property('checked')
     assert window.grabWindow().save(str(tmp_path / 'workspace-export-panel.png'))
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("action", ["button", "escape"])
+def test_cancel_slow_restore_without_losing_current_view(sidebar_scene, tmp_path, monkeypatch, action):
+    from threading import Event
+    from PySide6.QtGui import QGuiApplication
+    import voxplane.ui.controller.workspace_document_controller as module
+
+    window, app, records, warnings = sidebar_scene
+    manager, workspace = app.workspaceDocumentController, app.workspaceController
+    workspace.createTab(records[0].series_instance_uid, "CT", "2d")
+    wait_until(lambda: workspace.activeLoadState.status == "ready")
+    original = workspace.activeTab
+    workspace.createTab(records[1].series_instance_uid, "CT", "2d")
+    wait_until(lambda: workspace.activeLoadState.status == "ready")
+    workspace.activateTabId(original.tab_config.tab_id)
+    path = tmp_path / "saved.voxworkspace"
+    assert manager.save_to(path)
+    wait_until(lambda: not manager.busy)
+    assert not manager.isError, manager.message
+    original.activeViewport.setZoom(2)
+    if action == "escape":
+        if QGuiApplication.platformName() != "offscreen":
+            pytest.skip("Escape needs a focused test window")
+        window.requestActivate()
+        wait_until(window.isActive)
+    release = Event()
+    entered = Event()
+    read = module.load_referenced_series
+
+    def delay(*args, **kwargs):
+        entered.set()
+        assert release.wait(12)
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(module, "load_referenced_series", delay)
+    try:
+        assert manager.restore_from(path)
+        assert entered.wait(3)
+        wait_until(lambda: window.findChild(QObject, "cancelActiveWorkspaceRestore") is not None)
+        button = window.findChild(QObject, "cancelActiveWorkspaceRestore")
+        assert button is not None and button.isVisible() and button.isEnabled()
+        status = window.findChild(QObject, "activeWorkspaceRestoreMessage")
+        assert status.isVisible() and status.property("text") == manager.message
+        assert window.grabWindow().save(str(tmp_path / "workspace-progress.png"))
+        if action == "button":
+            click(window, button)
+        else:
+            from PySide6.QtGui import QKeySequence
+            for action_id in ("nextTab", "previousTab"):
+                QTest.keySequence(window, QKeySequence(app.shortcutController.fixedSequence(action_id)))
+                assert workspace.activeTab is original
+            QTest.keyClick(window, Qt.Key_Escape)
+        wait_until(manager._cancel.is_set)
+        assert not button.isEnabled() and "取消" in status.property("text")
+    finally:
+        release.set()
+    wait_until(lambda: not manager.busy)
+    assert not manager.restoring and manager.isError and manager.dirty
+    assert "取消" in manager.message
+    assert workspace.activeTab is original and original.activeViewport.zoom == 2
     assert not warnings, warnings
 
 

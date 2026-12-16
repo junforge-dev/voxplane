@@ -215,12 +215,14 @@ ApplicationWindow {
         sequence: window.shortcuts?.fixedSequence("nextTab") ?? ""
         context: Qt.WindowShortcut
         enabled: window.standardShortcutsAllowed && window.hasTabs && !!window.windowManager
+            && !window.documentController?.restoring
         onActivated: window.workspaceController.cycleTab(1)
     }
     Shortcut {
         sequence: window.shortcuts?.fixedSequence("previousTab") ?? ""
         context: Qt.WindowShortcut
         enabled: window.standardShortcutsAllowed && window.hasTabs && !!window.windowManager
+            && !window.documentController?.restoring
         onActivated: window.workspaceController.cycleTab(-1)
     }
     Shortcut {
@@ -592,6 +594,24 @@ ApplicationWindow {
             //     }
             // }
 
+        }
+    }
+    // The workspace row is disabled and the document popup closes while
+    // restoring. Keep cancellation reachable without resizing the viewports.
+    Components.DelayedActivity {
+        id: restoreFeedback
+        active: !window.detached && (window.documentController?.restoring ?? false)
+    }
+    Loader {
+        anchors.top: workspaceRow.top
+        x: workspaceRow.x + centerView.x
+        width: centerView.width
+        height: centerView.tabStripHeight
+        z: 2
+        active: restoreFeedback.showing
+        sourceComponent: Sections.WorkspaceRestoreProgress {
+            controller: window.documentController
+            shortcutsAllowed: window.standardShortcutsAllowed && !window.windowManager?.dragging
         }
     }
     DropArea {

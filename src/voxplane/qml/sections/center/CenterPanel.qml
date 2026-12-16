@@ -144,7 +144,13 @@ Rectangle {
                 asynchronous: true
                 active: false
                 property var loadedTab: null
-                visible: status === Loader.Ready
+                // Restore the model of each tab, but only mount the selected
+                // page. This also avoids flashing intermediate studies.
+                readonly property bool deferred: centerPanel.documentController?.deferWorkspacePage ?? false
+                onDeferredChanged: if (!deferred && !active) Qt.callLater(loadCurrentTab)
+                // An embedded VTK window can appear above an opaque QML cover.
+                visible: status === Loader.Ready && !(centerPanel.opening?.snapshotPending
+                    && ["3d", "mpr"].includes(centerPanel.workspaceController.activeTabType))
                 onStatusChanged: {
                     const nativePresentation = centerPanel.workspaceController.activeTabType === "3d"
                         && centerPanel.viewportController?.loadState === "ready"
@@ -164,7 +170,7 @@ Rectangle {
                     Qt.callLater(loadCurrentTab)
                 }
                 function loadCurrentTab() {
-                    if (!centerPanel.hasTabs)
+                    if (!centerPanel.hasTabs || deferred)
                         return
                     loadedTab = centerPanel.workspaceController.activeTab
                     const type = centerPanel.workspaceController.activeTabType
@@ -255,6 +261,7 @@ Rectangle {
             WorkspaceLoadingState {
                 anchors.fill: parent
                 activityKey: centerPanel.workspaceController.activeTabId
+                allowClose: !(centerPanel.documentController?.restoring ?? false)
                 visible: centerPanel.hasTabs && (workspaceLoader.status !== Loader.Ready
                     || centerPanel.opening?.status === "loading" || centerPanel.opening?.status === "error")
                 loading: workspaceLoader.status !== Loader.Error && centerPanel.opening?.status !== "error"

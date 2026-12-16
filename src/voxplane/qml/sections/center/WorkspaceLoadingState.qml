@@ -8,6 +8,7 @@ Rectangle {
     id: root
     objectName: "workspaceLoadingState"
     property bool loading: true
+    property bool allowClose: true
     property string message: qsTrId("text.0895")
     property var activityKey: null
     signal closeRequested()
@@ -48,6 +49,7 @@ Rectangle {
             spacing: 10
             Components.AppButton {
                 objectName: "cancelWorkspaceLoad"
+                visible: root.allowClose
                 text: root.loading ? qsTrId("text.0896") : qsTrId("text.0897")
                 normalColor: "transparent"
                 onClicked: root.closeRequested()

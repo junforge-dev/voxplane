@@ -170,9 +170,10 @@ class WorkspaceDocumentController(QObject):
         self._autosave.timeout.connect(self._save_recovery)
         if self._autosave_enabled:
             self._autosave.start()
+        self._multiple_tabs = False
         self._restore_timer = QTimer(self)
-        self._restore_timer.setInterval(25)
         self._restore_timer.timeout.connect(self._advance_restore)
+        self.workspace.loadingStatesChanged.connect(self._wake_restore)
 
     @Property(bool, notify=changed)
     def busy(self): return self._busy
@@ -327,6 +328,12 @@ class WorkspaceDocumentController(QObject):
 
     @Property(bool, notify=changed)
     def restoring(self): return self._restoring
+
+    @Property(bool, notify=changed)
+    def cancelling(self): return self._restoring and self._cancel.is_set()
+
+    @Property(bool, notify=changed)
+    def deferWorkspacePage(self): return self._multiple_tabs
 
     @Property('QVariantMap', notify=changed)
     def sidebarLayout(self): return dict(self._sidebar_layout)
@@ -507,6 +514,9 @@ class WorkspaceDocumentController(QObject):
         def done(result):
             try:
                 payload = result.result()
+            except ImportCancelled:
+                # Archive preparation can report cancellation without a message.
+                payload = {"kind": kind, "error": _msg("text.0421")}
             except Exception as error:
                 payload = {"kind": kind, "error": error_message(error) or _msg('text.0413')}
             if self._closed:
@@ -864,6 +874,7 @@ class WorkspaceDocumentController(QObject):
         self._load_queue = [(index, tab) for index, tab in enumerate(doc["tabs"])
                             if "closedId" not in tab and all(uid in available for uid in tab["series"])]
         self._load_queue.sort(key=lambda item: 0 if "fusionSource" in item[1] else 1)
+        self._multiple_tabs = len(self._load_queue) > 1
         self._restored_ids = {}
         self._loading_tab = None
         self._restore_timer.start()
@@ -911,10 +922,24 @@ class WorkspaceDocumentController(QObject):
         self.changed.emit()
         return True
 
+    def _begin_tab_restore(self, index, record, tab, *, fusion_source=False):
+        self._loading_tab = (index, record, tab, time.monotonic(), fusion_source, False)
+        state = self.workspace._load_states.get(tab.tab_config.tab_id)
+        if state is not None:
+            state.set_snapshot_pending(True)
+
+    @Slot()
+    def _wake_restore(self):
+        if self._loading_tab is not None and self._restore_timer.isActive():
+            self._restore_timer.setInterval(0)
+
     @Slot()
     def _advance_restore(self):
         if self._closed:
             return
+        # Yield between steps, without imposing a fixed delay on work
+        # that can already progress. Only poll while a renderer is busy.
+        self._restore_timer.setInterval(0)
         try:
             if self._cancel.is_set():
                 self._finish_restore(_msg('text.0425'), error=True)
@@ -925,7 +950,8 @@ class WorkspaceDocumentController(QObject):
                 if state is not None and state.status == "error":
                     self._finish_restore(_msg('text.0426'), error=True)
                     return
-                if (state is not None and state.status != "ready") or tab._active_mpr_requests:
+                if (state is not None and not state.render_ready) or tab._active_mpr_requests:
+                    self._restore_timer.setInterval(25)
                     if time.monotonic() - started > 180:
                         raise ValueError(_msg('text.0427'))
                     return
@@ -939,7 +965,7 @@ class WorkspaceDocumentController(QObject):
                     self.workspace.createFusionVolumeTab(tab, target_id=f"petct:{ct}:{pet}:volume")
                     volume_tab = self.workspace.activeTab
                     self.workspace._close_tab(tab.tab_config.tab_id)
-                    self._loading_tab = (index, record, volume_tab, time.monotonic(), False, False)
+                    self._begin_tab_restore(index, record, volume_tab)
                     return
                 if not applied:
                     if state is not None and any(hasattr(v, "_frame_meta") for v in tab.viewports_by_id.values()):
@@ -949,6 +975,8 @@ class WorkspaceDocumentController(QObject):
                     return
                 if getattr(tab, "_edit_history", None) is not None:
                     tab._edit_history.reset()
+                if state is not None:
+                    state.set_snapshot_pending(False)
                 self._restored_ids[index] = tab.tab_config.tab_id
                 self._loading_tab = None
                 return
@@ -978,7 +1006,7 @@ class WorkspaceDocumentController(QObject):
             tab = self.workspace.activeTab
             if tab is None or tab is previous:
                 raise ValueError(_msg('text.0430'))
-            self._loading_tab = (index, record, tab, time.monotonic(), fusion_volume, False)
+            self._begin_tab_restore(index, record, tab, fusion_source=fusion_volume)
         except Exception as error:
             self._finish_restore(_msg('text.0431', value1=error), error=True)
 
@@ -1003,9 +1031,18 @@ class WorkspaceDocumentController(QObject):
             self.restored.emit()
             return
         self._restore_timer.stop()
-        self._loading_tab = None
+        loading, self._loading_tab = self._loading_tab, None
         payload = self._pending
         try:
+            if loading is not None:
+                key = loading[2].tab_config.tab_id
+                state = self.workspace._load_states.get(key)
+                # Keep completed views and tabs that explain a load error. A
+                # half-applied snapshot must not look like a restored view.
+                if error and (state is None or state.status != "error"):
+                    self.workspace._close_tab(key)
+                elif state is not None:
+                    state.set_snapshot_pending(False)
             if payload is not None:
                 ordered = [self._restored_ids[index] for index in sorted(self._restored_ids)]
                 ordered.extend(key for key in self.workspace._tab_dict if key not in ordered)
@@ -1024,10 +1061,6 @@ class WorkspaceDocumentController(QObject):
                 self._document_digest = payload.get("digest") if self._path else None
                 if self._path:
                     self._remember_recent(self._path)
-                if Path(payload["path"]) == self._recovery_path:
-                    self._previous_recovery = False
-                    self._owns_recovery = self._recovery_owner.isLocked()
-                    self._owned_identity = payload["identity"] if self._owns_recovery else None
         except Exception as failure:
             error = True
             message = _msg('text.0431', value1=error_message(failure))
@@ -1035,6 +1068,14 @@ class WorkspaceDocumentController(QObject):
         finally:
             self._pending = None
             self._load_queue = []
+            self._multiple_tabs = False
+            if payload is not None and Path(payload["path"]) == self._recovery_path:
+                # An interrupted restore may have only a subset of the saved
+                # tabs. Keep the original available for retry, including after
+                # autosave, a new workspace or an orderly shutdown.
+                self._previous_recovery = error
+                self._owns_recovery = not error and self._recovery_owner.isLocked()
+                self._owned_identity = payload["identity"] if self._owns_recovery else None
             if not self._owns_recovery:
                 self._recovery_owner.unlock()
             self._busy = False
@@ -1050,7 +1091,9 @@ class WorkspaceDocumentController(QObject):
 
     @Slot()
     def cancel(self):
-        self._cancel.set()
+        if self._restoring and not self._cancel.is_set():
+            self._cancel.set()
+            self.changed.emit()
 
     @Slot()
     def _save_recovery(self):

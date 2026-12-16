@@ -313,6 +313,73 @@ def test_restart_recovery_only_prompts_when_replacing_image_work(qt_app, tmp_pat
             delete(engine)
 
 
+@pytest.mark.parametrize("interrupt", ["cancel", "apply-error", "activation-error"])
+def test_partial_crash_restore_keeps_original_across_autosave_and_exit(
+        qt_app, tmp_path, monkeypatch, interrupt):
+    import voxplane.ui.controller.workspace_document_controller as documents
+
+    apply_snapshot = documents.apply_tab_snapshot
+    config = tmp_path / "display.json"
+    original, _ = populated_app(tmp_path, settings_path=config)
+    doc = original.workspaceDocumentController
+    path = Path(doc.recoveryPath)
+    try:
+        draw_length(original.workspaceController.activeViewport)
+        original.workspaceController.openSettings()
+        assert doc.save_to(path, recovery=True)
+        wait_until(lambda: not doc.busy)
+        backup = path.read_bytes()
+    finally:
+        original.shutdown()
+    path.write_bytes(backup)
+    app = AppController(DicomImageProvider(), settings_path=config)
+    doc, workspace = app.workspaceDocumentController, app.workspaceController
+    try:
+        doc._restore_timer.setInterval(60000)
+        assert doc.recoveryAvailable and doc.restore_from(path)
+        wait_until(doc._restore_timer.isActive)
+        doc._restore_timer.stop()
+        doc._advance_restore()
+        assert doc._loading_tab is not None
+        if interrupt == "cancel":
+            doc.cancel()
+        elif interrupt == "apply-error":
+            def refuse(*args):
+                raise ValueError("cannot restore saved view")
+            monkeypatch.setattr(documents, "apply_tab_snapshot", refuse)
+        else:
+            def refuse(*args):
+                raise ValueError("cannot select restored tab")
+            monkeypatch.setattr(app.windowManager, "restore_to_main", refuse)
+        doc._restore_timer.setInterval(25)
+        doc._restore_timer.start()
+        wait_until(lambda: not doc.busy)
+        assert doc.isError and not doc.restoring
+        if interrupt != "activation-error":
+            assert not workspace.activeTab
+        doc._save_recovery()
+        wait_until(lambda: not doc.busy)
+        available = doc.recoveryAvailable
+    finally:
+        app.shutdown()
+    assert path.read_bytes() == backup
+    assert available
+    retry = AppController(DicomImageProvider(), settings_path=config)
+    try:
+        recovered = retry.workspaceDocumentController
+        assert recovered.recoveryAvailable
+        monkeypatch.setattr(documents, "apply_tab_snapshot", apply_snapshot)
+        assert recovered.restore_from(path)
+        wait_until(lambda: not recovered.busy)
+        assert not recovered.isError and not recovered.recoveryAvailable
+        assert len(retry.workspaceController._tab_dict) == 2
+        view = next(tab.activeViewport for tab in retry.workspaceController._tab_dict.values()
+                    if tab.tab_config.tab_type == "2d")
+        assert len(view._measure_controller._measurements) == 1
+    finally:
+        retry.shutdown()
+
+
 def test_recovery_snapshot_status_and_edits_during_save(qt_app, tmp_path, monkeypatch):
     import voxplane.ui.controller.workspace_document_controller as module
     app, _ = populated_app(tmp_path, settings_path=tmp_path / 'display.json')

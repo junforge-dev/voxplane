@@ -1,0 +1,170 @@
+"""Measure folder/ZIP reading on paired 512 x 512 synthetic CT stacks.
+
+Run in a desktop session. Example from the repository root:
+    uv run --locked --group dev python tests/manual/benchmark_study.py build/study.json \
+        --slices 100 500 1000 --repeats 5
+
+Each route starts a new process with an empty workspace. The directory and ZIP
+hold exactly the same DICOM bytes. No clinical data, network, disk cache flush
+or time in a file chooser. Output includes individual runs and checked images.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import statistics
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from time import monotonic
+import zipfile
+
+import psutil
+
+
+def make_case(root, count):
+    import numpy as np
+    import pydicom
+    from benchmark_volume_assembly import generate_case
+
+    folder, archive = root / "ct", root / "ct.zip"
+    assert not folder.exists() and not archive.exists()
+    paths = generate_case(folder, "ct", count, 512)
+    y, x = np.ogrid[-256:256, -256:256]
+    radius = (x / 218)**2 + (y / 198)**2
+    rng = np.random.default_rng(20261216)
+    raw = 0
+    with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as dst:
+        for z, path in enumerate(paths):
+            ds = pydicom.dcmread(path)
+            ds.PixelSpacing = [.75, .75]
+            ds.ImagePositionPatient = [0, 0, z * .75]
+            ds.SliceThickness = .75
+            ds.RescaleSlope, ds.RescaleIntercept = 1, -1024
+            ds.WindowCenter, ds.WindowWidth = 128, 256
+            # Seeded noise limits overcompression. The shell and two insets
+            # project differently as the stack grows. Central pixels are known.
+            r = radius + .28 * (2 * z / count - 1)**2
+            pixels = rng.integers(0, 128, (512,512), dtype=np.uint16)
+            pixels[r <= 1] += 1000
+            pixels[(r > .88) & (r <= .91)] += 670
+            pixels[((x-113)**2 + (y+22)**2 < 29**2) & (z > count//6)] += 830
+            pixels[((x+116)**2 + (y-12)**2 < 32**2) & (z < count*3//5)] += 370
+            pixels[188:324, 188:324] = 1024 + 112
+            pixels[0, 0] = 1024 + z
+            ds.PixelData = pixels.astype("<u2", copy=False).tobytes()
+            ds.save_as(path, enforce_file_format=True)
+            raw += path.stat().st_size
+            dst.write(path, path.name)
+    with zipfile.ZipFile(archive) as src:
+        assert len(src.infolist()) == count
+        for path in paths:
+            assert src.read(path.name) == path.read_bytes()
+    return folder, archive, dict(slices=count, dicom_bytes=raw, zip_bytes=archive.stat().st_size)
+
+
+def worker(source, count, route, shots, profile):
+    script = Path(__file__).with_name("benchmark_study_worker.py")
+    cmd = [sys.executable, str(script), str(source), str(count), route, str(shots or "")]
+    env = dict(os.environ, HOME=str(profile), CFFIXED_USER_HOME=str(profile),
+               XDG_CONFIG_HOME=str(profile/".config"), XDG_CACHE_HOME=str(profile/".cache"))
+    if sys.platform == "darwin" and env.get("VOXPLANE_TEST_SCREEN"):
+        env["QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"] = "1"
+    if shots:
+        shots.mkdir(parents=True, exist_ok=True)
+    # Drain stdout and stderr via files so a noisy driver cannot stall the sampler.
+    with (profile/"stdout").open("w+") as out, (profile/"stderr").open("w+") as err:
+        with subprocess.Popen(cmd, stdout=out, stderr=err, env=env) as proc:
+            peak = 0
+            start = monotonic()
+            try:
+                process = psutil.Process(proc.pid)
+                while proc.poll() is None:
+                    try:
+                        peak = max(peak, process.memory_info().rss)
+                    except psutil.NoSuchProcess:
+                        break
+                    try:
+                        proc.wait(.05)
+                    except subprocess.TimeoutExpired:
+                        if monotonic()-start > 600:
+                            raise TimeoutError(route)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait()
+            err.seek(0)
+            log = err.read()
+            if proc.returncode:
+                raise RuntimeError(f"Study process returned {proc.returncode}\n{log[-2200:]}")
+            out.seek(0)
+            run = json.load(out)
+    assert [s["view"] for s in run["steps"]] == route.split("-")
+    assert run["slices"] == count and run["source"] == ("zip" if source.is_file() else "folder")
+    run["sampled_rss_bytes"] = peak
+    return run
+
+
+def summarize(rows):
+    def stats(values):
+        values = list(values)
+        return dict(n=len(values), median=round(statistics.median(values), 3),
+                    low=min(values), high=max(values))
+    out = []
+    for count, source, route in sorted({(r["slices"], r["source"], r["route"]) for r in rows}):
+        group = [r for r in rows if (r["slices"],r["source"],r["route"]) == (count,source,route)]
+        result = dict(slices=count, source=source, route=route)
+        for key in ("import_ms", "list_ms", "sampled_rss_bytes"):
+            result[key] = stats(row[key] for row in group)
+        result["from_drop_ms"] = stats(row["steps"][0]["from_drop_ms"] for row in group)
+        for i, kind in enumerate(route.split("-")):
+            result[kind+"_ms"] = stats(row["steps"][i]["ms"] for row in group)
+        out.append(result)
+    return out
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--slices", nargs="+", type=int, default=[100,500,1000])
+    parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--routes", nargs="+", choices=["2d-mpr-3d","2d-3d-mpr","mpr","3d","2d"],
+                        default=["2d-mpr-3d","2d-3d-mpr"])
+    args = parser.parse_args()
+    if not __debug__ or min(args.slices) < 32 or max(args.slices) > 4096 or args.repeats < 1:
+        parser.error("Enable assertions. Use 32–4096 slices and at least one repetition.")
+    if len(set(args.slices)) != len(args.slices) or len(set(args.routes)) != len(args.routes):
+        parser.error("Each slice count and route must appear only once.")
+    if args.output.exists():
+        parser.error("Choose a new output path.")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    dest = args.output.with_name(args.output.stem + "-frames")
+    draft = dest / "pending.json"
+    dest.mkdir()
+    result = dict(os=platform.platform(), cpu=platform.machine(), memory_bytes=psutil.virtual_memory().total,
+                  python=platform.python_version(), runs=[], cases=[])
+    for count in args.slices:
+        with TemporaryDirectory(prefix="study-data-") as root:
+            folder, archive, case = make_case(Path(root), count)
+            result["cases"].append(case)
+            print("Verified", case, flush=True)
+            for i in range(args.repeats):
+                routes = args.routes[i%len(args.routes):]+args.routes[:i%len(args.routes)]
+                for j, route in enumerate(routes):
+                    for src in ((folder,archive) if (i+j)%2 == 0 else (archive,folder)):
+                        shots = dest / f"{count}-{src.suffix[1:] or 'folder'}-{route}" if i == 0 else None
+                        with TemporaryDirectory(prefix="study-profile-") as home:
+                            row = worker(src, count, route, shots, Path(home))
+                        row["repeat"] = i+1
+                        result["runs"].append(row)
+                        result["summary"] = summarize(result["runs"])
+                        draft.write_text(json.dumps(result, indent=2)+"\n")
+                        draft.replace(args.output)
+                        print(count, i+1, route, row["source"], "scan", round(row["import_ms"]),
+                              "then", [round(s["ms"]) for s in row["steps"]],
+                              "MB", round(row["sampled_rss_bytes"]/1e6), flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,250 @@
+"""Timing from a local drop to a verified Qt or VTK frame, one fresh process per route.
+
+This probe accepts synthetic data only. See benchmark_study.py for the driver.
+"""
+import json
+import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from time import perf_counter, sleep
+
+
+def wait(condition, seconds=180):
+    from PySide6.QtWidgets import QApplication
+    deadline = perf_counter() + seconds
+    while not condition():
+        if perf_counter() > deadline:
+            raise TimeoutError(condition)
+        QApplication.processEvents()
+        sleep(.0005)
+
+
+def visible(item, name):
+    if not item.isVisible():
+        return None
+    if item.objectName() == name:
+        return item
+    for child in item.childItems():
+        found = visible(child, name)
+        if found is not None:
+            return found
+    return None
+
+
+def check_plane(image, canvas):
+    from PySide6.QtCore import QPointF
+    item = visible(canvas, "scalarDisplayShader")
+    assert item and item.width() > 0 and item.height() > 0
+    # The central block of the phantom is 112 on every plane. Avoid the crosshairs.
+    levels = []
+    for row, column in ((.41, .41), (.59, .59)):
+        point = item.mapToScene(QPointF(item.width() * column, item.height() * row))
+        point = (point * image.devicePixelRatio()).toPoint()
+        assert image.rect().contains(point), point
+        levels.extend(image.pixelColor(point).getRgb()[:3])
+    assert all(abs(n - 112) <= 2 for n in levels), levels
+    return levels
+
+
+def vtk_pixels(view, count):
+    import numpy as np
+    from PySide6.QtGui import QImage
+    from vtkmodules.vtkRenderingCore import vtkWindowToImageFilter
+    from vtkmodules.util.numpy_support import vtk_to_numpy
+    host = view._host
+    assert host.isVisible() and host.vtk_widget.isVisible() and host.surface_ready()
+    assert view.volume is host.backend.volume
+    assert host.backend._image.GetDimensions() == (512, 512, count)
+    data = view.volume.modality_pixels
+    assert data.shape == (count, 512, 512)
+    assert np.all(data[:, 256, 256] == 112)
+    # Read the completed frame without triggering the next render.
+    capture = vtkWindowToImageFilter()
+    capture.SetInput(host.backend.window)
+    capture.SetInputBufferTypeToRGB()
+    capture.ShouldRerenderOff()
+    capture.ReadFrontBufferOn()
+    capture.Update()
+    image = capture.GetOutput()
+    width, height, _ = image.GetDimensions()
+    assert min(width, height) > 40
+    rgb = vtk_to_numpy(image.GetPointData().GetScalars()).reshape(height, width, 3)
+    pixels = np.ascontiguousarray(rgb[::-1])
+    center = pixels[height//5:-height//5, width//5:-width//5]
+    assert np.ptp(center) > 40 and np.mean(center.max(axis=2) > 30) > .01, (width, height, center.max())
+    return QImage(pixels.data, width, height, pixels.strides[0], QImage.Format_RGB888).copy()
+
+
+def run(root, source, count, route, shots):
+    from importlib.resources import files
+    from PySide6 import __version__ as qt_version
+    from PySide6.QtCore import QUrl, QTimer, Qt
+    from PySide6.QtQml import QQmlApplicationEngine
+    from PySide6.QtWidgets import QApplication
+    from shiboken6 import delete
+    from voxplane.ui.app_controller import AppController
+    from voxplane.ui.dicom_image_provider import DicomImageProvider
+    from voxplane.ui.svg_icon_provider import SvgIconProvider
+
+    if sys.platform == "darwin" and os.environ.get("VOXPLANE_TEST_SCREEN"):
+        QApplication.setAttribute(Qt.AA_PluginApplication)
+    app = QApplication([])
+    assert app.platformName() not in ("offscreen", "minimal")
+    provider = DicomImageProvider()
+    controller = AppController(provider, settings_path=root / "settings.json",
+                               pacs_config_path=root / "pacs.json", pacs_import_root=root / "imports")
+    controller.settingsController.setValue("updates", "enabled", False)
+    manager = controller._volume_manager
+    panel, workspace = controller.panelController, controller.workspaceController
+    engine = QQmlApplicationEngine()
+    warnings = []
+    engine.warnings.connect(lambda errors: warnings.extend(e.toString() for e in errors))
+    engine.addImageProvider("navigation", SvgIconProvider())
+    engine.addImageProvider("dicom", provider)
+    engine.rootContext().setContextProperty("appController", controller)
+    controller.render_service.prepare_decoder()
+    window = None
+    timer = QTimer()
+    timer.setTimerType(Qt.PreciseTimer)
+    timer.setInterval(10)
+    ticks = []
+    timer.timeout.connect(lambda: ticks.append(perf_counter()))
+
+    def start():
+        ticks.clear()
+        ticks.append(perf_counter())
+        timer.start()
+        return ticks[0]
+
+    def stop(when):
+        timer.stop()
+        samples = [t for t in ticks if t < when] + [when]
+        return round(1000 * max(b-a for a, b in zip(samples, samples[1:])), 3)
+
+    def ms(seconds):
+        return round(seconds * 1000, 3)
+
+    try:
+        target = os.environ.get("VOXPLANE_TEST_SCREEN")
+        screen = next((s for s in app.screens() if s.name() == target), app.primaryScreen())
+        area = screen.availableGeometry()
+        width, height = min(1440, area.width()), min(900, area.height())
+        center = area.center()
+        engine.setInitialProperties(dict(x=center.x()-width//2, y=center.y()-height//2,
+                                         width=width, height=height))
+        engine.load(QUrl.fromLocalFile(str(files("voxplane").joinpath("qml/Main.qml"))))
+        assert engine.rootObjects(), warnings
+        window = engine.rootObjects()[0]
+        window.resize(width, height)
+        frames = []
+        window.frameSwapped.connect(lambda: frames.append(perf_counter()))
+
+        def frame():
+            index = len(frames)
+            window.update()
+            wait(lambda: len(frames) > index)
+            return frames[index]
+
+        until = frame() + .40
+        wait(lambda: perf_counter() >= until)
+        assert window.isExposed() and app.screenAt(window.geometry().center()) == screen
+        assert not workspace.tabs and manager.cache_bytes == 0
+        result = dict(platform=app.platformName(), qt=qt_version, size=[window.width(), window.height()],
+                      dpr=window.devicePixelRatio(), route=route, slices=count,
+                      source="zip" if source.is_file() else "folder")
+        listed = []
+        def mark_listed():
+            if not listed and panel.seriesItems:
+                listed.append(perf_counter())
+        panel.seriesItemsChanged.connect(mark_listed)
+        dropped = start()
+        assert panel.importUrls([QUrl.fromLocalFile(str(source))])
+        wait(lambda: not panel.scanning)
+        scanned = perf_counter()
+        result["scan_gap_ms"] = stop(scanned)
+        assert panel.activeSeriesUid and not panel.importError, panel.statusMessage
+        uid = panel.activeSeriesUid
+        assert len(controller._series_catalog.get_series(uid).instances) == count
+        assert listed and dropped <= listed[0] <= scanned
+        result.update(import_ms=ms(scanned-dropped), list_ms=ms(listed[0]-dropped))
+        result["steps"] = []
+        volume = None
+        for kind in route.split("-"):
+            cache = int(manager.cache_bytes)
+            started = start()
+            panel.openSeriesView(uid, kind)
+
+            def ready():
+                if workspace.activeTabType == kind and workspace.activeViewport is not None:
+                    if workspace.activeViewport.loadState == "error":
+                        raise RuntimeError(workspace.activeViewport.errorMessage)
+                if workspace.activeTabType != kind or not workspace.activeLoadState:
+                    return False
+                if workspace.activeLoadState.status == "error":
+                    raise RuntimeError(workspace.activeLoadState.errorMessage)
+                if workspace.activeLoadState.status != "ready":
+                    return False
+                if kind == "3d":
+                    return workspace.activeViewport.exportReady
+                return all(v.loadState == "ready" and not v.render_pending
+                           for v in workspace.activeTab.viewports_by_id.values())
+
+            wait(ready)
+            if kind == "3d":
+                finished = perf_counter()
+            else:
+                finished = frame()
+            step = dict(view=kind, ms=ms(finished-started), gap_ms=stop(finished),
+                        cache_before_bytes=cache, cache_after_bytes=int(manager.cache_bytes))
+            if not result["steps"]:
+                step["from_drop_ms"] = ms(finished-dropped)
+            view = workspace.activeViewport
+            if kind == "3d":
+                image = vtk_pixels(view, count)
+                step["mapper"] = view._host.backend.mapper.GetClassName()
+            else:
+                image = window.grabWindow()
+                if kind == "2d":
+                    assert view.sliceCount == count and view.sliceIndex == view._frame_meta.slice_index == 0
+                    assert view._modality_pixel[256, 256] == 112 and view._modality_pixel[0, 0] == 0
+                    assert int(visible(window.contentItem(), "sliceControl").property("value")) == 1
+                    step["pixels"] = check_plane(image, window.contentItem())
+                else:
+                    planes = list(workspace.activeTab.viewports_by_id.values())
+                    assert len(planes) == 3 and {v.viewportType for v in planes} == {"axial","sagittal","coronal"}
+                    step["pixels"] = {}
+                    for v in planes:
+                        canvas = visible(window.contentItem(), "imageViewport-" + v.viewportId)
+                        assert canvas is not None
+                        height, width = v._modality_pixel.shape
+                        assert height == (512 if v.viewportType == "axial" else count) and width == 512
+                        assert v._modality_pixel[height//2, width//2] == 112
+                        step["pixels"][v.viewportType] = check_plane(image, canvas)
+            if kind in ("mpr", "3d"):
+                current = manager.get_volume(uid)
+                assert current is not None and (volume is None or volume is current)
+                step["reused_volume"] = volume is current
+                volume = current
+            assert window.isExposed() and app.screenAt(window.geometry().center()) == screen
+            step["image_px"] = [image.width(), image.height()]
+            if shots:
+                assert image.save(str(shots / (kind+".png")))
+            result["steps"].append(step)
+        assert not warnings, warnings[:3]
+        return result
+    finally:
+        timer.stop()
+        if window is not None:
+            window.hide()
+        controller.shutdown()
+        delete(engine)
+        delete(controller)
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Pixel checks require assertions")
+    with TemporaryDirectory(prefix="vox-study-") as profile:
+        source, count, route, shots = sys.argv[1:]
+        print(json.dumps(run(Path(profile), Path(source), int(count), route, Path(shots) if shots else None)), flush=True)

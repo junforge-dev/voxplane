@@ -31,3 +31,42 @@ def test_mapped_arrays_are_reported_once_even_for_aliased_domains(monkeypatch):
     plane = np.ndarray((32, 32), np.float32, buffer=buf)
     volume = SimpleNamespace(modality_pixels=plane, source_pixels=plane.view(), suv_pixels=np.zeros_like(plane))
     assert bench.mapped_pixel_bytes(volume) == 4096
+
+
+def test_study_inputs_match_byte_for_byte_and_use_physical_order(tmp_path, monkeypatch):
+    import zipfile
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "manual"))
+    import benchmark_study
+
+    folder, archive, sizes = benchmark_study.make_case(tmp_path, 3)
+    paths = sorted(folder.glob("*.dcm"), reverse=True)
+    assert sizes == {"slices": 3, "dicom_bytes": sum(p.stat().st_size for p in paths),
+                     "zip_bytes": archive.stat().st_size}
+    assert 0 < sizes["zip_bytes"] < sizes["dicom_bytes"]
+    with zipfile.ZipFile(archive) as source:
+        assert len(source.namelist()) == len(paths) == 3
+        for z, path in enumerate(paths):
+            assert source.read(path.name) == path.read_bytes()
+            ds = pydicom.dcmread(path)
+            plane = ds.pixel_array.astype("int32") + int(ds.RescaleIntercept)
+            assert float(ds.ImagePositionPatient[2]) == z * .75
+            assert plane[0, 0] == z and plane[256, 256] == 112
+
+
+def test_study_summary_separates_routes_and_preserves_slow_first_run(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "manual"))
+    from benchmark_study import summarize
+
+    def record(source, route, elapsed):
+        steps = [{"view": kind, "ms": elapsed + i} for i, kind in enumerate(route.split("-"))]
+        steps[0]["from_drop_ms"] = elapsed + 5
+        return dict(slices=100, source=source, route=route, import_ms=5, list_ms=2,
+                    sampled_rss_bytes=65536, steps=steps)
+
+    rows = [record("folder", "2d-3d-mpr", n) for n in (9000, 8, 10)]
+    rows.extend([record("folder", "2d-mpr-3d", 50), record("zip", "2d-3d-mpr", 60)])
+    summary = summarize(rows)
+    assert len(summary) == 3
+    assert summary[0]["from_drop_ms"] == {"low": 13, "median": 15, "high": 9005, "n": 3}
+    assert [s["3d_ms"]["median"] for s in summary] == [11, 52, 61]

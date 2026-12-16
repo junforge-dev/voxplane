@@ -122,6 +122,53 @@ def test_capture_cancel_restores_overlay_and_old_callback_cannot_save_new_captur
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("end", ["timeout", "hide", "resurface", "shutdown"])
+def test_abandoned_capture_never_publishes_and_restores_layers(exporter, monkeypatch, end):
+    from PySide6.QtCore import QObject, Signal
+
+    class DeferredFrame(QObject):
+        ready = Signal()
+
+        def image(self):
+            frame = QImage(40, 20, QImage.Format_RGB32)
+            frame.fill(0xffcc3300)
+            return frame
+
+    view, controller, exporter, _, target, warnings = exporter
+    root = view.rootObject()
+    deferred = DeferredFrame()
+    target.write_bytes(b"prior image")
+    with monkeypatch.context() as patch:
+        patch.setattr(root, "grabToImage", lambda: deferred)
+        patch.setattr(ExportController, "CAPTURE_TIMEOUT_MS", 50, raising=False)
+        exporter.exportPng(root, 1., False)
+        stale = exporter._grab_id
+        assert stale and exporter.busy and root.property("capturingPng")
+        if end == "shutdown":
+            exporter.shutdown()
+        elif end in ("hide", "resurface"):
+            root.setVisible(False)
+            if end == "resurface":
+                root.setVisible(True)
+            deferred.ready.emit()
+        else:
+            QTest.qWait(180)
+        assert not exporter.busy and not root.property("capturingPng")
+        assert not exporter._capture_properties and exporter._grab is None
+        deferred.ready.emit()
+        assert target.read_bytes() == b"prior image"
+        if end == "shutdown":
+            return
+        assert exporter.isError and exporter.message
+
+    root.setVisible(True)
+    exporter.exportPng(root, 1., False)
+    exporter._png_ready(stale)
+    wait_until(lambda: not exporter.busy)
+    assert not exporter.isError and not QImage(str(target)).isNull()
+    assert not warnings, warnings
+
+
 def test_write_failure_restores_anonymous_capture_state(exporter, monkeypatch):
     view, controller, exporter, series, target, warnings = exporter
     monkeypatch.setattr('voxplane.ui.controller.export_controller.QFileDialog.getSaveFileName',

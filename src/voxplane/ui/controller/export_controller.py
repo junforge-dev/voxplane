@@ -10,7 +10,7 @@ import tempfile
 from threading import Event
 from uuid import uuid4
 
-from PySide6.QtCore import QObject, Property, Signal, Slot, QRunnable, QThreadPool, QSaveFile, QIODevice, Qt, QPointF, QRectF
+from PySide6.QtCore import QObject, Property, Signal, Slot, QRunnable, QThreadPool, QSaveFile, QIODevice, QTimer, Qt, QPointF, QRectF
 from PySide6.QtGui import QImage, QPainter
 from shiboken6 import isValid
 from voxplane.core.series_export import ExportError, ExportSource, write_dicom
@@ -119,6 +119,7 @@ class _PixelCheckJob(QRunnable):
 
 
 class ExportController(QObject):
+    CAPTURE_TIMEOUT_MS = 10_000
     _i18n_message = Signal()
     _i18n_targetDescription = Signal()
     targetChanged = Signal()
@@ -135,6 +136,10 @@ class ExportController(QObject):
         self._png_path = ""
         self._result_path = ""
         self._grab_callback = None
+        self._capture_timer = QTimer(self)
+        self._capture_timer.setSingleShot(True)
+        self._capture_timer.timeout.connect(self._capture_timed_out)
+        self._visibility_connection = None
         self._grab_id = None
         self._png_context = None
         self._capture_properties = []
@@ -250,12 +255,16 @@ class ExportController(QObject):
     def _finish(self, message, error=False, path=""):
         self._busy, self._message, self._error = False, message, error
         self._result_path = path if not error else ""
-        self._restore_capture()
-        if self._grab is not None:
+        self._capture_timer.stop()
+        if self._visibility_connection is not None:
+            QObject.disconnect(self._visibility_connection)
+            self._visibility_connection = None
+        if self._grab is not None and isValid(self._grab) and self._grab_callback:
             self._grab.ready.disconnect(self._grab_callback)
         self._grab_id = self._grab_callback = None
         self._grab = self._job = None
         self._png_context = None
+        self._restore_capture()
         self._preview_capture = False
         self._native_captures = []
         self._capture_revisions = []
@@ -399,14 +408,31 @@ class ExportController(QObject):
                 self._grab_id = uuid4().hex
                 self._grab_callback = partial(self._png_ready, self._grab_id)
                 self._grab.ready.connect(self._grab_callback)
+                # A scene graph can stop rendering before it signals ready.
+                # Bound only that wait, not verification of the source files.
+                self._visibility_connection = item.visibleChanged.connect(self._capture_visibility_changed)
+                self._capture_timer.start(self.CAPTURE_TIMEOUT_MS)
             else:
                 raise ValueError(_msg('text.0467'))
         except (OSError, ValueError, RuntimeError) as exc:
             self._finish(_msg('text.0468', value1=exc), True)
 
+    @Slot()
+    def _capture_timed_out(self):
+        if self._grab is not None:
+            self._finish(_msg("screenshot.timeout"), True)
+
+    @Slot()
+    def _capture_visibility_changed(self):
+        if self._grab is not None and not self._png_context[1].isVisible():
+            self._finish(_msg("text.0464"), True)
+
     def _png_ready(self, grab_id):
         if self._grab is not None and grab_id == self._grab_id:
+            self._capture_timer.stop()
             if (self._png_context is None
+                    or not isValid(self._png_context[1]) or not self._png_context[1].isVisible()
+                    or self._png_context[1].width() <= 0 or self._png_context[1].height() <= 0
                     or self.workspace.activeViewport is not self._png_context[0]
                     or not self._png_ready_to_capture()
                     or not self._capture_sources_ready()
@@ -532,6 +558,7 @@ class ExportController(QObject):
     def shutdown(self):
         self._dicom_results.shutdown()
         self._measurement_report.shutdown()
+        self.cancel()
         self._restore_capture()
         self._cancel.set()
         self._pool.waitForDone()

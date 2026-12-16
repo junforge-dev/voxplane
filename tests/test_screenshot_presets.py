@@ -19,6 +19,13 @@ def test_screenshot_encoding_size_and_metadata(qt_app, tmp_path):
     assert (saved.width(),saved.height()) == (512,256)
     assert saved.textKeys() == []
     assert target.read_bytes().startswith(b'\xff\xd8')
+    assert controller.message and "PNG" not in controller.message
+    preview = controller.screenshotPreview
+    preview.set_image(image, controller._screenshot_options, target)
+    assert "JPEG" in preview.dimensions
+    assert preview.save_to(tmp_path / "preview.jpg")
+    assert controller.message and "PNG" not in controller.message
+    assert (tmp_path / "preview.jpg").read_bytes().startswith(b'\xff\xd8')
     controller.shutdown()
 
 from test_dicom_tags import qt_app

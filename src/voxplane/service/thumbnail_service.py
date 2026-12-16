@@ -46,6 +46,10 @@ class ThumbnailService(QObject):
         self._stopped = False
         self._completed.connect(self._complete)
 
+    @property
+    def busy(self):
+        return self._busy or bool(self._pending)
+
     def submit(self, request: ThumbnailRequest):
         if self._stopped or self._latest.get(request.series_uid) == request:
             return

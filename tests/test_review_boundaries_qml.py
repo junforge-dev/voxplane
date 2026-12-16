@@ -75,3 +75,39 @@ def test_small_desktop_analysis_tools_remain_reachable(sidebar_scene, monkeypatc
         assert button.window().grabWindow().save(str(tmp_path / (action.replace(':', '-') + '.png')))
     assert window.grabWindow().save(str(tmp_path / 'small-desktop.png'))
     assert not warnings, warnings
+
+
+@pytest.mark.parametrize('service', ['mtf', 'fwhm'])
+@pytest.mark.parametrize('locale', ['zh-CN', 'en-US', 'pt-BR'])
+def test_compact_roi_validation_leaves_the_apply_action_on_screen(sidebar_scene, monkeypatch, service, locale):
+    from test_mpr_volume_tools_qml import item_window
+
+    window, app, records, warnings = sidebar_scene
+    app.languageController.selectLanguage(locale)
+    assert app.languageController.locale == locale
+    open_image(app, records[0])
+    fit_desktop(window, app, monkeypatch, (800, 600))
+    rail = find(window, 'compactToolRail')
+    reveal(window, rail, find(window, 'compactTool-service'))
+    popup = window.findChild(QObject, 'compactVolumePanel')
+    wait_until(lambda: popup.property('visible'))
+    flyout = item_window(popup.property('contentItem'))
+    click(flyout, find(flyout, 'serviceEntry-' + service))
+    QTest.qWait(100)
+    edit = find(flyout, 'editAnalysisRoi')
+    click(flyout, edit)
+    type_text(flyout, find(flyout, 'analysisRoiWidth'), '10000')
+    QTest.keyClick(flyout, Qt.Key_Return)
+    error = find(flyout, 'analysisRoiError')
+    button = find(flyout, 'applyAnalysisRoi')
+    QTest.qWait(100)
+    key = 'analysis.invalidRampRoi' if service == 'fwhm' else 'analysis.invalidRoi'
+    assert error.isVisible() and error.property('text') == app.languageController.messages[key]
+    for item in [error, button]:
+        top = item.mapToScene(QPointF()).y()
+        assert 0 <= top and top + item.height() <= flyout.height(), (top, item.height(), flyout.height())
+    # Size changes after selecting a tool must respect the space below the rail origin.
+    assert flyout.height() <= find(window, 'rightPanel').height()
+    QTest.keyClick(flyout, Qt.Key_Escape)
+    wait_until(lambda: not button.isVisible())
+    assert not warnings, warnings

@@ -215,10 +215,18 @@ class WindowManager(QObject):
             self.focusWindow(next(iter(self._visible_windows()), "main"))
         self.windowsChanged.emit()
 
+    @staticmethod
+    def _exporting(session):
+        export = session._export
+        return export is not None and (export.busy or export.measurementReport.busy or export.dicomResults.busy)
+
+    @property
+    def exporting(self):
+        return any(self._exporting(session) for session in (*self.sessions.values(), *self._retired))
+
     def _collect_retired(self):
         for session in list(self._retired):
-            export = session._export
-            if export and (export.busy or export.measurementReport.busy or export.dicomResults.busy):
+            if self._exporting(session):
                 continue
             session.shutdown()
             session.deleteLater()

@@ -20,6 +20,12 @@ class SeriesCatalog:
             for series in process.series
         } if process is not None else {}
 
+    def references_directory(self, root: Path) -> bool:
+        return (any(path.is_relative_to(root) for path in self._archives)
+                or any(instance.path.is_relative_to(root)
+                       for series in self._series_by_uid.values()
+                       for group in (series, *series.phases) for instance in group.instances))
+
     def check_output_path(self, target):
         """Guard all open inputs, independently of which results were selected."""
         from voxplane.i18n import message

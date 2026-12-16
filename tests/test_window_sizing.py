@@ -159,9 +159,10 @@ def fit_desktop(window, app, monkeypatch, size):
     monkeypatch.setattr(geometry, 'client_area', lambda: desktop)
     geometry.fit()
     window.resize(*size)
-    QTest.qWait(80)
-    assert (window.width(), window.height()) == size
-    assert desktop.contains(window.geometry())
+    # The window manager can acknowledge a resize before the corresponding move.
+    wait_until(lambda: not geometry._fit_timer.isActive()
+               and (window.width(), window.height()) == size
+               and desktop.contains(window.geometry()))
 
 
 @pytest.mark.parametrize('fullscreen', [False, True])

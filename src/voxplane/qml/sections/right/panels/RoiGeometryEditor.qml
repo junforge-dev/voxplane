@@ -21,6 +21,7 @@ Components.AppButton {
         id: editor
         objectName: "analysisRoiEditor"
         parent: Basic.Overlay.overlay
+        property point anchorPosition
         property string sourceGeometry: ""
         property string sourceFrame: ""
         property string sourceTarget: ""
@@ -29,12 +30,15 @@ Components.AppButton {
         focus: true
         Components.DialogKeys { popup: editor; defaultButton: applyButton }
         padding: 14
+        margins: 8
         width: Math.min(340, (parent?.width ?? 356) - 16)
+        // Validation and translated text can grow after opening. Keep the action in
+        // the actual overlay, including when it belongs to a compact native flyout.
+        x: Math.max(8, Math.min(anchorPosition.x, (parent?.width ?? 356) - width - 8))
+        y: Math.max(8, Math.min(anchorPosition.y + 6, (parent?.height ?? 0) - height - 8))
         closePolicy: Basic.Popup.CloseOnEscape | Basic.Popup.CloseOnPressOutside
         onAboutToShow: {
-            const position = root.mapToItem(parent, 0, root.height)
-            x = Math.max(8, Math.min(position.x, parent.width-width-8))
-            y = Math.max(8, Math.min(position.y+6, parent.height-height-8))
+            anchorPosition = root.mapToItem(parent, 0, root.height)
             sourceGeometry = JSON.stringify(root.geometry)
             sourceFrame = root.controller.frameToken
             sourceTarget = root.controller.measurementMethod

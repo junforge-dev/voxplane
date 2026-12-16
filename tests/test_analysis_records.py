@@ -3,6 +3,7 @@ import pytest
 import numpy as np
 from test_mtf_controller import (qt_app, mtf_viewport, capture_tasks, draw, finish, deliver_frame)
 from test_water_qa_controller import qa_view, wait_qa
+from voxplane.core.water_qa import analyze_water_phantom
 from voxplane.core.workspace_state import dumps, loads
 
 
@@ -41,8 +42,16 @@ def test_analysis_roundtrip_freezes_parameters_and_rejects_changed_pixels(mtf_vi
 def test_qa_restores_edited_and_copied_rois_without_recalculation(qa_view, qt_app, monkeypatch):
     view, frame = qa_view
     controller = view.qaController
+    # Establish the expected values directly from the source before exercising the
+    # async controller. Initializing VTK on a fresh install can outlast the UI wait.
+    spacing = frame.frame_meta.geometry.pixel_spacing
+    reference = analyze_water_phantom(frame.modality_pixel, (spacing.row, spacing.column))
     view._tool_controller.selectService('service:qa')
     wait_qa(qt_app, controller)
+    measured = controller.currentResult
+    for key in ('water_ct_hu', 'noise_hu', 'uniformity_hu'):
+        assert measured[key] == pytest.approx(getattr(reference, key))
+    assert [roi['key'] for roi in measured['rois']] == [roi.key for roi in reference.rois]
     assert controller.copyRoi('center')
     extra = controller.currentResult['rois'][-1]
     assert len(controller.currentResult['rois']) == 7

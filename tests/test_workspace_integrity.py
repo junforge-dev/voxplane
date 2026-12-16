@@ -62,6 +62,31 @@ def test_changed_scan_cannot_be_saved_as_if_it_were_the_original(tmp_path):
         store.cleanup()
 
 
+def test_rapid_rewrites_do_not_reuse_cached_workspace_digests(tmp_path):
+    from voxplane.core.dicom_scanner import DicomFolderScanner
+    from voxplane.core.workspace_document import SourceDigests
+
+    series = scanned_ct(tmp_path)
+    paths = [frame.path for frame in series.instances]
+    target = paths[-1]
+    info = target.stat()
+    # No sleeps. Multiple writes can land in a single Windows clock tick.
+    for iteration in range(12):
+        frame = next(item for item in series.instances if item.path == target)
+        saved = SourceDigests()
+        assert saved.digest(frame) == sha256(target.read_bytes()).hexdigest()
+        with target.open("r+b") as stream:
+            stream.seek(-2, os.SEEK_END)
+            stream.write((100 + iteration).to_bytes(2, "little"))
+        os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+        assert target.stat().st_size == info.st_size
+        with pytest.raises(ValueError):
+            SourceDigests(saved.by_revision).digest(frame)
+        with pytest.raises(ValueError):
+            saved.verify_unchanged()
+        series = next(DicomFolderScanner().scan_files(paths, folder=tmp_path, can_publish=lambda: False)).series[0]
+
+
 def test_original_digest_and_legacy_manifest_survive_relocation(tmp_path):
     series = scanned_ct(tmp_path)
     store = LocalImportStore(tmp_path / "cache")

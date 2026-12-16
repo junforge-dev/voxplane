@@ -18,16 +18,22 @@ VoxPlane is an open-source desktop DICOM viewer. Browse CT, MR and PET studies, 
 
 ![Linked MR planes](docs/screenshots/2.13/reader-dark-en-US.png)
 
-## Local CT viewing speed
+## Local viewing speed
 
-In a macOS test build on an Apple M5 with 32 GiB of memory, we opened 1,000 synthetic CT slices from a folder and a ZIP containing identical files. Each column gives the **median seconds from import to a visible image** in six fresh sessions with the app already running.
+On an Apple M5 Mac with 32 GiB of memory, we timed how long it took to see synthetic CT and public T1 MR images. Each cell shows **median seconds from import to the first visible image** in six separate sessions. The app was already running, with the system file cache retained. Launching an empty window took a median of 0.857 seconds across seven separate runs.
 
-| Slices | Source | MB | 2D first image | MPR, all 3 planes | 3D volume |
+| Frames | Source | MB | 2D first image | MPR, all 3 planes | 3D volume |
 | ---: | :--- | ---: | ---: | ---: | ---: |
-| 1,000 | Folder | 525.2 | 0.568 | 1.266 | 1.722 |
-| 1,000 | ZIP | 299.7 | 0.865 | 1.499 | 2.013 |
+| 1 | One standard CT file | 0.53 | 0.238 | — | — |
+| 100 | One enhanced CT file | 52.44 | 0.294 | 0.397 | 0.657 |
+| 192 | MR Folder | 48.1 | 0.319 | 0.433 | 0.790 |
+| 192 | MR ZIP | 13.1 | 0.357 | 0.452 | 0.810 |
+| 1,000 | CT Folder | 525.2 | 0.588 | 1.282 | 1.754 |
+| 1,000 | CT ZIP | 299.7 | 0.810 | 1.501 | 1.962 |
+| 3,600 | CT Folder | 1,890.6 | 1.581 | 4.153 | 6.284 † |
+| 3,600 | CT ZIP | 1,079.1 | 2.331 | 4.479 | 6.531 † |
 
-We measured development build `593ae712` with warm system caches. ZIP times include extraction. The first 3D view can take longer. [See timings for single files, 100–2,000 slices, view changes and startup](docs/performance.en.md).
+A single frame has no volume to reconstruct. ZIP times include extraction. † At 3,600 slices, this GPU used a 2,048-slice 3D preview and retained the full source data. First use of 3D can take longer. Measurements cover development build `2422ef1c` and may differ from the published release. [See individual files, 100–3,600 slices, startup, view changes, scrolling and memory](docs/performance.en.md).
 
 ## Architecture and Ecosystem
 

@@ -20,20 +20,24 @@ VoxPlane is an open-source desktop DICOM viewer. Browse CT, MR and PET studies, 
 
 ## Local viewing speed
 
-On an Apple M5 Mac with 32 GiB of memory, we timed how long it took to see synthetic CT and public T1 MR images. Each cell shows **median seconds from import to the first visible image** in six separate sessions. The app was already running, with the system file cache retained. Launching an empty window took a median of 0.857 seconds across seven separate runs.
+On an Apple M5 Mac with 32 GiB of memory, we timed synthetic CT and public T1 MR studies in development build `bf61adcf`. Each cell shows **median seconds from import to the first frame ready in the app** across six independent opens. The app was already running. Each view includes scanning, plus extraction for ZIP. We kept the system file cache.
 
-| Frames | Source | MB | 2D first image | MPR, all 3 planes | 3D volume |
-| ---: | :--- | ---: | ---: | ---: | ---: |
-| 1 | One standard CT file | 0.53 | 0.238 | — | — |
-| 100 | One enhanced CT file | 52.44 | 0.294 | 0.397 | 0.657 |
-| 192 | MR Folder | 48.1 | 0.319 | 0.433 | 0.790 |
-| 192 | MR ZIP | 13.1 | 0.357 | 0.452 | 0.810 |
-| 1,000 | CT Folder | 525.2 | 0.588 | 1.282 | 1.754 |
-| 1,000 | CT ZIP | 299.7 | 0.810 | 1.501 | 1.962 |
-| 3,600 | CT Folder | 1,890.6 | 1.581 | 4.153 | 6.284 † |
-| 3,600 | CT ZIP | 1,079.1 | 2.331 | 4.479 | 6.531 † |
+| Frames | Input | MB | 2D first image | MPR, all 3 planes | 3D volume |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| 1 | Single CT file | 0.53 | 0.225 | — | — |
+| 100 | Enhanced CT file | 52.44 | 0.275 | 0.362 | 0.558 |
+| 192 | T1 MR folder | 48.08 | 0.305 | 0.436 | 0.736 |
+| 192 | T1 MR ZIP | 13.07 | 0.323 | 0.436 | 0.760 |
+| 100 | CT folder | 52.52 | 0.261 | 0.350 | 0.550 |
+| 100 | CT ZIP | 29.97 | 0.279 | 0.361 | 0.553 |
+| 1,000 | CT folder | 525.17 | 0.567 | 1.177 | 1.591 |
+| 1,000 | CT ZIP | 299.75 | 0.777 | 1.387 | 1.791 |
+| 3,600 | CT folder | 1,890.60 | 1.720 | 4.670 | 6.081 † |
+| 3,600 | CT ZIP | 1,079.10 | 2.247 | 4.322 | 6.233 † |
 
-A single frame has no volume to reconstruct. ZIP times include extraction. † At 3,600 slices, this GPU used a 2,048-slice 3D preview and retained the full source data. First use of 3D can take longer. Measurements cover development build `2422ef1c` and may differ from the published release. [See individual files, 100–3,600 slices, startup, view changes, scrolling and memory](docs/performance.en.md).
+A single image has no volume to reconstruct. † The 3,600-slice 3D view used a 2,048-slice preview on this Mac. All original slices were available in 2D. In 12 additional MPR pairs, the 3,600-slice folder took 3.509 s and ZIP took 4.350 s. The table retains the original six runs.
+
+Opening an empty window took 1.690 s on first launch of a fresh app copy and 0.887 s on relaunch, measured separately. Results can vary with hardware and files. The published 2.13.0 packages predate this build. [All sizes, ranges, codecs, memory and raw measurements](docs/performance-bf61adcf.en.md) · [Earlier screen observations and view changes](docs/performance.en.md)
 
 ## Architecture and Ecosystem
 

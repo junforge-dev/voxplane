@@ -66,17 +66,28 @@ class ShortcutController(QObject):
                 for action, (menu, _, label) in BINDINGS.items()]
         return self._bindings
 
+    @Property('QStringList', constant=True)
+    def redoSequences(self):
+        # X11 can omit Ctrl+Y from StandardKey.Redo. Keep the documented
+        # binding alongside the platform shortcuts, with the native one first.
+        keys = []
+        if isinstance(QCoreApplication.instance(), QGuiApplication):
+            keys = [key.toString(QKeySequence.PortableText)
+                    for key in QKeySequence.keyBindings(QKeySequence.StandardKey.Redo)]
+        return list(dict.fromkeys([*keys, FIXED['redo'][1]]))
+
     @Property('QVariantList', notify=changed)
     def fixedBindings(self):
-        return [dict(action=k, labelId=v[0], display=QKeySequence(v[1]).toString(QKeySequence.NativeText)) for k,v in FIXED.items()]
+        return [dict(action=k, labelId=v[0], display=self.hint(k)) for k, v in FIXED.items()]
 
     @Slot(str, result=str)
-    def fixedSequence(self, action): return FIXED[action][1]
+    def fixedSequence(self, action):
+        return self.redoSequences[0] if action == 'redo' else FIXED[action][1]
 
     @Slot(str, result=str)
     def hint(self, action):
         if action in FIXED:
-            return QKeySequence(FIXED[action][1]).toString(QKeySequence.NativeText)
+            return QKeySequence(self.fixedSequence(action)).toString(QKeySequence.NativeText)
         return next((b['display'] for b in self.bindings if b['action']==action), '')
 
     @Property(QObject, notify=focusWindowChanged)

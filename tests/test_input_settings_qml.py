@@ -2,7 +2,9 @@ from pathlib import Path
 import time
 import pytest
 from PySide6.QtCore import Qt, QPointF, QObject
+from PySide6.QtGui import QKeySequence
 from PySide6.QtTest import QTest
+from voxplane.settings.shortcuts import FIXED
 from test_dicom_tags import qt_app, wait_until
 from test_series_sidebar import sidebar_scene
 from test_tag_qml import find, click, descendants
@@ -280,6 +282,16 @@ def test_input_page_readonly_left_and_key_badges(sidebar_scene, tmp_path, theme,
         badge = find(window, 'fixedShortcutBadge-' + action)
         assert badge.width() >= 100 and badge.height() == 30
         assert badge.property('color').alpha() > 0
+        if action == 'redo':
+            shortcuts = app.shortcutController
+            native = QKeySequence.keyBindings(QKeySequence.StandardKey.Redo)
+            primary = native[0].toString(QKeySequence.NativeText)
+            assert any(child.property('text') == primary for child in badge.childItems())
+            assert shortcuts.hint('redo') == tab.historyController.redoShortcutText == primary
+            sequences = shortcuts.redoSequences
+            assert len(sequences) == len(set(sequences))
+            assert FIXED['redo'][1] in sequences
+            assert all(key.toString(QKeySequence.PortableText) in sequences for key in native)
         pos = badge.mapToItem(scroll, QPointF())
         assert pos.x() >= 0 and pos.x()+badge.width() <= scroll.width()
     assert window.grabWindow().save(str(tmp_path/'basic-shortcuts.png'))

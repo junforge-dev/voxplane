@@ -1,36 +1,81 @@
-# VoxPlane · Lightweight DICOM viewer
+# VoxPlane · DICOM viewer
 
-[简体中文](README.md) · [Website](https://junforge-dev.github.io/voxplane/en-us/) · [60-second demo](https://junforge-dev.github.io/voxplane/assets/voxplane-en.mp4?v=2.14.0) · [Manual](https://junforge-dev.github.io/voxplane/en/)
+[简体中文](README.md) · [Website](https://junforge-dev.github.io/voxplane/en-us/) · [Download](#download) · [Quick start](https://junforge-dev.github.io/voxplane/en/quick-start.html) · [Demo](https://junforge-dev.github.io/voxplane/assets/voxplane-en.mp4?v=2.14.0) · [Manual](https://junforge-dev.github.io/voxplane/en/)
 
-**First image in 0.565 seconds for a 1,000-slice CT.** The same study took 0.771 seconds from a ZIP, including extraction. View CT, MR and PET/CT locally on macOS and Windows. Routine viewing needs no AI setup.
+**First image in 0.565 seconds for a 1,000-slice CT.** From a ZIP, it took 0.771 seconds including extraction. Mac and Windows installers are each under 85 MB. View, reconstruct and measure CT, MR and PET scans locally.
 
-| CT slices | Input | First 2D image | All 3 MPR planes | 3D rendering |
-| ---: | :--- | ---: | ---: | ---: |
-| 1,000 | 525 MB folder | **0.565 s** | 1.195 s | 1.570 s |
-| 1,000 | 300 MB ZIP | **0.771 s** | 1.376 s | 1.787 s |
-| 3,600 | 1.89 GB folder | **1.479 s** | 4.055 s | 4.671 s* |
-| 3,600 | 1.08 GB ZIP | **2.268 s** | 4.348 s | 5.990 s* |
+[Files and PACS](#import-and-formats) · [MPR and 3D](#viewing-and-reconstruction) · [PET/CT](#fusion-and-quantification) · [ROI and masks](#measurement-and-segmentation) · [AI and batch](#research-and-batch-analysis) · [QA and export](#quality-assurance-and-export) · [Workspaces](#workspaces-and-settings)
 
-Synthetic CT on an Apple M5 with 32 GiB. App open, file cache retained. Each cell is the median of six independent imports. \* At 3,600 slices, 3D showed a 2,048-slice preview. All original slices remained available in 2D. [Results and methods](docs/performance.en.md)
+| CT input | First 2D (s) | MPR (s) | 3D (s) |
+| :--- | ---: | ---: | ---: |
+| 1,000 slices · 525 MB folder | **0.565** | 1.195 | 1.570 |
+| 1,000 slices · 300 MB ZIP | **0.771** | 1.376 | 1.787 |
+| 3,600 slices · 1.89 GB folder | **1.479** | 4.055 | 4.671* |
+| 3,600 slices · 1.08 GB ZIP | **2.268** | 4.348 | 5.990* |
 
-## Download 2.14.0
+Apple M5, 32 GiB, synthetic CT. App open, file cache retained. Each median covers six imports to the first image, all three MPR planes or a 3D rendering. \* For 3,600 slices, 3D uses a 2,048-slice preview. All original slices remain available in 2D. [Methods and repeat measurements](docs/performance.en.md)
 
-[macOS · Apple silicon · 80.2 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-macos-arm64.dmg) · [Windows x64 · Installer · 84.5 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-windows-x64-setup.exe) · [Portable · 124.1 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-windows-x64-portable.exe)
+## Download
 
-The Mac app is ad hoc signed and **not notarized by Apple**. macOS may block the first launch. We recommend macOS 15 or later. Windows builds are unsigned. Back up workspaces and keep the original images before upgrading. [Release notes and checksums](https://github.com/junforge-dev/voxplane/releases/tag/v2.14.0)
+**2.14.0** · [macOS · Apple silicon · 80.2 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-macos-arm64.dmg) · [Windows x64 · Installer · 84.5 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-windows-x64-setup.exe) · [Portable · 124.1 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-windows-x64-portable.exe)
 
-![Linked MR planes and layout controls in the dark theme](docs/screenshots/2.14/reader-dark-en-US.png)
+The Mac build is ad hoc signed and **has no Apple notarization**. macOS may block the first launch. We recommend macOS 15 or later. Windows builds are unsigned. Back up workspaces and keep the source images before upgrading. [Release notes and checksums](https://github.com/junforge-dev/voxplane/releases/tag/v2.14.0)
 
-## Features
+## Find a feature
 
-- **Import and compare** — Drop in DICOM files or archives, query PACS over DICOMweb or DIMSE, and compare linked views. Supports Enhanced CT/MR and [full-frame HTJ2K](docs/compressed-dicom.md).
-- **Reconstruct and fuse** — Explore MPR, curved planar reformats, 3D volumes, 4D CT playback across phase series, PET/CT fusion and SUV measurements.
-- **Measure and segment** — Measure distances and angles, inspect ROI and VOI statistics and edit 3D masks. Local AI segmentation and radiomics tools are optional.
-- **Check image quality** — Analyze water phantoms, noise, MTF and FWHM. Review DICOM SR measurements and GSPS annotations.
-- **Save and export** — Resume a workspace, jump from results to source images, run CT batch statistics and export PDF, CSV, DICOM SEG or SR.
-
-| Workspace results | CT batch statistics |
+| Linked MR planes | PET/CT fusion |
 | :---: | :---: |
-| [![Select saved CT regions](docs/screenshots/2.14/results-en-US.png)](docs/screenshots/2.14/results-en-US.png) | [![Review the sample table before running](docs/screenshots/2.14/batch-en-US.png)](docs/screenshots/2.14/batch-en-US.png) |
+| [<img src="docs/screenshots/2.14/reader-dark-en-US.png" alt="Axial, coronal and sagittal MR views" width="420">](docs/screenshots/2.14/reader-dark-en-US.png) | [<img src="docs/screenshots/en/05-pet-ct-fusion-voxplane-2.6.0.png" alt="CT, PET, fusion and PET MIP" width="420">](docs/screenshots/en/05-pet-ct-fusion-voxplane-2.6.0.png) |
 
-[Feature gallery](https://junforge-dev.github.io/voxplane/en-us/features.html) · [Supported images](docs/image-support.md) · [Offline manual ZIP](https://junforge-dev.github.io/voxplane/VoxPlane-manual.zip) · Run from source `uv run --locked voxplane`
+### Import and formats
+
+- [Local files](https://junforge-dev.github.io/voxplane/en/local-import.html) — Drop files, folders, ZIP, RAR, 7z, TAR or GZ archives together. Add slices, skip duplicates and bookmark folders.
+- [PACS](https://junforge-dev.github.io/voxplane/en/pacs.html) — Query and retrieve via DICOMweb (QIDO-RS, WADO-RS) or DIMSE (C-ECHO, C-FIND, C-MOVE and a C-STORE receiver during import).
+- [Image types](https://junforge-dev.github.io/voxplane/en/supported-images.html) — Classic and Enhanced CT/MR, static or whole-body PET, and color 2D images. Browse [Enhanced MR](https://junforge-dev.github.io/voxplane/en/mr.html) by echo, diffusion direction, b-value and phase.
+- [Compression and tags](docs/compressed-dicom.md) — Decode RLE, JPEG, JPEG-LS, JPEG 2000 and full HTJ2K frames. Inspect DICOM tags, transfer syntax and lossy compression history.
+
+### Viewing and reconstruction
+
+- [2D tools](https://junforge-dev.github.io/voxplane/en/2d.html) — Drag series between viewports, jump to a slice, play cine loops, browse a [CT or MR montage](https://junforge-dev.github.io/voxplane/en/montage.html), change window and level, invert, apply color maps, zoom, rotate and flip. Press F12 to hide the side panels.
+- [Series comparison](https://junforge-dev.github.io/voxplane/en/compare2d.html) — Scroll 2–4 series together in 2D or compare two MPR sets in six panes. Link position and rotation independently. Check anatomical alignment manually.
+- [Multiplanar reconstruction](https://junforge-dev.github.io/voxplane/en/mpr.html) — Orthogonal and oblique MPR, linked crosshairs, a four-pane layout with 3D and adjustable MIP, MinIP, Mean and Sum slabs.
+- [Curved planar reformation](https://junforge-dev.github.io/voxplane/en/cpr.html) — Edit multiple CPR paths in CT or MR, inspect cross-sections and measure along a path.
+- [3D rendering](https://junforge-dev.github.io/voxplane/en/volume.html) — Explore CT, MR and PET volumes. CT offers 20 presets, table removal and freehand cropping. Reconstruction requires regular spatial sampling.
+- [4D CT](https://junforge-dev.github.io/voxplane/en/4d.html) — Play matching classic CT series, one per phase. Browse phases sharing a single series UID in 2D.
+
+### Fusion and quantification
+
+- [PET/CT fusion](https://junforge-dev.github.io/voxplane/en/fusion.html) — Link CT, PET, fused images and PET MIP. Locate peak uptake from the projection, inspect fused 3D and adjust [rigid registration](https://junforge-dev.github.io/voxplane/en/registration.html) manually.
+- [SUV measurements](https://junforge-dev.github.io/voxplane/en/pet-units.html) — Adjust PET color, intensity and blend independently. Use SUVbw when metadata permits conversion, or work in source units.
+
+### Measurement and segmentation
+
+- [Measurement and annotation](https://junforge-dev.github.io/voxplane/en/measurement.html) — Measure lengths, angles, curves and rectangular, elliptical or freehand ROIs. Add [arrows and text](https://junforge-dev.github.io/voxplane/en/annotation.html), [copy objects and undo edits](https://junforge-dev.github.io/voxplane/en/measurement-edit.html).
+- [ROI](https://junforge-dev.github.io/voxplane/en/measurement-roi.html) / [VOI](https://junforge-dev.github.io/voxplane/en/voi.html) — Inspect area, volume, mean, standard deviation, minimum and maximum. Convert a freehand ROI to a single-slice mask.
+- [3D segmentation](https://junforge-dev.github.io/voxplane/en/segmentation.html) — Set absolute or percentage thresholds, paint, erase, keep or remove connected components and [refine multiple regions](https://junforge-dev.github.io/voxplane/en/interaction.html).
+- [3D Slicer exchange](https://junforge-dev.github.io/voxplane/en/segmentation.html) — Import binary DICOM SEG, `.seg.nrrd` or integer NRRD label maps matching the source grid. Export volumes and masks for further editing.
+
+### Research and batch analysis
+
+- [Optional local AI](https://junforge-dev.github.io/voxplane/en/ai-setup.html) — Segment CT organs and generate kidney cyst candidate masks with TotalSegmentator. Review lung nodule boxes and scores from MONAI.
+- [Radiomics](https://junforge-dev.github.io/voxplane/en/segmentation.html) — Install PyRadiomics independently to extract features from CT and aligned 3D masks. Draw or import a mask before analyzing a nodule candidate.
+- [CT batch statistics](https://junforge-dev.github.io/voxplane/en-us/features.html#research) — Choose segments or VOIs from a workspace or supply a CSV manifest. Preview rows, compute volumes and HU statistics, add radiomics, resume jobs and export research CSV files. [Try a synthetic dataset](docs/examples/ct-batch)
+
+| Local organ segmentation | CT batch preview |
+| :---: | :---: |
+| [<img src="src/voxplane/qml/assets/help/en/tutorials/organ-segmentation-voxplane-2.8.0.png" alt="Review contours across three planes" width="460">](src/voxplane/qml/assets/help/en/tutorials/organ-segmentation-voxplane-2.8.0.png) | [<img src="docs/screenshots/2.14/batch-en-US.png" alt="Check sample rows before running" width="350">](docs/screenshots/2.14/batch-en-US.png) |
+
+### Quality assurance and export
+
+- [CT quality assurance](https://junforge-dev.github.io/voxplane/en/water-qa.html) — Measure [water CT number and uniformity](https://junforge-dev.github.io/voxplane/en/qa-water.html), [noise in water](https://junforge-dev.github.io/voxplane/en/qa-noise.html) and [air outside the phantom](https://junforge-dev.github.io/voxplane/en/qa-air.html).
+- [Resolution and slice thickness](https://junforge-dev.github.io/voxplane/en/mtf.html) — Inspect X/Y curves, MTF50 and MTF10 with [MTF](https://junforge-dev.github.io/voxplane/en/point-mtf.html) and measure [FWHM and slice thickness](https://junforge-dev.github.io/voxplane/en/ramp-fwhm.html).
+- [SR and GSPS review](https://junforge-dev.github.io/voxplane/en-us/features.html#documents) — Step through supported measurements, graphics and text linked to original single-frame images in read-only 2D views.
+- [Image export](https://junforge-dev.github.io/voxplane/en/export.html) — Save a viewport or tab as PNG/JPEG, all slices as PNG, or DICOM with original or anonymized metadata. Check pixels for burned-in identifiers before sharing.
+- [Measurement reports](https://junforge-dev.github.io/voxplane/en/measurement-report.html) — Save CSV or illustrated PDF reports, DICOM SEG and TID 1500 SR. SEG and SR retain patient identity and image references.
+
+### Workspaces and settings
+
+- [Save and resume](https://junforge-dev.github.io/voxplane/en/workspace.html) — Detach tabs into windows, reopen closed tabs, recover interrupted sessions and relink source images. Find results from closed tabs and jump back to the source.
+- [Personalization](https://junforge-dev.github.io/voxplane/en/settings.html) — Choose dark, graphite, light or system appearance. Customize scale, toolbars, [mouse and keyboard shortcuts](https://junforge-dev.github.io/voxplane/en/shortcuts.html), [window presets and color maps](https://junforge-dev.github.io/voxplane/en/colormap.html), [overlays and scales](https://junforge-dev.github.io/voxplane/en/corners.html). Use Simplified Chinese, English or Brazilian Portuguese, or [add a language pack](https://junforge-dev.github.io/voxplane/en/language-packs.html).
+
+[FAQ](https://junforge-dev.github.io/voxplane/en/faq.html) · [Feature gallery](https://junforge-dev.github.io/voxplane/en-us/features.html) · [Supported images](https://junforge-dev.github.io/voxplane/en/supported-images.html) · [Offline manual ZIP](https://junforge-dev.github.io/voxplane/VoxPlane-manual.zip) · Run from source with `uv run --locked voxplane`

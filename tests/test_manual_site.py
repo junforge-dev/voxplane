@@ -34,6 +34,8 @@ class Links(HTMLParser):
         self.references = []
         self.images = []
         self.videos = []
+        self.previews = []
+        self.metadata = {}
         self.classes = set()
 
     def handle_starttag(self, tag, attrs):
@@ -41,6 +43,10 @@ class Links(HTMLParser):
         self.classes.update(attributes.get('class', '').split())
         if tag == 'img':
             self.images.append(attributes)
+        if tag == 'a' and 'data-scene' in attributes:
+            self.previews.append(attributes)
+        if tag == 'meta' and 'property' in attributes:
+            self.metadata[attributes['property']] = attributes['content']
         if tag == 'video':
             self.videos.append(attributes)
         for name in ("href", "src"):
@@ -110,6 +116,66 @@ def test_generated_manual_has_all_chapters_and_local_assets(tmp_path):
     assert "Quick start" in (tmp_path / "en/quick-start.html").read_text(encoding="utf-8")
 
 
+def test_home_previews_use_real_localized_images_and_load_one_initially():
+    release = SITE.load_json(SITE.SITE / "release.json")
+    for language, prefix in (("zh", ""), ("en", "en-")):
+        source = SITE.render_product_home(language, release)
+        links = Links()
+        links.feed(source)
+        assert [view["data-scene"] for view in links.previews] == ["mpr", "volume", "fusion", "segmentation"]
+        assert sum("srcset" in image for image in links.images) == 1
+        root = "https://junforge-dev.github.io/voxplane/"
+        assert links.metadata["og:url"] == root + ("en-us/" if prefix else "")
+        assert links.metadata["og:image"] == SITE.product_image_asset(root, prefix + "hero-mpr.png")
+        assert links.metadata["og:image:alt"] == links.previews[0]["data-description"]
+        for index, name in enumerate(("hero-mpr.png", "hero-volume.png", "feature-fusion.png", "feature-organ-segmentation.png")):
+            view = links.previews[index]
+            asset = prefix + name
+            parent = "../" if prefix else ""
+            assert view["href"] == SITE.product_image_asset(parent, asset)
+            assert view["data-description"].strip()
+            assert view["data-sources"] == ", ".join(
+                f"{url} {width}w" for width, url in SITE.product_image_sources(parent, asset)
+            )
+            # Keep every secondary view out of the initial network requests.
+            if index:
+                assert all(Path(name).stem not in image.get("src", "") for image in links.images)
+
+
+def test_feature_index_links_match_both_languages_and_public_manual():
+    import re
+
+    chapters = {chapter["id"] for path in (SITE.HELP / "chapters").glob("*.json")
+                for chapter in SITE.load_json(path)}
+    release = SITE.load_json(SITE.SITE / "release.json")
+    for filename, language in (("README.md", "zh"), ("README.en.md", "en")):
+        text = (ROOT / filename).read_text(encoding="utf-8")
+        # Keep terms searchable on GitHub and in text-only clones, including optional tools.
+        for term in ("DICOMweb", "DIMSE", "HTJ2K", "MinIP", "CPR", "SUVbw", "GSPS", "NRRD",
+                     "TotalSegmentator", "MONAI", "PyRadiomics", "MTF", "FWHM"):
+            assert term in text, (filename, term)
+        targets = re.findall(r"https://junforge-dev\.github\.io/voxplane/(zh|en)/([\w-]+)\.html", text)
+        assert targets and all(lang == language and key in chapters for lang, key in targets)
+        assert {key for _, key in targets} == chapters
+        headings = {heading.lower().replace(" ", "-") for heading in re.findall(r"^###? (.+)$", text, re.M)}
+        for fragment in re.findall(r"\]\(#([^)]+)\)", text):
+            assert fragment in headings, (filename, fragment)
+        for path in re.findall(r'\]\(((?:docs|src)/[^)#]+)', text):
+            assert (ROOT / path).exists(), (filename, path)
+        for path in re.findall(r'<img src="([^"]+)"', text):
+            assert (ROOT / path).is_file(), (filename, path)
+        for key in ("macos", "windows_installer", "windows_portable"):
+            assert f'/releases/download/{release["tag"]}/{release[key]}' in text
+
+
+def test_manual_distinguishes_read_only_document_review_from_mask_import():
+    for name in ("zh-CN", "en-US", "pt-BR"):
+        messages = SITE.load_json(SITE.ASSETS / "languages" / f"{name}.json")["messages"]
+        for key in ("manual.management.section2.body", "manual.faq.section3.body"):
+            assert "SR" in messages[key] and "GSPS" in messages[key]
+            assert "RTSTRUCT" in messages[key]
+
+
 def test_product_home_is_bilingual_and_keeps_manual_urls(tmp_path):
     SITE.build(tmp_path)
     release = json.loads((SITE.SITE / "release.json").read_text(encoding="utf-8"))
@@ -142,7 +208,7 @@ def test_product_home_is_bilingual_and_keeps_manual_urls(tmp_path):
         assert (tmp_path / 'assets' / movie).read_bytes()[4:8] == b'ftyp'
         assert 'aria-controls="product-demo"' in source
         assert len([img for img in homepage.images if 'srcset' in img]) == 1
-        assert 'feature-fusion.png' not in source
+        assert all('feature-fusion' not in img['src'] for img in homepage.images)
         assert 'href="features.html"' in source
         assert 'href="#performance"' in source
         assert '0.565' in source.split('</h1>', 1)[0]

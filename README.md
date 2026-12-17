@@ -1,36 +1,81 @@
-# VoxPlane · 轻量 DICOM 阅片器
+# VoxPlane · DICOM 阅片器
 
-[English](README.en.md) · [官网](https://junforge-dev.github.io/voxplane/) · [60 秒演示](https://junforge-dev.github.io/voxplane/assets/voxplane-zh.mp4?v=2.14.0) · [操作手册](https://junforge-dev.github.io/voxplane/zh/)
+[English](README.en.md) · [官网](https://junforge-dev.github.io/voxplane/) · [下载](#下载) · [快速开始](https://junforge-dev.github.io/voxplane/zh/quick-start.html) · [60 秒演示](https://junforge-dev.github.io/voxplane/assets/voxplane-zh.mp4?v=2.14.0) · [操作手册](https://junforge-dev.github.io/voxplane/zh/)
 
-**1,000 层 CT，首图 0.565 秒。** 直接打开同一组影像的 ZIP，含解压 0.771 秒。在 macOS 和 Windows 上本地查看 CT、MR 和 PET/CT，常规阅片无需安装 AI。
+**1,000 层 CT，0.565 秒看到首图。** 同一序列从 ZIP 打开，含解压 0.771 秒。Mac 和 Windows 安装包均小于 85 MB，可在本机浏览 CT、MR 和 PET，完成重建、测量与导出。
 
-| CT 层数 | 输入 | 2D 首图 | MPR 三面 | 3D 体绘制 |
-| ---: | :--- | ---: | ---: | ---: |
-| 1,000 | 文件夹 525 MB | **0.565 秒** | 1.195 秒 | 1.570 秒 |
-| 1,000 | ZIP 300 MB | **0.771 秒** | 1.376 秒 | 1.787 秒 |
-| 3,600 | 文件夹 1.89 GB | **1.479 秒** | 4.055 秒 | 4.671 秒* |
-| 3,600 | ZIP 1.08 GB | **2.268 秒** | 4.348 秒 | 5.990 秒* |
+[格式与 PACS](#导入与格式) · [对比与重建](#阅片与重建) · [PET/CT](#融合与定量) · [测量与分割](#测量与分割) · [AI 与批处理](#科研与批处理) · [质控与导出](#质控与导出) · [工作区与设置](#工作区与设置)
 
-Apple M5，32 GiB，合成 CT。应用已打开，保留系统文件缓存。每项从导入单独计时，取 6 次中位数。\* 3,600 层的 3D 使用 2,048 层预览，2D 可逐层查看全部原图。[完整实测与方法](docs/performance.md)
+| CT 输入 | 2D 首图（秒） | MPR（秒） | 3D（秒） |
+| :--- | ---: | ---: | ---: |
+| 1,000 层 · 文件夹 525 MB | **0.565** | 1.195 | 1.570 |
+| 1,000 层 · ZIP 300 MB | **0.771** | 1.376 | 1.787 |
+| 3,600 层 · 文件夹 1.89 GB | **1.479** | 4.055 | 4.671* |
+| 3,600 层 · ZIP 1.08 GB | **2.268** | 4.348 | 5.990* |
 
-## 下载 2.14.0
+Apple M5，32 GiB，合成 CT。应用已打开，保留系统缓存。从导入到 2D 首图、MPR 三面或 3D 体绘制就绪，各取 6 次中位数。\* 3,600 层的 3D 使用 2,048 层预览，2D 可逐层查看全部原图。[测试条件与复测结果](docs/performance.md)
 
-[macOS · Apple 芯片 · 80.2 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-macos-arm64.dmg) · [Windows x64 · 安装版 · 84.5 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-windows-x64-setup.exe) · [便携版 · 124.1 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-windows-x64-portable.exe)
+## 下载
+
+**2.14.0**　[macOS · Apple 芯片 · 80.2 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-macos-arm64.dmg) · [Windows x64 · 安装版 · 84.5 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-windows-x64-setup.exe) · [便携版 · 124.1 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-windows-x64-portable.exe)
 
 Mac 包采用临时签名，**未经 Apple 公证**，首次启动可能被拦截。建议使用 macOS 15 或更高版本。Windows 包未签名。升级前请备份工作区并保留原始影像。[发布说明与校验文件](https://github.com/junforge-dev/voxplane/releases/tag/v2.14.0)
 
-![VoxPlane 深色界面中的 MR 三平面联动和布局工具](docs/screenshots/2.14/reader-dark-zh-CN.png)
+## 功能速查
 
-## 主要功能
-
-- **导入与对比**　拖入 DICOM 或压缩包，通过 DICOMweb、DIMSE 查询 PACS。支持增强 CT/MR、[HTJ2K 完整帧](docs/compressed-dicom.md)、多窗联动和序列对比。
-- **重建与融合**　MPR、曲面重建 CPR、3D 体绘制、跨序列 4D CT 播放、PET/CT 融合与 SUV 测量。
-- **测量与分割**　标注长度和角度，统计 ROI、VOI，编辑三维轮廓。可另装本地 AI 分割及影像组学工具。
-- **质控与复核**　分析水模、噪声、MTF 和 FWHM，核对 DICOM SR 测量和 GSPS 标注。
-- **保存与导出**　恢复工作区，从结果跳回原图，批量统计 CT 区域，导出 PDF、CSV、DICOM SEG 或 SR。
-
-| 工作区结果 | CT 批量统计 |
+| MR 三平面联动 | PET/CT 融合 |
 | :---: | :---: |
-| [![筛选已保存的 CT 区域](docs/screenshots/2.14/results-zh-CN.png)](docs/screenshots/2.14/results-zh-CN.png) | [![运行前核对数量与样表](docs/screenshots/2.14/batch-zh-CN.png)](docs/screenshots/2.14/batch-zh-CN.png) |
+| [<img src="docs/screenshots/2.14/reader-dark-zh-CN.png" alt="轴位、冠状位与矢状位联动" width="420">](docs/screenshots/2.14/reader-dark-zh-CN.png) | [<img src="docs/screenshots/05-pet-ct-fusion-voxplane-2.6.0.png" alt="CT、PET、融合与 PET MIP 四视图" width="420">](docs/screenshots/05-pet-ct-fusion-voxplane-2.6.0.png) |
 
-[功能图集](https://junforge-dev.github.io/voxplane/features.html) · [影像支持范围](docs/image-support.md) · [离线手册 ZIP](https://junforge-dev.github.io/voxplane/VoxPlane-manual.zip) · 从源码运行 `uv run --locked voxplane`
+### 导入与格式
+
+- [本地打开](https://junforge-dev.github.io/voxplane/zh/local-import.html)　拖入文件、文件夹、ZIP、RAR、7z、TAR 或 GZ，支持混合导入、追加补片、重复影像去重和目录收藏。
+- [PACS](https://junforge-dev.github.io/voxplane/zh/pacs.html)　DICOMweb 查询和下载（QIDO-RS、WADO-RS），传统 DICOM（DIMSE）支持 C-ECHO、C-FIND、C-MOVE 和导入期间的 C-STORE 接收。
+- [影像类型](https://junforge-dev.github.io/voxplane/zh/supported-images.html)　经典与增强 CT/MR、静态或全身 PET、彩色 2D。[增强 MR](https://junforge-dev.github.io/voxplane/zh/mr.html) 按回波、扩散方向、b 值和时相分组。
+- [压缩与标签](docs/compressed-dicom.md)　RLE、JPEG、JPEG-LS、JPEG 2000、HTJ2K 整帧解码。查看 DICOM Tag、传输语法和有损压缩记录。
+
+### 阅片与重建
+
+- [2D 阅片](https://junforge-dev.github.io/voxplane/zh/2d.html)　多视口拖放、精确跳层、连续播放、[CT/MR 平铺](https://junforge-dev.github.io/voxplane/zh/montage.html)、调窗、反白、伪彩、缩放、旋转和镜像。按 F12 收起两侧栏。
+- [多序列对比](https://junforge-dev.github.io/voxplane/zh/compare2d.html)　2–4 组 2D 并排同步翻页，或两组 MPR 六宫格对照。可分别联动位置和旋转，需自行核对解剖位置。
+- [MPR 多平面重建](https://junforge-dev.github.io/voxplane/zh/mpr.html)　正交与斜切面、十字定位、含 3D 的四宫格，厚层投影可选 MIP、MinIP、Mean、Sum。
+- [CPR 曲面重建](https://junforge-dev.github.io/voxplane/zh/cpr.html)　在 CT 或 MR 上编辑多条三维路径，沿路径查看曲面图、横截面并测量。
+- [3D 体绘制](https://junforge-dev.github.io/voxplane/zh/volume.html)　CT、MR、PET 三维浏览，CT 提供 20 种预设、去床板和自由裁剪。重建需要规则的空间采样。
+- [4D CT](https://junforge-dev.github.io/voxplane/zh/4d.html)　播放几何匹配的多时相经典 CT，每相一个序列。共用一个序列 UID 的时相可在 2D 浏览。
+
+### 融合与定量
+
+- [PET/CT 融合](https://junforge-dev.github.io/voxplane/zh/fusion.html)　同步查看 CT、PET、融合和 PET MIP，点击投影定位峰值。支持融合 3D 和[手动刚性配准](https://junforge-dev.github.io/voxplane/zh/registration.html)。
+- [SUV 测量](https://junforge-dev.github.io/voxplane/zh/pet-units.html)　独立调整 PET 色表、强度和融合比例。元数据满足条件时可换算 SUVbw，否则保留源单位。
+
+### 测量与分割
+
+- [测量与标注](https://junforge-dev.github.io/voxplane/zh/measurement.html)　长度、角度、曲线弧长、矩形、椭圆及自由形状 ROI，支持[箭头与文字](https://junforge-dev.github.io/voxplane/zh/annotation.html)、[编辑、复制和撤销](https://junforge-dev.github.io/voxplane/zh/measurement-edit.html)。
+- [ROI](https://junforge-dev.github.io/voxplane/zh/measurement-roi.html) / [VOI](https://junforge-dev.github.io/voxplane/zh/voi.html)　统计二维面积、三维体积、均值、标准差和极值。自由形状 ROI 可转为单层分割。
+- [三维分割](https://junforge-dev.github.io/voxplane/zh/segmentation.html)　绝对值或百分比阈值、画笔与橡皮、连通区域保留或删除、[多区域管理及精修](https://junforge-dev.github.io/voxplane/zh/interaction.html)。
+- [3D Slicer 交换](docs/mpr-segmentation-voi.md)　导入与原图网格匹配的二值 DICOM SEG、`.seg.nrrd` 或整数标签 NRRD。可导出体数据与分割继续编辑。
+
+### 科研与批处理
+
+- [可选本地 AI](https://junforge-dev.github.io/voxplane/zh/ai-setup.html)　TotalSegmentator 进行 CT 器官分割、生成肾囊肿候选掩膜。MONAI 提供肺结节候选框与评分，供人工复核。
+- [影像组学](https://junforge-dev.github.io/voxplane/zh/segmentation.html)　PyRadiomics 从 CT 与对齐的三维掩膜提取特征，可独立安装。肺结节候选框需先勾画或导入掩膜。
+- [CT 批量统计](docs/ct-batch.md)　从工作区选择分割或 VOI，也可导入 CSV 清单。预检样表、计算体积和 HU 统计、选配组学、续跑与[科研 CSV](docs/workspace-results-v1.md) 导出。[试用合成样例](docs/examples/ct-batch)
+
+| 本地器官分割 | CT 批处理预检 |
+| :---: | :---: |
+| [<img src="src/voxplane/qml/assets/help/tutorials/organ-segmentation-voxplane-2.8.0.png" alt="三切面核对器官轮廓" width="460">](src/voxplane/qml/assets/help/tutorials/organ-segmentation-voxplane-2.8.0.png) | [<img src="docs/screenshots/2.14/batch-zh-CN.png" alt="选择输出前核对样表" width="350">](docs/screenshots/2.14/batch-zh-CN.png) |
+
+### 质控与导出
+
+- [CT 质控](https://junforge-dev.github.io/voxplane/zh/water-qa.html)　水模 QA 包括[水 CT 值与均匀性](https://junforge-dev.github.io/voxplane/zh/qa-water.html)、[水中噪声](https://junforge-dev.github.io/voxplane/zh/qa-noise.html)和[模体外空气](https://junforge-dev.github.io/voxplane/zh/qa-air.html)测量。
+- [空间分辨率与层厚](https://junforge-dev.github.io/voxplane/zh/mtf.html)　[MTF](https://junforge-dev.github.io/voxplane/zh/point-mtf.html) 查看 X/Y 曲线及 MTF50、MTF10，[FWHM](https://junforge-dev.github.io/voxplane/zh/ramp-fwhm.html) 测量半高宽与层厚。
+- [SR 与 GSPS 复核](docs/document-review.md)　在 2D 原始切片上只读查看能匹配到单帧源图的测量、图形和文字，逐项定位原图。
+- [影像导出](https://junforge-dev.github.io/voxplane/zh/export.html)　当前视口或整页 PNG/JPEG、整序列 PNG、原始或匿名 DICOM。分享前请核对像素中烧录的身份信息。
+- [测量报告](https://junforge-dev.github.io/voxplane/zh/measurement-report.html)　CSV、带切片参考图的 PDF、DICOM SEG 与 TID 1500 SR。SEG 和 SR 保留患者身份及原图引用。
+
+### 工作区与设置
+
+- [保存与恢复](https://junforge-dev.github.io/voxplane/zh/workspace.html)　拆分多窗口、撤销关闭页签、意外退出恢复、重新关联原图。从工作区结果筛选并定位已关闭页签中的测量。
+- [个性化](https://junforge-dev.github.io/voxplane/zh/settings.html)　深蓝、中性深灰、浅色或跟随系统。可调界面大小、工具栏、[鼠标与快捷键](https://junforge-dev.github.io/voxplane/zh/shortcuts.html)、[窗模板与伪彩](https://junforge-dev.github.io/voxplane/zh/colormap.html)、[四角信息与标尺](https://junforge-dev.github.io/voxplane/zh/corners.html)。内置简体中文、英语和巴西葡萄牙语，可[添加语言包](https://junforge-dev.github.io/voxplane/zh/language-packs.html)。
+
+[常见问题](https://junforge-dev.github.io/voxplane/zh/faq.html) · [功能图集](https://junforge-dev.github.io/voxplane/features.html) · [支持范围与限制](docs/image-support.md) · [离线手册 ZIP](https://junforge-dev.github.io/voxplane/VoxPlane-manual.zip) · 从源码运行 `uv run --locked voxplane`

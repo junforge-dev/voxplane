@@ -58,6 +58,34 @@ async function layout(page, label) {
   results.push({page: label, status: 'pass'});
 }
 
+async function productPreview(page) {
+  const preview = page.locator('.preview-image');
+  const choices = page.locator('.preview-choices');
+  const firstBox = await preview.boundingBox();
+  async function check(scene) {
+    const choice = choices.locator(`[data-scene="${scene}"]`);
+    await choices.locator(`[data-scene="${scene}"][aria-pressed="true"]`).waitFor({timeout: 5000});
+    assert.equal(await choices.locator('[aria-pressed="true"]').count(), 1);
+    assert.equal(await preview.evaluate(a => a.href), await choice.evaluate(a => a.href));
+    const image = preview.locator('img');
+    assert.equal(await image.getAttribute('alt'), await choice.getAttribute('data-description'));
+    const sources = await choice.getAttribute('data-sources');
+    assert.ok(await image.evaluate((img, items) => img.complete && img.naturalWidth &&
+      items.split(', ').some(item => img.currentSrc === new URL(item.split(' ')[0], document.baseURI).href), sources));
+    const box = await preview.boundingBox();
+    assert.ok(Math.abs(box.height - firstBox.height) < 1, 'Switching images keeps the frame stable');
+  }
+  await check('mpr');
+  await choices.locator('[data-scene="volume"]').click();
+  await check('volume');
+  await page.keyboard.press('ArrowRight');
+  await check('fusion');
+  await page.keyboard.press('End');
+  await check('segmentation');
+  await page.keyboard.press('Home');
+  await check('mpr');
+}
+
 async function productDemo(page, language, width) {
   const trigger = page.locator('.play-demo');
   const dialog = page.locator('#product-demo');
@@ -147,6 +175,7 @@ async function search(page, selector, target) {
       if (process.env.MANUAL_LAYOUT_MUTANT === 'overflow')
         await page.addStyleTag({content: 'body { min-width: 3000px !important; }'});
       await layout(page, `${language}-product-${width}`);
+      await productPreview(page);
       await productDemo(page, language, width);
       assert.equal(await page.locator('table:visible').count(), 1);
       assert.equal(await page.locator('table:visible').getAttribute('id'), 'folder-data');

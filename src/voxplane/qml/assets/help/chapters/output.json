@@ -129,7 +129,7 @@
       },
       {
         "title": "尚未支持",
-        "body": "尚未支持 SR 导入、RTSTRUCT 交换、概率或 LABELMAP SEG、跨层轮廓插值及分割表面生成。已支持画笔／橡皮精修、二值 SEG 与 NRRD 交换、SR 导出和自由形状单层转换。支持常见彩色二维及可逐帧解码的普通彩色多帧对象；视频编码、彩色 MPR／3D 和超声区域标定尚未支持；Enhanced PET、Mosaic 及 MR 定量分析尚未开放；灰度 Enhanced MR 已支持。非规则体数据不在当前规则重建范围。",
+        "body": "暂不支持 RTSTRUCT 交换、概率或 LABELMAP SEG、跨层轮廓插值及分割表面生成。已有平面测量或标注时，选择 **2D → 原始切片 → 导入结果 → 打开 SR / GSPS**，可只读复核能定位到单帧原图的项目。不会导入为可编辑测量。支持常见彩色二维及可逐帧解码的普通彩色多帧对象。暂不支持视频编码、彩色 MPR／3D、超声区域标定、Enhanced PET、Mosaic 和 MR 定量分析。灰度 Enhanced MR 已支持。重建需要规则体数据。",
         "messageId": "manual.faq.section3"
       },
       {

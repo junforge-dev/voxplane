@@ -74,11 +74,12 @@ for language, pack in (("", "zh-CN"), ("en", "en-US")):
         "feature-zip-drag.gif": guide / "tutorials/zip-import-voxplane-2.6.0.gif",
         "feature-zip-drop.png": gallery / "35-zip-drop-voxplane-2.6.0.png",
         "hero-mpr.png": SCREENS / f"2.14/focus-{pack}.png",
+        "hero-volume.png": guide / "tutorials/volume-presets-voxplane-2.6.0.png",
     }.items():
         PRODUCT_SCREENSHOTS["en-" + asset if language else asset] = source
 PRODUCT_IMAGE_WIDTHS = (320, 480, 640, 960, 1600)
 PRODUCT_IMAGE_SIZES = {
-    "hero": "(max-width: 940px) calc(100vw - 48px), (max-width: 1536px) 49vw, 740px",
+    "hero": "(max-width: 940px) calc(100vw - 48px), (max-width: 1536px) 53vw, 810px",
     "half": "(max-width: 620px) calc(100vw - 48px), (max-width: 1536px) 44vw, 700px",
     "third": "(max-width: 620px) calc(100vw - 48px), (max-width: 1536px) 28vw, 450px",
     "wide": "(max-width: 1536px) calc(100vw - 48px), 1400px",
@@ -147,9 +148,13 @@ def product_image_sources(prefix: str, name: str) -> list[tuple[int, str]]:
             for width, filename, data in product_image_variants(name)]
 
 
+def format_srcset(sources: list[tuple[int, str]]) -> str:
+    return ", ".join(f"{url} {width}w" for width, url in sources)
+
+
 def product_image_attributes(prefix: str, name: str, layout: str = "half") -> str:
     sources = product_image_sources(prefix, name)
-    srcset = ", ".join(f"{url} {width}w" for width, url in sources)
+    srcset = format_srcset(sources)
     return (f'src="{sources[-1][1]}" srcset="{srcset}" '
             f'sizes="{PRODUCT_IMAGE_SIZES[layout]}" decoding="async"')
 
@@ -453,7 +458,7 @@ def render_landing(categories: list[dict], chapters: list[dict], messages: dict[
 PRE_RESULTS_RELEASES = ("2.1.3", "2.9.0", "2.10.0")
 PRODUCT_COPY = {
     "zh": {
-        'demo_play': '观看演示',
+        'demo_play': '60 秒演示',
         'demo_title': 'VoxPlane 操作演示',
         "demo_note": "无声演示，含放大细节和合成样例。",
         'demo_credits': '示例数据与许可',
@@ -470,9 +475,9 @@ PRODUCT_COPY = {
         'controls_link': '查看工具栏设置教程',
         'favorites_link': '查看窗模板收藏示例',
         "lang": "zh-CN", "title": "VoxPlane · 轻量高性能 DICOM 阅片器",
-        "description": "VoxPlane 是轻量的桌面 DICOM 阅片器。直接打开大体积 CT 文件夹和 ZIP，在本机完成阅片、重建和测量。支持 macOS 和 Windows。",
+        "description": "轻量 DICOM 阅片器，支持 macOS 和 Windows。可直接打开大体积 CT 文件夹和 ZIP，在本机完成 MPR、3D 体绘制、PET/CT 融合与测量。",
         "features": "功能", "manual": "操作手册", "language": "English",
-        "intro": "拖入文件夹或 ZIP，查看 CT、MR 和 PET/CT。在本机完成重建与测量，免费下载。",
+        "intro": "轻量 DICOM 阅片器。拖入文件夹或 ZIP，在本机完成阅片、重建和测量。",
         "download": "下载 VoxPlane",
         "research_title": "从工作区结果到 CT 批量统计",
         "research_body": "关闭页签后，也能从“结果”找到已完成的测量。点“定位”回到原图。可以为一位患者预览 PDF，或汇总多位患者的科研 CSV。只选已复核的 CT 分割和 VOI，核对预检样表后再运行统计。",
@@ -522,7 +527,7 @@ PRODUCT_COPY = {
         "quality_title": "CT 图像质量分析",
         "quality_body": "水模 QA 分组查看 CT 值、均匀性、水中噪声与模体外空气。圆形区域可移动、缩放及撤销重做，编辑后自动计算，失败可重试；PDF 报告含影像与统计表，可自定义署名。点源 MTF 和斜坡线 FWHM 随工作区保存。从 2.10.0 起，CSV 和 PDF 报告按原始 X、Y 方向列出 MTF50 和 MTF10，使用 lp/mm。导出前会核对原图，缺少像素指纹的旧结果需重新计算。",
         "quality_captions": ("水模 QA · CT 值与均匀性", "点源 MTF · 曲线与指标"),
-        "mac_download": "下载 DMG", "win_setup": "下载安装版", "win_portable": "下载便携版",
+        "mac_download": "DMG", "win_setup": "安装版", "win_portable": "便携版",
         "mac_help": "临时签名，未经 Apple 公证，首次打开可能被拦截。建议 macOS 15 或更高版本。",
         "win_help": "安装版和便携版均未签名。便携版无需安装。",
         "first_run": "快速开始",
@@ -535,7 +540,7 @@ PRODUCT_COPY = {
         "appearance_captions": ("深色", "中性深灰", "浅色"),
     },
     "en": {
-        'demo_play': 'Watch demo',
+        'demo_play': '60-second demo',
         'demo_title': 'VoxPlane demo',
         "demo_note": "Silent tour with close-ups and synthetic examples.",
         'demo_credits': 'Sample data and licenses',
@@ -554,7 +559,7 @@ PRODUCT_COPY = {
         "lang": "en-US", "title": "VoxPlane · Fast, lightweight DICOM viewer",
         "description": "VoxPlane is a fast, lightweight DICOM viewer for macOS and Windows. Open large CT series from a folder or ZIP and explore MPR and 3D locally.",
         "features": "Features", "manual": "Manual", "language": "简体中文",
-        "intro": "Open CT, MR and PET/CT studies from a folder or ZIP. Reconstruct and measure locally. Free to download.",
+        "intro": "Lightweight DICOM viewer. Drop in a folder or ZIP to view, reconstruct and measure images locally.",
         "download": "Download VoxPlane",
         "research_title": "From workspace results to CT batch statistics",
         "research_body": "Find measurements even after closing a tab. Jump back to the source image, preview a PDF for one patient or export research CSV across patients. For batch statistics, select reviewed CT masks and VOIs, then check the sample table before running.",
@@ -604,7 +609,7 @@ PRODUCT_COPY = {
         "quality_title": "CT image-quality analysis",
         "quality_body": "Separate water CT number, uniformity, noise, and external-air groups. Move or resize circles, undo edits, calculate automatically, and retry failures. Export images and tables as PDF with optional branding. Save point-source MTF, ramp FWHM, and analysis records in workspaces. Starting with 2.10.0, export verifies the original images. Recalculate older results that lack a pixel fingerprint. CSV and PDF reports show MTF50 and MTF10 along the original X and Y axes in lp/mm.",
         "quality_captions": ("Water-phantom QA · CT values and uniformity", "Point-source MTF · curve and metrics"),
-        "mac_download": "Download DMG", "win_setup": "Download installer", "win_portable": "Download portable",
+        "mac_download": "DMG", "win_setup": "Installer", "win_portable": "Portable",
         "mac_help": "Ad hoc signed and not notarized by Apple. macOS may block the first launch. Use macOS 15 or later.",
         "win_help": "Both builds are unsigned. The portable app runs without installation.",
         "first_run": "Quick start",
@@ -620,6 +625,7 @@ PRODUCT_COPY = {
 
 
 REPO = "https://github.com/junforge-dev/voxplane"
+PAGES = "https://junforge-dev.github.io/voxplane/"
 BENCHMARKS = ROOT / "docs/validation/performance-39821751"
 BENCHMARK_SLICES = (100, 500, 1000, 2000, 3600)
 
@@ -646,6 +652,57 @@ def ct_timings(path: Path) -> dict[tuple[str, int], tuple[str, ...]]:
             size, = sizes
             results[source, count] = (f"{size / 1e6:,.2f}", *times)
     return results
+
+
+PRODUCT_ICON_PATHS = {
+    "mpr": "m12 2 10 5-10 5L2 7z M2 12l10 5 10-5 M2 17l10 5 10-5",
+    "volume": "m12 2 9 5v10l-9 5-9-5V7Z M3 7l9 5 9-5 M12 12v10",
+    "fusion": "M18 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0Z M14 15a6 6 0 1 1-12 0 6 6 0 1 1 12 0Z "
+              "M22 15a6 6 0 1 1-12 0 6 6 0 1 1 12 0Z",
+    "segmentation": "m12 1 4.5 2.5v5L12 11 7.5 8.5v-5Z M7.5 3.5 12 6l4.5-2.5M12 6v5 "
+                    "m-5 0 4.5 2.5v5L7 21l-4.5-2.5v-5Z M2.5 13.5 7 16l4.5-2.5M7 16v5 "
+                    "m10-10 4.5 2.5v5L17 21l-4.5-2.5v-5Z M12.5 13.5 17 16l4.5-2.5M17 16v5",
+    "download": "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
+    "next": "M3 12h17m-7-7 7 7-7 7",
+}
+
+
+def product_icon(name: str) -> str:
+    return (f'<svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" '
+            f'stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">'
+            f'<path d="{PRODUCT_ICON_PATHS[name]}"/></svg>')
+
+
+def product_preview(code: str) -> str:
+    """Use original captures as links. Only the first preview loads on page open."""
+    zh = code == "zh"
+    copy = PRODUCT_COPY[code]
+    prefix = "" if zh else "../"
+    group = "切换阅片画面" if zh else "Viewer screenshots"
+    views = (
+        ("mpr", "hero-mpr.png", "MR 三平面" if zh else "MR planes", copy["alt_hero"]),
+        ("volume", "hero-volume.png", "3D 体绘制" if zh else "3D volume",
+         "胸部 CT 三维体绘制和预设" if zh else "Chest CT volume rendering and presets"),
+        ("fusion", "feature-fusion.png", "PET/CT 融合" if zh else "PET/CT", copy["alt_fusion"]),
+        ("segmentation", "feature-organ-segmentation.png", "器官分割" if zh else "Segmentation",
+         "在三个 CT 切面核对器官分割" if zh else "Review organ contours in three CT planes"),
+    )
+    stem = "" if zh else "en-"
+    _, first_file, _, first_alt = views[0]
+    first = stem + first_file
+    initial = (f'<a class="preview-image" aria-live="polite" href="{product_image_asset(prefix, first)}" '
+               f'target="_blank" rel="noopener"><img {product_image_attributes(prefix, first, "hero")} '
+               f'{product_image_size(first)} alt="{escape(first_alt)}" fetchpriority="high"></a>')
+    links = []
+    for key, filename, label, description in views:
+        name = stem + filename
+        link = product_image_asset(prefix, name)
+        sources = format_srcset(product_image_sources(prefix, name))
+        links.append(f'<a href="{link}" target="_blank" rel="noopener" data-scene="{key}" '
+                     f'data-sources="{sources}" data-description="{escape(description)}">'
+                     f'{product_icon(key)}{escape(label)}</a>')
+    return (f'<figure class="hero-visual">{initial}<figcaption class="preview-choices" '
+            f'role="group" aria-label="{group}">{"".join(links)}</figcaption></figure>')
 
 
 def performance_section(code: str, readings: dict, preview: bool) -> str:
@@ -686,7 +743,7 @@ def performance_section(code: str, readings: dict, preview: bool) -> str:
 <div class="formats" role="radiogroup" aria-label="{'输入类型' if zh else 'Input format'}">{"".join(options)}</div></div>
 <p class="conditions">{note}</p>
 {"".join(tables)}
-<div class="bench-note"><p>{limit}</p><a href="{report}">{full} <span aria-hidden="true">→</span></a></div>
+<div class="bench-note"><p>{limit}</p><a href="{report}">{full} {product_icon("next")}</a></div>
 </section>'''
 
 
@@ -699,7 +756,7 @@ def download_section(code: str, release: dict[str, str]) -> str:
     def link(key, label):
         size = int(release[f"{key}_bytes"]) / 1e6
         target = f'{REPO}/releases/download/{version}/{quote(release[key], safe="")}'
-        return f'<a href="{target}">{escape(copy[label])} · {size:.1f} MB</a>'
+        return f'<a href="{target}">{product_icon("download")}{escape(copy[label])} · {size:.1f} MB</a>'
 
     return f'''<section class="product-closing" id="download" aria-labelledby="download-title">
 <h2 id="download-title">{escape(copy["download"])} <small>{version}</small></h2>
@@ -730,14 +787,20 @@ def product_document(code: str, section: str, title: str, body: str) -> str:
     copy = PRODUCT_COPY[code]
     prefix = "" if code == "zh" else "../"
     page = "index.html" if section == "product" else "features.html"
+    address = PAGES + ("" if code == "zh" else "en-us/") + ("" if section == "product" else page)
+    share_image = product_image_asset(PAGES, "hero-mpr.png" if code == "zh" else "en-hero-mpr.png")
     script = (f'<script defer src="{site_asset(prefix, "product.js")}"></script>'
               if section == "product" else "")
     return f'''<!doctype html><html lang="{copy["lang"]}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="{escape(copy["description"])}"><title>{escape(title)}</title>
+<meta property="og:type" content="website"><meta property="og:url" content="{address}">
+<meta property="og:title" content="{escape(title)}"><meta property="og:description" content="{escape(copy["description"])}">
+<meta property="og:image" content="{share_image}"><meta property="og:image:alt" content="{escape(copy["alt_hero"])}">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="{prefix}assets/voxplane-mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="{site_asset(prefix, 'site-shell.css')}"><link rel="stylesheet" href="{site_asset(prefix, 'product.css')}">
 <link rel="alternate" hreflang="zh-CN" href="{prefix}{page}"><link rel="alternate" hreflang="en-US" href="{prefix}en-us/{page}">
-{script}</head><body><a class="skip-link" href="#main">{'跳转到正文' if code == 'zh' else 'Skip to content'}</a>
+{script}</head><body class="{section}"><a class="skip-link" href="#main">{'跳转到正文' if code == 'zh' else 'Skip to content'}</a>
 {site_header(code, section)}{body}</body></html>'''
 
 
@@ -746,42 +809,43 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
     copy = PRODUCT_COPY[code]
     prefix = "" if zh else "../"
     demo_url = site_asset(prefix, f"voxplane-{code}.mp4")
-    hero = "hero-mpr.png" if zh else "en-hero-mpr.png"
     readings = ct_timings(BENCHMARKS / "import.csv")
     mb, first, *_ = readings["folder", 1000]
     preview = tuple(map(int, release["version"].split("."))) < (2, 14, 0)
     badge = ("2.14.0 开发版 · " if zh else "2.14.0 preview · ") if preview else ""
     if zh:
-        heading = f'轻量 DICOM 阅片器<br>千层 CT，首图 <em>{first} 秒</em>'
-        context = f'Apple M5 · {float(mb):.0f} MB CT 文件夹实测'
-        work = "多平面重建、三维体绘制、测量与分割"
+        heading = f'1,000 层 CT<br>首图 <em>{first} 秒</em>'
+        context = f'Apple M5 · {float(mb):.0f} MB 合成 CT 实测'
+        work = "从阅片到定量分析"
+        tools = "PACS · MPR 与 CPR · PET/CT · 分割 · 影像组学"
     else:
-        heading = f'Lightweight DICOM viewer<br>First image in <em>{first} s</em>'
-        context = f'Apple M5 · 1,000 CT slices · {float(mb):.0f} MB folder'
-        work = "MPR, 3D rendering, measurements and segmentation"
+        heading = f'1,000 CT slices<br>First image in <em>{first} s</em>'
+        context = f'Apple M5 · {float(mb):.0f} MB synthetic CT'
+        work = "From image review to quantitative analysis"
+        tools = "PACS · MPR and CPR · PET/CT · Segmentation · Radiomics"
     mac = int(release["macos_bytes"]) / 1e6
     win = int(release["windows_installer_bytes"]) / 1e6
-    body = f'''<main id="main" class="product-container">
-<section class="product-hero"><div class="hero-copy">
+    body = f'''<main id="main"><div class="hero-background">
+<section class="product-hero product-container"><div class="hero-copy">
 <h1>{heading}</h1><p>{escape(copy["intro"])}</p>
 <div class="product-actions">
-<a class="primary-action" href="#download">{escape(copy["download"]) if zh else "Download"}
-<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 19v2h16v-2"/></svg></a>
+<a class="primary-action" href="#download">{product_icon("download")}{"免费下载" if zh else "Free download"}</a>
 <a class="play-demo" href="{demo_url}" aria-haspopup="dialog" aria-controls="product-demo">
 <svg aria-hidden="true" width="29" height="29" viewBox="0 0 28 28"><circle cx="14" cy="14" r="12.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M11 8.5v11l9-5.5z" fill="currentColor"/></svg>
-{escape(copy['demo_play'])} <span>1:00</span></a></div>
+{escape(copy['demo_play'])}</a></div>
 <p class="package-size">macOS {mac:.1f} MB <span>·</span> Windows {win:.1f} MB</p>
-<a class="test-link" href="#performance">{badge}{context} <span aria-hidden="true">→</span></a>
-</div><figure class="hero-visual"><a href="{product_image_asset(prefix, hero)}" target="_blank" rel="noopener">
-<img {product_image_attributes(prefix, hero, "hero")} {product_image_size(hero)} alt="{escape(copy["alt_hero"])}" fetchpriority="high"></a></figure></section>
+<a class="test-link" href="#performance">{badge}{context} {product_icon("next")}</a>
+</div>{product_preview(code)}</section></div>
 <dialog id="product-demo" aria-labelledby="demo-title">
 <header><h2 id="demo-title">{escape(copy["demo_title"])}</h2><form method="dialog"><button aria-label="{escape(copy["demo_close"])}" autofocus>×</button></form></header>
 <video controls playsinline preload="none" aria-labelledby="demo-title"></video>
 <footer><span>{escape(copy['demo_note'])}</span><a href="{REPO}/tree/main/docs/screenshots/2.14" target="_blank" rel="noopener">{escape(copy['demo_credits'])}</a>
 <a href="{demo_url}" download hidden>{escape(copy['demo_fallback'])}</a></footer></dialog>
-{performance_section(code, readings, preview)}
-<section class="feature-link" id="features"><h2>{work}</h2><a href="features.html">{'查看功能图集' if zh else 'Explore features'} <span aria-hidden="true">→</span></a></section>
-{download_section(code, release)}</main>{product_footer(code, release)}'''
+<div class="product-container">{performance_section(code, readings, preview)}
+<section class="feature-link" id="features"><div><h2>{work}</h2><p>{tools}</p></div>
+<a href="features.html">{'查看全部功能' if zh else 'Explore all features'} {product_icon("next")}</a></section>
+</div><div class="product-end"><div class="product-container">{download_section(code, release)}</div></div></main>
+{product_footer(code, release)}'''
     return product_document(code, "product", copy["title"], body)
 
 

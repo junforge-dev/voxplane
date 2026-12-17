@@ -8,6 +8,7 @@ on:
       - "scripts/build_manual_site.py"
       - "src/voxplane/core/manual_index.py"
       - "docs/manual-site/**"
+      - "docs/validation/performance-39821751/**"
       - "src/voxplane/qml/assets/help/**"
       - "src/voxplane/qml/assets/languages/**"
       - "src/voxplane/qml/assets/icons/**"

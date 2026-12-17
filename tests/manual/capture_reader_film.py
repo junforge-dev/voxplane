@@ -23,7 +23,11 @@ from voxplane.model import DicomFolderScanSnapshot, MprPlane, WindowLevel
 
 def public_mprage(path):
     manifest = (path / "manifest.json").read_bytes()
-    assert sha256(manifest).hexdigest() == "0bdd9ef569f4c091a011a564b0010cf90faf6130a8c294ead102585604434f0c"
+    # Two verified copies of the same upstream ZIP, with original or numbered DICOM filenames.
+    assert sha256(manifest).hexdigest() in {
+        "0bdd9ef569f4c091a011a564b0010cf90faf6130a8c294ead102585604434f0c",
+        "108980a46156362e2c1f98b5d7654d063967ef372d5cc95fd42d2f3047c5d2d4",
+    }
     files = []
     for entry in json.loads(manifest)["extracted"]:
         source = path / entry["path"]
@@ -113,6 +117,16 @@ def test_capture_reader_film(sidebar_scene):
             app.settingsController.setValue("appearance", "theme", theme)
             QTest.qWait(320)
             assert window.grabWindow().save(str(output / f"reader-{theme}-{locale}.png"))
+        app.settingsController.setValue("appearance", "theme", "dark")
+        sidebar, tools = find(window, "sidebarContainer"), find(window, "rightPanel")
+        window.setProperty("viewportMaximized", True)
+        wait_until(lambda: window.property("maximizedReadingArea") and settled(), 10000)
+        QTest.qWait(500)
+        assert not sidebar.isVisible() and not tools.isVisible()
+        assert region().width() > bounds.width()
+        assert window.grabWindow().save(str(output / f"focus-{locale}.png"))
+        window.setProperty("viewportMaximized", False)
+        wait_until(lambda: not window.property("maximizedReadingArea") and settled(), 10000)
     app.settingsController.setValue("appearance", "theme", "dark")
     QTest.qWait(300)
     angle = 0

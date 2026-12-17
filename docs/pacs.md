@@ -18,9 +18,9 @@
 
 **DIMSE 的连接测试成功，不能代替实际导入测试。** 查询可以访问 PACS，但影像回传还需要 PACS 能连回本机。
 
-[![DIMSE 连接配置](screenshots/51-dimse-settings.png)](screenshots/51-dimse-settings.png)
+[![DIMSE 连接配置](../src/voxplane/qml/assets/help/pacs-dimse-settings-voxplane-2.6.0.png)](../src/voxplane/qml/assets/help/pacs-dimse-settings-voxplane-2.6.0.png)
 
-![DIMSE 查询与导入](screenshots/52-dimse-import.gif)
+![DIMSE 查询与导入](../src/voxplane/qml/assets/help/tutorials/pacs-dimse-voxplane-2.6.0.gif)
 
 演示使用本机真实 DIMSE 通信与三实例合成 CT 模体，无真实患者数据。回环地址与动态端口仅用于本机演示，部署时请使用管理员提供的实际配置。
 

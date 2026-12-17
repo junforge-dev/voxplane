@@ -1,13 +1,13 @@
 # 本地 AI 演示素材
 
-这些 PNG 和循环 GIF 录自 macOS 上实际运行的 VoxPlane。中文界面在 [zh-CN](zh-CN/)，英文界面在 [en-US](en-US/)。两个目录使用相同文件名，PNG 可作为主页静态封面或减少动态效果时的替代图。动画压缩了等待时间，播放时长不代表推理速度。
+这些中英文素材来自 macOS 上运行的 VoxPlane。为减少重复，图集与操作手册共用同一份原图。演示压缩了等待时间，播放时长不代表推理速度。
 
 | 素材 | 建议图注 | 中文 | English |
 | --- | --- | --- | --- |
-| AI 设置 | 按阅片任务查看可安装的工具与当前支持的功能。 | [截图](zh-CN/ai-settings.png) | [Screenshot](en-US/ai-settings.png) |
-| 器官分割 | 在 CT 中选择器官，本地分割肝、脾和双肾，在三个切面核查轮廓。 | [截图](zh-CN/organ-segmentation.png) · [动图](zh-CN/organ-segmentation.gif) | [Screenshot](en-US/organ-segmentation.png) · [Animation](en-US/organ-segmentation.gif) |
-| 肺结节候选 | 在公开胸部 CT 的左肺局部运行 MONAI，定位候选框并查看评分。 | [截图](zh-CN/lung-nodule.png) · [动图](zh-CN/lung-nodule.gif) | [Screenshot](en-US/lung-nodule.png) · [Animation](en-US/lung-nodule.gif) |
-| 肺部影像组学 | 在同一例 CT 中导入公开的结节轮廓，确认掩膜，查看本地提取的 14 项指标。 | [截图](zh-CN/lung-radiomics.png) · [动图](zh-CN/lung-radiomics.gif) | [Screenshot](en-US/lung-radiomics.png) · [Animation](en-US/lung-radiomics.gif) |
+| AI 设置 | 按阅片任务查看可安装的工具与当前支持的功能。 | [截图](../2.14/ai-settings-zh-CN.png) | [Screenshot](../2.14/ai-settings-en-US.png) |
+| 器官分割 | 在 CT 中选择器官，本地分割肝、脾和双肾，在三个切面核查轮廓。 | [截图](../../../src/voxplane/qml/assets/help/tutorials/organ-segmentation-voxplane-2.8.0.png) · [动图](../../../src/voxplane/qml/assets/help/tutorials/organ-segmentation-voxplane-2.8.0.gif) | [Screenshot](../../../src/voxplane/qml/assets/help/en/tutorials/organ-segmentation-voxplane-2.8.0.png) · [Animation](../../../src/voxplane/qml/assets/help/en/tutorials/organ-segmentation-voxplane-2.8.0.gif) |
+| 肺结节候选 | 在公开胸部 CT 的左肺局部运行 MONAI，定位候选框并查看评分。 | [截图](../../../src/voxplane/qml/assets/help/tutorials/lung-nodule-voxplane-2.8.0.png) · [动图](../../../src/voxplane/qml/assets/help/tutorials/lung-nodule-voxplane-2.8.0.gif) | [Screenshot](../../../src/voxplane/qml/assets/help/en/tutorials/lung-nodule-voxplane-2.8.0.png) · [Animation](../../../src/voxplane/qml/assets/help/en/tutorials/lung-nodule-voxplane-2.8.0.gif) |
+| 肺部影像组学 | 在同一例 CT 中导入公开的结节轮廓，确认掩膜，查看本地提取的 14 项指标。 | [截图](../../../src/voxplane/qml/assets/help/tutorials/lung-radiomics-voxplane-2.8.0.png) · [动图](../../../src/voxplane/qml/assets/help/tutorials/lung-radiomics-voxplane-2.8.0.gif) | [Screenshot](../../../src/voxplane/qml/assets/help/en/tutorials/lung-radiomics-voxplane-2.8.0.png) · [Animation](../../../src/voxplane/qml/assets/help/en/tutorials/lung-radiomics-voxplane-2.8.0.gif) |
 
 另有一套[肾囊肿定位与组学素材](kits23-noncommercial/README.md)，使用条款为 CC BY-NC-SA 4.0。为主页选用时请留意非商业限制。
 

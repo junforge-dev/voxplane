@@ -12,7 +12,7 @@ ZIP/RAR 等归档解包与 Pixel Data 解码互不替代。应用固定以下运
 | .4.201 / .4.202 | HTJ2K 无损 / 无损 RPCL | pylibjpeg 2.1.0 + pylibjpeg-openjpeg 2.5.0 |
 | .4.203 | HTJ2K（允许有损压缩） | pylibjpeg 2.1.0 + pylibjpeg-openjpeg 2.5.0 |
 
-当前开发版通过 Isotome 0.2.1 读取完整 HTJ2K 帧。标签页中搜索 `HTJ2K` 或 `RPCL` 可同时看到传输语法名称和源 UID。`.203` 既可无损也可有损，请结合源文件的压缩历史判断。无损传输语法也不能排除影像在更早阶段经历过有损压缩。
+VoxPlane 2.14.0 通过 Isotome 0.2.1 读取完整 HTJ2K 帧。标签页中搜索 `HTJ2K` 或 `RPCL` 可同时看到传输语法名称和源 UID。`.203` 既可无损也可有损，请结合源文件的压缩历史判断。无损传输语法也不能排除影像在更早阶段经历过有损压缩。
 
 即使 PACS 已将像素解压，标签页仍会为 `(0028,2110) = 01` 显示“已记录有损压缩”。若 `(0028,2114)` 的一项是 `ISO_15444_15`，搜索 `HTJ2K` 也能找到这次不可逆压缩。双击标签可核对原始值。参见 [DICOM PS3.3 §C.7.6.1.1.5](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.6.html)。
 

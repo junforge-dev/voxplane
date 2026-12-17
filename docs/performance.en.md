@@ -1,186 +1,197 @@
 # VoxPlane local viewing performance
 
-[简体中文](performance.md) · [English](performance.en.md) · [Mac imports CSV](validation/performance-2422ef1c/macos-import.csv) · [Source measurements CSV](validation/performance-2422ef1c/performance.csv)
+[简体中文](performance.md) · [English](performance.en.md) · [Offline report in Chinese](validation/performance-39821751/performance.html) · [Individual imports](validation/performance-39821751/import.csv) · [All groups](validation/performance-39821751/groups.csv)
 
-Measured on 16 December 2026 (UTC) on a Mac with a 10-core Apple M5, 32 GiB of memory and macOS 27.2.1. We tested VoxPlane development commit `2422ef1c` with Isotome `557b6b88`. The public 2.13.0 release predates this build. These results describe one machine, synthetic CT studies and a public MR sample. The largest sample had 3,600 slices. We did not test the application's maximum capacity.
+A 1,000-slice CT folder occupied 525.17 MB and took 0.565 s to open the first 2D frame. The same files in a 299.75 MB ZIP took 0.771 s, including extraction. **File count, slice count and pixel encoding all affect the wait.**
 
-## From folder or ZIP import to a visible image
+Measured on 17 December 2026 in Shanghai time, on a 10-core Apple M5 Mac with 32 GiB of memory and macOS 27.2.1. We used [VoxPlane development build 39821751](https://github.com/junforge-dev/voxplane/commit/398217512414d852d04e16b53d7d400204788c9b) and Isotome `4047dacb`. The viewing code is the same as in 2.14.0.
 
-The app was running with an empty workspace. At the start of the test, the Mac was connected to AC power with Low Power Mode off. We kept the existing system file cache. Available memory can affect cache hits. Each cell gives **median seconds (minimum–maximum)** across six fresh processes. We started each timer at import and opened the target view automatically when scanning finished. Every column includes import and, for ZIP, extraction. All three MPR planes had to be visible together.
+## Time from import to a ready image
 
-| Slices | Source | MB | 2D first image | MPR, all 3 planes | 3D volume |
-| ---: | :--- | ---: | ---: | ---: | ---: |
-| 100 | Folder | 52.5 | 0.279 (0.271–0.325) | 0.376 (0.360–0.395) | 0.629 (0.549–0.866) |
-| 100 | ZIP | 30.0 | 0.295 (0.292–0.319) | 0.397 (0.395–0.422) | 0.634 (0.622–0.708) |
-| 500 | Folder | 262.6 | 0.413 (0.411–0.447) | 0.729 (0.712–0.943) | 1.102 (1.087–1.139) |
-| 500 | ZIP | 149.9 | 0.538 (0.524–0.554) | 0.860 (0.829–0.880) | 1.218 (1.202–1.228) |
-| 1,000 | Folder | 525.2 | 0.588 (0.573–0.678) | 1.282 (1.228–1.555) | 1.754 (1.703–1.800) |
-| 1,000 | ZIP | 299.7 | 0.810 (0.797–0.814) | 1.501 (1.476–1.530) | 1.962 (1.944–2.039) |
-| 2,000 | Folder | 1,050.3 | 0.936 (0.898–1.109) | 2.323 (2.138–2.847) | 3.285 (3.041–3.541) |
-| 2,000 | ZIP | 599.5 | 1.395 (1.387–1.449) | 2.687 (2.607–2.771) | 3.529 (3.502–3.560) |
-| 3,600 | Folder | 1,890.6 | 1.581 (1.401–1.770) | 4.153 (3.577–5.068) | 6.284 (4.962–6.507) † |
-| 3,600 | ZIP | 1,079.1 | 2.331 (2.265–2.394) | 4.479 (4.444–4.529) | 6.531 (6.274–7.093) † |
+The app was running with an empty workspace. **Each cell gives median seconds (minimum–maximum) for six independent opens.** Timing began on submission of a file, folder or ZIP. The target view opened as soon as scanning finished. Each column includes scanning and, for ZIP, extraction. The columns are separate trials. MB and GB are decimal.
 
-**† 3D preview**　This GPU supports a maximum 3D texture dimension of 2,048. At 3,600 slices the app identified the 512 × 512 × 2,048 preview on screen. All 3,600 source slices remained available in 2D. Consider the rendering resolution when comparing times.
+| Frames | Input | MB | 2D first image | MPR, all 3 planes | 3D volume |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| 100 | CT folder | 52.52 | 0.263 (0.258–0.272) | 0.349 (0.337–0.361) | 0.552 (0.533–0.814) |
+| 100 | CT ZIP | 29.97 | 0.277 (0.268–0.281) | 0.363 (0.356–0.370) | 0.571 (0.563–0.584) |
+| 500 | CT folder | 262.58 | 0.393 (0.389–0.415) | 0.774 (0.679–0.920) | 1.008 (0.992–1.216) |
+| 500 | CT ZIP | 149.87 | 0.499 (0.487–0.510) | 0.798 (0.790–0.812) | 1.107 (1.100–1.141) |
+| 1,000 | CT folder | 525.17 | 0.565 (0.563–0.665) | 1.195 (1.161–1.599) | 1.570 (1.556–1.970) |
+| 1,000 | CT ZIP | 299.75 | 0.771 (0.768–0.788) | 1.376 (1.360–1.394) | 1.787 (1.772–1.818) |
+| 2,000 | CT folder | 1,050.33 | 0.902 (0.877–1.075) | 2.381 (2.045–2.889) | 2.724 (2.691–3.549) |
+| 2,000 | CT ZIP | 599.50 | 1.332 (1.324–1.381) | 2.508 (2.491–2.549) | 3.146 (3.076–3.202) |
+| 3,600 | CT folder | 1,890.60 | 1.479 (1.412–1.641) | 4.055 (3.497–4.964) | 4.671 (4.611–6.059) † |
+| 3,600 | CT ZIP | 1,079.10 | 2.268 (2.214–2.316) | 4.348 (4.293–4.470) | 5.990 (5.306–6.070) † |
 
-Each ZIP contained the exact same DICOM bytes as the corresponding folder. Each uncompressed file held one 512 × 512, 16-bit slice, with 0.75 mm spacing on all axes. ZIPs used DEFLATE level 6. MB and GB are decimal. The largest ZIP was about 1.08 GB and expanded to 1.89 GB. Allow extra temporary disk space for extraction.
+Each folder contained one synthetic series of 512 × 512, 16-bit CT images at 0.75 mm isotropic spacing, one uncompressed DICOM file per slice. The ZIP used DEFLATE level 6 and contained identical files. The largest case occupied 1.89 GB as a folder or 1.08 GB as a ZIP. Extraction also requires temporary disk space. We tested up to 3,600 slices without establishing a maximum supported size.
 
-## A single DICOM file and a study with multiple series
+† On this Mac, 3D at 3,600 slices used a **512 × 512 × 2,048 preview**. All source slices remained accessible in 2D. The long axis of the coronal and sagittal MPR planes was sampled at up to 1,024 points, preserving the physical span.
 
-| Input | DICOM files | Frames viewed | MB | 2D | MPR | 3D |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Standard CT | 1 | 1 | 0.53 | 0.238 (0.223–0.242) | — | — |
-| RLE lossless CT | 1 | 1 | 0.29 | 0.239 (0.226–0.256) | — | — |
-| Enhanced CT | 1 | 100 | 52.44 | 0.294 (0.287–0.327) | 0.397 (0.394–0.415) | 0.657 (0.607–0.778) |
-| 10 series, folder | 1,000 | 100 | 525.18 | 0.604 (0.592–0.711) | 0.697 (0.685–0.747) | 0.926 (0.897–1.013) |
-| 10 series, ZIP | 1,000 | 100 | 299.78 | 0.830 (0.825–0.854) | 0.933 (0.914–0.941) | 1.158 (1.103–1.246) |
+### Why we repeated the 3,600-slice MPR case
 
-A dash means a single frame did not form a volume. Enhanced CT stored 100 frames in one file. The final two rows scanned 1,000 files in 10 series with identical pixel data, then opened only the first 100-slice series. Both total file count and the number of slices selected affect wait time. [Files and multi-series studies CSV](validation/performance-2422ef1c/macos-examples.csv)
+The initial schedule interleaved different sizes and views. We followed up with 12 consecutive pairs using two fresh processes per pair. Each input went first six times. Both sets of results are shown. [Paired observations](validation/performance-39821751/paired-mpr.csv)
 
-## A public MR sample
+| Input | First 6 | Additional 12 | Scan and extraction in the additional 12 |
+| :--- | ---: | ---: | ---: |
+| Folder | 4.055 (3.497–4.964) | 3.509 (3.483–3.549) | 1.240 (1.215–1.257) |
+| ZIP | 4.348 (4.293–4.470) | 4.350 (4.311–4.426) | 2.069 (2.047–2.150) |
 
-[Thin-3D-T1](mr-test-data.md) contains 192 T1 MR slices in separate files at 256 × 256 pixels and 1 mm isotropic spacing. The default 2D view opens on slice 97. Each cell shows seconds for six independent imports. We enabled identity hiding before import, verified the input files against their manifest and compared all 12,582,912 voxels with an independent NIfTI reference. Matrix size, image content and file count differ between this MR series and the CT data above. Compressed file size alone cannot predict load time. [T1 MR measurements CSV](validation/performance-2422ef1c/macos-mr.csv)
+The folder was faster in 12 of the 12 pairs. Subtracting folder time from ZIP time in each pair, the median difference was 0.851 s overall and 0.831 s for the scan. Positive values mean the ZIP took longer. File caching, compression ratio and storage can affect the result.
 
-| Slices | Source | MB | 2D first image | MPR, all 3 planes | 3D volume |
-| ---: | :--- | ---: | ---: | ---: | ---: |
-| 192 | Folder | 48.1 | 0.319 (0.307–0.375) | 0.433 (0.429–0.462) | 0.790 (0.762–1.142) |
-| 192 | ZIP | 13.1 | 0.357 (0.343–0.376) | 0.452 (0.447–0.479) | 0.810 (0.788–0.815) |
+## Single files, multiple series and public MR
 
-## Launch, first use and returning to a study
+| Frames | Input | MB | 2D first image | MPR, all 3 planes | 3D volume |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| 1 | Single CT file | 0.53 | 0.225 (0.218–0.231) | — | — |
+| 100 | Enhanced CT file | 52.44 | 0.277 (0.269–0.283) | 0.364 (0.356–0.371) | 0.564 (0.546–0.587) |
+| 10 × 100 | 10 CT series · folder | 525.18 | 0.583 (0.573–0.678) | 0.681 (0.651–0.776) | 0.930 (0.880–1.007) |
+| 10 × 100 | 10 CT series · ZIP | 299.78 | 0.793 (0.784–0.808) | 0.885 (0.876–0.894) | 1.096 (1.058–1.115) |
+| 192 | T1 MR folder | 48.08 | 0.303 (0.294–0.348) | 0.440 (0.404–0.491) | 0.751 (0.733–0.818) |
+| 192 | T1 MR ZIP | 13.07 | 0.320 (0.304–0.330) | 0.429 (0.416–0.444) | 0.758 (0.755–0.772) |
 
-From the macOS launch command to the first Qt render of the empty window took **0.857 (0.852–1.056) seconds** across seven new processes with separate profiles, including the first trial at 1.056 seconds. This excludes installation, system checks for downloaded files and image loading. [Launch CSV](validation/performance-2422ef1c/macos-startup.csv)
+- A single CT image has no volume to reconstruct. The enhanced CT file contains 100 frames, which can open directly in MPR or 3D.
+- In the 10-series case, we scanned 1,000 files and opened one selected 100-slice series.
+- [Thin-3D-T1](mr-test-data.md) contains 192 public T1 MR images at 256 × 256 with 1 mm spacing. The first image was slice 97. Identity display was disabled. All 12,582,912 voxels matched an independent NIfTI reference.
 
-We also created 18 APFS copies of the app and input files. We launched each copy twice and timed folder import after launch, with a fresh process and profile each time. Each row gives six pairs in seconds. The copies had distinct file identities and shared OS caches. A fresh download, reboot or graphics driver initialization may take longer. [Copy controls CSV](validation/performance-2422ef1c/macos-app-copy.csv)
+## The same pixels in six lossless encodings
 
-| Slices | Target | New copy | Same copy, relaunched |
-| ---: | :--- | ---: | ---: |
-| 100 | 3D | 0.778 (0.676–0.846) | 0.596 (0.568–0.608) |
-| 1,000 | 2D | 0.689 (0.675–0.851) | 0.591 (0.584–0.624) |
-| 1,000 | 3D | 2.266 (2.223–2.372) | 1.789 (1.757–1.799) |
+Each folder contained the same 100 CT slices, one per file. We verified equality of all decoded pixels and rotated the order of encodings. Each view was opened six times per encoding. The uncompressed reference was measured again for this comparison. [108 trials](validation/performance-39821751/codecs.csv)
 
-### Restore a workspace
-
-We timed from activating the recovery button via macOS Accessibility to the first visible image. This includes reopening the source and rebuilding one saved view for one series. We excluded app launch, the wait for the prompt and user pauses. Repeated window queries affected dialog dismissal, so we checked window positions before and after timing and captured frames throughout. [Recovery CSV](validation/performance-2422ef1c/recovery.csv)
-
-| Slices | Source | MB | 2D | MPR | 3D |
-| ---: | :--- | ---: | ---: | ---: | ---: |
-| 100 | Folder | 52.5 | 0.274 (0.271–0.308) | 0.373 (0.357–0.377) | 0.586 (0.550–0.937) |
-| 100 | ZIP | 30.0 | 0.323 (0.289–0.335) | 0.393 (0.377–0.411) | 0.708 (0.586–0.756) |
-| 1,000 | Folder | 525.2 | 0.768 (0.724–0.937) | 1.404 (1.374–1.471) | 1.862 (1.795–1.966) |
-| 1,000 | ZIP | 299.7 | 0.991 (0.934–1.046) | 1.624 (1.597–1.712) | 2.074 (2.021–2.326) |
-
-### Time to move one slice
-
-We stepped back and forth between slices 1 and 11 of an open 1,000-slice synthetic CT. Each of six processes waited for the current image before sending the next wheel event. All 360 steps passed checks on the slice index, slider, original pixel values and gray level at the center of the window. [Scrolling and water QA CSV](validation/performance-2422ef1c/macos-interaction.csv)
-
-| Step | Count | Median (ms) |
-| :--- | ---: | ---: |
-| All steps | 360 | 17.51 |
-| First ten forward steps of each run | 60 | 18.27 |
-| Return to a previously viewed slice | 300 | 17.16 |
-
-The 95th percentile from the wheel event to the next Qt frame swap after the requested slice was ready was **19.45 ms**. This measures individual steps. Rapid scrolling may combine requests, so the result cannot predict a sustained frame rate. It excludes physical mouse and monitor latency.
-
-We also opened a synthetic water phantom in the Mac test package. The first analysis in six separate processes took a median of 219.25 ms from tool selection to the result frame. In three newly copied apps the first analysis took 257.43–262.29 ms. These timings start with the image already visible.
-
-## Switching views in an open series
-
-The following **source build** measurements give median seconds over six runs. The first two columns of times include building the volume after 2D. The last two reuse a volume already in memory in the same process. Each arrow covers just that switch. ZIP files have already been extracted to a temporary folder. Some view changes were faster on extracted data. The tests did not isolate file caching, disk activity or memory pressure. Use the import table above to compare opening a series for the first time. [Source measurements CSV](validation/performance-2422ef1c/performance.csv)
-
-| Slices | Source | MB | 2D → MPR | 2D → 3D | MPR → 3D | 3D → MPR |
-| ---: | :--- | ---: | ---: | ---: | ---: | ---: |
-| 100 | Folder | 52.5 | 0.190 | 0.429 | 0.395 | 0.217 |
-| 100 | ZIP | 30.0 | 0.187 | 0.430 | 0.395 | 0.218 |
-| 500 | Folder | 262.6 | 0.458 | 0.872 | 0.568 | 0.233 |
-| 500 | ZIP | 149.9 | 0.475 | 0.862 | 0.576 | 0.238 |
-| 1,000 | Folder | 525.2 | 0.792 | 1.349 | 0.746 | 0.251 |
-| 1,000 | ZIP | 299.7 | 0.791 | 1.352 | 0.741 | 0.247 |
-| 2,000 | Folder | 1,050.3 | 1.378 | 2.284 | 1.120 | 0.256 |
-| 2,000 | ZIP | 599.5 | 1.346 | 2.266 | 1.101 | 0.255 |
-| 3,600 | Folder | 1,890.6 | 3.387 | 4.676 † | 1.522 † | 0.267 |
-| 3,600 | ZIP | 1,079.1 | 2.266 | 4.120 † | 2.243 † | 0.360 |
-
-All 3D results at 3,600 slices used a labelled preview. For both 2,000 and 3,600 slices, coronal and sagittal MPR planes used a 512 × 1,024 display grid. Row spacing preserved the full distance between the first and last samples, respectively 1,499.25 and 2,699.25 mm. The underlying volumes retained all slices.
-
-### Preparing and scanning the input
-
-For the 1,000-slice ZIP, median input preparation took 0.285 seconds. Preparation includes listing files and extracting archives. Indexing covers the interval from the end of preparation to scan completion. The last two columns both start at import, so their times overlap. Each cell gives median seconds over 30 processes. The first-view times already include these stages.
-
-| Slices | Source | Input prep | Indexing after prep | First listing | Import complete |
-| ---: | :--- | ---: | ---: | ---: | ---: |
-| 100 | Folder | 0.013 | 0.087 | 0.073 | 0.108 |
-| 100 | ZIP | 0.046 | 0.079 | 0.108 | 0.133 |
-| 500 | Folder | 0.039 | 0.181 | 0.208 | 0.232 |
-| 500 | ZIP | 0.156 | 0.176 | 0.319 | 0.339 |
-| 1,000 | Folder | 0.072 | 0.336 | 0.392 | 0.417 |
-| 1,000 | ZIP | 0.285 | 0.332 | 0.603 | 0.624 |
-| 2,000 | Folder | 0.112 | 0.624 | 0.721 | 0.748 |
-| 2,000 | ZIP | 0.527 | 0.636 | 1.144 | 1.172 |
-| 3,600 | Folder | 0.447 | 1.101 | 1.214 | 1.550 |
-| 3,600 | ZIP | 0.953 | 1.118 | 1.720 | 2.088 |
-
-### Memory and responsiveness
-
-Median sampled peak resident memory per process in decimal GB, six runs per cell. The last two columns kept all three tabs open. We sampled about every 50 ms including image checks. Short peaks may be missed. These figures do not establish minimum RAM or GPU memory requirements.
-
-| Slices | Source | 2D | MPR | 3D | 2D → MPR → 3D | 2D → 3D → MPR |
-| ---: | :--- | ---: | ---: | ---: | ---: | ---: |
-| 100 | Folder | 0.45 | 0.58 | 0.67 | 0.87 | 0.90 |
-| 100 | ZIP | 0.43 | 0.60 | 0.66 | 0.91 | 0.92 |
-| 500 | Folder | 0.45 | 1.02 | 1.64 | 1.88 | 1.94 |
-| 500 | ZIP | 0.48 | 1.04 | 1.67 | 1.90 | 1.95 |
-| 1,000 | Folder | 0.45 | 1.59 | 2.82 | 3.11 | 3.14 |
-| 1,000 | ZIP | 0.51 | 1.60 | 2.85 | 3.12 | 3.16 |
-| 2,000 | Folder | 0.47 | 2.63 | 5.21 | 5.47 | 5.49 |
-| 2,000 | ZIP | 0.52 | 2.66 | 5.22 | 5.48 | 5.52 |
-| 3,600 | Folder | 0.48 | 4.31 | 9.53 | 9.82 | 9.83 |
-| 3,600 | ZIP | 0.51 | 4.34 | 8.77 | 8.16 | 8.94 |
-
-For the 3,600-slice source tests, the driver paused 15 times before starting the next process when available memory dropped to 8 GiB or less. It resumed above 10 GiB. These pauses occurred outside the measurement window. We retained every completed trial. This threshold applies only to this sequence of tests.
-
-During 3D tests with 3,600 slices, the longest interval between callbacks of a 10 ms UI timer was 1.776 seconds. A long interval can indicate a pause during loading. Click latency requires a separate measurement.
-
-### The same pixels in six transfer syntaxes
-
-We verified identical decoded pixels across all 100 slices of each series. Each cell gives median seconds from folder import in six fresh processes. Smaller files can still take longer to decode. This measures full local reads. Network transfer and progressive previews are outside the test. [Lossless codecs CSV](validation/performance-2422ef1c/lossless.csv)
-
-| Lossless input | MB | 2D | MPR | 3D |
+| Lossless encoding | MB | 2D | MPR | 3D |
 | :--- | ---: | ---: | ---: | ---: |
-| Uncompressed | 52.5 | 0.266 | 0.361 | 0.577 |
-| RLE | 30.6 | 0.270 | 0.585 | 0.878 |
-| JPEG-LS | 23.8 | 0.276 | 0.679 | 0.990 |
-| JPEG 2000 | 24.4 | 0.313 | 2.427 | 2.770 |
-| HTJ2K | 25.7 | 0.278 | 0.605 | 0.883 |
-| HTJ2K RPCL | 25.7 | 0.272 | 0.588 | 0.902 |
+| Uncompressed | 52.52 | 0.255 (0.239–0.264) | 0.345 (0.336–0.349) | 0.555 (0.524–0.638) |
+| RLE | 30.64 | 0.256 (0.244–0.264) | 0.560 (0.555–0.591) | 0.786 (0.778–0.850) |
+| JPEG-LS | 23.78 | 0.261 (0.243–0.269) | 0.661 (0.651–0.676) | 0.864 (0.850–0.898) |
+| JPEG 2000 | 24.41 | 0.295 (0.286–0.300) | 2.388 (2.380–2.393) | 2.652 (2.644–2.793) |
+| HTJ2K (.201) | 25.69 | 0.261 (0.253–0.268) | 0.574 (0.567–0.578) | 0.818 (0.769–0.876) |
+| HTJ2K RPCL (.202) | 25.70 | 0.255 (0.244–0.263) | 0.581 (0.578–0.601) | 0.791 (0.770–0.815) |
 
-In this sample, lossless HTJ2K (.201) used 1.27 MB more than lossless JPEG 2000. The median time to the 2D image fell by 35 ms. The corresponding reductions for MPR and 3D were 1.823 s and 1.886 s. Results depend on image content, encoding settings and the decoder. Progressive network loading was outside this test.
+On these files, compared with lossless JPEG 2000, opening lossless HTJ2K (.201) in MPR took 1.814 s less. Opening it in 3D took 1.834 s less. The reader used complete local frames. Network transfer and progressive display were outside this test.
 
-<details>
-<summary>Direct opening times in the source environment</summary>
+## Empty window startup
 
-From import to a ready view inside the app in median seconds. For 2D and MPR we waited for Qt to submit the frame. For 3D we waited until the native viewport was ready for export. We then checked pixels, the three plane grids or the rendered VTK front buffer.
+| App copy | First window frame | Separate time to open 100 CT slices in 3D |
+| :--- | ---: | ---: |
+| First launch | 1.623 (1.601–2.005) | 0.620 (0.591–0.703) |
+| Relaunch | 0.895 (0.860–0.906) | 0.519 (0.517–0.550) |
 
-| Slices | Source | MB | 2D first image | MPR, all 3 planes | 3D volume |
-| ---: | :--- | ---: | ---: | ---: | ---: |
-| 100 | Folder | 52.5 | 0.268 | 0.365 | 0.544 |
-| 100 | ZIP | 30.0 | 0.294 | 0.389 | 0.620 |
-| 500 | Folder | 262.6 | 0.402 | 0.721 | 1.101 |
-| 500 | ZIP | 149.9 | 0.508 | 0.823 | 1.221 |
-| 1,000 | Folder | 525.2 | 0.589 | 1.264 | 1.769 |
-| 1,000 | ZIP | 299.7 | 0.795 | 1.458 | 1.968 |
-| 2,000 | Folder | 1,050.3 | 0.912 | 2.143 | 3.001 |
-| 2,000 | ZIP | 599.5 | 1.329 | 2.572 | 3.406 |
-| 3,600 | Folder | 1,890.6 | 1.633 | 3.642 | 6.080 † |
-| 3,600 | ZIP | 1,079.1 | 2.229 | 4.391 | 6.227 † |
+We launched six new APFS copies twice each with empty settings and separate QML caches. Startup runs from the launch request to the first window frame callback. Opening the 100-slice CT folder was timed separately. System caches were retained. We did not simulate a reboot or download quarantine prompts. [12 launches](validation/performance-39821751/launch.csv)
 
-</details>
+## Memory use on long series
 
-## How we measured
+Values are in GiB. We sampled process resident memory about every 10 ms from import through image verification. Each view shows the median peak of six runs. The last column gives the highest sample across all views and repeats for that input. These figures include the application and may miss brief peaks. They do not establish minimum system requirements.
 
-- Mac import, individual file, multi-series, launch, copy and recovery tests used instrumented copies from a local DMG. Each copy used `LSBackgroundOnly` and a test launcher to select views and prevent focus or pointer capture. We re-signed them ad hoc without notarization and verified the packaged Python archive, native code section and 1,694 other files and links.
-- A 1,440 × 900 point window on the built-in 2× display yielded 2,880 × 1,800 pixels. We captured only the test window, up to 60 frames per second. The first qualifying frame matched at least 94% of selected samples in each region against a separately captured reference, with a tolerance of 24 levels per RGB channel. We kept checking for about 2 seconds and took four additional stills per trial. Across 180 CT series imports, 66 file and multi-series cases and 36 MR imports we checked 34,589 frames from first match onward, alongside app state checks. Window capture adds overhead.
-- The source environment used Python 3.13.14, Qt 6.11.3 and VTK 9.5.2. Qt Quick used Metal and VTK used OpenGL GPU volume rendering. Each of five routes ran in a fresh process. Import began about 400 ms after the first window render. We alternated which input ran first. Individual files and lossless encodings were tested separately. Windows performance, PACS transfers and mixed clinical studies were outside this measurement.
-- In the Mac import CSV, `visible_ms` runs from sending the import signal to capturing the requested view. The app measures `data_ready_ms` from receiving that signal until a timer detects readiness. In 5 of 90 3D trials the screen measurement was up to 9 ms shorter than the time to detect export readiness. Both boundaries differ, so subtracting the two durations cannot isolate rendering time. In the source CSV, only the first view has `from_drop_ms`. Each `view_ms` times that view alone. Rows in a process repeat its sampled peak resident memory. CSVs use milliseconds and bytes.
+| Slices and input | 2D | MPR | 3D | Highest sample |
+| :--- | ---: | ---: | ---: | ---: |
+| 100 CT folder | 0.44 | 0.57 | 0.63 | 0.64 |
+| 100 CT ZIP | 0.46 | 0.59 | 0.62 | 0.65 |
+| 500 CT folder | 0.45 | 0.97 | 1.40 | 1.43 |
+| 500 CT ZIP | 0.47 | 0.97 | 1.40 | 1.43 |
+| 1,000 CT folder | 0.47 | 1.48 | 2.40 | 2.41 |
+| 1,000 CT ZIP | 0.46 | 1.49 | 2.39 | 2.41 |
+| 2,000 CT folder | 0.47 | 2.46 | 4.33 | 4.36 |
+| 2,000 CT ZIP | 0.47 | 2.47 | 4.37 | 4.37 |
+| 3,600 CT folder | 0.48 | 4.03 | 7.97 | 7.98 |
+| 3,600 CT ZIP | 0.49 | 4.04 | 7.39 | 7.98 |
+| 192 T1 MR folder | 0.42 | 0.48 | 0.52 | 0.54 |
+| 192 T1 MR ZIP | 0.44 | 0.50 | 0.52 | 0.52 |
+
+## Interaction during the first 3D render
+
+We compared source builds before and after moving 3D range calculation to a background thread. Each build had one 100-slice warm-up. We alternated the builds and recorded the longest interval between UI timer callbacks during each 3D open. These are medians across six pairs. For total opening time, use the package results above. [Source comparison](validation/performance-39821751/responsiveness.csv)
+
+| Slices | 2422ef1c | 39821751 |
+| :--- | ---: | ---: |
+| 100 | 140 ms | 129 ms |
+| 1,000 | 424 ms | 296 ms |
+| 3,600 | 675 ms | 401 ms |
+
+All 19 pairs, including the warm-up, had matching pixel digests. The medians exclude the warm-up.
+
+## What takes time before the first 2D image
+
+We timed the source build separately to distinguish ZIP handling from pixel decoding. Each cell gives the median in **milliseconds** over six runs. The scan includes member checks, decompression and writes. The first image load includes DICOM reading, pixel decoding, intensity conversion and preparation of the display image. It ends before the window is painted. The columns overlap. [36 trials](validation/performance-39821751/stages.csv)
+
+| Slices | Input | Scan | Of which ZIP extraction | First image load | Of which pixel decode |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| 100 | Folder | 91.60 | — | 2.43 | 0.20 |
+| 100 | ZIP | 112.03 | 39.65 | 2.55 | 0.20 |
+| 1,000 | Folder | 399.04 | — | 2.45 | 0.20 |
+| 1,000 | ZIP | 613.65 | 230.41 | 2.41 | 0.20 |
+| 3,600 | Folder | 1,252.17 | — | 2.59 | 0.21 |
+| 3,600 | ZIP | 2,114.26 | 822.12 | 2.59 | 0.20 |
+
+## Adding views of an open CT series
+
+Keep the 2D tab open and create another view of the same CT. The first two columns of times start from 2D. In the last two, the other volume view is also open, so VoxPlane can reuse the decoded volume. Each time is a median in seconds over six runs of the source build. Scanning and ZIP extraction have already finished. These timings cover creating another view. Selecting a tab that already exists is a different action. [240 steps](validation/performance-39821751/switches.csv)
+
+| Slices | Source | 2D → MPR | 2D → 3D | MPR after 3D | 3D after MPR |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| 100 | Folder | 0.186 | 0.463 | 0.207 | 0.377 |
+| 100 | ZIP | 0.183 | 0.433 | 0.205 | 0.390 |
+| 500 | Folder | 0.432 | 0.754 | 0.219 | 0.469 |
+| 500 | ZIP | 0.425 | 0.758 | 0.217 | 0.466 |
+| 1,000 | Folder | 0.742 | 1.151 | 0.242 | 0.598 |
+| 1,000 | ZIP | 0.737 | 1.165 | 0.239 | 0.594 |
+| 2,000 | Folder | 1.337 | 1.987 | 0.256 | 0.840 |
+| 2,000 | ZIP | 1.330 | 1.965 | 0.253 | 0.836 |
+| 3,600 | Folder | 2.692 | 3.700 | 0.253 | 1.329 |
+| 3,600 | ZIP | 2.250 | 3.374 | 0.259 | 1.400 |
+
+With all three tabs open on a 1,000-slice CT folder, switching from 2D back to MPR took **101.66 ms**. Returning from 2D to 3D took **65.13 ms**. We measured six clicks in each direction, starting from the button press in the application. The [offline page](validation/performance-39821751/performance.html) includes 180 tab selections covering all five sizes.
+
+## First window and level adjustment in 3D
+
+We alternated source builds `779e3ce7` and `39821751` on the same Mac. Each cell is a median in **milliseconds** across six pairs. Handler time measures how long the UI thread took to handle the first drag movement. Ready time starts at the same event and includes processing until the updated image can be exported.
+
+| Slices | Handler before | Handler after | Ready before | Ready after |
+| :--- | ---: | ---: | ---: | ---: |
+| 100 | 5.42 | 0.39 | 43.66 | 43.98 |
+| 1,000 | 36.17 | 0.54 | 98.06 | 56.89 |
+| 3,600 | 121.85 | 0.35 | 167.50 | 42.13 |
+
+With the original CT buffer, VoxPlane reuses the intensity range calculated during texture preparation. A resampled texture cannot supply this range. All 108 pairs of windowing or rotation actions matched in window values, rotation and pixel digests. [216 actions](validation/performance-39821751/gesture.csv)
+
+## Scrolling, analysis and workspace cleanup
+
+Times are in **milliseconds**. We timed water phantom analysis on a copy of the packaged app from tool selection to the result frame. Other rows use the same source revision. Scrolling measures the time from the last event in a burst to the target slice frame. We checked the slice and its pixels for 10 bursts with 2,360 wheel events in total.
+
+| Operation | Runs | Median | Minimum | Maximum |
+| :--- | ---: | ---: | ---: | ---: |
+| Water QA on first launch | 6 | 244.6 | 242.9 | 265.4 |
+| Water QA on relaunch | 6 | 211.4 | 208.2 | 214.1 |
+| Frame after a wheel burst | 10 | 21.5 | 10.2 | 31.2 |
+| New workspace ready | 12 | 26.2 | 21.9 | 88.8 |
+| ZIP directory removed | 6 | 304.8 | 264.8 | 501.1 |
+
+After 12 rounds alternating folders and ZIPs, build `bf61adcf` retained 5.88 GB of extracted files. The new version had **0 bytes** left five seconds after each reset. In a separate run with autosave in progress, it removed the ZIP data in 0.829 s. Workspace readiness and cleanup share a start time. These checks cover ordinary in-app resets and closures. The original files stayed in place.
+
+[Water QA](validation/performance-39821751/water.csv) · [Scrolling](validation/performance-39821751/scroll.csv) · [Workspace cleanup](validation/performance-39821751/workspace.csv)
+
+
+## Memory remaining after clearing a series
+
+We started each source build four times, alternating which build ran first. Each process opened a CT series in 2D, MPR and 3D, then cleared the workspace. The eight cycles alternated folders and ZIPs. We opened 1,000 slices twice, 3,600 slices four times, then 1,000 slices twice. [All 64 cycles](validation/performance-39821751/memory.csv)
+
+| Cycle and input | f2990e90 (MB) | 39821751 (MB) |
+| :--- | ---: | ---: |
+| 1 · 1,000 slices, folder | 709.90 | 583.03 |
+| 3 · 3,600 slices, folder | 4,074.98 | 724.63 |
+| 6 · 3,600 slices, ZIP | 3,805.79 | 801.58 |
+| 8 · 1,000 slices, ZIP | 853.22 | 810.58 |
+
+These are median macOS process footprints (`phys_footprint`) across four runs, five seconds after clearing the workspace. They include the empty window and runtime. The test did not force garbage collection or ask the system to release memory before sampling. The earlier peak resident memory table uses a different measure. Do not subtract one from the other.
+
+After the last cycle, we waited about 10 more seconds before sampling again. Median footprints were **681.99 MB** for the previous build and **792.70 MB** for this candidate. This sample also preceded manual garbage collection. See `final_idle_footprint` in the same CSV. The five-second measurements describe short-term recovery. They cannot establish long-term memory use.
+
+## Method and scope
+
+- We used an isolated timing copy from the local installer, verifying the Python module archive, native code section and 1,694 other files and links. The copy adds a background timing entry point and an ad hoc signature. The Mac was connected to power, with Low Power Mode off and the file cache retained. The screen was locked. Rendering used Cocoa, Metal and native VTK. The window was 1,440 × 900 at 2× Retina scale, with a 1,556 × 1,596 pixel 3D viewport.
+- For 2D and MPR, we waited for the required views, timed the next Qt frame callback, then checked the window image. MPR required all three planes. For 3D, we timed export readiness, then read the rendered front buffer without re-rendering. These measurements end inside the app and exclude panel latency.
+- The groups contain 276 independent imports, 24 additional large-series opens, 108 encoding trials and 12 launches. Each run checked process exit and temporary image, archive and lock cleanup. The timings do not cover Windows desktops, mobile devices, network access or other hardware.
+- One exit check failed in an earlier encoding block. The process was gone on recheck. We excluded that entire block, checked launcher status and process termination separately, and repeated six warm-ups and all 108 timed opens.
+- Download the [offline report in Chinese](validation/performance-39821751/performance.html) and open it locally to change slice count, inspect variation, save individual CSVs, download all 14 tables in one ZIP or print a three-page summary. It requires no connection.
+- [Archived measurements](https://github.com/junforge-dev/voxplane/blob/8b4b3cec82ac49ecefe07641524fce0ecaa1cc1b/docs/performance.en.md) used a different method for external window observation.
 
 ## Repeat the source measurements
 

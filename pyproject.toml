@@ -1,7 +1,7 @@
 [project]
 name = "voxplane"
-version = "2.13.0"
-description = "VoxPlane — DICOM viewing, MPR, PET/CT fusion and volume rendering."
+version = "2.14.0"
+description = "VoxPlane is a fast, lightweight desktop DICOM viewer for large CT, MR and PET/CT studies, with MPR, 3D rendering and segmentation."
 readme = "README.md"
 authors = [
     { name = "Jun Liu", email = "5769389@qq.com" }

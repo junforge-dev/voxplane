@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import html
 import json
@@ -10,9 +11,11 @@ import re
 import runpy
 import shutil
 import struct
+from collections import defaultdict
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
+from statistics import median
 from urllib.parse import quote
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -31,65 +34,51 @@ ASSETS = ROOT / "src/voxplane/qml/assets"
 HELP = ASSETS / "help"
 SITE = ROOT / "docs/manual-site"
 OFFLINE_ARCHIVE = "VoxPlane-manual.zip"
-PRODUCT_SCREENSHOTS = {
-    "feature-document-sr.png": "2.10/sr-zh-CN.png",
-    "en-feature-document-sr.png": "2.10/sr-en-US.png",
-    "feature-document-gsps.png": "2.10/gsps-zh-CN.png",
-    "en-feature-document-gsps.png": "2.10/gsps-en-US.png",
-    "feature-mr-reading.png": "07-mr-reading-voxplane-2.6.0.png",
-    "feature-fusion.png": "05-pet-ct-fusion-voxplane-2.6.0.png",
-    "feature-analysis.gif": "38-segmentation-refinement-voxplane-2.6.0.gif",
-    "feature-ai-segmentation.gif": "49-ai-workflow-voxplane-2.6.0.gif",
-    "feature-ai-segmentation.png": "48-ai-complete-voxplane-2.6.0.png",
-    "feature-measurements.png": "63-measurement-voxplane-2.6.0.png",
-    "feature-pacs.png": "16-pacs-browser-voxplane-2.6.0.png",
-    "feature-zip-drop.png": "35-zip-drop-voxplane-2.6.0.png",
-    "feature-zip-drag.gif": "06-zip-drag-voxplane-2.6.0.gif",
-    "feature-workspace-overview.png": "69-workspace-home-voxplane-2.6.0.png",
-    "feature-4d.gif": "03-4d-playback-voxplane-2.6.0.gif",
-    "feature-water-qa.png": "68-water-qa-voxplane-2.6.0.png",
-    "feature-mtf.png": "67-mtf-analysis-voxplane-2.6.0.png",
-}
-for media, source in {
-    'feature-water-qa.png': '68-water-qa-voxplane-2.6.0.png',
-    'feature-workspace-overview.png': '69-workspace-home-voxplane-2.6.0.png',
-    'feature-cpr-reference.png': '61-cpr-reference-voxplane-2.6.0.png',
-    'feature-dimse-settings.png': '51-dimse-settings-voxplane-2.6.0.png',
-    'feature-dimse-import.gif': '52-dimse-import-voxplane-2.6.0.gif',
-    'feature-dimse-import.png': '52-dimse-import-voxplane-2.6.0.png',
-    'feature-toolbar.gif': '53-toolbar-customization-voxplane-2.6.0.gif',
-    'feature-toolbar.png': '53-toolbar-customization-voxplane-2.6.0.png',
-    'feature-focus.gif': '54-focus-view-voxplane-2.6.0.gif',
-    'feature-focus.png': '54-focus-view-voxplane-2.6.0.png',
-    'feature-window-favorites.png': '55-window-favorites-voxplane-2.6.0.png',
-}.items():
-    PRODUCT_SCREENSHOTS[media] = source
-    PRODUCT_SCREENSHOTS['en-' + media] = 'en/' + source
-for media, rel_path in {
-    'feature-organ-segmentation.png': 'organ-segmentation.png',
-    'feature-lung-nodule.png': 'lung-nodule.png',
-    'feature-lung-radiomics.png': 'lung-radiomics.png',
-}.items():
-    PRODUCT_SCREENSHOTS[media] = 'local-ai/zh-CN/' + rel_path
-    PRODUCT_SCREENSHOTS['en-' + media] = 'local-ai/en-US/' + rel_path
-# Localized screenshots match the language of each product page.
-for media, source in list(PRODUCT_SCREENSHOTS.items()):
-    if not media.startswith('en-') and (ROOT / 'docs/screenshots/en' / source).is_file():
-        PRODUCT_SCREENSHOTS['en-' + media] = 'en/' + source
-for media, capture in {
-    "hero-mpr.png": "reader-dark",
-    "feature-theme-dark.png": "reader-dark",
-    "feature-theme-graphite.png": "reader-graphite",
-    "feature-theme-light.png": "reader-light",
-    "feature-ai-settings.png": "ai-settings",
-    "feature-results.png": "results",
-    "feature-batch.png": "batch",
-}.items():
-    PRODUCT_SCREENSHOTS[media] = f"2.13/{capture}-zh-CN.png"
-    PRODUCT_SCREENSHOTS["en-" + media] = f"2.13/{capture}-en-US.png"
+SCREENS = ROOT / "docs/screenshots"
+PRODUCT_SCREENSHOTS = {}
+# Reuse the manual's original media. Never fall back to the other language.
+for language, pack in (("", "zh-CN"), ("en", "en-US")):
+    gallery, guide = SCREENS / language, HELP / language
+    for asset, source in {
+        "feature-4d.gif": guide / "tutorials/4d-playback-voxplane-2.6.0.gif",
+        "feature-ai-segmentation.gif": guide / "tutorials/ai-workflow-voxplane-2.6.0.gif",
+        "feature-ai-segmentation.png": gallery / "48-ai-complete-voxplane-2.6.0.png",
+        "feature-ai-settings.png": SCREENS / f"2.14/ai-settings-{pack}.png",
+        "feature-analysis.gif": guide / "tutorials/refinement-voxplane-2.6.0.gif",
+        "feature-batch.png": SCREENS / f"2.14/batch-{pack}.png",
+        "feature-cpr-reference.png": guide / "cpr-reference-voxplane-2.6.0.png",
+        "feature-dimse-import.gif": guide / "tutorials/pacs-dimse-voxplane-2.6.0.gif",
+        "feature-dimse-import.png": gallery / "52-dimse-import-voxplane-2.6.0.png",
+        "feature-dimse-settings.png": guide / "pacs-dimse-settings-voxplane-2.6.0.png",
+        "feature-document-gsps.png": SCREENS / f"2.10/gsps-{pack}.png",
+        "feature-document-sr.png": SCREENS / f"2.10/sr-{pack}.png",
+        "feature-focus.gif": guide / "tutorials/focus-view-voxplane-2.6.0.gif",
+        "feature-focus.png": gallery / "54-focus-view-voxplane-2.6.0.png",
+        "feature-fusion.png": gallery / "05-pet-ct-fusion-voxplane-2.6.0.png",
+        "feature-lung-nodule.png": guide / "tutorials/lung-nodule-voxplane-2.8.0.png",
+        "feature-lung-radiomics.png": guide / "tutorials/lung-radiomics-voxplane-2.8.0.png",
+        "feature-measurements.png": guide / "measurement-voxplane-2.6.0.png",
+        "feature-mr-reading.png": gallery / "07-mr-reading-voxplane-2.6.0.png",
+        "feature-mtf.png": gallery / "67-mtf-analysis-voxplane-2.6.0.png",
+        "feature-organ-segmentation.png": guide / "tutorials/organ-segmentation-voxplane-2.8.0.png",
+        "feature-pacs.png": gallery / "16-pacs-browser-voxplane-2.6.0.png",
+        "feature-results.png": SCREENS / f"2.14/results-{pack}.png",
+        "feature-theme-dark.png": SCREENS / f"2.14/reader-dark-{pack}.png",
+        "feature-theme-graphite.png": SCREENS / f"2.14/reader-graphite-{pack}.png",
+        "feature-theme-light.png": SCREENS / f"2.14/reader-light-{pack}.png",
+        "feature-toolbar.gif": guide / "tutorials/toolbar-customization-voxplane-2.6.0.gif",
+        "feature-toolbar.png": gallery / "53-toolbar-customization-voxplane-2.6.0.png",
+        "feature-water-qa.png": guide / "water-qa-voxplane-2.6.0.png",
+        "feature-window-favorites.png": guide / "window-favorites-voxplane-2.6.0.png",
+        "feature-workspace-overview.png": gallery / "69-workspace-home-voxplane-2.6.0.png",
+        "feature-zip-drag.gif": guide / "tutorials/zip-import-voxplane-2.6.0.gif",
+        "feature-zip-drop.png": gallery / "35-zip-drop-voxplane-2.6.0.png",
+        "hero-mpr.png": SCREENS / f"2.14/focus-{pack}.png",
+    }.items():
+        PRODUCT_SCREENSHOTS["en-" + asset if language else asset] = source
 PRODUCT_IMAGE_WIDTHS = (320, 480, 640, 960, 1600)
 PRODUCT_IMAGE_SIZES = {
-    "hero": "(max-width: 940px) calc(100vw - 48px), (max-width: 1536px) 54vw, 800px",
+    "hero": "(max-width: 940px) calc(100vw - 48px), (max-width: 1536px) 49vw, 740px",
     "half": "(max-width: 620px) calc(100vw - 48px), (max-width: 1536px) 44vw, 700px",
     "third": "(max-width: 620px) calc(100vw - 48px), (max-width: 1536px) 28vw, 450px",
     "wide": "(max-width: 1536px) calc(100vw - 48px), 1400px",
@@ -108,14 +97,14 @@ def site_asset(prefix: str, name: str) -> str:
 
 def product_image_asset(prefix: str, name: str) -> str:
     """Refresh product screenshots when their source file changes."""
-    source = ROOT / "docs/screenshots" / PRODUCT_SCREENSHOTS[name]
+    source = PRODUCT_SCREENSHOTS[name]
     digest = hashlib.sha256(source.read_bytes()).hexdigest()[:12]
     return f"{prefix}assets/{name}?v={digest}"
 
 
 def product_image_size(name: str) -> str:
     """Reserve screenshot space before lazy loading, keeping section anchors stable."""
-    return image_size(ROOT / "docs/screenshots" / PRODUCT_SCREENSHOTS[name])
+    return image_size(PRODUCT_SCREENSHOTS[name])
 
 
 @lru_cache(maxsize=512)
@@ -144,7 +133,7 @@ def encode_webp(source: Path, source_digest: str, width: int) -> bytes:
 
 
 def product_image_variants(name: str) -> list[tuple[int, str, bytes]]:
-    source = ROOT / "docs/screenshots" / PRODUCT_SCREENSHOTS[name]
+    source = PRODUCT_SCREENSHOTS[name]
     source_digest = hashlib.sha256(source.read_bytes()).hexdigest()
     with Image.open(source) as image:
         widths = sorted({min(width, image.width) for width in PRODUCT_IMAGE_WIDTHS})
@@ -268,6 +257,9 @@ def site_header(code: str, section: str, chapter_id: str | None = None, *, offli
         alternate = f"../{other}/{escape(chapter_id or 'index')}.html"
     else:
         alternate = prefix + ("en-us/index.html" if code == "zh" else "index.html")
+    gallery = home.replace("index.html", "features.html")
+    if section == "gallery":
+        alternate = alternate.replace("index.html", "features.html")
     labels = {
         "zh": ("功能", "操作手册", "English", "主导航", "目录"),
         "en": ("Features", "Manual", "简体中文", "Main navigation", "Contents"),
@@ -275,7 +267,11 @@ def site_header(code: str, section: str, chapter_id: str | None = None, *, offli
     menu = (f'<button type="button" class="menu-toggle" aria-label="{labels[4]}" '
             'aria-expanded="false" aria-controls="sidebar"><span></span><span></span><span></span></button>'
             if chapter_id else "")
-    features = f'<a class="site-nav-features" href="{home}#features">{labels[0]}</a>'
+    active = ' aria-current="page"' if section == "gallery" else ""
+    features = f'<a class="site-nav-features" href="{gallery}"{active}>{labels[0]}</a>'
+    if section in ("product", "gallery"):
+        target = "#performance" if section == "product" else f"{home}#performance"
+        features = f'<a class="site-nav-bench" href="{target}">{"性能" if code == "zh" else "Speed"}</a>' + features
     if offline:
         home = manual
         features = ""
@@ -473,19 +469,16 @@ PRODUCT_COPY = {
         'controls_captions': ('可视化拖拽工具栏 · 选择、拖动与保存', '最大化视图区 · 隐藏两侧并恢复原布局'),
         'controls_link': '查看工具栏设置教程',
         'favorites_link': '查看窗模板收藏示例',
-        "lang": "zh-CN", "title": "VoxPlane · DICOM 医学影像工作台",
-        "description": "VoxPlane 是开源桌面 DICOM 工作台，支持阅片、重建、PET/CT 融合、测量分割和 CT 批量统计。",
+        "lang": "zh-CN", "title": "VoxPlane · 轻量高性能 DICOM 阅片器",
+        "description": "VoxPlane 是轻量的桌面 DICOM 阅片器。直接打开大体积 CT 文件夹和 ZIP，在本机完成阅片、重建和测量。支持 macOS 和 Windows。",
         "features": "功能", "manual": "操作手册", "language": "English",
-        "heading": "在本机阅片、测量和分析",
-        "intro": "打开 CT、MR 或 PET 影像，联动查看多个切面。保存工作区，下次打开时可以接着改轮廓、核对测量值。",
-        "download": "下载应用", "explore": "阅读操作手册",
-        "eyebrow": "开源 DICOM 工作台",
-        "research_action": "查看工作区结果与 CT 批量统计",
+        "intro": "拖入文件夹或 ZIP，查看 CT、MR 和 PET/CT。在本机完成重建与测量，免费下载。",
+        "download": "下载 VoxPlane",
         "research_title": "从工作区结果到 CT 批量统计",
         "research_body": "关闭页签后，也能从“结果”找到已完成的测量。点“定位”回到原图。可以为一位患者预览 PDF，或汇总多位患者的科研 CSV。只选已复核的 CT 分割和 VOI，核对预检样表后再运行统计。",
         "research_link": "学习筛选结果、预检与导出",
         "research_captions": ("工作区结果 · 筛选和定位已保存的区域", "CT 批量统计 · 先核对数量与样表，再选择输出目录"),
-        "offline": "下载完整离线手册（ZIP）",
+        "offline": "离线手册（ZIP）",
         "ai_caption": "合成模体流程演示：失败重试与成功导入；模拟推理输出，不表示模型精度或耗时。",
         "organ_caption": "CT 多器官分割实景（TotalSegmentator 示例 CT · Jakob Wasserthal et al.）",
         "ai_settings_link": "查看设置 → AI 环境与模型管理",
@@ -529,11 +522,10 @@ PRODUCT_COPY = {
         "quality_title": "CT 图像质量分析",
         "quality_body": "水模 QA 分组查看 CT 值、均匀性、水中噪声与模体外空气。圆形区域可移动、缩放及撤销重做，编辑后自动计算，失败可重试；PDF 报告含影像与统计表，可自定义署名。点源 MTF 和斜坡线 FWHM 随工作区保存。从 2.10.0 起，CSV 和 PDF 报告按原始 X、Y 方向列出 MTF50 和 MTF10，使用 lp/mm。导出前会核对原图，缺少像素指纹的旧结果需重新计算。",
         "quality_captions": ("水模 QA · CT 值与均匀性", "点源 MTF · 曲线与指标"),
-        "closing_title": "开始使用 VoxPlane", "closing_body": "更新前请备份工作区并保留原始影像。2.5.0 及更早版本需手动安装一次。",
         "mac_download": "下载 DMG", "win_setup": "下载安装版", "win_portable": "下载便携版",
-        "mac_help": "仅支持 Apple 芯片。部分组件以 macOS 15 为目标，更早的系统尚未验证。打开 DMG，拖入“应用程序”。此版本使用临时签名，未经 Apple 公证，系统可能拦截首次打开。",
-        "win_help": "日常使用建议选安装版；便携版无需安装，保存 EXE 后直接运行。两者均适用于 64 位 Windows，未做 Authenticode 签名。",
-        "first_run": "下载后从快速开始入门",
+        "mac_help": "临时签名，未经 Apple 公证，首次打开可能被拦截。建议 macOS 15 或更高版本。",
+        "win_help": "安装版和便携版均未签名。便携版无需安装。",
+        "first_run": "快速开始",
         "releases": "发布记录", "github": "GitHub 仓库", "alt_hero": "VoxPlane 中联动的 MR 轴位、冠状位和矢状位",
         "alt_viewing": "VoxPlane 中的 MR 原始切片视图", "alt_fusion": "VoxPlane 中的 CT、PET 与融合视图",
         "alt_analysis": "VoxPlane 中的 MPR 分割与统计面板",
@@ -559,19 +551,16 @@ PRODUCT_COPY = {
         'controls_captions': ('Visual toolbar editing · choose, drag and save', 'Maximize the image area and restore the previous layout'),
         'controls_link': 'Toolbar settings guide',
         'favorites_link': 'View favorite window presets',
-        "lang": "en-US", "title": "VoxPlane · DICOM imaging workspace",
-        "description": "VoxPlane is an open-source desktop DICOM viewer for reconstruction, PET/CT fusion, measurement, segmentation and CT batch statistics.",
+        "lang": "en-US", "title": "VoxPlane · Fast, lightweight DICOM viewer",
+        "description": "VoxPlane is a fast, lightweight DICOM viewer for macOS and Windows. Open large CT series from a folder or ZIP and explore MPR and 3D locally.",
         "features": "Features", "manual": "Manual", "language": "简体中文",
-        "heading": "View and measure DICOM images locally",
-        "intro": "Open CT, MR or PET studies and explore linked views. Save a workspace to revisit your measurements and refine contours later.",
-        "download": "Download", "explore": "Read the manual",
-        "eyebrow": "Open-source DICOM viewer",
-        "research_action": "Explore workspace results and CT batch statistics",
+        "intro": "Open CT, MR and PET/CT studies from a folder or ZIP. Reconstruct and measure locally. Free to download.",
+        "download": "Download VoxPlane",
         "research_title": "From workspace results to CT batch statistics",
         "research_body": "Find measurements even after closing a tab. Jump back to the source image, preview a PDF for one patient or export research CSV across patients. For batch statistics, select reviewed CT masks and VOIs, then check the sample table before running.",
         "research_link": "Learn how to select results, check inputs and export",
         "research_captions": ("Workspace results · Filter saved regions and locate them on the image", "CT batch · Check the counts and sample table before choosing an output folder"),
-        "offline": "Download the offline manual (ZIP)",
+        "offline": "Offline manual (ZIP)",
         "ai_caption": "Synthetic phantom workflow demo: failure, retry and successful import. Simulated inference output; not model accuracy or runtime.",
         "organ_caption": "Live CT multi-organ segmentation (TotalSegmentator reference CT · Jakob Wasserthal et al.)",
         "ai_settings_link": "View Settings → AI environment and model manager",
@@ -615,11 +604,10 @@ PRODUCT_COPY = {
         "quality_title": "CT image-quality analysis",
         "quality_body": "Separate water CT number, uniformity, noise, and external-air groups. Move or resize circles, undo edits, calculate automatically, and retry failures. Export images and tables as PDF with optional branding. Save point-source MTF, ramp FWHM, and analysis records in workspaces. Starting with 2.10.0, export verifies the original images. Recalculate older results that lack a pixel fingerprint. CSV and PDF reports show MTF50 and MTF10 along the original X and Y axes in lp/mm.",
         "quality_captions": ("Water-phantom QA · CT values and uniformity", "Point-source MTF · curve and metrics"),
-        "closing_title": "Get started with VoxPlane", "closing_body": "Back up your workspaces and keep the source images. Version 2.5.0 and earlier require a one-time manual installation.",
         "mac_download": "Download DMG", "win_setup": "Download installer", "win_portable": "Download portable",
-        "mac_help": "Apple silicon only. Some components target macOS 15. Earlier systems are untested. Open the DMG and drag VoxPlane to Applications. This build is ad hoc signed and not notarized by Apple. macOS may block the first launch.",
-        "win_help": "Choose the installer for everyday use. The portable EXE runs without installation. Both require 64-bit Windows and lack an Authenticode signature.",
-        "first_run": "After downloading, follow Quick start",
+        "mac_help": "Ad hoc signed and not notarized by Apple. macOS may block the first launch. Use macOS 15 or later.",
+        "win_help": "Both builds are unsigned. The portable app runs without installation.",
+        "first_run": "Quick start",
         "releases": "Releases", "github": "GitHub repository", "alt_hero": "Linked axial, coronal and sagittal MR views in VoxPlane",
         "alt_viewing": "MR original-slice view in VoxPlane", "alt_fusion": "CT, PET, and fused views in VoxPlane",
         "alt_analysis": "MPR segmentation and statistics panel in VoxPlane",
@@ -631,7 +619,173 @@ PRODUCT_COPY = {
 }
 
 
+REPO = "https://github.com/junforge-dev/voxplane"
+BENCHMARKS = ROOT / "docs/validation/performance-39821751"
+BENCHMARK_SLICES = (100, 500, 1000, 2000, 3600)
+
+
+def ct_timings(path: Path) -> dict[tuple[str, int], tuple[str, ...]]:
+    """Read independent runs, including scanning and (for ZIP) extraction."""
+    runs = defaultdict(list)
+    with path.open(encoding="utf-8", newline="") as stream:
+        for row in csv.DictReader(stream):
+            if row["sample"] == "ct":
+                runs[row["source"], int(row["frames"]), row["view"]].append(row)
+    results = {}
+    for source in ("folder", "zip"):
+        for count in BENCHMARK_SLICES:
+            sizes, times = set(), []
+            for view in ("2d", "mpr", "3d"):
+                group = runs[source, count, view]
+                preview = count == 3600 and view == "3d"
+                if (sorted(int(r["trial"]) for r in group) != list(range(1, 7))
+                        or any(int(r["selected"]) != count or r["preview"] != str(preview) for r in group)):
+                    raise ValueError(f"Unexpected CT sample: {source}, {count}, {view}")
+                sizes.update(int(r["input_bytes"]) for r in group)
+                times.append(f'{median(float(r["confirmed_ms"]) for r in group) / 1000:.3f}')
+            size, = sizes
+            results[source, count] = (f"{size / 1e6:,.2f}", *times)
+    return results
+
+
+def performance_section(code: str, readings: dict, preview: bool) -> str:
+    zh = code == "zh"
+    title = "大序列加载实测" if zh else "Large CT series"
+    sources = (("folder", "文件夹" if zh else "Folder"), ("zip", "ZIP"))
+    labels = (("CT 层数", "大小", "2D 首图", "MPR 三面", "3D 体绘制") if zh
+              else ("Slices", "Size", "First 2D", "MPR", "3D render"))
+    note = ("Apple M5 · 32 GiB · 合成 CT。应用已打开，保留系统缓存。含扫描和 ZIP 解压，各项独立测 6 次，取中位数。"
+            if zh else "Apple M5 · 32 GiB · Synthetic CT. App open, file cache retained. Each median covers six separate imports, including scanning and ZIP extraction.")
+    if preview:
+        note = ("2.14.0 开发版实测。" if zh else "Measured on a 2.14.0 development build. ") + note
+    limit = ("* 3,600 层的 3D 为 2,048 层预览，2D 保留全部原始切片。MPR 长轴最多采样 1,024 点。"
+             if zh else "* At 3,600 slices, 3D shows a 2,048-slice preview. 2D retains all slices. MPR samples up to 1,024 points on the long axis.")
+    full = "完整实测" if zh else "Full results"
+    report = "performance.html" if zh else f"{REPO}/blob/main/docs/performance.en.md"
+    unit = "秒" if zh else "s"
+    heads = f'<th scope="col">{labels[0]}</th>'
+    for label, suffix in zip(labels[1:], ("MB", unit, unit, unit), strict=True):
+        heads += f'<th scope="col">{label} <span>({suffix})</span></th>'
+    options, tables = [], []
+    for source, label in sources:
+        selected = ' checked' if source == "folder" else ''
+        options.append(f'<label><input type="radio" name="input-format" value="{source}" '
+                       f'aria-controls="{source}-data"{selected}><span>{label}</span></label>')
+        rows = []
+        for count in BENCHMARK_SLICES:
+            size, *times = readings[source, count]
+            style = ' class="featured"' if count == 1000 else ''
+            if count == 3600:
+                times[-1] += '*'
+            cells = ''.join(f'<td>{time}</td>' for time in times)
+            rows.append(f'<tr{style}><th scope="row">{count:,}</th><td>{size}</td>{cells}</tr>')
+        tables.append(f'<table id="{source}-data"><caption>{label} · MB · {unit}</caption>'
+                      f'<thead><tr>{heads}</tr></thead><tbody>{"".join(rows)}</tbody></table>')
+    return f'''<section class="benchmarks" id="performance" aria-labelledby="bench-title">
+<div class="section-heading"><h2 id="bench-title">{title}</h2>
+<div class="formats" role="radiogroup" aria-label="{'输入类型' if zh else 'Input format'}">{"".join(options)}</div></div>
+<p class="conditions">{note}</p>
+{"".join(tables)}
+<div class="bench-note"><p>{limit}</p><a href="{report}">{full} <span aria-hidden="true">→</span></a></div>
+</section>'''
+
+
+def download_section(code: str, release: dict[str, str]) -> str:
+    copy = PRODUCT_COPY[code]
+    zh = code == "zh"
+    prefix = "" if zh else "../"
+    version = escape(release["tag"])
+
+    def link(key, label):
+        size = int(release[f"{key}_bytes"]) / 1e6
+        target = f'{REPO}/releases/download/{version}/{quote(release[key], safe="")}'
+        return f'<a href="{target}">{escape(copy[label])} · {size:.1f} MB</a>'
+
+    return f'''<section class="product-closing" id="download" aria-labelledby="download-title">
+<h2 id="download-title">{escape(copy["download"])} <small>{version}</small></h2>
+<div class="download-platforms">
+<div class="download-platform">
+<h3><img src="{prefix}assets/macos.svg" alt="">macOS <span>· Apple {'芯片' if zh else 'silicon'}</span></h3>
+<div class="download-links">{link("macos", "mac_download")}</div><p>{escape(copy["mac_help"])}</p>
+</div>
+<div class="download-platform">
+<h3><img src="{prefix}assets/windows.svg" alt="">Windows <span>· x64</span></h3>
+<div class="download-links">{link("windows_installer", "win_setup")}{link("windows_portable", "win_portable")}</div><p>{escape(copy["win_help"])}</p>
+</div></div>
+</section>'''
+
+
+def product_footer(code: str, release: dict[str, str]) -> str:
+    copy = PRODUCT_COPY[code]
+    prefix = "" if code == "zh" else "../"
+    return f'''<footer class="product-footer product-container"><nav aria-label="{'页脚' if code == 'zh' else 'Footer'}">
+<a href="{REPO}/releases/tag/{escape(release['tag'])}">{escape(copy["version_notes"])}</a>
+<a href="{prefix}{code}/quick-start.html">{escape(copy["first_run"])}</a>
+<a href="{prefix}{code}/index.html">{escape(copy["manual"])}</a>
+<a href="{prefix}{OFFLINE_ARCHIVE}" download>{escape(copy["offline"])}</a>
+<a href="{REPO}">GitHub</a></nav></footer>'''
+
+
+def product_document(code: str, section: str, title: str, body: str) -> str:
+    copy = PRODUCT_COPY[code]
+    prefix = "" if code == "zh" else "../"
+    page = "index.html" if section == "product" else "features.html"
+    script = (f'<script defer src="{site_asset(prefix, "product.js")}"></script>'
+              if section == "product" else "")
+    return f'''<!doctype html><html lang="{copy["lang"]}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="{escape(copy["description"])}"><title>{escape(title)}</title>
+<link rel="icon" href="{prefix}assets/voxplane-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="{site_asset(prefix, 'site-shell.css')}"><link rel="stylesheet" href="{site_asset(prefix, 'product.css')}">
+<link rel="alternate" hreflang="zh-CN" href="{prefix}{page}"><link rel="alternate" hreflang="en-US" href="{prefix}en-us/{page}">
+{script}</head><body><a class="skip-link" href="#main">{'跳转到正文' if code == 'zh' else 'Skip to content'}</a>
+{site_header(code, section)}{body}</body></html>'''
+
+
 def render_product_home(code: str, release: dict[str, str]) -> str:
+    zh = code == "zh"
+    copy = PRODUCT_COPY[code]
+    prefix = "" if zh else "../"
+    demo_url = site_asset(prefix, f"voxplane-{code}.mp4")
+    hero = "hero-mpr.png" if zh else "en-hero-mpr.png"
+    readings = ct_timings(BENCHMARKS / "import.csv")
+    mb, first, *_ = readings["folder", 1000]
+    preview = tuple(map(int, release["version"].split("."))) < (2, 14, 0)
+    badge = ("2.14.0 开发版 · " if zh else "2.14.0 preview · ") if preview else ""
+    if zh:
+        heading = f'轻量 DICOM 阅片器<br>千层 CT，首图 <em>{first} 秒</em>'
+        context = f'Apple M5 · {float(mb):.0f} MB CT 文件夹实测'
+        work = "多平面重建、三维体绘制、测量与分割"
+    else:
+        heading = f'Lightweight DICOM viewer<br>First image in <em>{first} s</em>'
+        context = f'Apple M5 · 1,000 CT slices · {float(mb):.0f} MB folder'
+        work = "MPR, 3D rendering, measurements and segmentation"
+    mac = int(release["macos_bytes"]) / 1e6
+    win = int(release["windows_installer_bytes"]) / 1e6
+    body = f'''<main id="main" class="product-container">
+<section class="product-hero"><div class="hero-copy">
+<h1>{heading}</h1><p>{escape(copy["intro"])}</p>
+<div class="product-actions">
+<a class="primary-action" href="#download">{escape(copy["download"]) if zh else "Download"}
+<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 19v2h16v-2"/></svg></a>
+<a class="play-demo" href="{demo_url}" aria-haspopup="dialog" aria-controls="product-demo">
+<svg aria-hidden="true" width="29" height="29" viewBox="0 0 28 28"><circle cx="14" cy="14" r="12.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M11 8.5v11l9-5.5z" fill="currentColor"/></svg>
+{escape(copy['demo_play'])} <span>1:00</span></a></div>
+<p class="package-size">macOS {mac:.1f} MB <span>·</span> Windows {win:.1f} MB</p>
+<a class="test-link" href="#performance">{badge}{context} <span aria-hidden="true">→</span></a>
+</div><figure class="hero-visual"><a href="{product_image_asset(prefix, hero)}" target="_blank" rel="noopener">
+<img {product_image_attributes(prefix, hero, "hero")} {product_image_size(hero)} alt="{escape(copy["alt_hero"])}" fetchpriority="high"></a></figure></section>
+<dialog id="product-demo" aria-labelledby="demo-title">
+<header><h2 id="demo-title">{escape(copy["demo_title"])}</h2><form method="dialog"><button aria-label="{escape(copy["demo_close"])}" autofocus>×</button></form></header>
+<video controls playsinline preload="none" aria-labelledby="demo-title"></video>
+<footer><span>{escape(copy['demo_note'])}</span><a href="{REPO}/tree/main/docs/screenshots/2.14" target="_blank" rel="noopener">{escape(copy['demo_credits'])}</a>
+<a href="{demo_url}" download hidden>{escape(copy['demo_fallback'])}</a></footer></dialog>
+{performance_section(code, readings, preview)}
+<section class="feature-link" id="features"><h2>{work}</h2><a href="features.html">{'查看功能图集' if zh else 'Explore features'} <span aria-hidden="true">→</span></a></section>
+{download_section(code, release)}</main>{product_footer(code, release)}'''
+    return product_document(code, "product", copy["title"], body)
+
+
+def render_features(code: str, release: dict[str, str]) -> str:
     def localized(name):
         return 'en-' + name if code == 'en' and 'en-' + name in PRODUCT_SCREENSHOTS else name
 
@@ -668,17 +822,7 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
         )
         copy = dict(copy, research_title=f'{preview} · {copy["research_title"]}',
                     development_note=warning if release["version"] == "2.10.0" else copy["development_note"] + " " + warning)
-    header = site_header(code, "product")
-    heading = escape(copy["heading"]).replace("、", "、<br>", 1) if code == "zh" else escape(copy["heading"])
     prefix = "" if code == "zh" else "../"
-    other_home = "en-us/index.html" if code == "zh" else "index.html"
-    demo_url = site_asset(prefix, f"voxplane-{code}.mp4")
-    manual_home = "zh/index.html" if code == "zh" else "en/index.html"
-    download_base = f'https://github.com/junforge-dev/voxplane/releases/download/{quote(release["tag"], safe="")}/'
-    mac_url = escape(download_base + quote(release["macos"], safe=""))
-    win_setup_url = escape(download_base + quote(release["windows_installer"], safe=""))
-    win_portable_url = escape(download_base + quote(release["windows_portable"], safe=""))
-    version = escape('v' + release["version"])
     development_notice = (f'<p class="development-note product-container">{escape(copy["development_note"].format(version=release["version"]))}</p>'
                           if release["version"] in PRE_RESULTS_RELEASES else "")
     ai_image = localized_image_asset(prefix, "feature-ai-segmentation.gif")
@@ -803,22 +947,9 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
             f'<img {localized_image_attributes(prefix, image, "third")} {localized_image_size(image)} alt="{escape(caption)}" loading="lazy"></a>'
             f'<figcaption>{escape(caption)}</figcaption></figure>'
         )
-    return f'''<!doctype html><html lang="{copy["lang"]}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="{escape(copy["description"])}"><title>{escape(copy["title"])}</title>
-<link rel="icon" href="{prefix}assets/voxplane-mark.svg" type="image/svg+xml"><link rel="stylesheet" href="{site_asset(prefix, 'site-shell.css')}"><link rel="stylesheet" href="{site_asset(prefix, 'product.css')}">
-<link rel="alternate" hreflang="zh-CN" href="{prefix}index.html"><link rel="alternate" hreflang="en-US" href="{prefix}en-us/index.html">
-<script defer src="{site_asset(prefix, 'product.js')}"></script></head>
-<body><a class="skip-link" href="#main">{'跳转到正文' if code == 'zh' else 'Skip to content'}</a>{header}
-<main id="main"><section class="product-hero product-container"><div class="hero-copy"><span class="hero-eyebrow">{escape(copy["eyebrow"])}</span><h1>{heading}</h1><p>{escape(copy["intro"])}</p><a class="research-link" href="#research">{escape(copy["research_action"])} <span aria-hidden="true">→</span></a><div class="product-actions"><a class="primary-action" href="#download">{escape(copy["download"])}</a><a class="text-action" href="{prefix}{manual_home}">{escape(copy["explore"])}</a></div></div>
-<figure class="hero-visual"><img {localized_image_attributes(prefix, 'hero-mpr.png', 'hero')} {localized_image_size("hero-mpr.png")} alt="{escape(copy["alt_hero"])}" fetchpriority="high">
-<figcaption><a class="play-demo" href="{demo_url}" aria-haspopup="dialog" aria-controls="product-demo">
-<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="14" fill="currentColor"/><path d="M11 8.5v11l9-5.5z" fill="white"/></svg>
-{escape(copy['demo_play'])} <span>1:00</span></a></figcaption></figure></section>
-<dialog id="product-demo" aria-labelledby="demo-title">
-<header><h2 id="demo-title">{escape(copy["demo_title"])}</h2><form method="dialog"><button aria-label="{escape(copy["demo_close"])}" autofocus>×</button></form></header>
-<video controls playsinline preload="none" aria-labelledby="demo-title"></video>
-<footer><span>{escape(copy['demo_note'])}</span><a href="https://github.com/junforge-dev/voxplane/tree/main/docs/screenshots/2.13" target="_blank" rel="noopener">{escape(copy['demo_credits'])}</a>
-<a href="{demo_url}" download hidden>{escape(copy['demo_fallback'])}</a></footer></dialog>
+    title = "功能图集" if code == "zh" else "Feature gallery"
+    body = f'''<main id="main"><div class="gallery-title product-container">
+<h1>{title}</h1><a href="index.html#download">{escape(copy["download"])} →</a></div>
 <nav class="product-topics product-container" aria-label="{escape(copy["features"])}">{topics}</nav>
 {development_notice}
 <div id="features"><section class="product-workflow product-container" id="workflow"><div class="workflow-heading"><h2>{escape(copy["workflow_title"])}</h2><p>{escape(copy["workflow_intro"])}</p></div><div class="workflow-grid">{"".join(workflow_cards)}</div></section>
@@ -826,11 +957,9 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
 <section class="product-quality product-container" id="quality"><div class="product-feature-copy"><h2>{escape(copy["quality_title"])}</h2><p>{escape(copy["quality_body"])}</p></div><div class="feature-media-grid">{"".join(quality_images)}</div>{quality_links}</section>
 <section class="product-appearance product-container" id="appearance"><div class="product-feature-copy"><h2>{escape(copy["appearance_title"])}</h2><p>{escape(copy["appearance_body"])}</p><a class="research-link" href="#controls">{escape(copy["controls_title"])} ↑</a></div>
 <div class="theme-media-grid">{"".join(theme_images)}</div></section></div>
-<section class="product-closing product-container" id="download"><h2>{escape(copy["closing_title"])}</h2><p>{escape(copy["closing_body"])}</p>
-<div class="download-platforms"><div class="download-platform"><img src="{prefix}assets/macos.svg" alt=""><h3>macOS</h3><p>Apple Silicon · {version}</p><div class="download-links"><a href="{mac_url}">{escape(copy["mac_download"])}</a></div><p class="download-help">{escape(copy["mac_help"])}</p></div>
-<div class="download-platform"><img src="{prefix}assets/windows.svg" alt=""><h3>Windows</h3><p>x64 · {version}</p><div class="download-links"><a href="{win_setup_url}">{escape(copy["win_setup"])}</a><a href="{win_portable_url}">{escape(copy["win_portable"])}</a></div><p class="download-help">{escape(copy["win_help"])}</p></div></div>
-<nav class="download-guides"><a class="closing-manual" href="{prefix}{code}/quick-start.html">{escape(copy["first_run"])}</a><a class="closing-manual" href="{prefix}{OFFLINE_ARCHIVE}" download>{escape(copy["offline"])}</a><a class="closing-manual" href="https://github.com/junforge-dev/voxplane/releases/tag/{quote(release['tag'], safe='')}">{version} {escape(copy["version_notes"])}</a></nav></section></main>
-<footer class="product-footer"><div class="product-container"><div><strong>VoxPlane</strong><p>{escape(copy["description"])}</p></div><nav aria-label="{'页脚' if code == 'zh' else 'Footer'}"><a href="https://github.com/junforge-dev/voxplane">{escape(copy["github"])}</a><a href="{prefix}{manual_home}">{escape(copy["manual"])}</a><a href="https://github.com/junforge-dev/voxplane/releases">{escape(copy["releases"])}</a><a href="{prefix}{other_home}">{escape(copy["language"])}</a></nav></div></footer></body></html>'''
+<div class="product-container">{download_section(code, release)}</div></main>
+{product_footer(code, release)}'''
+    return product_document(code, "gallery", f"VoxPlane · {title}", body)
 
 
 def build(output: Path) -> None:
@@ -847,6 +976,7 @@ def build(output: Path) -> None:
     release = load_json(SITE / "release.json")
     if release["tag"] != "v" + release["version"] or any(
         not re.fullmatch(r"[A-Za-z0-9._-]+", release[key])
+        or not re.fullmatch(r"[1-9][0-9]*", release.get(f"{key}_bytes", ""))
         for key in ("macos", "windows_installer", "windows_portable")
     ):
         raise ValueError("Invalid product release metadata")
@@ -855,7 +985,7 @@ def build(output: Path) -> None:
     asset_output.mkdir(exist_ok=True)
     shutil.copy2(ASSETS / "brand/voxplane-mark.svg", asset_output / "voxplane-mark.svg")
     for target, source in PRODUCT_SCREENSHOTS.items():
-        shutil.copy2(ROOT / "docs/screenshots" / source, asset_output / target)
+        shutil.copy2(source, asset_output / target)
         for _, filename, data in product_image_variants(target):
             (asset_output / filename).write_bytes(data)
     for name in ("site-shell.css", "manual.css", "manual.js", "macos.svg", "windows.svg",
@@ -865,7 +995,7 @@ def build(output: Path) -> None:
     # output directory may also contain product videos or files from older builds.
     manual_assets = {"site-shell.css", "manual.css", "manual.js", "voxplane-mark.svg"}
     license_name = "dcm_qa_mprage-LICENSE.txt"
-    shutil.copy2(ROOT / "docs/screenshots/2.13" / license_name, asset_output / license_name)
+    shutil.copy2(SCREENS / "2.14" / license_name, asset_output / license_name)
     manual_assets.add(license_name)
     for hero in ("hero-mpr.png", "en-hero-mpr.png"):
         manual_assets.update(name for _, name, _ in product_image_variants(hero))
@@ -896,9 +1026,11 @@ def build(output: Path) -> None:
             shutil.copy2(HELP / item["sources"][code], tutorial_output / f'{code}-{item["name"]}.gif')
             shutil.copy2(HELP / item["posters"][code], tutorial_output / f'{code}-{item["name"]}.png')
     (output / ".nojekyll").touch()
-    (output / "index.html").write_text(render_product_home("zh", release), encoding="utf-8")
-    (output / "en-us").mkdir(exist_ok=True)
-    (output / "en-us/index.html").write_text(render_product_home("en", release), encoding="utf-8")
+    shutil.copy2(BENCHMARKS / "performance.html", output / "performance.html")
+    for code, directory in (("zh", output), ("en", output / "en-us")):
+        directory.mkdir(exist_ok=True)
+        (directory / "index.html").write_text(render_product_home(code, release), encoding="utf-8")
+        (directory / "features.html").write_text(render_features(code, release), encoding="utf-8")
     with ZipFile(output / OFFLINE_ARCHIVE, "w", ZIP_DEFLATED, compresslevel=3) as guide:
         for name in sorted(manual_assets):
             guide.write(asset_output / name, "assets/" + name)

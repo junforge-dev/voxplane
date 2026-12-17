@@ -33,7 +33,7 @@ Q 为整体重置，会清除当前视图相应的测量和标注；请先保存
 
 影像来源窗口左侧为收藏和最近打开，右侧为文件浏览。路径栏的星标收藏当前目录，收藏标题旁的 ⋯ 管理名称、路径和顺序。成功导入会记住最近 10 个来源及上次目录；单击最近记录打开，选中行末尾清除或标题旁“删除全部”仅删除历史，不删除文件与收藏。
 
-![影像来源、收藏与最近记录](screenshots/66-image-sources-2.5.0.png)
+![影像来源、收藏与最近记录](../src/voxplane/qml/assets/help/image-sources-voxplane-2.6.0.png)
 
 同一序列重复打开同类视图时，切换到已有页签并保留位置、显示参数和编辑结果。“撤销关闭页签”仅在页签栏右键菜单提供；关闭最后一页后仍可右击页签栏空白处，也可用 Ctrl+Shift+T／⇧⌘T。
 
@@ -57,15 +57,15 @@ MTF 点源允许矩形选区，由程序确定实际积分和背景区域，可�
 
 **编辑后先保存，再离开工具栏设置页。** 关闭或离开该页会结束当前草稿。影像和 PACS 导入入口、底部系统按钮的位置固定。
 
-![选择配置、拖动并保存工具栏](screenshots/53-toolbar-customization.gif)
+![选择配置、拖动并保存工具栏](../src/voxplane/qml/assets/help/tutorials/toolbar-customization-voxplane-2.6.0.gif)
 
 点击页签栏右端的 **最大化视图区**，或按 **F12**（部分 Mac 键盘需 **Fn+F12**），可同时隐藏左右侧栏。再次操作恢复原来的宽度和展开状态，保留影像和编辑结果。它与系统全屏独立。
 
-![最大化视图区与还原](screenshots/54-focus-view.gif)
+![最大化视图区与还原](../src/voxplane/qml/assets/help/tutorials/focus-view-voxplane-2.6.0.gif)
 
 窗模板名称旁的 **☆／★** 用于收藏或取消收藏。收藏项优先显示，**点击星标不会应用窗值**；点击模板名称才应用。也可在 **设置 → 窗模板** 管理收藏。滚轮只滚动模板列表，数值输入和操作按钮保持原位。
 
-[查看窗模板收藏截图](screenshots/55-window-favorites-2.4.0.png)
+[查看窗模板收藏截图](../src/voxplane/qml/assets/help/window-favorites-voxplane-2.6.0.png)
 
 ## PACS：DICOMweb 与传统 DICOM
 
@@ -73,7 +73,7 @@ MTF 点源允许矩形选区，由程序确定实际积分和背景区域，可�
 
 DIMSE 除 PACS 主机、端口和远端 AE 外，还需要本机接收 AE、监听 IPv4 和接收端口。**请管理员先在 PACS 登记本机接收节点；C-ECHO 成功不代表回传链路已通。** 保存后用一个小序列验证查询和导入。完整字段说明及失败排查见 [PACS 配置](pacs.md)。
 
-![本机 DIMSE 查询、选择和导入](screenshots/52-dimse-import.gif)
+![本机 DIMSE 查询、选择和导入](../src/voxplane/qml/assets/help/tutorials/pacs-dimse-voxplane-2.6.0.gif)
 
 以上截图和动图来自实际应用，使用本机 DIMSE 对端与三实例合成 CT 模体。画面中的回环地址、临时端口仅用于演示。动画保留在网站与完整离线包中。
 
@@ -281,9 +281,9 @@ MR 章节已更新 Enhanced／Legacy Converted Enhanced 逐帧读取与维度分
 3. 在 **更多 → 导出** 选择曲面图、横截面或当前布局。要一并保留两个参考平面，先打开参考图，再导出布局 PNG。
 4. 需要下次继续编辑时保存工作区，并保留原始影像文件。
 
-![主动脉弓路径的曲面图与横截面](screenshots/60-cpr-results-2.4.0.png)
+![主动脉弓路径的曲面图与横截面](screenshots/60-cpr-results-voxplane-2.6.0.png)
 
-![在两个参考平面上核对路径](screenshots/61-cpr-reference-2.4.0.png)
+![在两个参考平面上核对路径](../src/voxplane/qml/assets/help/cpr-reference-voxplane-2.6.0.png)
 
 ### QA 分组与报告
 

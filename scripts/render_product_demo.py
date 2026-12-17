@@ -2,10 +2,10 @@
 
 Use tests/manual/capture_reader_film.py for the MR frame directory and
 tests/manual/capture_results.py for the bilingual application screenshots.
-Copy reviewed screenshots into docs/screenshots/2.13, then run
+Copy reviewed screenshots into docs/screenshots/2.14, then run
 .venv/bin/python scripts/render_product_demo.py --frames build/reader-captures/frames
 Pass --ffmpeg /path/to/ffmpeg if needed. Pages uses only the reviewed MP4s.
-See docs/screenshots/2.13/README.md for credits and license details.
+See docs/screenshots/2.14/README.md for credits and license details.
 """
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from PySide6.QtSvg import QSvgRenderer
 
 ROOT = Path(__file__).resolve().parents[1]
 MEDIA = ROOT / "docs/screenshots"
+HELP = ROOT / "src/voxplane/qml/assets/help"
 FPS = 24
 WIDTH, HEIGHT = 1280, 720
 # Only a single headline per cut. The full workflow and data credits are next
@@ -71,6 +72,8 @@ def movie(path: Path):
 
 def images(key, locale, motion, count):
     """Yield source images and clip rectangles, always in source pixels."""
+    language = "en" if locale == "en-US" else ""
+    tutorials = HELP / language / "tutorials"
     if key in ("mr", "mpr"):
         length = 96 if key == "mr" else 120
         for i in range(count):
@@ -82,7 +85,7 @@ def images(key, locale, motion, count):
                 yield source, QRectF(source.rect())
     elif key in ("organs", "review"):
         name = "organ-segmentation" if key == "organs" else "lung-nodule"
-        frame = photo(MEDIA / "local-ai" / locale / f"{name}.png")
+        frame = photo(tutorials / f"{name}-voxplane-2.8.0.png")
         # Show the verified overlay from two planes. Do not imply inference time.
         assert (frame.width(), frame.height()) == (1440, 900)
         cuts = ([(335, 150, 327, 275), (690, 328, 338, 307)] if key == "organs"
@@ -91,12 +94,12 @@ def images(key, locale, motion, count):
             yield frame, QRectF(*cuts[int(i >= count * .56)])
     else:
         name, region = {
-            "volume": ("04-volume-presets", (285, 143, 452, 452)),
-            "phases": ("03-4d-playback", (205, 229, 292, 284)),
+            "volume": ("volume-presets", (285, 143, 452, 452)),
+            "phases": ("4d-playback", (205, 229, 292, 284)),
             "fusion": ("05-pet-ct-fusion", (239, 429, 193, 196)),
-            "edit": ("38-segmentation-refinement", (266, 225, 249, 319)),
+            "edit": ("refinement", (266, 225, 249, 319)),
         }[key]
-        folder = MEDIA / ("en" if locale == "en-US" else "")
+        folder = MEDIA / language if key == "fusion" else tutorials
         frames = movie(folder / f"{name}-voxplane-2.6.0.gif")
         if frames[0].width() != 1100:
             raise ValueError(f"Review crop of {name}")
@@ -160,7 +163,7 @@ def indicator(p, point, elapsed):
 
 def result_scene(p, locale, key, text, seconds):
     """Enlarge real controls and measurements instead of shrinking a whole dialog."""
-    source = MEDIA / "2.13"
+    source = MEDIA / "2.14"
     zh = locale == "zh-CN"
     headline(p, text, 640, 124, 84, centered=True)
     if key == "results":
@@ -195,7 +198,7 @@ def result_scene(p, locale, key, text, seconds):
         p.fillRect(QRectF(500 + 140*smooth((seconds-3.8)/.4), 580, 140, 7), QColor("#78ebd9"))
 
 
-def draw_clip(p, frame, crop, key, title, logo, t, sec):
+def draw_clip(p, frame, crop, key, title, logo, t, sec, language):
     # Black picture surround and a soft edge leave the native image colors alone.
     region = QRectF(508, 0, 772, 720)
     if key in ("organs", "review"):
@@ -212,8 +215,10 @@ def draw_clip(p, frame, crop, key, title, logo, t, sec):
     p.fillRect(QRectF(425, 0, 168, HEIGHT), fade)
     offset = 20 * (1-smooth(sec/.45))
     if key == "volume":
-        logo.render(p, QRectF(61, 205 + offset, 140, 140))
-        headline(p, title, 65, 420 + offset, 100, limit=477)
+        logo.render(p, QRectF(61, 143 + offset, 140, 140))
+        headline(p, title, 65, 363 + offset, 100, limit=477)
+        headline(p, "轻量 DICOM\n阅片器" if language == "zh" else "Lightweight\nDICOM viewer",
+                 68, 514 + offset, 68, limit=449, color="#7be6d9")
     else:
         line_y = 224 if "\n" in title else 263
         p.fillRect(QRectF(71, line_y + offset, 54 + 51*smooth(sec/.6), 8), QColor("#6ce8da"))
@@ -233,7 +238,7 @@ def render(language, ffmpeg, output, motion):
     args = [ffmpeg, "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgra",
             "-s", f"{WIDTH}x{HEIGHT}", "-r", str(FPS), "-i", "-", "-an", "-c:v", "libx264",
             "-threads", "4", "-preset", "slow", "-crf", "22", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-            "-metadata", "title=VoxPlane", "-metadata", "comment=Image credits: https://github.com/junforge-dev/voxplane/tree/main/docs/screenshots/local-ai",
+            "-metadata", "title=VoxPlane", "-metadata", "comment=Image credits: https://github.com/junforge-dev/voxplane/tree/main/docs/screenshots/2.14",
             str(output)]
     with subprocess.Popen(args, stdin=subprocess.PIPE) as movie:
         for seconds, key, cn, en in SHOTS:
@@ -249,14 +254,20 @@ def render(language, ffmpeg, output, motion):
                     p.fillRect(canvas.rect(), bg if source else end)
                     p.setOpacity(min(1., (i+1)/6 if key != "volume" else 1., (count-i)/6 if key != "end" else 1.))
                     if key == "end":
-                        logo.render(p, QRectF(552, 129, 176, 176))
-                        headline(p, "VoxPlane", 640, 391, 112, centered=True)
-                        headline(p, "macOS  /  Windows", 640, 524, 60, centered=True, color="#7be6d9")
+                        zh = language == "zh"
+                        headline(p, "1,000 层 CT" if zh else "1,000 CT slices",
+                                 640, 157, 79, centered=True)
+                        headline(p, "首图 0.565 秒" if zh else "First image in 0.565 s",
+                                 640, 321, 116, centered=True, color="#7be6d9")
+                        headline(p, "525 MB 文件夹  ·  Apple M5" if zh else "525 MB folder  ·  Apple M5",
+                                 640, 477, 65, centered=True)
+                        headline(p, "应用已启动，取 6 次中位数" if zh else "App open · Median of 6 runs",
+                                 640, 571, 60, centered=True)
                     elif source is None:
                         result_scene(p, locale, key, title, i/FPS)
                     else:
                         frame, crop = next(source)
-                        draw_clip(p, frame, crop, key, title, logo, t, i/FPS)
+                        draw_clip(p, frame, crop, key, title, logo, t, i/FPS, language)
                 finally:
                     p.end()
                 movie.stdin.write(canvas.constBits())

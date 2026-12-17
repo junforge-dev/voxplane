@@ -3,5 +3,8 @@
   "tag": "v2.13.0",
   "macos": "VoxPlane-2.13.0-macos-arm64.dmg",
   "windows_installer": "VoxPlane-2.13.0-windows-x64-setup.exe",
-  "windows_portable": "VoxPlane-2.13.0-windows-x64-portable.exe"
+  "windows_portable": "VoxPlane-2.13.0-windows-x64-portable.exe",
+  "macos_bytes": "85548788",
+  "windows_installer_bytes": "86286748",
+  "windows_portable_bytes": "128389345"
 }

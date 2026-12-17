@@ -1,5 +1,7 @@
 # VoxPlane 产品路线图
 
+[2.14.0](releases/v2.14.0.md) 聚焦轻量安装、大序列加载和阅片响应。[性能实测](performance.md)汇总从文件夹和 ZIP 打开 2D、MPR、3D 的等待时间。
+
 2026-12-13 · 规划基线为 `b2574098`（2.10.0 之后）
 
 **交付范围**　[2.13.0](releases/v2.13.0.md) 合并交付阅片与设置、工作区结果和 CT 批量统计。2.11、2.12 是开发里程碑。下文保留原始计划，性能目标与实测值分开记录。[发布验收](validation/voxplane-213-release.md)汇总安装包、跨平台测试和限制。[本地验收](validation/voxplane-211-213.md)列出首轮结果与当时未验证的项目。另见[交互复核](validation/voxplane-213-interaction.md)。

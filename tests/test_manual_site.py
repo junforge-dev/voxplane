@@ -8,6 +8,7 @@ import json
 import sys
 from io import BytesIO
 
+import pytest
 from PIL import Image, ImageCms
 
 
@@ -51,7 +52,7 @@ class Links(HTMLParser):
 
 def test_new_workflow_media_are_localized_and_have_reduced_motion_stills(tmp_path):
     SITE.build(tmp_path)
-    for page, media_prefix in ((tmp_path / 'index.html', ''), (tmp_path / 'en-us/index.html', 'en-')):
+    for page, media_prefix in ((tmp_path / 'features.html', ''), (tmp_path / 'en-us/features.html', 'en-')):
         source = page.read_text(encoding='utf-8')
         assert 'id="pacs"' in source and 'href="#pacs"' in source
         assert 'id="controls"' in source and 'href="#controls"' in source
@@ -113,8 +114,8 @@ def test_product_home_is_bilingual_and_keeps_manual_urls(tmp_path):
     SITE.build(tmp_path)
     release = json.loads((SITE.SITE / "release.json").read_text(encoding="utf-8"))
     for page, heading, manual in (
-        (tmp_path / "index.html", "在本机阅片、测量和分析", "zh/index.html"),
-        (tmp_path / "en-us/index.html", "View and measure DICOM images locally", "en/index.html"),
+        (tmp_path / "index.html", "轻量 DICOM 阅片器", "zh/index.html"),
+        (tmp_path / "en-us/index.html", "Lightweight DICOM viewer", "en/index.html"),
     ):
         source = page.read_text(encoding="utf-8")
         assert heading in source.replace("<br>", "")
@@ -140,6 +141,25 @@ def test_product_home_is_bilingual_and_keeps_manual_urls(tmp_path):
         assert SITE.site_asset(prefix, 'product.js') in homepage.references
         assert (tmp_path / 'assets' / movie).read_bytes()[4:8] == b'ftyp'
         assert 'aria-controls="product-demo"' in source
+        assert len([img for img in homepage.images if 'srcset' in img]) == 1
+        assert 'feature-fusion.png' not in source
+        assert 'href="features.html"' in source
+        assert 'href="#performance"' in source
+        assert '0.565' in source.split('</h1>', 1)[0]
+        assert source.count('name="input-format"') == 2
+        for key in ("macos", "windows_installer", "windows_portable"):
+            assert f'{int(release[key + "_bytes"]) / 1e6:.1f} MB' in source
+        for source_type, expected in (
+            ("folder", ("525.17", "0.565", "1.195", "1.570", "1,890.60", "1.479", "4.055", "4.671*")),
+            ("zip", ("299.75", "0.771", "1.376", "1.787", "1,079.10", "2.268", "4.348", "5.990*")),
+        ):
+            table = source.split(f'id="{source_type}-data"')[1].split("</table>")[0]
+            assert table.count('<th scope="row">') == 5
+            assert all('>' + value + '<' in table for value in expected)
+        assert "2,048" in source and "1,024" in source
+        check_page_links(page, tmp_path)
+        page = page.with_name("features.html")
+        source = page.read_text(encoding="utf-8")
         assert "feature-fusion.png" in source
         assert "feature-pacs.png?v=" in source
         assert "feature-zip-drag-" in source
@@ -163,21 +183,6 @@ def test_product_home_is_bilingual_and_keeps_manual_urls(tmp_path):
         assert "Armato SG III" in source
         assert "Fedorov A" in source
         assert ("一键安装器官分割工具" if page.parent == tmp_path else "install the organ segmentation tool in Settings → AI") in source
-    for code in ("zh", "en"):
-        landing = (tmp_path / f"{code}/index.html").read_text()
-        assert ("影像组学" if code == "zh" else "radiomics") in landing
-        ai_setup_page = (tmp_path / f"{code}/ai-setup.html").read_text()
-        assert "ai-settings-voxplane-2.13.0.png" in ai_setup_page
-        assert f"../assets/tutorials/{code}-organ-segmentation.gif" in ai_setup_page
-        assert "https://creativecommons.org/licenses/by/3.0/" in ai_setup_page
-        seg_page = (tmp_path / f"{code}/segmentation.html").read_text()
-        assert f"../assets/tutorials/{code}-lung-nodule.gif" in seg_page
-        assert f"../assets/tutorials/{code}-lung-radiomics.gif" in seg_page
-        assert "https://doi.org/10.7937/K9/TCIA.2015.LO9QL9SX" in seg_page
-        assert "https://doi.org/10.7937/TCIA.2018.H7UMFURQ" in seg_page
-        cpr_page = (tmp_path / f"{code}/cpr.html").read_text()
-        assert "当前 CPR 导出格式为 PNG" not in cpr_page
-        assert "CSV / PDF" in cpr_page
         assert "feature-water-qa.png" in source
         assert "feature-mtf.png" in source
         assert 'feature-mtf.png?v=' in source
@@ -200,19 +205,47 @@ def test_product_home_is_bilingual_and_keeps_manual_urls(tmp_path):
         assert 'class="site-header"' in source
         assert "site-shell.css?v=" in source
         assert "product.css?v=" in source
-        links = Links()
-        links.feed(source)
-        for reference in links.references:
-            parsed = urlsplit(reference)
-            if parsed.scheme or parsed.netloc:
-                continue
-            target = (page.parent / parsed.path).resolve() if parsed.path else page
-            assert target.is_relative_to(tmp_path.resolve()), reference
-            assert target.is_file(), f"{page}: {reference}"
-            if parsed.fragment:
-                assert f'id="{parsed.fragment}"' in target.read_text(encoding="utf-8")
+        check_page_links(page, tmp_path)
+    for code in ("zh", "en"):
+        landing = (tmp_path / f"{code}/index.html").read_text()
+        assert ("影像组学" if code == "zh" else "radiomics") in landing
+        ai_setup_page = (tmp_path / f"{code}/ai-setup.html").read_text()
+        assert "ai-settings-voxplane-2.13.0.png" in ai_setup_page
+        assert f"../assets/tutorials/{code}-organ-segmentation.gif" in ai_setup_page
+        assert "https://creativecommons.org/licenses/by/3.0/" in ai_setup_page
+        seg_page = (tmp_path / f"{code}/segmentation.html").read_text()
+        assert f"../assets/tutorials/{code}-lung-nodule.gif" in seg_page
+        assert f"../assets/tutorials/{code}-lung-radiomics.gif" in seg_page
+        assert "https://doi.org/10.7937/K9/TCIA.2015.LO9QL9SX" in seg_page
+        assert "https://doi.org/10.7937/TCIA.2018.H7UMFURQ" in seg_page
+        cpr_page = (tmp_path / f"{code}/cpr.html").read_text()
+        assert "当前 CPR 导出格式为 PNG" not in cpr_page
+        assert "CSV / PDF" in cpr_page
     assert (tmp_path / "zh/index.html").is_file()
     assert (tmp_path / "en/index.html").is_file()
+
+
+def check_page_links(page, tmp_path):
+    links = Links()
+    links.feed(page.read_text(encoding="utf-8"))
+    for reference in links.references:
+        parsed = urlsplit(reference)
+        if parsed.scheme or parsed.netloc:
+            continue
+        target = (page.parent / parsed.path).resolve() if parsed.path else page
+        assert target.is_relative_to(tmp_path.resolve()), reference
+        assert target.is_file(), f"{page}: {reference}"
+        if parsed.fragment:
+            assert f'id="{parsed.fragment}"' in target.read_text(encoding="utf-8")
+
+
+def test_home_rejects_missing_benchmark_trials_and_wrong_preview_metadata(tmp_path):
+    rows = (SITE.BENCHMARKS / "import.csv").read_text().splitlines()
+    path = tmp_path / "sample.csv"
+    for bad in (rows[2:], [rows[1], *rows[1:]], [rows[1].replace(",False,", ",True,"), *rows[2:]]):
+        path.write_text("\n".join([rows[0], *bad]))
+        with pytest.raises(ValueError, match="Unexpected CT sample"):
+            SITE.ct_timings(path)
 
 
 def test_manual_rich_text_escapes_untrusted_markup():
@@ -262,6 +295,7 @@ def test_home_loads_responsive_compressed_images_and_preserves_full_size_links(t
     for page in (tmp_path / 'index.html', tmp_path / 'en-us/index.html'):
         parsed = Links()
         parsed.feed(page.read_text())
+        parsed.feed(page.with_name("features.html").read_text())
         screenshots = [img for img in parsed.images if 'hero-mpr' in img['src'] or 'feature-' in img['src']]
         assert len(screenshots) >= 14
         for img in screenshots:
@@ -317,7 +351,7 @@ def test_webp_keeps_screenshot_color_profile_and_transparency(tmp_path):
 def test_external_results_section_uses_localized_source_screenshots_and_release_details():
     release = json.loads((SITE.SITE / "release.json").read_text())
     for code, prefix, label in (("zh", "", "核对外部标注"), ("en", "en-", "Review external annotations")):
-        page = SITE.render_product_home(code, release)
+        page = SITE.render_features(code, release)
         assert label in page and 'id="documents"' in page
         assert 'href="#documents"' in page
         for kind in ("sr", "gsps"):
@@ -328,9 +362,13 @@ def test_external_results_section_uses_localized_source_screenshots_and_release_
 def test_home_connects_workspace_results_to_the_guide_and_current_downloads():
     release = json.loads((SITE.SITE / "release.json").read_text())
     for lang, prefix, label in (("zh", "", "CT 批量统计"), ("en", "../", "CT batch")):
-        for version in ("2.10.0", "2.13.0"):
-            page = SITE.render_product_home(lang, {k: v.replace(release["version"], version)
+        for version in ("2.10.0", "2.13.0", "2.14.0"):
+            page = SITE.render_features(lang, {k: v.replace(release["version"], version)
                                                     for k, v in release.items()})
+            home = SITE.render_product_home(lang, {k: v.replace(release["version"], version)
+                                                   for k, v in release.items()})
+            notice = "2.14.0 开发版" if lang == "zh" else "2.14.0 preview"
+            assert (notice in home) == (version != "2.14.0")
             assert 'href="#research"' in page and 'id="research"' in page
             assert ('class="development-note' in page) == (version == "2.10.0")
             assert label in page.split('id="research"')[1].split("</section>")[0]
@@ -339,8 +377,8 @@ def test_home_connects_workspace_results_to_the_guide_and_current_downloads():
             assert f'/releases/download/v{version}/VoxPlane-{version}-macos-arm64.dmg' in page
             for image in ("feature-results.png", "feature-batch.png", "hero-mpr.png"):
                 name = ("en-" if lang == "en" else "") + image
-                assert SITE.PRODUCT_SCREENSHOTS[name].startswith("2.13/")
-                assert SITE.PRODUCT_SCREENSHOTS[name].endswith(f"{SITE.LANGUAGES[lang]['pack']}.png")
+                assert SITE.PRODUCT_SCREENSHOTS[name].parent == SITE.SCREENS / "2.14"
+                assert SITE.PRODUCT_SCREENSHOTS[name].name.endswith(f"{SITE.LANGUAGES[lang]['pack']}.png")
             assert ("未经 Apple 公证" if lang == "zh" else "not notarized") in page
 
 
@@ -348,7 +386,7 @@ def test_product_preview_distinguishes_candidate_from_downloadable_release():
     release = json.loads((SITE.SITE / "release.json").read_text())
     for code, label in (("zh", "2.10.0 预览"), ("en", "2.10.0 preview")):
         for version in ("2.9.0", "2.10.0"):
-            page = SITE.render_product_home(code, {key: value.replace(release["version"], version)
+            page = SITE.render_features(code, {key: value.replace(release["version"], version)
                                                    for key, value in release.items()})
             assert (label in page) == (version == "2.9.0")
             assert f'/releases/download/v{version}/VoxPlane-{version}-macos-arm64.dmg' in page

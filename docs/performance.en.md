@@ -6,6 +6,8 @@ A 1,000-slice CT folder occupied 525.17 MB and took 0.565 s to open the first 2D
 
 Measured on 17 December 2026 in Shanghai time, on a 10-core Apple M5 Mac with 32 GiB of memory and macOS 27.2.1. We used [VoxPlane development build 39821751](https://github.com/junforge-dev/voxplane/commit/398217512414d852d04e16b53d7d400204788c9b) and Isotome `4047dacb`. The viewing code is the same as in 2.14.0.
 
+We repeated 72 imports on the same Mac with a different display and system load. In the [2.14.0 release check](validation/voxplane-214-release.md), the first 2D image took 0.571 s from a folder and 0.812 s from a ZIP at 1,000 slices. At 3,600 slices it took 1.851 s and 2.776 s, respectively.
+
 ## Time from import to a ready image
 
 The app was running with an empty workspace. **Each cell gives median seconds (minimum–maximum) for six independent opens.** Timing began on submission of a file, folder or ZIP. The target view opened as soon as scanning finished. Each column includes scanning and, for ZIP, extraction. The columns are separate trials. MB and GB are decimal.

@@ -24,7 +24,7 @@ The Mac app is ad hoc signed and **not notarized by Apple**. macOS may block the
 ## Features
 
 - **Import and compare** — Drop in DICOM files or archives, query PACS over DICOMweb or DIMSE, and compare linked views. Supports Enhanced CT/MR and [full-frame HTJ2K](docs/compressed-dicom.md).
-- **Reconstruct and fuse** — Explore MPR, curved planar reformats, 3D volumes, 4D CT playback, PET/CT fusion and SUV measurements.
+- **Reconstruct and fuse** — Explore MPR, curved planar reformats, 3D volumes, 4D CT playback across phase series, PET/CT fusion and SUV measurements.
 - **Measure and segment** — Measure distances and angles, inspect ROI and VOI statistics and edit 3D masks. Local AI segmentation and radiomics tools are optional.
 - **Check image quality** — Analyze water phantoms, noise, MTF and FWHM. Review DICOM SR measurements and GSPS annotations.
 - **Save and export** — Resume a workspace, jump from results to source images, run CT batch statistics and export PDF, CSV, DICOM SEG or SR.

@@ -24,7 +24,7 @@ Mac 包采用临时签名，**未经 Apple 公证**，首次启动可能被拦�
 ## 主要功能
 
 - **导入与对比**　拖入 DICOM 或压缩包，通过 DICOMweb、DIMSE 查询 PACS。支持增强 CT/MR、[HTJ2K 完整帧](docs/compressed-dicom.md)、多窗联动和序列对比。
-- **重建与融合**　MPR、曲面重建 CPR、3D 体绘制、4D CT 播放、PET/CT 融合与 SUV 测量。
+- **重建与融合**　MPR、曲面重建 CPR、3D 体绘制、跨序列 4D CT 播放、PET/CT 融合与 SUV 测量。
 - **测量与分割**　标注长度和角度，统计 ROI、VOI，编辑三维轮廓。可另装本地 AI 分割及影像组学工具。
 - **质控与复核**　分析水模、噪声、MTF 和 FWHM，核对 DICOM SR 测量和 GSPS 标注。
 - **保存与导出**　恢复工作区，从结果跳回原图，批量统计 CT 区域，导出 PDF、CSV、DICOM SEG 或 SR。

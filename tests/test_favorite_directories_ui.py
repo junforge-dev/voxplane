@@ -55,6 +55,10 @@ def test_picker_and_manager_clicks_persist(qt_app, tmp_path, monkeypatch):
     try:
         button = picker.findChild(QObject, 'importFavoriteCurrent')
         wait_until(lambda: button.isEnabled())
+        button.setFocus(Qt.TabFocusReason)
+        picker._refresh_directory()
+        wait_until(lambda: not picker._loading)
+        assert picker.focusWidget() is button
         # Uncommitted address edits must not favorite the previous directory.
         picker.path_edit.setText(str(second))
         assert not button.isEnabled() and not favorites.items

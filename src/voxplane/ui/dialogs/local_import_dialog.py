@@ -717,13 +717,19 @@ class LocalImportDialog(QDialog):
             for index in self.view.selectionModel().selectedRows(0)
         ]
 
-    def navigate(self, directory, *, typed=False, restore_selection=(), accept_after=False):
+    def navigate(self, directory, *, typed=False, restore_selection=(), accept_after=False, restore_focus=None):
         self._navigation_id += 1
         request = self._navigation_id
         self._accept_navigation = request if accept_after else 0
         results = self._directory_results
         self._navigation_directory = directory
         self._typed_navigation = typed
+        self._refresh_focus = None
+        if restore_focus in (self.view, self.open_button, self.favorite_button):
+            # Disabling a focused control would move Enter to another action
+            # (Cancel, navigation or Manage favorites) while the scan runs.
+            self._refresh_focus = restore_focus
+            self.setFocus(Qt.OtherFocusReason)
         self._loading = True
         self._update_favorite_button()
         self.path_edit.setText(directory)
@@ -775,6 +781,7 @@ class LocalImportDialog(QDialog):
             if request != self._navigation_id:
                 continue
             self._loading = False
+            previous, self._refresh_focus = self._refresh_focus, None
             self._directory_feedback.stop()
             accept_after = self._accept_navigation == request
             self._accept_navigation = 0
@@ -783,6 +790,8 @@ class LocalImportDialog(QDialog):
             self.view.setEnabled(True)
             address_unchanged = self.path_edit.text() == self._navigation_directory
             if error:
+                if previous is not None and self.hasFocus():
+                    self.cancel_button.setFocus(Qt.OtherFocusReason)
                 if address_unchanged and not self._typed_navigation:
                     self.path_edit.setText(self._directory)
                 self.update_selection()
@@ -810,6 +819,13 @@ class LocalImportDialog(QDialog):
                     self.view.selectionModel().select(index, QItemSelectionModel.Select | QItemSelectionModel.Rows)
                     self.view.scrollTo(index)
             self.update_selection()
+            if previous is not None and self.hasFocus():
+                # Only restore the same action. Missing files must not turn
+                # "open selected" into "open this entire folder" on Enter.
+                if address_unchanged and previous.isEnabled() and set(self.selected_paths()) == set(selected):
+                    previous.setFocus(Qt.OtherFocusReason)
+                else:
+                    self.cancel_button.setFocus(Qt.OtherFocusReason)
             if self._typed_navigation and selected and set(self.selected_paths()) != set(selected):
                 if address_unchanged:
                     self.path_edit.setText(selected[0])
@@ -820,7 +836,8 @@ class LocalImportDialog(QDialog):
 
     def _refresh_directory(self):
         if self.isVisible() and not self._loading and self.path_edit.text() == self._directory:
-            self.navigate(self._directory, restore_selection=self.selected_paths())
+            self.navigate(self._directory, restore_selection=self.selected_paths(),
+                          restore_focus=self.focusWidget())
 
     def up(self):
         if self._directory:

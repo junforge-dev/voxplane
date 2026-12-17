@@ -394,9 +394,18 @@ def test_theme_choice_has_one_non_color_selection_mark(sidebar_scene):
     assert not warnings, warnings
 
 
+def _picker_directory(tmp_path):
+    # The picker watches its directory. Keep theme saves in the parent so
+    # they cannot trigger a rescan during a visual comparison.
+    images = tmp_path / "images"
+    images.mkdir()
+    (images / "slice.dcm").touch()
+    return str(images)
+
+
 def test_native_import_selection_has_a_visible_edge_when_path_has_focus(sidebar_scene, tmp_path):
     _, app, _, warnings = sidebar_scene
-    dialog = LocalImportDialog(str(tmp_path))
+    dialog = LocalImportDialog(_picker_directory(tmp_path))
     dialog.show()
     try:
         table = dialog.view
@@ -442,7 +451,7 @@ def test_native_dialog_actions_show_keyboard_focus_without_moving(sidebar_scene,
     from voxplane.ui.dialogs.workspace_exit_dialog import WorkspaceExitDialog
 
     _, app, _, warnings = sidebar_scene
-    picker = LocalImportDialog(str(tmp_path), favorites=app.panelController.favoriteDirectories)
+    picker = LocalImportDialog(_picker_directory(tmp_path), favorites=app.panelController.favoriteDirectories)
     exit_dialog = WorkspaceExitDialog(app.appearanceController)
     for dialog, cancel, actions in [
         (picker, picker.cancel_button, (picker.open_button, picker.manage_favorites)),

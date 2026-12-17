@@ -208,6 +208,71 @@ def test_picker_file_list_keys_confirm_mixed_selection_or_cancel(qt_app, tmp_pat
         delete(dialog)
 
 
+@pytest.mark.parametrize("target", ["open_button", "view"])
+def test_picker_directory_refresh_preserves_keyboard_target(qt_app, tmp_path, target):
+    image = tmp_path / "slice.dcm"
+    image.touch()
+    dialog = LocalImportDialog(str(tmp_path))
+    dialog.show()
+    try:
+        wait_until(dialog.open_button.isEnabled)
+        dialog.view.selectRow(dialog.model.index(str(image)).row())
+        control = getattr(dialog, target)
+        control.setFocus(Qt.TabFocusReason)
+        assert dialog.focusWidget() is control
+        dialog._refresh_directory()
+        assert not dialog.open_button.isEnabled()
+        assert dialog.focusWidget() is dialog
+        QTest.keyClick(dialog, Qt.Key_Return)
+        assert dialog.isVisible() and not dialog.paths
+        wait_until(lambda: not dialog._loading)
+        assert dialog.focusWidget() is control
+        assert dialog.selected_paths() == [str(image)]
+        QTest.keyClick(control, Qt.Key_Return)
+        assert dialog.result() == QDialog.Accepted and dialog.paths == [str(image)]
+    finally:
+        dialog.close()
+        delete(dialog)
+
+
+def test_picker_directory_refresh_respects_later_focus_change(qt_app, tmp_path):
+    dialog = LocalImportDialog(str(tmp_path))
+    dialog.show()
+    try:
+        wait_until(dialog.open_button.isEnabled)
+        dialog.open_button.setFocus(Qt.TabFocusReason)
+        dialog._refresh_directory()
+        dialog.cancel_button.setFocus(Qt.TabFocusReason)
+        wait_until(lambda: not dialog._loading)
+        assert dialog.focusWidget() is dialog.cancel_button
+        QTest.keyClick(dialog.cancel_button, Qt.Key_Return)
+        assert dialog.result() == QDialog.Rejected and not dialog.paths
+    finally:
+        dialog.close()
+        delete(dialog)
+
+
+def test_picker_refresh_does_not_retarget_open_to_folder_when_file_disappears(qt_app, tmp_path):
+    image = tmp_path / "slice.dcm"
+    image.touch()
+    dialog = LocalImportDialog(str(tmp_path))
+    dialog.show()
+    try:
+        wait_until(dialog.open_button.isEnabled)
+        dialog.view.selectRow(dialog.model.index(str(image)).row())
+        dialog.open_button.setFocus(Qt.TabFocusReason)
+        image.unlink()
+        dialog._refresh_directory()
+        wait_until(lambda: not dialog._loading)
+        assert not dialog.selected_paths()
+        assert dialog.focusWidget() is dialog.cancel_button
+        QTest.keyClick(dialog.focusWidget(), Qt.Key_Return)
+        assert dialog.result() == QDialog.Rejected and not dialog.paths
+    finally:
+        dialog.close()
+        delete(dialog)
+
+
 def test_picker_enter_activates_focused_cancel(qt_app, tmp_path):
     dialog = LocalImportDialog(str(tmp_path))
     dialog.show()

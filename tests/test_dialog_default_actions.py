@@ -18,6 +18,7 @@ from test_pacs_qml import scene
 from test_pet_fusion import paired_series
 from test_series_sidebar import sidebar_scene
 from test_tag_qml import click, find, type_text
+from qt_contrast import edge_contrast
 from qt_pointer import activate_window
 
 
@@ -244,6 +245,30 @@ def test_compare_default_requires_selection_and_opens_only_once(sidebar_scene):
     QTest.keyClick(window, Qt.Key_Enter)
     assert opened.count() == 1 and opened.at(0) == [first, partner]
     assert not compare.dialogOpen
+    assert not warnings, warnings
+
+
+def test_fusion_keyboard_focus_leaves_the_selected_series_unchanged(scene, paired_series, tmp_path):
+    window, app, warnings = scene
+    activate_window(window)
+    _, ct, pet = paired_series
+    prior = replace(pet, series_instance_uid="1.2.3.99", study_instance_uid="1.2.3.98")
+    snapshot = DicomFolderScanSnapshot(tmp_path, 3, 3, 0, [ct, pet, prior])
+    panel = app.panelController
+    panel.update_series_session(snapshot)
+    panel._update_series_record(snapshot)
+    panel.selectSeries(ct.series_instance_uid)
+    panel.requestFusionView()
+    candidate = find(window, "fusionCandidate-" + prior.series_instance_uid)
+    candidate.forceActiveFocus(Qt.TabFocusReason)
+    for theme in ("dark", "graphite", "light"):
+        app.settingsController.setValue("appearance", "theme", theme)
+        QTest.qWait(120)
+        assert panel.fusionPartnerUid == pet.series_instance_uid
+        assert candidate.property("visualFocus") and not candidate.property("highlighted")
+        assert edge_contrast(window, candidate) >= 3
+    QTest.keyClick(window, Qt.Key_Escape)
+    assert not panel.fusionDialogOpen
     assert not warnings, warnings
 
 

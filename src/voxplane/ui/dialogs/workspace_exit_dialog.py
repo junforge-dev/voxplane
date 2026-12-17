@@ -49,6 +49,9 @@ class WorkspaceExitDialog(QMessageBox):
             QLabel, QCheckBox { color: @textPrimary; background: transparent; }
             QLabel#qt_msgbox_informativelabel { color: @textSecondary; }
             QCheckBox { spacing: 8px; }
+            QCheckBox::indicator:unchecked { background: @controlBackground;
+                border: 1px solid @inputBorder; border-radius: 4px; }
+            QCheckBox::indicator:unchecked:hover { border-color: @focusBorder; }
             QPushButton { background: @controlBackground; color: @textPrimary;
                 border: 1px solid @controlBorder; border-radius: 4px; padding: 7px 14px; }
             QPushButton:hover { background: @controlHover; border-color: @controlHoverBorder; }
@@ -58,6 +61,7 @@ class WorkspaceExitDialog(QMessageBox):
                 color: @textOnPrimary; border-color: @primaryButtonBorder; }
             QPushButton#workspaceExitSave:hover { background: @primaryButtonHover; }
             QPushButton#workspaceExitSave:pressed { background: @primaryButtonPressed; }
+            QPushButton#workspaceExitSave:focus { border: 3px double @textOnPrimary; padding: 5px 12px; }
         """
         colors = self._appearance.colors
         for key in sorted(colors, key=len, reverse=True):

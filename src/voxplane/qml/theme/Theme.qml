@@ -7,6 +7,14 @@ QtObject {
     readonly property var palette: typeof appController !== "undefined" && appController?.appearanceController
         ? appController.appearanceController.colors : PaletteData.data.defaults
 
+    // Change text and surfaces in the same frame. Fade only interaction states.
+    property bool animateControls: true
+    onPaletteChanged: {
+        animateControls = false
+        Qt.callLater(resumeAnimations)
+    }
+    function resumeAnimations() { animateControls = true }
+
     // Brand colors: cold cyan is the main interaction color, while steel blue
     // is used for neutral secondary actions. Warm orange is intentionally rare.
     readonly property color primaryColor: palette.primaryColor ?? PaletteData.data.defaults.primaryColor
@@ -44,8 +52,15 @@ QtObject {
     readonly property color viewportActiveBorder: palette.viewportActiveBorder ?? PaletteData.data.defaults.viewportActiveBorder
     readonly property color viewportHoverBorder: palette.viewportHoverBorder ?? PaletteData.data.defaults.viewportHoverBorder
     readonly property color viewportBorder: palette.viewportBorder ?? PaletteData.data.defaults.viewportBorder
+    // These messages sit on a fixed dark canvas even in light mode.
+    readonly property color warningOnCanvas: palette.warningOnCanvas ?? PaletteData.data.defaults.warningOnCanvas
+    readonly property color dangerOnCanvas: palette.dangerOnCanvas ?? PaletteData.data.defaults.dangerOnCanvas
     readonly property color chartX: palette.chartX ?? PaletteData.data.defaults.chartX
     readonly property color chartY: palette.chartY ?? PaletteData.data.defaults.chartY
+    // MIP controls are on a panel, independent of the crosshairs on the image.
+    readonly property color axisAxialLabel: palette.axisAxialLabel ?? PaletteData.data.defaults.axisAxialLabel
+    readonly property color axisCoronalLabel: palette.axisCoronalLabel ?? PaletteData.data.defaults.axisCoronalLabel
+    readonly property color axisSagittalLabel: palette.axisSagittalLabel ?? PaletteData.data.defaults.axisSagittalLabel
 
     readonly property color panelBorder: palette.panelBorder ?? PaletteData.data.defaults.panelBorder
 
@@ -65,6 +80,9 @@ QtObject {
     readonly property color textSubtle: palette.textSubtle ?? PaletteData.data.defaults.textSubtle
     readonly property color textDisabled: palette.textDisabled ?? PaletteData.data.defaults.textDisabled
     readonly property color textOnPrimary: palette.textOnPrimary ?? PaletteData.data.defaults.textOnPrimary
+    // Text editing needs a stronger highlight than a selected list row.
+    readonly property color textSelectionBackground: palette.textSelectionBackground ?? PaletteData.data.defaults.textSelectionBackground
+    readonly property color textSelectionForeground: palette.textSelectionForeground ?? PaletteData.data.defaults.textSelectionForeground
     readonly property color overlayText: PaletteData.data.imaging.overlayText
     readonly property color overlayOutline: PaletteData.data.imaging.overlayOutline
 
@@ -195,6 +213,15 @@ QtObject {
     function drawingLineColor(settings, editing, completedOverride) {
         if (editing) return settings.editingColor ?? measurementSelected
         return completedOverride ?? settings.completedColor ?? measurementPrimary
+    }
+
+    // Use the higher-contrast ink on fixed swatches and 3D direction badges.
+    function contrastTextColor(fill) {
+        function linear(c) {
+            return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+        }
+        const luminance = 0.2126 * linear(fill.r) + 0.7152 * linear(fill.g) + 0.0722 * linear(fill.b)
+        return luminance + 0.05 > Math.sqrt(1.05 * 0.05) ? Qt.rgba(0, 0, 0, 1) : Qt.rgba(1, 1, 1, 1)
     }
 
     function drawingOutline(ink) {

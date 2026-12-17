@@ -45,11 +45,11 @@ ColumnLayout {
                 implicitHeight: 24
                 radius: 12
                 color: enabledSwitch.checked
-                    ? Theme.primaryStrong
+                    ? Theme.primaryButtonBackground
                     : Theme.controlBackground
                 border.color: enabledSwitch.checked
-                    ? Theme.primaryColor
-                    : Theme.borderStrong
+                    ? Theme.primaryButtonBorder
+                    : Theme.inputBorder
                 border.width: 1
 
                 Rectangle {
@@ -73,6 +73,14 @@ ColumnLayout {
                 }
             }
 
+            background: Rectangle {
+                anchors.fill: parent
+                anchors.margins: -3
+                radius: height / 2
+                color: "transparent"
+                border.width: enabledSwitch.visualFocus ? 2 : 0
+                border.color: Theme.focusBorder
+            }
             contentItem: Item {}
         }
     }
@@ -81,7 +89,6 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: 6
         enabled: mipPanel.projectionEnabled
-        opacity: enabled ? 1 : 0.45
 
         Repeater {
             model: [
@@ -107,9 +114,8 @@ ColumnLayout {
 
                 contentItem: Text {
                     text: modeButton.modelData.label
-                    color: modeButton.checked
-                        ? Theme.primaryColor
-                        : Theme.textSecondary
+                    color: !modeButton.enabled ? Theme.textDisabled
+                        : modeButton.checked ? Theme.primaryColor : Theme.textSecondary
                     font.pixelSize: 12
                     font.weight: modeButton.checked
                         ? Font.DemiBold
@@ -142,21 +148,9 @@ ColumnLayout {
 
     Repeater {
         model: [
-            {
-                plane: "axial",
-                label: qsTrId("plane.axial"),
-                color: Theme.axisAxial
-            },
-            {
-                plane: "coronal",
-                label: qsTrId("plane.coronal"),
-                color: Theme.axisCoronal
-            },
-            {
-                plane: "sagittal",
-                label: qsTrId("plane.sagittal"),
-                color: Theme.axisSagittal
-            }
+            { plane: "axial", label: qsTrId("plane.axial") },
+            { plane: "coronal", label: qsTrId("plane.coronal") },
+            { plane: "sagittal", label: qsTrId("plane.sagittal") }
         ]
 
         delegate: ColumnLayout {
@@ -167,7 +161,11 @@ ColumnLayout {
             Layout.preferredHeight: 104
             spacing: 8
             enabled: mipPanel.projectionEnabled
-            opacity: enabled ? 1 : 0.45
+            // Keep the delegate (including any pending edit) alive on theme changes.
+            readonly property color axisColor: !enabled ? Theme.textDisabled
+                : modelData.plane === "axial" ? Theme.axisAxialLabel
+                : modelData.plane === "coronal" ? Theme.axisCoronalLabel
+                : Theme.axisSagittalLabel
 
             RowLayout {
                 Layout.fillWidth: true
@@ -175,7 +173,7 @@ ColumnLayout {
                 Text {
                     Layout.fillWidth: true
                     text: axisSection.modelData.label
-                    color: axisSection.modelData.color
+                    color: axisSection.axisColor
                     font.pixelSize: 15
                     font.weight: Font.DemiBold
                     font.letterSpacing: 0.4
@@ -184,9 +182,10 @@ ColumnLayout {
                 Rectangle {
                     Layout.preferredWidth: 88
                     Layout.preferredHeight: 32
-                    color: "transparent"
-                    border.color: Theme.controlBorder
-                    border.width: 1
+                    color: thicknessInput.enabled ? Theme.controlBackground : Theme.controlDisabled
+                    border.color: !thicknessInput.enabled ? Theme.controlBorder
+                        : thicknessInput.activeFocus ? Theme.focusBorder : Theme.inputBorder
+                    border.width: thicknessInput.activeFocus ? 2 : 1
                     radius: 16
 
                     Components.AppNumberField {
@@ -206,8 +205,8 @@ ColumnLayout {
                         anchors.right: parent.right
                         anchors.rightMargin: 10
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "MM"
-                        color: Theme.textMuted
+                        text: "mm"
+                        color: axisSection.enabled ? Theme.textMuted : Theme.textDisabled
                         font.pixelSize: 10
                         font.weight: Font.DemiBold
                         font.letterSpacing: 1
@@ -215,8 +214,9 @@ ColumnLayout {
                 }
             }
 
-            Basic.Slider {
+            Components.AppSlider {
                 id: thicknessSlider
+                accentColor: axisSection.axisColor
                 objectName: "mipThickness-" + axisSection.modelData.plane
 
                 Layout.fillWidth: true
@@ -252,7 +252,7 @@ ColumnLayout {
                         anchors.fill: parent
                         radius: 3.5
                         color: "transparent"
-                        border.color: Theme.borderStrong
+                        border.color: thicknessSlider.enabled ? Theme.sliderTrack : Theme.controlBorder
                         border.width: 1
                     }
 
@@ -260,33 +260,7 @@ ColumnLayout {
                         width: thicknessSlider.visualPosition * parent.width
                         height: parent.height
                         radius: 3.5
-                        color: axisSection.modelData.color
-                        opacity: mipPanel.toolController
-                            && mipPanel.toolController.mprProjectionEnabled
-                            ? 0.9
-                            : 0.55
-                    }
-                }
-
-                handle: Rectangle {
-                    x: thicknessSlider.leftPadding
-                        + thicknessSlider.visualPosition
-                        * (thicknessSlider.availableWidth - width)
-                    y: thicknessSlider.topPadding
-                        + thicknessSlider.availableHeight / 2 - height / 2
-                    implicitWidth: 16
-                    implicitHeight: 16
-                    radius: 8
-                    color: axisSection.modelData.color
-                    border.color: Theme.textOnPrimary
-                    border.width: 2
-
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: 3
-                        height: 3
-                        radius: 1.5
-                        color: Theme.textOnPrimary
+                        color: axisSection.axisColor
                     }
                 }
             }
@@ -297,13 +271,13 @@ ColumnLayout {
                 Text {
                     Layout.fillWidth: true
                     text: "0 mm"
-                    color: Theme.textSubtle
+                    color: axisSection.enabled ? Theme.textSubtle : Theme.textDisabled
                     font.pixelSize: 10
                 }
 
                 Text {
                     text: "100 mm"
-                    color: Theme.textSubtle
+                    color: axisSection.enabled ? Theme.textSubtle : Theme.textDisabled
                     font.pixelSize: 10
                 }
             }

@@ -15,8 +15,8 @@ Basic.TextField {
     placeholderTextColor: Theme.textSubtle
     font.pixelSize: Theme.bodyFontSize
     selectByMouse: true
-    selectionColor: Theme.selectionBackground
-    selectedTextColor: Theme.textPrimary
+    selectionColor: Theme.textSelectionBackground
+    selectedTextColor: Theme.textSelectionForeground
     background: Rectangle {
         radius: Theme.controlRadius
         color: control.enabled ? Theme.controlBackground : Theme.controlDisabled

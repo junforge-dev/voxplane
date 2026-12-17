@@ -66,7 +66,7 @@ Components.AppDialog {
             anchors.centerIn: parent
             visible: thumbnail.status !== Image.Ready
             text: qsTrId("text.0660")
-            color: Theme.textSubtle
+            color: Theme.overlayMuted
             font.pixelSize: 10
         }
     }
@@ -174,7 +174,8 @@ Components.AppDialog {
                 background: Rectangle {
                     color: candidate.highlighted ? Theme.selectionBackground
                         : candidate.hovered ? Theme.controlHover : Theme.cardBackground
-                    border.color: candidate.highlighted ? Theme.selectionBorder : Theme.borderSubtle
+                    border.color: candidate.visualFocus ? Theme.focusBorder
+                        : candidate.highlighted ? Theme.selectionBorder : Theme.borderSubtle
                     border.width: candidate.visualFocus ? 2 : 1
                     radius: 6
                 }

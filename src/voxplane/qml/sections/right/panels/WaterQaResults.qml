@@ -266,6 +266,8 @@ ColumnLayout {
                 contentItem: TextInput {
                     text: number.textFromValue(number.value, number.locale)
                     color: number.enabled ? Theme.textPrimary : Theme.textDisabled
+                    selectionColor: Theme.textSelectionBackground
+                    selectedTextColor: Theme.textSelectionForeground
                     font.pixelSize: 12
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter

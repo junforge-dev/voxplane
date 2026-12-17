@@ -69,19 +69,14 @@ RowLayout {
                     Repeater {
                         id: swatches
                         model: root.swatchColors
-                        delegate: Components.AppButton {
-                            id: swatch
+                        delegate: Components.AppColorSwatch {
                             required property string modelData
                             objectName: "colorChoice-" + root.settingName + "-" + modelData.slice(1)
-                            hintText: Accessible.name
                             Layout.preferredWidth: 40; Layout.preferredHeight: 30
                             Accessible.name: root.title + " " + modelData
+                            swatchColor: modelData
+                            checked: root.value.toLowerCase() === modelData
                             onClicked: { root.edited(modelData); palette.close() }
-                            background: Rectangle {
-                                radius: 3; color: swatch.modelData
-                                border.width: swatch.visualFocus || root.value === swatch.modelData ? 2 : 1
-                                border.color: swatch.visualFocus || root.value === swatch.modelData ? Theme.focusBorder : Theme.borderStrong
-                            }
                         }
                     }
                 }

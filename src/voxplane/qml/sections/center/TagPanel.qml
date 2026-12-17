@@ -62,10 +62,6 @@ Rectangle {
     }
 
     component Field: Components.AppTextField {
-        color: Theme.textPrimary
-        placeholderTextColor: Theme.textSubtle
-        selectionColor: Theme.selectionBackground
-        selectedTextColor: Theme.textPrimary
         font.pixelSize: 13
         implicitHeight: 36
         leftPadding: 10
@@ -511,8 +507,8 @@ Rectangle {
                 selectByMouse: true
                 wrapMode: TextEdit.WrapAnywhere
                 color: Theme.textPrimary
-                selectionColor: Theme.selectionBackground
-                selectedTextColor: Theme.textPrimary
+                selectionColor: Theme.textSelectionBackground
+                selectedTextColor: Theme.textSelectionForeground
                 font.family: panel.fixedFamily
                 font.pixelSize: 13
                 background: null

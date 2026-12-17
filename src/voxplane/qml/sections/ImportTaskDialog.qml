@@ -122,6 +122,8 @@ Basic.Dialog {
                 text: dialog.controller.statusMessage
                 textFormat: TextEdit.PlainText
                 color: Theme.textPrimary
+                selectionColor: Theme.textSelectionBackground
+                selectedTextColor: Theme.textSelectionForeground
                 font.pixelSize: 13
                 wrapMode: TextEdit.Wrap
             }

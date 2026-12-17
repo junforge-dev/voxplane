@@ -5,17 +5,18 @@ import os
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QPointF, Qt
-from PySide6.QtGui import QPalette
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtQml import QQmlProperty
 
 from voxplane.ui.theme_palette import palette_for
 from voxplane.ui.controller.settings_controller import SettingsController
 from voxplane.ui.dialogs.local_import_dialog import LocalImportDialog
+from qt_contrast import contrast, edge_contrast
 from qt_pointer import move_pointer
 from test_dicom_tags import qt_app, wait_until
 from test_series_sidebar import sidebar_scene
-from test_tag_qml import click, find, settled_point
+from test_tag_qml import click, descendants, find, settled_point
 from test_workspace_persistence import draw_length
 
 
@@ -211,4 +212,291 @@ def test_manual_figure_repaints_on_live_theme_switch(sidebar_scene, tmp_path):
         scale = image.width() / window.width()
         assert image.pixelColor(round(point.x()*scale), round(point.y()*scale)).name() == palette_for(theme)['diagramBackground']
         capture(window, theme + '-manual', tmp_path)
+    assert not warnings, warnings
+
+
+def test_selection_is_visible_in_text_fields_and_native_dialogs(sidebar_scene, qt_app, tmp_path):
+    window, app, _, warnings = sidebar_scene
+    field = find(window, 'sidebarPatientSearch')
+    field.setProperty('text', 'CT 123')
+    field.select(3, 6)
+    dialog = LocalImportDialog(str(tmp_path))
+    dialog.show()
+    try:
+        for theme in ('graphite', 'light', 'dark'):
+            app.settingsController.setValue('appearance', 'theme', theme)
+            QTest.qWait(120)
+            assert field.property('selectedText') == '123'
+            palette = dialog.path_edit.palette()
+            for background, highlight, text in (
+                (field.property('background').property('color'), field.property('selectionColor'),
+                 field.property('selectedTextColor')),
+                (palette.color(QPalette.Base), palette.color(QPalette.Highlight),
+                 palette.color(QPalette.HighlightedText)),
+            ):
+                assert contrast(background, highlight) >= 3, (theme, background, highlight)
+                assert contrast(text, highlight) >= 4.5, (theme, text, highlight)
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+    assert not warnings, warnings
+
+
+def test_mip_axes_and_values_are_readable_in_enabled_and_disabled_states(sidebar_scene):
+    window, app, records, warnings = sidebar_scene
+    ws = app.workspaceController
+    ws.createTab(records[0].series_instance_uid, 'CT', 'mpr')
+    wait_until(lambda: ws.activeLoadState.status == 'ready')
+    click(window, find(window, 'primaryTool-mip'))
+    toggle = find(window, 'mipEnabledSwitch')
+    for enabled in (True, False):
+        if toggle.property('checked') != enabled:
+            click(window, toggle)
+        assert ws.activeTab.toolController.mprProjectionEnabled == enabled
+        for theme in ('light', 'graphite', 'dark'):
+            app.settingsController.setValue('appearance', 'theme', theme)
+            QTest.qWait(120)
+            panel = QColor(palette_for(theme)['panelBackgroundSoft'])
+            for axis in ('axial', 'coronal', 'sagittal'):
+                field = find(window, 'mipThicknessInput-' + axis)
+                row = field.parentItem().parentItem()
+                title = next(child for child in row.childItems() if child.property('text'))
+                assert field.isEnabled() == enabled
+                for item, surface in ((field, field.parentItem().property('color')), (title, panel)):
+                    ink = item.property('color')
+                    opacity = ink.alphaF()
+                    ancestor = item
+                    while ancestor:
+                        opacity *= ancestor.opacity()
+                        ancestor = ancestor.parentItem()
+                    effective = QColor.fromRgbF(*(a * opacity + b * (1 - opacity)
+                                                  for a, b in zip(ink.getRgbF()[:3], surface.getRgbF()[:3])))
+                    assert contrast(effective, surface) >= (4.5 if enabled else 3), (theme, axis, enabled)
+    assert not warnings, warnings
+
+
+def test_live_theme_change_preserves_mip_draft_and_selection(sidebar_scene):
+    window, app, records, warnings = sidebar_scene
+    ws = app.workspaceController
+    ws.createTab(records[0].series_instance_uid, 'CT', 'mpr')
+    wait_until(lambda: ws.activeLoadState.status == 'ready')
+    click(window, find(window, 'primaryTool-mip'))
+    tools = ws.activeTab.toolController
+    if not tools.mprProjectionEnabled:
+        click(window, find(window, 'mipEnabledSwitch'))
+    original = tools.mprThicknesses['axial']
+    field = find(window, 'mipThicknessInput-axial')
+    field.forceActiveFocus(Qt.TabFocusReason)
+    field.selectAll()
+    QTest.keyClick(window, Qt.Key_6)
+    QTest.keyClick(window, Qt.Key_7)
+    field.select(1, 2)
+    assert field.property('text') == '67'
+    for theme in ('light', 'graphite', 'dark'):
+        app.settingsController.setValue('appearance', 'theme', theme)
+        QTest.qWait(120)
+        current = find(window, 'mipThicknessInput-axial')
+        assert current.hasActiveFocus()
+        assert current.property('selectedText') == '7'
+        assert current.property('text') == '67'
+        assert tools.mprThicknesses['axial'] == original
+    QTest.keyClick(window, Qt.Key_Return)
+    assert tools.mprThicknesses['axial'] == 67
+    assert not warnings, warnings
+
+
+def test_light_theme_empty_cell_hint_is_visible_on_the_image_canvas(sidebar_scene):
+    window, app, records, warnings = sidebar_scene
+    app.settingsController.setValue('appearance', 'theme', 'light')
+    ws = app.workspaceController
+    ws.createTab(records[0].series_instance_uid, 'CT', '2d')
+    wait_until(lambda: ws.activeLoadState.status == 'ready')
+    ws.activeTab.twoDLayout.setLayout('1x2')
+    canvas = find(window, 'viewportFrame-empty').parentItem()
+    hint = next(item for item in canvas.childItems() if item.isVisible() and item.property('text'))
+    assert contrast(hint.property('color'), hint.parentItem().property('color')) >= 4.5
+    assert not warnings, warnings
+
+
+def test_keyboard_focus_is_visible_inside_a_light_primary_button(sidebar_scene):
+    window, app, records, warnings = sidebar_scene
+    app.settingsController.setValue('appearance', 'theme', 'light')
+    app.panelController.selectSeries(records[0].series_instance_uid)
+    primary = find(window, 'homeOpenSelected')
+    primary.forceActiveFocus(Qt.TabFocusReason)
+    QTest.qWait(150)
+    assert primary.property('visualFocus')
+    assert edge_contrast(window, primary) >= 3
+    assert not warnings, warnings
+
+
+def test_keyboard_highlight_distinguishes_next_option_from_current_choice(sidebar_scene):
+    window, app, _, warnings = sidebar_scene
+    app.settingsController.setValue('appearance', 'theme', 'light')
+    click(window, find(window, 'sidebarSettings'))
+    click(window, find(window, 'settingsCategory-appearance'))
+    combo = find(window, 'interfaceSize')
+    click(window, combo)
+    QTest.keyClick(window, Qt.Key_Down)
+    QTest.qWait(120)
+    assert combo.property('highlightedIndex') != combo.property('currentIndex')
+    option = next(item for item in descendants(window.contentItem()) if item.isVisible()
+                  and item.property('highlighted') and item.property('index') == combo.property('highlightedIndex'))
+    assert edge_contrast(window, option) >= 3
+    QTest.keyClick(window, Qt.Key_Escape)
+    assert not warnings, warnings
+
+
+def test_slice_slider_has_visible_track_fill_and_keyboard_focus(sidebar_scene):
+    window, app, records, warnings = sidebar_scene
+    ws = app.workspaceController
+    ws.createTab(records[0].series_instance_uid, 'CT', '2d')
+    wait_until(lambda: ws.activeLoadState.status == 'ready')
+    slider = find(window, 'sliceControl')
+    slider.forceActiveFocus(Qt.TabFocusReason)
+    for theme in ('light', 'dark', 'graphite'):
+        app.settingsController.setValue('appearance', 'theme', theme)
+        QTest.qWait(120)
+        assert slider.hasActiveFocus()
+        track = slider.property('background')
+        fill = track.childItems()[0]
+        assert contrast(track.property('color'), palette_for(theme)['panelBackground']) >= 3
+        assert contrast(track.property('color'), fill.property('color')) >= 3
+    assert not warnings, warnings
+
+
+def test_switching_theme_does_not_flash_inverted_button_text(sidebar_scene):
+    window, app, _, warnings = sidebar_scene
+    button = find(window, 'sidebarCtBatch')
+    caption = next(c for c in descendants(button) if c.isVisible() and c.property('text'))
+    QTest.qWait(150)
+    for theme in ('light', 'graphite', 'light', 'dark'):
+        app.settingsController.setValue('appearance', 'theme', theme)
+        for ms in (4, 24, 32, 55):
+            QTest.qWait(ms)
+            background = button.property('background').property('color')
+            assert contrast(caption.property('color'), background) >= 4.5, (theme, ms)
+    assert not warnings, warnings
+
+
+def test_theme_choice_has_one_non_color_selection_mark(sidebar_scene):
+    window, app, _, warnings = sidebar_scene
+    click(window, find(window, 'sidebarSettings'))
+    click(window, find(window, 'settingsCategory-appearance'))
+    keys = ('dark', 'graphite', 'light', 'system')
+    choices = {key: find(window, 'themeChoice-' + key) for key in keys}
+    for theme in keys:
+        app.settingsController.setValue('appearance', 'theme', theme)
+        QTest.qWait(120)
+        marked = [key for key, choice in choices.items() if any(
+            i.isVisible() and i.property('iconName') == 'check' for i in descendants(choice))]
+        assert marked == [theme]
+    assert not warnings, warnings
+
+
+def test_native_import_selection_has_a_visible_edge_when_path_has_focus(sidebar_scene, tmp_path):
+    _, app, _, warnings = sidebar_scene
+    dialog = LocalImportDialog(str(tmp_path))
+    dialog.show()
+    try:
+        table = dialog.view
+        wait_until(lambda: not dialog._loading and table.model().rowCount() > 0)
+        table.selectRow(0)
+        dialog.path_edit.setFocus()
+        for theme in ('dark', 'graphite', 'light'):
+            app.settingsController.setValue('appearance', 'theme', theme)
+            QTest.qWait(80)
+            assert table.selectionModel().isRowSelected(0)
+            rect = table.visualRect(table.model().index(0, 0))
+            frame = table.viewport().grab().toImage()
+            scale = frame.devicePixelRatio()
+            x, y = round(rect.left() * scale), round(rect.center().y() * scale)
+            surface = palette_for(theme)['controlBackground']
+            assert max(contrast(frame.pixelColor(x + dx, y), surface)
+                       for dx in range(round(3 * scale))) >= 3, theme
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+    assert not warnings, warnings
+
+
+def test_settings_captions_use_contrast_from_the_preview_not_the_page(sidebar_scene):
+    window, app, _, warnings = sidebar_scene
+    app.settingsController.setValue('appearance', 'theme', 'light')
+    click(window, find(window, 'sidebarSettings'))
+    canvas = QColor(palette_for('light')['canvasBackground'])
+    for category in ('crosshair', 'measurement'):
+        app.settingsController.selectCategory(category)
+        find(window, 'crosshairPreview-axial' if category == 'crosshair' else 'measurementStylePreview')
+        preview = find(window, 'settingsPreviewColumn')
+        labels = [item for item in descendants(preview)
+                  if item.isVisible() and item.property('text') and item.parentItem().property('color') == canvas]
+        assert labels
+        for label in labels:
+            assert contrast(label.property('color'), canvas) >= 4.5, label.property('text')
+    assert not warnings, warnings
+
+
+def test_native_dialog_actions_show_keyboard_focus_without_moving(sidebar_scene, tmp_path):
+    from PySide6.QtWidgets import QMessageBox
+    from voxplane.ui.dialogs.workspace_exit_dialog import WorkspaceExitDialog
+
+    _, app, _, warnings = sidebar_scene
+    picker = LocalImportDialog(str(tmp_path), favorites=app.panelController.favoriteDirectories)
+    exit_dialog = WorkspaceExitDialog(app.appearanceController)
+    for dialog, cancel, actions in [
+        (picker, picker.cancel_button, (picker.open_button, picker.manage_favorites)),
+        (exit_dialog, exit_dialog.button(QMessageBox.Cancel), (exit_dialog.button(QMessageBox.Save),)),
+    ]:
+        dialog.show()
+        try:
+            wait_until(lambda: all(x.isVisible() and x.isEnabled() for x in actions))
+            for theme in ('dark', 'graphite', 'light'):
+                app.settingsController.setValue('appearance', 'theme', theme)
+                for button in actions:
+                    cancel.setFocus(Qt.TabFocusReason)
+                    QTest.qWait(60)
+                    before = button.grab().toImage()
+                    rect = button.geometry()
+                    button.setFocus(Qt.TabFocusReason)
+                    QTest.qWait(60)
+                    assert dialog.focusWidget() is button
+                    assert rect == button.geometry()
+                    after = button.grab().toImage()
+                    y = after.height() // 2
+                    delta = max(contrast(before.pixelColor(x, y), after.pixelColor(x, y))
+                                for x in range(round(4 * after.devicePixelRatio())))
+                    assert delta >= 3, (theme, button.objectName(), delta)
+        finally:
+            dialog.close()
+            dialog.deleteLater()
+    assert not warnings, warnings
+
+
+def test_manual_context_menu_matches_each_theme(sidebar_scene):
+    window, app, _, warnings = sidebar_scene
+    app.workspaceController.openManual('voi')
+    title = find(window, 'manualChapterTitle')
+    for theme in ('graphite', 'light', 'dark'):
+        app.settingsController.setValue('appearance', 'theme', theme)
+        QTest.qWait(150)
+        title.select(0, 2)
+        point = title.mapToScene(QPointF(40, title.height() / 2)).toPoint()
+        QTest.mouseClick(window, Qt.RightButton, Qt.NoModifier, point)
+        QTest.qWait(120)
+        QTest.keyClick(window, Qt.Key_Down)
+        QTest.qWait(90)
+        try:
+            actions = [find(window, name) for name in ('selectionCopy', 'selectionAll')]
+            frame = window.grabWindow()
+            for option in actions:
+                label = option.property('contentItem')
+                assert option.isEnabled()
+                pos = option.mapToScene(QPointF(option.width() - 12, option.height() / 2))
+                surface = frame.pixelColor((pos * frame.devicePixelRatio()).toPoint())
+                assert contrast(label.property('color'), surface) >= 4.5, (theme, option.property('text'))
+        finally:
+            QTest.keyClick(window, Qt.Key_Escape)
+            QTest.qWait(100)
+        assert title.property('selectedText') == title.property('text')[:2]
     assert not warnings, warnings

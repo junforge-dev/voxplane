@@ -121,7 +121,7 @@ Item {
         TapHandler { onTapped: root.selectSlice(Math.max(0, root.sliceCount - 1)) }
     }
 
-    Basic.Slider {
+    Components.AppSlider {
         id: sliceControl
         objectName: "sliceControl"
         Accessible.onIncreaseAction: root.selectSlice(Math.min(root.sliceCount - 1, root.sliceNumber))
@@ -135,6 +135,7 @@ Item {
         anchors.right: parent.right
         anchors.topMargin: 4
         anchors.bottomMargin: 4
+        padding: 6
         leftPadding: 7
         rightPadding: 7
 
@@ -173,46 +174,6 @@ Item {
                 + " / " + (root.viewportController
                     ? root.viewportController.sliceCount
                     : 0)
-        }
-
-        background: Rectangle {
-            x: sliceControl.leftPadding
-                + (sliceControl.availableWidth - width) / 2
-            y: sliceControl.topPadding
-            width: 4
-            height: sliceControl.availableHeight
-            radius: 2
-            color: Theme.controlBackground
-            border.width: 1
-            border.color: Theme.controlBorder
-
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: sliceControl.position
-                    * parent.height
-                radius: parent.radius
-                color: Theme.primaryStrong
-            }
-        }
-
-        handle: Rectangle {
-            x: sliceControl.leftPadding
-                + (sliceControl.availableWidth - width) / 2
-            y: sliceControl.topPadding
-                + sliceControl.visualPosition
-                    * (sliceControl.availableHeight - height)
-            implicitWidth: 14
-            implicitHeight: 14
-            radius: width / 2
-            color: sliceControl.pressed
-                ? Theme.primaryPressed
-                : sliceControl.hovered
-                    ? Theme.primaryHover
-                    : Theme.primaryColor
-            border.width: 1
-            border.color: Theme.textOnPrimary
         }
     }
 }

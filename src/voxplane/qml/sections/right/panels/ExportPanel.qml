@@ -136,11 +136,7 @@ ColumnLayout {
             objectName: "exportPng"
             Layout.fillWidth: true
             text: qsTrId("screenshot.export")
-            normalColor: Theme.primaryButtonBackground
-            hoverColor: Theme.primaryButtonHover
-            pressedColor: Theme.primaryButtonPressed
-            disabledColor: Theme.primaryButtonDisabled
-            textColor: Theme.textOnPrimary
+            actionRole: "primary"
             compact: true
             enabled: root.exportController?.canExportPng ?? false
             onClicked: root.exportController.previewScreenshot(root.exportItem, root.tabExportItem, root.screenshotDraft)

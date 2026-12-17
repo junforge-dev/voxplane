@@ -145,6 +145,8 @@ Basic.TabBar {
         }
         background: Rectangle {
             radius: 4
+            border.width: menuItem.enabled && menuItem.highlighted ? 1 : 0
+            border.color: Theme.selectionBorder
             color: menuItem.highlighted && menuItem.enabled ? Theme.controlHover : "transparent"
         }
     }
@@ -506,7 +508,7 @@ Basic.TabBar {
                     color: Theme.activeIndicator
                 }
                 border.color: tabButton.activeFocus ? Theme.focusBorder : visualBorderColor
-                border.width: 1
+                border.width: tabButton.visualFocus ? 2 : 1
             }
         }
     }

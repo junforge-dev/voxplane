@@ -25,6 +25,7 @@ def apply_import_dialog_theme(widget):
         QLineEdit:focus, QTableView:focus { border-color: @focusBorder; }
         QTableView::item { height: 28px; }
         QTableView::item:selected { background: @selectionBackground; color: @textPrimary; }
+        QTableView::item:selected:first { border-left: 3px solid @activeIndicator; }
         QListWidget#importFavorites { background: transparent; border: none; }
         QListWidget#importFavorites::item { background: transparent; color: @textPrimary;
             border: 1px solid transparent; border-radius: 4px; padding: 3px 25px 3px 5px; }
@@ -38,8 +39,8 @@ def apply_import_dialog_theme(widget):
         QListWidget#importRecentPaths { background: transparent; border: none; outline: none; }
         QMenu { background: @panelBackground; color: @textPrimary;
             border: 1px solid @inputBorder; padding: 4px; }
-        QMenu::item { padding: 7px 16px; border-radius: 4px; }
-        QMenu::item:selected { background: @selectionBackground; }
+        QMenu::item { padding: 6px 15px; border: 1px solid transparent; border-radius: 4px; }
+        QMenu::item:selected { background: @selectionBackground; color: @textPrimary; border-color: @selectionBorder; }
         QHeaderView { background: @panelBackgroundStrong; }
         QHeaderView::section { background: @panelBackgroundStrong; color: @textSecondary;
             padding: 6px; border: none; }
@@ -56,12 +57,14 @@ def apply_import_dialog_theme(widget):
         QPushButton#importRecentClearAll:focus { border-color: @focusBorder; }
         QPushButton#importManageFavorites { background: transparent; border-color: transparent; padding: 4px 6px; }
         QPushButton#importManageFavorites:hover { background: @controlHover; }
+        QPushButton#importManageFavorites:focus { border-color: @focusBorder; }
         QPushButton#importFavoriteRemove, QPushButton#importRecentRowClear { background: transparent; border: none; padding: 0; font-size: 16px; }
         QPushButton#importFavoriteRemove:hover, QPushButton#importRecentRowClear:hover { background: @controlHover; }
         QPushButton#importFavoriteRemove:focus, QPushButton#importRecentRowClear:focus { border: 1px solid @focusBorder; }
         QPushButton#importOpen { background: @primaryButtonBackground; color: @textOnPrimary; border-color: @primaryButtonBorder; }
         QPushButton#importOpen:hover { background: @primaryButtonHover; }
         QPushButton#importOpen:pressed { background: @primaryButtonPressed; }
+        QPushButton#importOpen:focus { border: 3px double @textOnPrimary; padding: 5px 10px; }
         QPushButton#importOpen:disabled { background: @primaryButtonDisabled; color: @textDisabled; }
     """
     for key in sorted(colors, key=len, reverse=True): style = style.replace('@' + key, colors[key])

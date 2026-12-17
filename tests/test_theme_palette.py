@@ -11,6 +11,7 @@ from PySide6.QtQuick import QQuickWindow  # Register Qt Quick before creating/de
 from shiboken6 import delete
 
 from voxplane.ui.theme_palette import palette_for
+from qt_contrast import contrast
 from test_dicom_tags import qt_app
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,39 +69,62 @@ def test_neutral_theme_surfaces_are_gray_and_image_roles_stay_identical():
     assert {key: neutral[key] for key in imaging} == imaging
 
 
-def lightness(hex_color):
-    c = QColor(hex_color)
-    def linear(v):
-        return v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
-    return .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF()) + .05
+def _check_pairs(colors, theme, groups):
+    for inks, backgrounds, threshold in groups:
+        for ink in inks:
+            for background in backgrounds:
+                ratio = contrast(colors[ink], colors[background])
+                assert ratio >= threshold, (theme, ink, background, ratio)
+
+
+PANELS = ('panelBackground', 'panelBackgroundStrong', 'cardBackground', 'controlBackground')
+SELECTIONS = ('selectionBackground', 'selectionHover', 'selectionPressed')
+THEMES = ('light', 'graphite', 'dark')
 
 
 def test_reader_text_actions_and_focus_contrast_in_each_theme():
-    surfaces = ('panelBackground', 'panelBackgroundStrong', 'cardBackground', 'controlBackground')
-    for theme in ('light', 'graphite', 'dark'):
-        palette = palette_for(theme)
+    extra = ('elevatedBackground', 'panelBackgroundSoft', 'cardBackgroundHover')
+    surfaces = PANELS + SELECTIONS + ('controlHover',)
+    for theme in THEMES:
         groups = [
-            (('inputBorder', 'focusBorder'), surfaces, 3),
             (('textPrimary', 'textSecondary', 'textMuted', 'textSubtle', 'primaryColor', 'dangerColor'),
-             surfaces + ('selectionBackground', 'selectionHover', 'controlHover'), 4.5),
+             surfaces + extra + ('controlPressed',), 4.5),
             (('textOnPrimary',), ('primaryButtonBackground', 'primaryButtonHover', 'primaryButtonPressed'), 4.5),
             (('dangerColor',), ('dangerSurface', 'dangerButtonHover', 'dangerButtonPressed'), 4.5),
+            (('resetActionColor',), ('resetActionSurface', 'resetActionHover', 'resetActionPressed'), 4.5),
+            (('chartX', 'chartY'), PANELS + ('elevatedBackground',), 4.5),
+            (('iconDefault', 'iconActive', 'iconHover', 'focusBorder'), surfaces, 3),
+            (('inputBorder',), PANELS + ('elevatedBackground',), 3),
+            (('textSelectionBackground',), PANELS + ('elevatedBackground',), 3),
+            (('textSelectionForeground',), ('textSelectionBackground',), 4.5),
         ]
-        for inks, backgrounds, threshold in groups:
-            for a in inks:
-                for b in backgrounds:
-                    low, high = sorted(lightness(palette[role]) for role in (a, b))
-                    assert high / low >= threshold, (theme, a, b, high / low)
+        for status in ('info', 'success', 'danger', 'warning'):
+            groups.append(((status + 'Color',), PANELS + (status + 'Surface',), 4.5))
+        _check_pairs(palette_for(theme), theme, groups)
 
 
 def test_control_boundaries_and_progress_contrast_on_panel_and_card():
-
-    for theme in ('light', 'graphite', 'dark'):
-        palette = palette_for(theme)
-        pairs = [('progressTrack', 'cardBackground'), ('progressTrack', 'panelBackground'),
-                 ('progressTrack', 'progressFill')]
+    for theme in THEMES:
+        groups = [
+            (('progressTrack',), ('cardBackground', 'panelBackground', 'progressFill'), 3),
+            (('sliderTrack',), PANELS + ('progressFill',), 3),
+            (('controlHoverBorder',), ('controlBackground', 'controlHover'), 3),
+            (('selectionBorder',), PANELS + SELECTIONS, 3),
+            (('tabSelectedBorder',), ('workspaceBackground', 'selectionBackground'), 3),
+            # Disabled numbers and labels still convey the current setting.
+            (('textDisabled', 'iconDisabled'), PANELS + ('controlDisabled',), 3),
+            (('textDisabled',), ('primaryButtonDisabled',), 3),
+        ]
         if theme == 'light':
-            pairs.extend([('neutralButtonOutline', 'panelBackground'), ('neutralButtonOutline', 'cardBackground')])
-        for a, b in pairs:
-            low, high = sorted(lightness(palette[role]) for role in (a, b))
-            assert high / low >= 3, (theme, a, b)
+            groups.append((('neutralButtonOutline',), ('panelBackground', 'cardBackground'), 3))
+        _check_pairs(palette_for(theme), theme, groups)
+
+
+def test_fixed_canvases_and_theme_panels_use_separate_ink():
+    for theme in THEMES:
+        _check_pairs(palette_for(theme), theme, [
+            (('axisAxialLabel', 'axisCoronalLabel', 'axisSagittalLabel'), ('panelBackgroundSoft',), 4.5),
+            (('overlayMuted', 'warningOnCanvas', 'dangerOnCanvas'), ('canvasBackground',), 4.5),
+            (('diagramPrimary', 'diagramAccent', 'diagramMuted'), ('diagramBackground',), 3),
+            (('diagramText',), ('diagramBackground', 'diagramFill', 'diagramVolume', 'diagramBand'), 4.5),
+        ])

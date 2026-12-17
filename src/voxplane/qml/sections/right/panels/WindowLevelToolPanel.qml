@@ -255,12 +255,7 @@ ColumnLayout {
                 Components.AppButton {
                     objectName: "applyWindowValues"
                     Layout.preferredWidth: 1
-                    normalColor: Theme.primaryButtonBackground
-                    hoverColor: Theme.primaryButtonHover
-                    pressedColor: Theme.primaryButtonPressed
-                    disabledColor: Theme.primaryButtonDisabled
-                    textColor: Theme.textOnPrimary
-                    fontWeight: Font.DemiBold
+                    actionRole: "primary"
                     text: qsTrId("text.1090")
                     compact: true
                     Layout.fillWidth: true

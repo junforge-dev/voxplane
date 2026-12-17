@@ -120,9 +120,16 @@ Components.AppDialog {
                         placeholderText: qsTrId("report." + modelData)
                         Accessible.name: placeholderText
                         color: Theme.textPrimary
+                        selectionColor: Theme.textSelectionBackground
+                        selectedTextColor: Theme.textSelectionForeground
                         placeholderTextColor: Theme.textMuted
                         wrapMode: TextEdit.Wrap
-                        background: Rectangle { color: Theme.panelBackgroundStrong; border.color: Theme.borderStrong; radius: 4 }
+                        background: Rectangle {
+                            color: Theme.panelBackgroundStrong
+                            border.color: parent.activeFocus ? Theme.focusBorder : Theme.inputBorder
+                            border.width: parent.activeFocus ? 2 : 1
+                            radius: 4
+                        }
                         onTextChanged: {
                             if (text === (root.content[modelData] ?? "")) return
                             const next = Object.assign({}, root.content)

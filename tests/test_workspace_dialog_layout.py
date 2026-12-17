@@ -292,8 +292,8 @@ def test_workspace_dialog_theme_updates_without_reopening(sidebar_scene, tmp_pat
             name = _mac_send(_mac_send(caption, 'effectiveAppearance'), 'name')
             assert (b'Dark' in ctypes.string_at(_mac_send(name, 'UTF8String'))) == (theme == 'dark')
         assert message.property('color') == QColor(colors['textMuted'])
-        assert message.property('selectionColor') == QColor(colors['selectionBackground'])
-        assert message.property('selectedTextColor') == QColor(colors['textPrimary'])
+        assert message.property('selectionColor') == QColor(colors['textSelectionBackground'])
+        assert message.property('selectedTextColor') == QColor(colors['textSelectionForeground'])
         QMetaObject.invokeMethod(message, 'selectAll')
     manager._error = True
     manager.changed.emit()

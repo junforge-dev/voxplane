@@ -99,7 +99,7 @@ Item {
                         text: qsTrId("layout.dropHere")
                         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                         wrapMode: Text.Wrap
-                        color: Theme.textMuted; font.pixelSize: 12
+                        color: Theme.overlayMuted; font.pixelSize: 12
                     }
                     ViewportFrame {
                         id: frame

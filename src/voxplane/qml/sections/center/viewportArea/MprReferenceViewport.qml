@@ -41,7 +41,7 @@ Rectangle {
         Text {
             width: parent.width
             text: root.volume?.loadState === "error" ? root.volume.errorMessage : qsTrId("mpr.reference.loading")
-            color: Theme.textSecondary
+            color: Theme.overlayMuted
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
             font.pixelSize: 12

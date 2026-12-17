@@ -126,7 +126,16 @@ ColumnLayout {
                     height: 26
                     radius: 6
                     color: Theme.primaryColor
-                    border.color: Theme.textOnPrimary
+                    border.color: Theme.controlBackground
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: -3
+                        radius: 8
+                        visible: displayUpperSlider.visualFocus
+                        color: "transparent"
+                        border.width: 2
+                        border.color: Theme.focusBorder
+                    }
                 }
             }
 

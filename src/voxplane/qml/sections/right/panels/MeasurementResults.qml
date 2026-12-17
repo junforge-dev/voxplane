@@ -117,6 +117,8 @@ ColumnLayout {
                         }
                         background: Rectangle {
                             radius: Theme.controlRadius
+                            border.width: clearItem.enabled && clearItem.highlighted ? 1 : 0
+                            border.color: Theme.dangerColor
                             color: clearItem.highlighted ? Theme.controlHover : "transparent"
                         }
                     }
@@ -192,6 +194,8 @@ ColumnLayout {
                             rightPadding: 4
                             text: row.modelData.name
                             color: Theme.textPrimary
+                            selectionColor: Theme.textSelectionBackground
+                            selectedTextColor: Theme.textSelectionForeground
                             font.pixelSize: 12
                             Accessible.name: qsTrId("results.rename")
                             Accessible.description: row.modelData.name

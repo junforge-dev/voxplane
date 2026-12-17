@@ -76,8 +76,10 @@ ColumnLayout {
             objectName: "annotationTextEditor"
             text: annotatePanel.controller ? annotatePanel.controller.annotationText : ""
             color: Theme.textPrimary
+            selectionColor: Theme.textSelectionBackground
+            selectedTextColor: Theme.textSelectionForeground
             placeholderText: qsTrId("text.1119")
-            placeholderTextColor: Theme.textDisabled
+            placeholderTextColor: Theme.textSubtle
             wrapMode: TextEdit.Wrap
             selectByMouse: true
             font.pixelSize: 13
@@ -137,10 +139,9 @@ ColumnLayout {
         Repeater {
             model: Theme.annotationSwatches
 
-            delegate: Basic.Button {
-                id: colorButton
-                hoverEnabled: true
-                HoverHandler { cursorShape: Qt.PointingHandCursor }
+            delegate: Components.AppColorSwatch {
+                circular: true
+                swatchColor: modelData
                 required property string modelData
                 objectName: "annotationColor-" + modelData.slice(1)
                 width: colorPalette.swatchSize
@@ -154,17 +155,6 @@ ColumnLayout {
                         annotatePanel.controller?.setAnnotationColor(modelData)
                     else
                         annotatePanel.settingsController?.setValue("measurement", "annotationColor", modelData)
-                }
-
-                background: Rectangle {
-                    radius: width / 2
-                    color: colorButton.down ? Qt.darker(colorButton.modelData, 1.3)
-                        : colorButton.hovered ? Qt.lighter(colorButton.modelData, 1.15) : colorButton.modelData
-                    border.width: colorButton.checked || colorButton.hovered ? 3 : 1
-                    border.color: colorButton.down ? Theme.primaryColor
-                        : colorButton.hovered ? Theme.textPrimary
-                        : colorButton.checked ? Theme.selectionBorder : Theme.controlBorder
-                    Behavior on color { ColorAnimation { duration: 80 } }
                 }
             }
         }

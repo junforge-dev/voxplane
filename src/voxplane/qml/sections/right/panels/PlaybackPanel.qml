@@ -36,6 +36,7 @@ ColumnLayout {
             : Theme.controlBorder
 
         Behavior on border.color {
+            enabled: Theme.animateControls
             ColorAnimation { duration: 100 }
         }
 
@@ -54,7 +55,7 @@ ColumnLayout {
                 font.weight: Font.DemiBold
             }
 
-            Basic.Slider {
+            Components.AppSlider {
                 id: fpsSlider
                 objectName: "fpsSlider"
 
@@ -75,39 +76,6 @@ ColumnLayout {
                 }
 
                 Accessible.name: qsTrId("playback.frameRate")
-
-                background: Rectangle {
-                    x: fpsSlider.leftPadding
-                    y: fpsSlider.topPadding
-                        + fpsSlider.availableHeight / 2 - height / 2
-                    width: fpsSlider.availableWidth
-                    height: 4
-                    radius: 2
-                    color: Theme.controlBorder
-
-                    Rectangle {
-                        width: fpsSlider.visualPosition * parent.width
-                        height: parent.height
-                        radius: parent.radius
-                        color: Theme.primaryColor
-                    }
-                }
-
-                handle: Rectangle {
-                    x: fpsSlider.leftPadding
-                        + fpsSlider.visualPosition
-                        * (fpsSlider.availableWidth - width)
-                    y: fpsSlider.topPadding
-                        + fpsSlider.availableHeight / 2 - height / 2
-                    implicitWidth: 13
-                    implicitHeight: 13
-                    radius: width / 2
-                    color: fpsSlider.pressed
-                        ? Theme.primaryHover
-                        : Theme.primaryColor
-                    border.width: 2
-                    border.color: Theme.panelBackgroundStrong
-                }
             }
 
             Text {
@@ -133,8 +101,6 @@ ColumnLayout {
             }
         }
     }
-
-
 
     Rectangle {
         id: phaseCard
@@ -177,8 +143,9 @@ ColumnLayout {
                 }
             }
 
-            Basic.Slider {
+            Components.AppSlider {
                 id: phaseSlider
+                implicitHeight: 24
                 objectName: "phaseSlider"
 
                 Layout.fillWidth: true
@@ -205,37 +172,6 @@ ColumnLayout {
                     requested: phaseSlider.pressed && Math.round(phaseSlider.value) !== (playbackPanel.tabController?.currentPhaseIndex ?? 0) + 1
                     delay: 250
                     text: qsTrId("playback.phasePosition").arg(Math.round(parent.value))
-                }
-
-                background: Rectangle {
-                    x: phaseSlider.leftPadding
-                    y: phaseSlider.topPadding
-                        + phaseSlider.availableHeight / 2 - height / 2
-                    width: phaseSlider.availableWidth
-                    height: 6
-                    radius: 3
-                    color: Theme.controlBorder
-
-                    Rectangle {
-                        width: phaseSlider.visualPosition * parent.width
-                        height: parent.height
-                        radius: parent.radius
-                        color: Theme.primaryStrong
-                    }
-                }
-
-                handle: Rectangle {
-                    x: phaseSlider.leftPadding
-                        + phaseSlider.visualPosition
-                        * (phaseSlider.availableWidth - width)
-                    y: phaseSlider.topPadding
-                        + phaseSlider.availableHeight / 2 - height / 2
-                    implicitWidth: 14
-                    implicitHeight: 14
-                    radius: width / 2
-                    color: Theme.primaryColor
-                    border.width: 2
-                    border.color: Theme.panelBackgroundStrong
                 }
             }
 
@@ -286,10 +222,6 @@ ColumnLayout {
                     }
 
                     normalColor: Theme.panelBackgroundStrong
-                    activeColor: Theme.successSurface
-                    activeHoverColor: Qt.lighter(Theme.successSurface, 1.25)
-                    activePressedColor: Qt.darker(Theme.successSurface, 1.2)
-                    activeBorderColor: Theme.successColor
                     baseBorderWidth: 1
                     baseBorderColor: Theme.borderSubtle
                     Rectangle {
@@ -297,7 +229,7 @@ ColumnLayout {
                         anchors.top: parent.top
                         anchors.topMargin: 4
                         width: 6; height: 6; radius: 3
-                        color: phaseButton.checked ? Theme.successColor : Theme.textDisabled
+                        color: phaseButton.checked ? Theme.activeIndicator : Theme.textDisabled
                     }
                 }
 
@@ -310,5 +242,4 @@ ColumnLayout {
             }
         }
     }
-
 }

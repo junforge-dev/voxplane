@@ -51,6 +51,8 @@ Basic.ComboBox {
     }
     background: Rectangle {
         color: control.emphasized ? Theme.primarySoftHover : Theme.primarySoft
+        border.width: control.visualFocus ? 2 : 0
+        border.color: Theme.focusBorder
         radius: 4
     }
     Components.AppToolTip {
@@ -96,6 +98,8 @@ Basic.ComboBox {
                 width: parent.width; height: 34
                 radius: 4
                 color: option.highlighted ? Theme.selectionBackground : Theme.cardBackground
+                border.width: option.highlighted ? 1 : 0
+                border.color: Theme.selectionBorder
             }
         }
     }

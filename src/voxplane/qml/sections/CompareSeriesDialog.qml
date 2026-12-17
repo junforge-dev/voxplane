@@ -103,11 +103,11 @@ Components.AppDialog {
             clip: true
             spacing: 6
             model: dialog.controller.candidates
-            Basic.ScrollBar.vertical: Basic.ScrollBar {}
+            Basic.ScrollBar.vertical: Components.AppScrollBar {}
             delegate: Basic.ItemDelegate {
                 id: candidate
                 required property var modelData
-                width: ListView.view.width
+                width: ListView.view.width - 12
                 height: 78
                 objectName: "compareCandidate-" + modelData.seriesUid
                 padding: 9
@@ -118,10 +118,20 @@ Components.AppDialog {
                     radius: 6
                     color: candidate.down ? Theme.controlPressed : candidate.highlighted ? Theme.selectionBackground
                         : candidate.hovered ? Theme.controlHover : Theme.panelBackgroundSoft
-                    border.width: 1
-                    border.color: candidate.highlighted || candidate.visualFocus ? Theme.primaryColor : "transparent"
+                    border.width: candidate.visualFocus ? 2 : 1
+                    border.color: candidate.visualFocus ? Theme.focusBorder
+                        : candidate.highlighted ? Theme.selectionBorder : "transparent"
                 }
-                contentItem: SeriesSummary { series: candidate.modelData }
+                contentItem: RowLayout {
+                    spacing: 12
+                    SeriesSummary { Layout.fillWidth: true; series: candidate.modelData }
+                    Components.AppIcon {
+                        iconName: "check"
+                        iconSize: 20
+                        iconColor: Theme.primaryColor
+                        opacity: candidate.highlighted ? 1 : 0
+                    }
+                }
             }
             Text {
                 anchors.centerIn: parent

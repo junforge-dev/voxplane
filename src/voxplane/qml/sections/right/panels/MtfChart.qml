@@ -50,9 +50,8 @@ Canvas {
                 hoverEnabled: true
                 onClicked: chart.xToggled()
                 contentItem: Text {
-                    text: "━ X"
-                    color: chart.xColor
-                    opacity: chart.showX ? 1 : 0.35
+                    text: chart.showX ? "━ X" : "X"
+                    color: chart.showX ? chart.xColor : Theme.textMuted
                     font.pixelSize: 11
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
@@ -79,9 +78,8 @@ Canvas {
                 hoverEnabled: true
                 onClicked: chart.yToggled()
                 contentItem: Text {
-                    text: "┄ Y"
-                    color: chart.yColor
-                    opacity: chart.showY ? 1 : 0.35
+                    text: chart.showY ? "┄ Y" : "Y"
+                    color: chart.showY ? chart.yColor : Theme.textMuted
                     font.pixelSize: 11
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter

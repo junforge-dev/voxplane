@@ -108,8 +108,8 @@ Basic.Button {
         property vector3d fillRgb: premultiply(fillTarget)
         property real fillAlpha: fillTarget.a
         color: unpremultiply(fillRgb, fillAlpha)
-        Behavior on fillRgb { Vector3dAnimation { duration: 90 } }
-        Behavior on fillAlpha { NumberAnimation { duration: 90 } }
+        Behavior on fillRgb { enabled: Theme.animateControls; Vector3dAnimation { duration: 90 } }
+        Behavior on fillAlpha { enabled: Theme.animateControls; NumberAnimation { duration: 90 } }
 
         border.width: Math.max(
             control.baseBorderWidth,
@@ -118,13 +118,24 @@ Basic.Button {
         )
         readonly property color borderTarget: control.visualFocus ? control.focusBorderColor
             : control.enabled && control.down ? control.pressedBorderColor
-            : control.enabled && control.hovered ? control.hoverBorderColor
-            : control.checked ? control.activeBorderColor : control.baseBorderColor
+            : control.enabled && control.checked ? control.activeBorderColor
+            : control.enabled && control.hovered ? control.hoverBorderColor : control.baseBorderColor
         property vector3d borderRgb: premultiply(borderTarget)
         property real borderAlpha: borderTarget.a
         border.color: unpremultiply(borderRgb, borderAlpha)
-        Behavior on borderRgb { Vector3dAnimation { duration: 80 } }
-        Behavior on borderAlpha { NumberAnimation { duration: 80 } }
+        Behavior on borderRgb { enabled: Theme.animateControls; Vector3dAnimation { duration: 80 } }
+        Behavior on borderAlpha { enabled: Theme.animateControls; NumberAnimation { duration: 80 } }
+
+        // A single focus color can disappear against a filled primary action.
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 2
+            radius: Math.max(0, control.cornerRadius - 2)
+            color: "transparent"
+            visible: control.visualFocus && control.actionRole === "primary"
+            border.width: 1
+            border.color: Theme.textOnPrimary
+        }
     }
 
     contentItem: Item {

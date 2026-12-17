@@ -133,7 +133,7 @@ SettingsSplit {
                     mappedPoints: [Qt.point(28, 72), Qt.point(width - 30, 30)]
                     isDraft: false; isSelected: false
                 }
-                Text { anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 12; text: qsTrId("text.0377"); color: Theme.textMuted; font.pixelSize: 11 }
+                Text { anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 12; text: qsTrId("text.0377"); color: Theme.overlayMuted; font.pixelSize: 11 }
             }
             Text { Layout.fillWidth: true; text: qsTrId("text.0865"); color: Theme.textMuted; font.pixelSize: 11; wrapMode: Text.Wrap }
         }

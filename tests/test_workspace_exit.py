@@ -224,6 +224,38 @@ def test_exit_dialog_has_remember_checkbox_and_cancel_does_not_remember(exit_app
     assert preference(app) == 'ask'
 
 
+def test_remember_exit_indicator_is_visible_before_and_after_toggling(exit_app):
+    from PySide6.QtWidgets import QStyle, QStyleOptionButton
+    from voxplane.ui.dialogs.workspace_exit_dialog import WorkspaceExitDialog
+    from qt_contrast import contrast
+
+    app, _, _ = exit_app
+    box = WorkspaceExitDialog(app.appearanceController)
+    box.show()
+    try:
+        remember = box.checkBox()
+        for theme in ('dark', 'graphite', 'light'):
+            app.settingsController.setValue('appearance', 'theme', theme)
+            samples = []
+            for checked in (False, True):
+                remember.setChecked(checked)
+                QTest.qWait(80)
+                option = QStyleOptionButton()
+                remember.initStyleOption(option)
+                rect = remember.style().subElementRect(QStyle.SE_CheckBoxIndicator, option, remember)
+                image = remember.grab(rect).toImage()
+                surface = app.appearanceController.colors['panelBackground']
+                visible = sum(contrast(image.pixelColor(x, y), surface) >= 3
+                              for x in range(image.width()) for y in range(image.height()))
+                assert visible >= 8, (theme, checked, visible)
+                samples.append(image)
+            assert samples[0].size() == samples[1].size()
+            assert samples[0] != samples[1]
+    finally:
+        box.close()
+        box.deleteLater()
+
+
 @pytest.mark.parametrize('named', [False, True])
 def test_exit_confirmation_theme_and_document_specific_actions(exit_app, tmp_path, named):
     from voxplane.ui.dialogs.workspace_exit_dialog import WorkspaceExitDialog

@@ -170,6 +170,7 @@
         <file>src/voxplane/qml/components/AppTextField.qml</file>
         <file>src/voxplane/qml/components/AppComboBox.qml</file>
         <file>src/voxplane/qml/components/AppCheckBox.qml</file>
+        <file>src/voxplane/qml/components/AppColorSwatch.qml</file>
         <file>src/voxplane/qml/sections/settings/DataSourcesPage.qml</file>
         <file>src/voxplane/qml/sections/center/viewportArea/CrosshairLayer.qml</file>
         <file>src/voxplane/qml/sections/center/viewportArea/DirectionOverlay.qml</file>

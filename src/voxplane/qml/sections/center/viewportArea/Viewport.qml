@@ -170,7 +170,7 @@ Item {
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             text: qsTrId("viewport.empty")
-            color: Theme.textMuted
+            color: Theme.overlayText
             font.pixelSize: 16
             font.weight: Font.DemiBold
         }
@@ -178,7 +178,7 @@ Item {
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             text: qsTrId("viewport.choose")
-            color: Theme.textDisabled
+            color: Theme.overlayMuted
             font.pixelSize: 12
         }
     }
@@ -408,6 +408,8 @@ Item {
             }
             background: Rectangle {
                 radius: 4
+                border.width: pasteAction.enabled && pasteAction.highlighted ? 1 : 0
+                border.color: Theme.selectionBorder
                 color: pasteAction.highlighted && pasteAction.enabled ? Theme.controlHover : "transparent"
             }
             onTriggered: viewportRoot.viewportController?.pasteRoiInPlace()
@@ -748,7 +750,7 @@ Item {
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: qsTrId("text.0992")
-                color: Theme.warningColor
+                color: Theme.warningOnCanvas
                 font.pixelSize: 16
                 font.weight: Font.DemiBold
             }
@@ -758,7 +760,7 @@ Item {
                 text: viewportRoot.viewportController
                     ? viewportRoot.viewportController.errorMessage
                     : ""
-                color: Theme.textMuted
+                color: Theme.overlayMuted
                 font.pixelSize: 12
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap

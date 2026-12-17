@@ -86,7 +86,7 @@ class AppearanceController(QObject):
             QPalette.Window: 'panelBackground', QPalette.WindowText: 'textPrimary',
             QPalette.Base: 'controlBackground', QPalette.AlternateBase: 'panelBackgroundSoft',
             QPalette.Text: 'textPrimary', QPalette.Button: 'controlBackground', QPalette.ButtonText: 'textPrimary',
-            QPalette.Highlight: 'selectionBackground', QPalette.HighlightedText: 'textPrimary',
+            QPalette.Highlight: 'textSelectionBackground', QPalette.HighlightedText: 'textSelectionForeground',
             QPalette.ToolTipBase: 'elevatedBackground', QPalette.ToolTipText: 'textPrimary',
             QPalette.Link: 'primaryColor', QPalette.PlaceholderText: 'textSubtle'
         }.items():

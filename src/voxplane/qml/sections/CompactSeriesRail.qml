@@ -179,7 +179,7 @@ Item {
                     anchors.centerIn: parent
                     visible: thumbnail.status !== Image.Ready
                     text: entry.modelData.modality || "—"
-                    color: Theme.textMuted
+                    color: entry.selected ? Theme.textMuted : Theme.overlayMuted
                     font.pixelSize: 10
                 }
                 Components.ModalityBadge {

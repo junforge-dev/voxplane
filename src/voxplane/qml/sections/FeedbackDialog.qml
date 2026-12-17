@@ -67,8 +67,8 @@ Components.AppDialog {
                     selectByMouse: true
                     color: Theme.textPrimary
                     placeholderTextColor: Theme.textSubtle
-                    selectionColor: Theme.selectionBackground
-                    selectedTextColor: Theme.textPrimary
+                    selectionColor: Theme.textSelectionBackground
+                    selectedTextColor: Theme.textSelectionForeground
                     font.pixelSize: 13
                     padding: 10
                     background: Rectangle { color: Theme.controlBackground; border.color: description.activeFocus ? Theme.focusBorder : Theme.inputBorder; radius: 5 }
@@ -168,8 +168,8 @@ Components.AppDialog {
                 selectByMouse: true
                 wrapMode: TextEdit.Wrap
                 color: Theme.textSecondary
-                selectionColor: Theme.selectionBackground
-                selectedTextColor: Theme.textPrimary
+                selectionColor: Theme.textSelectionBackground
+                selectedTextColor: Theme.textSelectionForeground
                 font.pixelSize: 12
                 padding: 10
                 background: Rectangle { radius: 5; color: Theme.panelBackgroundSoft }

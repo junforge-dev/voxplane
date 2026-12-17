@@ -71,18 +71,43 @@ ColumnLayout {
                                         anchors.fill: parent
                                         anchors.margins: 8
                                         spacing: 4
-                                        Rectangle { Layout.preferredWidth: Math.min(24, parent.width / 3); Layout.fillHeight: true; radius: 2; color: sample.colors.selectionBackground }
-                                        Rectangle { Layout.fillWidth: true; Layout.fillHeight: true; radius: 2; color: sample.colors.canvasBackground }
+                                        Rectangle {
+                                            Layout.preferredWidth: Math.min(24, parent.width / 3)
+                                            Layout.fillHeight: true
+                                            radius: 2
+                                            color: sample.colors.selectionBackground
+                                            Rectangle {
+                                                width: 2
+                                                height: parent.height
+                                                color: sample.colors.activeIndicator
+                                            }
+                                        }
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: true
+                                            radius: 2
+                                            color: sample.colors.canvasBackground
+                                            border.color: sample.colors.viewportActiveBorder
+                                        }
                                     }
                                 }
                             }
                         }
-                        Text {
-                            Layout.fillWidth: true
-                            text: choice.Accessible.name
-                            color: Theme.textPrimary
-                            font.pixelSize: 13
-                            horizontalAlignment: Text.AlignHCenter
+                        RowLayout {
+                            Layout.alignment: Qt.AlignHCenter
+                            spacing: 4
+                            Components.AppIcon {
+                                visible: choice.checked
+                                iconName: "check"
+                                iconSize: 15
+                                iconColor: Theme.primaryColor
+                            }
+                            Text {
+                                text: choice.Accessible.name
+                                color: choice.checked ? Theme.primaryColor : Theme.textPrimary
+                                font.pixelSize: 13
+                                font.weight: choice.checked ? Font.DemiBold : Font.Normal
+                            }
                         }
                     }
                 }

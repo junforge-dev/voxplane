@@ -301,9 +301,6 @@ Rectangle {
             placeholderText: qsTrId("text.0686")
             text: leftPanel.panelController.patientSearch
             onTextEdited: leftPanel.panelController.setPatientSearch(text)
-            color: Theme.textPrimary
-            placeholderTextColor: Theme.textSubtle
-            selectionColor: Theme.selectionBackground
             font.pixelSize: 13
             leftPadding: 10
         }
@@ -432,7 +429,7 @@ Rectangle {
                             anchors.centerIn: parent
                             visible: thumbnail.status !== Image.Ready
                             text: entry.modelData.modality || "—"
-                            color: Theme.textSubtle
+                            color: Theme.overlayMuted
                             font.pixelSize: 12
                         }
                     }
@@ -758,6 +755,8 @@ Rectangle {
 
         background: Rectangle {
             radius: 2
+            border.width: seriesMenuItem.enabled && seriesMenuItem.highlighted ? 1 : 0
+            border.color: seriesMenuItem.danger ? Theme.dangerColor : Theme.selectionBorder
             color: seriesMenuItem.enabled && seriesMenuItem.highlighted
                 ? seriesMenuItem.danger
                     ? Theme.dangerSurface

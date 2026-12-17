@@ -23,7 +23,15 @@ def test_compare_picker_layout_shared_slider_and_tools(sidebar_scene, tmp_path, 
     click(window, action)
     candidate = find(window, 'compareCandidate-' + other)
     assert not find(window, 'confirmCompare').isEnabled()
+
+    def selected_mark():
+        return any(item.isVisible() and item.opacity() > 0 and item.property('iconName') == 'check'
+                   for item in descendants(candidate))
+
+    candidate.forceActiveFocus(Qt.TabFocusReason)
+    assert candidate.property('visualFocus') and not selected_mark()
     click(window, candidate)
+    assert selected_mark()
     assert find(window, 'confirmCompare').isEnabled()
     assert window.grabWindow().save(str(tmp_path / f'compare-picker-{theme}-{language}.png'))
     click(window, find(window, 'confirmCompare'))

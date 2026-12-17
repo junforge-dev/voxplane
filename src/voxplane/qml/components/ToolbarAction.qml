@@ -55,6 +55,7 @@ Item {
     AppButton {
         id: button
         objectName: action.buttonObjectName
+        actionRole: action.primaryAction ? "primary" : "neutral"
         anchors.fill: parent
         anchors.margins: action.segmented ? 3 : 0
         cornerRadius: Theme.controlRadius
@@ -126,7 +127,7 @@ Item {
                             objectName: "currentVolumeFace"
                             anchors.centerIn: parent
                             text: action.directionFace
-                            color: button.enabled ? Theme.textOnPrimary : Theme.textDisabled
+                            color: button.enabled ? Theme.contrastTextColor(action.directionColor) : Theme.textDisabled
                             font.pixelSize: 16
                             font.bold: true
                         }

@@ -104,6 +104,14 @@ def test_color_popup_click_escape_and_persistence(scene, width):
     assert not any(i.isVisible() for i in colors)
     assert find(window, 'setting-measurement-editingColor').property('text') == '#22c55e'
     click(window, picker)
+    selected = find(window, 'colorChoice-measurement-editingColor-22c55e')
+    target = find(window, 'colorChoice-measurement-editingColor-66d0ff')
+    target.forceActiveFocus(Qt.TabFocusReason)
+    assert target.property('visualFocus')
+    marked = [c for c in colors if any(i.isVisible() and i.property('iconName') == 'check'
+                                       for i in descendants(c))]
+    assert marked == [selected]
+    assert app.settingsController.values['measurement']['editingColor'] == '#22c55e'
     QTest.keyClick(window, Qt.Key_Escape)
     assert not any(i.isVisible() for i in colors)
     assert not warnings, warnings

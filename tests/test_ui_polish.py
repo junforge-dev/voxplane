@@ -5,6 +5,7 @@ from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 import pytest
 
+from qt_contrast import contrast
 from test_display_tools_qml import display_panel, _find, _click
 from test_measurement_qml import qt_app, _visual_children
 from test_pacs_qml import scene
@@ -47,6 +48,11 @@ def test_annotation_controls_fit_narrow_pane_and_long_text(display_panel, tmp_pa
         inside_width(item, panel)
     assert all(item.width() >= 24 for item in swatches)
     assert len({round(item.mapToItem(panel, QPointF()).y()) for item in swatches}) == 1
+    _click(view, swatches[0])
+    swatches[1].forceActiveFocus(Qt.TabFocusReason)
+    assert swatches[1].property('visualFocus') and swatches[0].property('checked')
+    mark, = [i for i in _visual_children(swatches[0]) if i.isVisible() and i.property('iconName') == 'check']
+    assert contrast(mark.property('iconColor'), controller.textAnnotationController.annotationColor) >= 4.5
     slider = _find(panel, 'annotationFontSize')
     slider.forceActiveFocus()
     previous = controller.textAnnotationController.annotationFontSize

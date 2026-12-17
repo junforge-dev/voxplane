@@ -229,6 +229,22 @@ def test_real_pet_workspace(qt_app, paired_series, tmp_path, fusion):
             assert view.grabWindow().save(str(tmp_path / "petct-blend.png"))
         click_named("primaryTool-pet-window" if fusion else "primaryTool-window")
         items = list(_visual_children(view.rootObject()))
+        slider = next(x for x in items if x.objectName() == "petDisplayUpperSlider")
+        handle = slider.property("handle")
+        old_upper = tab.petController.petDisplayUpper
+        def handle_image():
+            QTest.qWait(50)
+            frame = view.grabWindow()
+            center = handle.mapToScene(QPointF(handle.width()/2, handle.height()/2))
+            scale = frame.devicePixelRatio()
+            return frame.copy(round((center.x()-12)*scale), round((center.y()-17)*scale),
+                              round(24*scale), round(34*scale))
+        slider.setFocus(False)
+        idle = handle_image()
+        slider.forceActiveFocus(Qt.TabFocusReason)
+        assert slider.hasActiveFocus()
+        assert handle_image() != idle
+        assert tab.petController.petDisplayUpper == old_upper
         kbq = next(x for x in items if x.objectName() == "petUnit-kbqml")
         QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier,
                         kbq.mapToScene(QPointF(kbq.width()/2, kbq.height()/2)).toPoint())

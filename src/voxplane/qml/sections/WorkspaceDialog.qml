@@ -249,8 +249,8 @@ Basic.Dialog {
                     rightPadding: 12
                     readOnly: true
                     selectByMouse: true
-                    selectionColor: Theme.selectionBackground
-                    selectedTextColor: Theme.textPrimary
+                    selectionColor: Theme.textSelectionBackground
+                    selectedTextColor: Theme.textSelectionForeground
                     text: dialog.controller?.message || (dialog.missing
                         ? qsTrId("text.0632")
                         : dialog.recovery ? qsTrId("text.0633")

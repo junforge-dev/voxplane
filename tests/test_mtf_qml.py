@@ -145,6 +145,10 @@ def test_real_service_roi_to_canvas_chart_and_metrics(workspace, tmp_path):
     assert chart.property("showX") and chart.property("showY")
     _click(view, x_legend)
     assert not chart.property("showX") and chart.property("showY")
+    # The hidden trace is still an available command. Keep the legend readable.
+    hidden = x_legend.property("contentItem")
+    assert hidden.opacity() == 1
+    assert hidden.property("color") != y_legend.property("contentItem").property("color")
     # Y 是唯一可见方向，拒绝关闭，至少保留一个。
     _click(view, y_legend)
     assert not chart.property("showX") and chart.property("showY")

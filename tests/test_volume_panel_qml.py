@@ -10,6 +10,7 @@ from shiboken6 import delete
 
 from voxplane.core.volume_view import VolumeViewState
 from test_measurement_qml import _visual_children, qt_app
+from qt_contrast import contrast
 from test_volume_display import loaded_tab, volume
 from test_volume_edit import draw, wait_edit
 
@@ -72,7 +73,10 @@ def test_direction_menu_clicks_and_rotation_update_one_badge(panel, tmp_path):
     for face in "APLRSI":
         click(view, "volumeFace-"+face)
         assert controller.currentFace == face
-        assert find(view, "currentVolumeFace").property("text") == face
+        badge = find(view, "currentVolumeFace")
+        assert badge.property("text") == face
+        ink, fill = badge.property("color"), badge.parentItem().property("color")
+        assert contrast(ink, fill) >= 4.5, (face, ink, fill)
         assert sum(find(view, "volumeFace-"+f).property("checked") for f in "APLRSI") == 1
     click(view, "volumeFace-A")
     controller.begin_drag((300, 300), (600, 600))

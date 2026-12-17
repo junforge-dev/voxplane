@@ -50,7 +50,7 @@ SettingsSplit {
                         rotationDegrees: 0
                         crosshairStyle: ({centerGap: 14, lineWidth: 1, horizontalWidth: root.values[card.modelData.horizontal + "Width"], verticalWidth: root.values[card.modelData.vertical + "Width"], horizontalColor: root.values[card.modelData.horizontal + "Color"], verticalColor: root.values[card.modelData.vertical + "Color"]})
                     }
-                    Text { anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 10; text: card.modelData.title; color: Theme.textMuted; font.pixelSize: 11 }
+                    Text { anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 10; text: card.modelData.title; color: Theme.overlayMuted; font.pixelSize: 11 }
                 }
             }
             Text { Layout.fillWidth: true; text: qsTrId("text.0773"); color: Theme.textMuted; font.pixelSize: 11; wrapMode: Text.Wrap }

@@ -5,7 +5,7 @@ import "../theme"
 
 Basic.Slider {
     id: control
-    property color accentColor: Theme.primaryColor
+    property color accentColor: Theme.progressFill
     Layout.minimumWidth: horizontal ? 32 : 16
     implicitWidth: horizontal ? 160 : 32
     implicitHeight: horizontal ? 32 : 160

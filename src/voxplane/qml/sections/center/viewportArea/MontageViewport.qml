@@ -354,7 +354,7 @@ Item {
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: Math.min(180, tile.width - 24)
                         text: tile.errorText || qsTrId("text.0605")
-                        color: Theme.dangerColor
+                        color: Theme.dangerOnCanvas
                         font.pixelSize: 10
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap

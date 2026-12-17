@@ -203,6 +203,8 @@ Components.AppDialog {
                 wrapMode: TextEdit.Wrap
                 textFormat: TextEdit.PlainText
                 color: Theme.textPrimary
+                selectionColor: Theme.textSelectionBackground
+                selectedTextColor: Theme.textSelectionForeground
                 font.pixelSize: 11
             }
         }

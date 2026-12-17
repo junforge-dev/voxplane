@@ -64,6 +64,8 @@ Basic.ComboBox {
         background: Rectangle {
             radius: 4
             color: option.highlighted ? Theme.selectionBackground : Theme.cardBackground
+            border.width: option.highlighted ? 1 : 0
+            border.color: Theme.selectionBorder
         }
     }
     popup: Basic.Popup {

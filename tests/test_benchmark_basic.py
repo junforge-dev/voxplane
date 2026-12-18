@@ -90,6 +90,49 @@ def test_spatial_color_probe_has_independent_pixel_and_location_indices(bench, t
         assert tuple(right) == (255 - i, i, 30)
 
 
+def test_profile_separates_source_checks_and_color_reads_and_restores_hooks(bench, tmp_path):
+    from benchmark_image_phases import profile_sources
+    from isotome_core import dicom_loader, dicom_scanner, pixel_codecs, source_identity
+
+    source, count, _ = bench.create_input(tmp_path, "sc-rgb", small=True)
+    loader = dicom_loader.DicomLoader()
+    originals = (dicom_scanner._read_frames, source_identity.file_revision,
+                 pixel_codecs.decode_pixels, dicom_loader.DicomLoader.read_frame)
+    with profile_sources() as snapshot:
+        assert len(dicom_scanner._read_frames(source)) == count
+        scan = snapshot()
+        assert scan["scan"]["calls"] == 1 and scan["revision"]["calls"] == 2
+        assert "decode" not in scan and snapshot() == {}
+        _, pixels = loader.read_frame(source, 2)
+        assert pixels.shape[-1] == 3
+        cold = snapshot()
+        assert cold["revision"]["calls"] >= 2 and cold["decode"]["calls"] == 1
+        assert cold["load"]["ms"] >= cold["decode"]["ms"] >= 0
+        loader.read_frame(source, 2)
+        warm = snapshot()
+        assert warm["revision"]["calls"] and "decode" not in warm
+        assert str(tmp_path) not in str((scan, cold, warm))
+    assert originals == (dicom_scanner._read_frames, source_identity.file_revision,
+                         pixel_codecs.decode_pixels, dicom_loader.DicomLoader.read_frame)
+
+
+def test_profile_reports_digest_fallback_without_recording_the_digest(bench, tmp_path, monkeypatch):
+    from benchmark_image_phases import profile_sources
+    from isotome_core import source_identity
+
+    real = source_identity.file_revision
+    sample = tmp_path / "sample"
+    sample.write_bytes(b"123")
+    monkeypatch.setattr(source_identity, "file_revision",
+                        lambda p: real(p)._replace(change="private-content-hash"))
+    with pytest.raises(FileNotFoundError), profile_sources() as snapshot:
+        source_identity.file_revision(sample)
+        stats = snapshot()
+        assert stats["digest"]["calls"] == 1 and "private-content-hash" not in str(stats)
+        source_identity.file_revision(tmp_path / "absent")
+    assert source_identity.file_revision(sample).change == "private-content-hash"
+
+
 def test_seeks_are_reproducible_and_missing_swaps_are_rejected(bench):
     indices = bench.seeks(300, 0)
     assert len(indices) == len(set(indices)) == 24 and 0 not in indices

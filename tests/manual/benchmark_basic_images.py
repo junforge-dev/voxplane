@@ -4,6 +4,8 @@ Use a new output path. --reference expects src/voxplane and packages/isotome-*/s
 from a matched source pair. Each row runs in a new process, sharing only the
 unchanged synthetic inputs. Sample the reference first and reverse order by pair.
 Add --cases sc-rgb to run the separate 1,878-frame (1.55 GB) spatial color probe.
+Set VOXPLANE_BENCHMARK_PHASES=1 for separate ES and SC diagnostic runs with
+nested file, decode and presentation timings. Leave it unset in comparisons.
 """
 import argparse
 from bisect import bisect_left

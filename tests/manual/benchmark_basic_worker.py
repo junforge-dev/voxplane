@@ -1,6 +1,8 @@
 """Single native observation, launched by benchmark_basic_images.py on generated data only."""
+from contextlib import nullcontext
 from functools import partial
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -34,7 +36,8 @@ def check_image(window, view, kind, index):
     return seen
 
 
-def observe(kind, count, reference, controller, window, guard, frame, swaps, dropped):
+def observe(kind, count, reference, controller, window, guard, frame, swaps, dropped, *, snapshot=None):
+    import_work = snapshot() if snapshot else None
     panel, ws = controller.panelController, controller.workspaceController
     records = controller._series_catalog.snapshot()
     uid = panel.activeSeriesUid
@@ -89,18 +92,28 @@ def observe(kind, count, reference, controller, window, guard, frame, swaps, dro
     first = view.sliceIndex
     data = dict(outcome="shown", first_ms=round(1000 * (end - dropped), 3), first_index=first,
                 first_rgb=check_image(window, view, kind, first), seeks_ms=[])
+    if snapshot:
+        data.update(import_work=import_work, initial_work=snapshot(), seek_work=[])
 
-    def jump(index):
+    def jump(index, *, record=False):
+        if snapshot:
+            snapshot()
         started = perf_counter()
         view.setSliceIndex(index)
         wait(lambda: view.loadState == "error" or (view._frame_meta is not None and
              view._frame_meta.slice_index == index and not view.render_pending), 30)
-        elapsed = 1000 * (frame() - started)
+        ready_at = perf_counter() if snapshot else None
+        presented = frame()
+        elapsed = 1000 * (presented - started)
+        if snapshot and record:
+            data["seek_work"].append(dict(
+                calls=snapshot(), ready_ms=round(1000 * (ready_at - started), 3),
+                swap_ms=round(1000 * (presented - ready_at), 3)))
         check_image(window, view, kind, index)
         return round(elapsed, 3)
 
     for index in seeks(count, first):
-        data["seeks_ms"].append(jump(index))
+        data["seeks_ms"].append(jump(index, record=True))
 
     if kind == "sc-rgb":
         if view.sliceIndex != count - 1:
@@ -146,6 +159,14 @@ if __name__ == "__main__":
             data = run(Path(profile), Path(source), count, "2d", None)
             data.update(outcome="shown", route=kind, first_ms=data["steps"][0]["from_drop_ms"])
         else:
-            data = run(Path(profile), Path(source), count, kind, None,
-                       measure=partial(observe, kind, count, bool(reference)))
+            trace = nullcontext()
+            if kind in ("es", "sc-rgb") and os.environ.get("VOXPLANE_BENCHMARK_PHASES") == "1":
+                from benchmark_image_phases import profile_sources
+                trace = profile_sources()
+            with trace as snapshot:
+                data = run(Path(profile), Path(source), count, kind, None,
+                           measure=partial(observe, kind, count, bool(reference), snapshot=snapshot))
+                if snapshot and data["outcome"] == "shown":
+                    assert data["import_work"]["scan"]["calls"] >= 1
+                    assert len(data["seek_work"]) == len(data["seeks_ms"]) > 0
         print(json.dumps(data), flush=True)

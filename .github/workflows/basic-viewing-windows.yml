@@ -130,6 +130,13 @@ jobs:
         run: >-
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/spatial.jsonl
           --cases sc-rgb --repeats 6
+      - name: Diagnose RGB reads apart from the uninstrumented measurements
+        if: matrix.task == 'performance'
+        env:
+          VOXPLANE_BENCHMARK_PHASES: '1'
+        run: |
+          .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-spatial.jsonl --cases sc-rgb --repeats 6
+          .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-es.jsonl --cases es --reference build/reference --repeats 6
       - name: Keep results only
         if: '!cancelled()'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -143,3 +150,5 @@ jobs:
             build/kernel-tests.xml
             build/performance.jsonl
             build/spatial.jsonl
+            build/trace-spatial.jsonl
+            build/trace-es.jsonl

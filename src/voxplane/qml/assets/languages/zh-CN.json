@@ -3,6 +3,10 @@
     "locale": "zh-CN",
     "name": "简体中文",
     "messages": {
+        "basic.polarity": "影像黑白方向与显示 LUT 冲突。请核对标签。",
+        "basic.uncalibrated": "未确认长度标定",
+        "basic.fiducial": "标记物平面标定",
+        "basic.geometry": "几何校正 · 限标定平面",
         "basic.processing": "此影像供处理使用。请获取供显示版本。",
         "basic.intentConflict": "影像用途与对象类型冲突。请核对标签或获取供显示版本。",
         "basic.modalityConflict": "检查类型与影像对象不一致，请核对标签。",

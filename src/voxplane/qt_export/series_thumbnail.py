@@ -13,8 +13,12 @@ def read_series_thumbnail(path: Path, frame_index=None) -> QImage:
     from voxplane.core.pixel_codecs import decode_pixels
     metadata = pydicom.dcmread(path, stop_before_pixels=True)
     from isotome_core.image_facts import check_presentation
-    check_presentation(metadata)
+    facts = check_presentation(metadata)
     index = frame_index or 0
     pixels = decode_pixels(path, index=index, header=metadata)
     image = frame_image(pixels, metadata, index, thumbnail=frame_index is None)
+    if facts and facts.pixel_aspect != 1:
+        ratio = image.width() / image.height() / facts.pixel_aspect
+        size = (128, max(1, round(128 / ratio))) if ratio >= 1 else (max(1, round(128 * ratio)), 128)
+        return image.scaled(*size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
     return image.scaled(128, 128, Qt.KeepAspectRatio, Qt.SmoothTransformation)

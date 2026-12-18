@@ -140,6 +140,7 @@ class Image2DViewportController(PaletteViewportController):
     transformChanged = Signal()
     displayStyleChanged = Signal()
     viewportSettingsChanged = Signal()
+    scaleVisibilityChanged = Signal()
     squareViewportRequested = Signal()
     preferencesChanged = Signal()
     crosshairImagePositionChanged = Signal()
@@ -155,6 +156,8 @@ class Image2DViewportController(PaletteViewportController):
 
     def __init__(self, viewport_config: ViewportConfig, tool_controller: ToolController, parent=None):
         super().__init__(viewport_config=viewport_config, parent=parent)
+        self.viewportSettingsChanged.connect(self.scaleVisibilityChanged)
+        self.imageDimensionChanged.connect(self.scaleVisibilityChanged)
         self._square_viewport = False
         self._square_viewport_message = ""
         self._modality_pixel: np.ndarray | None = None
@@ -1796,7 +1799,7 @@ class Image2DViewportController(PaletteViewportController):
     def hideSensitiveInfo(self) -> bool:
         return self._state.display_settings.hide_sensitive_info
 
-    @Property(bool, notify=viewportSettingsChanged)
+    @Property(bool, notify=scaleVisibilityChanged)
     def showScaleBar(self) -> bool:
         if self.viewport_config.series_meta.presentation_only and not self.hasPhysicalSpacing:
             return False

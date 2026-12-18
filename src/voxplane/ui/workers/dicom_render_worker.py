@@ -36,6 +36,7 @@ from voxplane.model import (
     WindowLevel,
 )
 from voxplane.application.series_catalog import SeriesCatalog
+from voxplane.application.view_capabilities import display_spacing, physical_spacing
 from voxplane.model.render_models import MprRenderResult, StackRenderResult
 from voxplane.model.render_models import VolumeLoadRequest, VolumeLoadResult
 from voxplane.core.pet_reconstruction import PetReconstructor
@@ -107,6 +108,14 @@ class _MontageFrameCache:
         while self._total_bytes > self._maximum_bytes and self._items:
             _, evicted = self._items.popitem(last=False)
             self._total_bytes -= int(evicted.nbytes)
+
+def _display_metadata(instance, metadata):
+    if not instance.image_facts:
+        return metadata
+    scale = physical_spacing(instance)
+    return replace(metadata, pixel_spacing=(scale.row, scale.column) if scale else None,
+                   slice_thickness=None, slice_location=None, image_position=None)
+
 
 class DicomRenderWorker(QObject):
     render_finished = Signal(object)
@@ -226,14 +235,14 @@ class DicomRenderWorker(QObject):
                 modality_pixels=None if loaded.modality_pixel is None else np.ascontiguousarray(
                     loaded.modality_pixel, dtype=np.float32),
                 default_window=loaded.window,
-                automatic_window=automatic_mr_window(modality_pixels) if series.modality.upper() == "MR" else None,
+                automatic_window=automatic_mr_window(modality_pixels) if not instance.image_facts and series.modality.upper() == "MR" else None,
                 pixel_value_meta=loaded.pixel_value_meta,
-                instance_meta=loaded.instance_meta,
+                instance_meta=_display_metadata(instance, loaded.instance_meta),
             )
             self._montage_cache.put(cache_key, cached)
 
-        is_mr = series.modality.upper() == "MR"
-        is_pet = series.modality.upper() == "PT"
+        is_mr = not instance.image_facts and series.modality.upper() == "MR"
+        is_pet = not instance.image_facts and series.modality.upper() == "PT"
         inverted = request.inverted
         effective_window = cached.default_window
         image = cached.color_image
@@ -259,10 +268,7 @@ class DicomRenderWorker(QObject):
             inverted = False
         image = map_display(image, cached.modality_pixels, cached.pixel_value_meta,
             cached.supplemental_overlay, cached.source_palette, request.display_mapping, request.color_map)
-        pixel_spacing = instance.pixel_spacing or PixelSpacing(
-            row=1.0,
-            column=1.0,
-        )
+        pixel_spacing = display_spacing(instance)
         self.render_finished.emit(
             MontageRenderResult(
                 response_id=request.request_id,
@@ -275,6 +281,7 @@ class DicomRenderWorker(QObject):
                 modality_pixel=cached.modality_pixels,
                 frame_meta=FrameDisplayMeta(
                     slice_index=slice_index,
+                    image_facts=instance.image_facts,
                     slice_count=len(instances),
                     window=effective_window,
                     instance_meta=cached.instance_meta,
@@ -357,17 +364,16 @@ class DicomRenderWorker(QObject):
                 frame_meta=FrameDisplayMeta(
                     slice_index=actual_slice_index,
                     slice_count=slice_count,
+                    image_facts=instance.image_facts,
                     window=dicom_load_result.window,
                     stack_phase=stack_phase_key(instance, series),
                     frame_of_reference_uid=instance.frame_of_reference_uid,
-                    instance_meta=dicom_load_result.instance_meta,
+                    instance_meta=_display_metadata(instance, dicom_load_result.instance_meta),
                     inverted=dicom_load_result.inverted,
                     geometry=ImageGeometryMeta(
                         rows=instance.rows or 0,
                         columns=instance.columns or 0,
-                        # Unit pixel grid for display only; instance metadata keeps
-                        # missing calibration and color measurement tools stay disabled.
-                        pixel_spacing=instance.pixel_spacing or PixelSpacing(1.0, 1.0),
+                        pixel_spacing=display_spacing(instance),
                         image_position_patient=instance.image_position_patient,
                         image_orientation_patient=instance.image_orientation_patient,
                     ),

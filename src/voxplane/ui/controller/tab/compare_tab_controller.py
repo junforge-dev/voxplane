@@ -102,7 +102,7 @@ class CompareTabController(TabController):
         if not 2 <= len(config.series_metas) <= 4 or len({m.series_uid for m in config.series_metas}) != len(config.series_metas):
             raise ValueError("Comparison requires two to four distinct image series")
         self._scroll_mode = "spatial" if any(m.modality.upper() == "MR" for m in config.series_metas) else "relative"
-        self._sync_operations = dict.fromkeys(SYNC_OPERATIONS, True)
+        self._sync_operations = dict.fromkeys(SYNC_OPERATIONS, not any(m.presentation_only for m in config.series_metas))
         if any(meta.modality.upper() == "MR" or not meta.supports_ct_analysis for meta in config.series_metas):
             self._sync_operations["window"] = False
             self._sync_operations["invert"] = False

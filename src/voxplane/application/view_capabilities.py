@@ -40,10 +40,15 @@ def physical_spacing(item: DicomInstanceMeta) -> PixelSpacing | None:
     """Only a reliable patient-plane scale can authorize new physical measurements."""
     spacing = item.pixel_spacing
     facts = item.image_facts
-    # Preserve the existing explicit image scale of legacy OT color captures.
-    # A capture bearing CT/US source tags does not inherit that device's scale.
-    legacy_color = (facts and facts.kind == "SC" and facts.modality == "OT"
-                    and (item.samples_per_pixel == 3 or item.photometric_interpretation == "PALETTE COLOR"))
-    if spacing is None or (facts and not legacy_color):
+    if spacing is None or (facts and not facts.calibrated):
         return None
     return spacing if all(isfinite(v) and v > 0 for v in (spacing.row, spacing.column)) else None
+
+
+def display_spacing(item: DicomInstanceMeta) -> PixelSpacing:
+    """Grid for rendering and source coordinates, never permission to measure."""
+    # Preserve existing coordinate keys for annotations on legacy uncalibrated images.
+    spacing = item.pixel_spacing
+    if spacing and all(isfinite(v) and v > 0 for v in (spacing.row, spacing.column)):
+        return spacing
+    return PixelSpacing(item.image_facts.pixel_aspect if item.image_facts else 1., 1.)

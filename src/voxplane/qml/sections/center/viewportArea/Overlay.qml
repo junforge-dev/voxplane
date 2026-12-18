@@ -8,6 +8,8 @@ Item {
     required property var viewportController
     property bool technicalOnly: false
     readonly property string technicalContext: {
+        if (value("scaleBasis") && !technicalOnly)
+            return qsTrId(value("scaleBasis"))
         if (cprWorkspace && viewportController?.imageRows > 0
                 && (overlay.cprHistorical || !value("cprRole").startsWith("reference")))
             return [overlay.cprHistorical ? qsTrId("cpr.statusHistoricalPlane") : (statusText || qsTrId("cpr.statusCurrentResult")), value("cprPathContext")].filter(Boolean).join("\n")
@@ -20,7 +22,7 @@ Item {
     property string viewMode: ""
     property real centerLabelGap: 24
     property string statusText: ""
-    readonly property bool hasViewSelector: viewMode !== ""
+    readonly property bool hasViewSelector: viewMode !== "" && !value("presentationKind")
     readonly property string modeLabel: ({stack: qsTrId("layout.originalSlices"), axial: qsTrId("layout.axialReconstruction"),
         coronal: qsTrId("layout.coronalReconstruction"), sagittal: qsTrId("layout.sagittalReconstruction")})[viewMode] ?? ""
     readonly property int textPixelSize: Math.max(10, Math.round((options.fontSize ?? 12) * fontScale))
@@ -85,7 +87,7 @@ Item {
 
     function value(key) {
         const text = String(overlay[key] ?? "").trim()
-        return petWorkspace && (text === "--" || text === "—") ? "" : text
+        return (petWorkspace || overlay.presentationKind) && (text === "--" || text === "—") ? "" : text
     }
     function label(key, title, unit = "") { const text = value(key); return text ? title + text + unit : "" }
     function windowLabels(ct) {
@@ -121,6 +123,8 @@ Item {
             return value("viewPosition") || value("viewType").toUpperCase()
         }
         case "slice": {
+            if (overlay.presentationKind)
+                return Number(value("sliceCount")) > 1 ? "Image: " + value("sliceIndex") + " / " + value("sliceCount") : ""
             if (value("viewRole") === "mip") return overlay.registrationPreview ? "Reduced-resolution projection" : "Whole-volume projection"
             if (petWorkspace) return value("sliceIndex") ? "Reformatted slice: " + value("sliceIndex") + " / " + value("sliceCount")
                 + (overlay.compactOverlay || !value("sourceSliceCount") ? "" : "\nSource images: " + value("sourceSliceCount")

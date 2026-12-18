@@ -3,6 +3,10 @@
     "locale": "en-US",
     "name": "English",
     "messages": {
+        "basic.polarity": "Grayscale polarity conflicts with the presentation LUT. Check the tags.",
+        "basic.uncalibrated": "Length calibration unverified",
+        "basic.fiducial": "Fiducial plane calibration",
+        "basic.geometry": "Geometry correction · calibrated plane only",
         "basic.processing": "This image is intended for processing. Request a presentation copy.",
         "basic.intentConflict": "The image intent conflicts with its type. Check the tags or request a presentation copy.",
         "basic.modalityConflict": "Modality and image type disagree. Check the source tags.",

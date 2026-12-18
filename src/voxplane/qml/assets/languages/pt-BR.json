@@ -3,6 +3,10 @@
     "locale": "pt-BR",
     "name": "Português (Brasil)",
     "messages": {
+        "basic.polarity": "A polaridade diverge da LUT de apresentação. Confira os atributos.",
+        "basic.uncalibrated": "Escala de comprimento não verificada",
+        "basic.fiducial": "Calibração no plano do marcador",
+        "basic.geometry": "Correção geométrica · só no plano calibrado",
         "basic.processing": "Imagem para processamento. Solicite uma cópia para apresentação.",
         "basic.intentConflict": "A finalidade não corresponde ao tipo da imagem. Confira os atributos ou solicite a versão para apresentação.",
         "basic.modalityConflict": "A modalidade diverge do tipo de imagem. Confira os atributos.",

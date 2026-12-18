@@ -20,7 +20,7 @@ def _verify_analysis_header(catalog, request, loader):
     actual = _read_instance(expected.path, dataset)
     fields = ("study_instance_uid", "series_instance_uid", "sop_class_uid", "sop_instance_uid",
               "frame_index", "rows", "columns", "image_position_patient", "image_orientation_patient",
-              "pixel_spacing", "patient_id", "patient_id_issuer", "patient_name")
+              "pixel_spacing", "image_facts", "patient_id", "patient_id_issuer", "patient_name")
     if actual is None or any(getattr(actual, key) != getattr(expected, key) for key in fields):
         raise ValueError(_msg("analysis.sourceMismatch"))
     if any(getattr(actual, key) and getattr(series, key) and getattr(actual, key) != getattr(series, key)

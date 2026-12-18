@@ -75,6 +75,8 @@ class SeriesCatalog:
         calibrated = all(physical_spacing(i) for i in series.instances)
         return SeriesDisplayMeta(
             presentation_only=caps.presentation_only,
+            presentation_calibrated=caps.presentation_only and calibrated,
+            pixel_aspect=first_instance.image_facts.pixel_aspect if first_instance and first_instance.image_facts else 1.,
             is_color=color, color_calibrated=bool(calibrated),
             supports_ct_analysis=not caps.presentation_only and not color and ct_hu_tools_supported(series),
             scalar_ct=bool(series.modality.upper() == "CT" and first_instance

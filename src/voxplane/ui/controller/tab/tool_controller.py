@@ -118,7 +118,7 @@ class ToolController(QObject):
     def set_series_capabilities(self, meta):
         """Refresh tools when a mixed 2D layout activates a different source."""
         values = (meta.modality.upper(), meta.supports_ct_analysis and not meta.is_color,
-                  meta.is_color, meta.color_calibrated, not meta.presentation_only or meta.color_calibrated)
+                  meta.is_color, meta.color_calibrated, not meta.presentation_only or meta.presentation_calibrated)
         if values == (self._modality, self._supports_ct_analysis, self._is_color, self._color_calibrated, self._can_measure):
             return
         self._modality, self._supports_ct_analysis, self._is_color, self._color_calibrated, self._can_measure = values

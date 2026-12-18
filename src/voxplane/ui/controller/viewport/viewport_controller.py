@@ -78,6 +78,8 @@ class ViewportController(QObject):
         if frame is not None and frame.supplemental_overlay is not None:
             return 'palette'
         series = self.viewport_config.series_meta
+        if series.presentation_only and not series.is_color:
+            return 'window'
         if series.modality.upper() == 'PT':
             return 'pet-range'
         if not series.supports_ct_analysis and not series.scalar_ct:

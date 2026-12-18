@@ -83,6 +83,7 @@ class MontageSliceModel(QAbstractListModel):
     ImageSourceRole = Qt.UserRole + 2
     LoadStateRole = Qt.UserRole + 3
     ErrorTextRole = Qt.UserRole + 4
+    AspectRole = Qt.UserRole + 5
 
     def __init__(self, slice_count: int, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -96,6 +97,7 @@ class MontageSliceModel(QAbstractListModel):
                 "imageSource": "",
                 "loadState": "empty",
                 "errorText": "",
+                "imageAspect": 0.,
             }
             for index in range(max(0, int(slice_count)))
         ]
@@ -114,6 +116,7 @@ class MontageSliceModel(QAbstractListModel):
             self.ImageSourceRole: b"imageSource",
             self.LoadStateRole: b"loadState",
             self.ErrorTextRole: b"errorText",
+            self.AspectRole: b"imageAspect",
         }
 
     @translated_model_data
@@ -134,6 +137,7 @@ class MontageSliceModel(QAbstractListModel):
         slice_index: int,
         *,
         image_source: str | None = None,
+        image_aspect: float | None = None,
         load_state: str | None = None,
         error_text: str | None = None,
     ) -> None:
@@ -142,6 +146,7 @@ class MontageSliceModel(QAbstractListModel):
         item = self._items[slice_index]
         changed_roles: list[int] = []
         values = (
+            ("imageAspect", image_aspect, self.AspectRole),
             ("imageSource", image_source, self.ImageSourceRole),
             ("loadState", load_state, self.LoadStateRole),
             ("errorText", error_text, self.ErrorTextRole),
@@ -474,7 +479,7 @@ class MontageViewportController(PaletteViewportController):
         columns = meta.columns or 0
         if rows <= 0 or columns <= 0:
             return 1.0
-        row_spacing = meta.pixel_spacing.row if meta.pixel_spacing else 1.0
+        row_spacing = meta.pixel_spacing.row if meta.pixel_spacing else meta.pixel_aspect
         column_spacing = meta.pixel_spacing.column if meta.pixel_spacing else 1.0
         ratio = columns * column_spacing / max(rows * row_spacing, 1e-6)
         return max(0.5, min(float(ratio), 2.0))
@@ -689,6 +694,10 @@ class MontageViewportController(PaletteViewportController):
 
         slice_index = result.slice_index
         if slice_index in self._retained_indices:
+            if result.frame_meta.image_facts:
+                geometry = result.frame_meta.geometry
+                ratio = geometry.columns / max(1, geometry.rows) / result.frame_meta.image_facts.pixel_aspect
+                self._slice_model.update(slice_index, image_aspect=ratio)
             if result.modality_pixel is not None:
                 self._display_samples[slice_index] = result.frame_meta.window_pixels if result.frame_meta.window_pixels is not None else result.modality_pixel
                 self._display_palettes[slice_index] = result.frame_meta.supplemental_overlay

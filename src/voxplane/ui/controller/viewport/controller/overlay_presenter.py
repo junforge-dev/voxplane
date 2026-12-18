@@ -106,7 +106,21 @@ class OverlayPresenter:
         palette = frame.source_palette if frame else None
         bounds = (intent.lower, intent.upper) if custom else (palette.lower, palette.upper) if palette else None
         from voxplane.core.mr import format_mr_parameters
+        facts = frame.image_facts if frame else None
+        position_label = ""
+        scale_basis = ""
+        if facts:
+            # Use only recognized codes in corners that remain visible when
+            # identifiers are hidden. Calibration free text stays in the tag page.
+            view_code = facts.view_position if facts.view_position in (
+                "AP", "PA", "LL", "RL", "LAT", "LATERAL", "RLD", "LLD", "LLO", "RLO",
+                "RAO", "LAO", "RPO", "LPO", "AP AXIAL", "PA AXIAL") else ""
+            position_label = " · ".join(filter(None, (facts.kind, view_code, facts.laterality)))
+            if facts.kind in ("DX", "CR"):
+                scale_basis = "basic." + (facts.spacing_basis if facts.calibrated else "uncalibrated")
         return {
+            "scaleBasis": scale_basis,
+            "presentationKind": facts.kind if facts else "",
             "mrParameters": format_mr_parameters(instance.mr_parameters) if instance and series.modality.upper() == "MR" else "",
             "patientName": _display_text(series.patient_name),
             "patientId": _display_text(series.patient_id),
@@ -118,7 +132,7 @@ class OverlayPresenter:
                 instance.manufacturer if instance else None
             ),
             "viewType": _display_text(viewport_config.viewport_type),
-            "viewPosition": _format_view_position(
+            "viewPosition": position_label or _format_view_position(
                 viewport_config.viewport_type,
                 geometry.image_position_patient if geometry else None,
                 geometry.image_orientation_patient if geometry else None,

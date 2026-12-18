@@ -219,7 +219,7 @@ Rectangle {
         imageScene.controller ? imageScene.controller.verticalFlip : false
     ]
 
-    // 图像场景使用毫米作为局部尺寸，负责整体平移、缩放和旋转。
+    // 有标定时使用毫米，其他图像使用像素比例。两者共用正向和逆向变换。
     Item {
         id: imageScene
         readonly property var controller: imageCanvasRoot.viewportController

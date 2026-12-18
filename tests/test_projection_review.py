@@ -1,0 +1,163 @@
+"""The view, physical tools and raw raster have intentionally different scales."""
+from dataclasses import replace
+import numpy as np
+import pytest
+from PySide6.QtCore import QPointF
+from PySide6.QtTest import QTest
+
+from basic_images import image, scan, open_images
+from test_compare_2d import open_pair
+from test_dicom_tags import qt_app, wait_until
+from test_measurement_controller import _position, _drag
+from test_pacs_qml import scene
+from test_tag_qml import find, descendants, click
+from voxplane.application.view_capabilities import physical_spacing
+from voxplane.model import MeasurementKind
+from voxplane.qt_export.export_images import frame_image
+from voxplane.qt_export.series_thumbnail import read_series_thumbnail
+from voxplane.ui.controller.measurement_report_controller import capture_results, report_images
+
+
+def film():
+    pixels = np.tile(np.repeat([0, 1365, 2730, 4095], 10), (20, 1)).astype("<u2")
+    ds = image(data=pixels)
+    ds.BitsStored, ds.HighBit = 12, 11
+    ds.WindowCenter, ds.WindowWidth = 2048, 4096
+    ds.PhotometricInterpretation, ds.PresentationLUTShape = "MONOCHROME1", "INVERSE"
+    ds.ViewPosition, ds.ImageLaterality = "PA", "L"
+    return ds
+
+
+def draw(view, x, y):
+    controller = view._measure_controller
+    context = view._measurement_context(3, 2, kind=MeasurementKind.LENGTH)
+    before = set(controller._measurements)
+    # Starting at a prior endpoint edits that line, so separate the two ROIs.
+    start = 24 if y else 0
+    controller.begin(_position(start, 0), context)
+    controller.update(_drag(_position(start, 0), _position(start + x, y)))
+    controller.end(_position(start + x, y))
+    mid, = set(controller._measurements) - before
+    return controller._measurements[mid].length_mm
+
+
+@pytest.mark.parametrize("spacing", ["PixelAspectRatio", "ImagerPixelSpacing", "PixelSpacing"])
+def test_display_aspect_not_patient_scale_and_real_window_pixels(scene, tmp_path, spacing):
+    window, app, warnings = scene
+    ds = film()
+    setattr(ds, spacing, [2, 1] if spacing == "PixelAspectRatio" else [0.4, 0.2])
+    view = open_images(app, tmp_path, ds)
+    source = app._series_catalog.get_series(ds.SeriesInstanceUID).instances[0]
+    assert physical_spacing(source) is None and not view.hasPhysicalSpacing
+    assert view._measurement_context(1, 1, kind=MeasurementKind.LENGTH) is None
+    assert view._measurement_context(1, 1, kind=MeasurementKind.ARROW) is not None
+    assert not view.showScaleBar and view.supportsGrayscaleWindow
+    assert view.displayMappingEditor == "window"
+    assert view.overlayInfo["viewPosition"] == "DX · PA · L"
+    assert view.overlayInfo["scaleBasis"] == "basic.uncalibrated"
+    raw = frame_image(ds.pixel_array, ds)
+    assert (raw.width(), raw.height()) == (40, 20)
+    assert [raw.pixelColor(x, 10).red() for x in (5, 15, 25, 35)] == [255, 170, 85, 0]
+    thumb = read_series_thumbnail(source.path)
+    assert (thumb.width(), thumb.height()) == (128, 128)
+    cell = find(window, "imageViewport-" + view.viewportId)
+    layer = next(i for i in descendants(cell) if i.objectName() == "dicomPixelLayer")
+    for rotation in (0, 90):
+        if rotation:
+            view.applyTransformAction("rotate:cw90")
+        def correct():
+            origin = layer.mapToScene(QPointF(0, 0))
+            x, y = layer.mapToScene(QPointF(40, 0)), layer.mapToScene(QPointF(0, 20))
+            if abs((x - origin).manhattanLength() - (y - origin).manhattanLength()) > 1:
+                return False
+            shot = window.grabWindow()
+            positions = [layer.mapToScene(QPointF(x, 11.5)) for x in (5, 15, 25, 35)]
+            if not all((layer.mapFromScene(p) - QPointF(x, 11.5)).manhattanLength() < 0.001
+                       for x, p in zip((5, 15, 25, 35), positions)):
+                return False
+            values = [shot.pixelColor((p * shot.devicePixelRatio()).toPoint()).red() for p in positions]
+            return all(abs(a - b) <= 1 for a, b in zip(values, (255, 170, 85, 0)))
+        wait_until(correct)
+        assert view.rotationDegrees == rotation
+    assert not any("Thickness" in str(t.property("text")) for t in descendants(cell)
+                   if t.objectName() == "overlay-bottomLeft")
+    click(window, find(window, "invertWindowButton"))
+    wait_until(lambda: view.inverted)
+    assert not view.scalarDisplay["inverted"]
+    click(window, find(window, "invertWindowButton"))
+    wait_until(lambda: not view.inverted)
+    assert not warnings, warnings
+
+
+def test_calibration_applies_to_physical_tools_and_report_image(scene, tmp_path):
+    window, app, warnings = scene
+    ds = film()
+    ds.PixelSpacing = [0.4, 0.2]
+    ds.PixelSpacingCalibrationType = "FIDUCIAL"
+    ds.PixelSpacingCalibrationDescription = "Known synthetic reference plane"
+    view = open_images(app, tmp_path, ds)
+    assert view.hasPhysicalSpacing and view.showScaleBar
+    QTest.qWait(120)
+    bars = [x for x in descendants(window.contentItem()) if x.objectName() == "imageScaleBar"]
+    assert len(bars) == 1 and bars[0].isVisible(), [
+        (x.property("calibrated"), x.property("lengthMm"), x.property("overlapsLabels")) for x in bars]
+    assert view.overlayInfo["scaleBasis"] == "basic.fiducial"
+    assert draw(view, 10, 0) == pytest.approx(2)
+    assert draw(view, 0, 10) == pytest.approx(4)
+    rows, pictures, _ = capture_results(app.workspaceController, app._series_catalog, include_images=True)
+    assert sorted(row["length_mm"] for row in rows) == [2., 4.]
+    from threading import Event
+    from voxplane.ui.report_reference_images import render_references
+    rendered, errors = render_references(pictures, app._series_catalog, Event(), lambda _: None)
+    assert not errors and len(rendered) == 1
+    assert rendered[0][3].row == 0.4 and rendered[0][3].column == 0.2
+    raster = report_images(rendered)[0][1]
+    assert raster.width() == raster.height()
+    # Legacy numbers survive, but changed/unknown calibration cannot create a new report.
+    series = app._series_catalog.get_series(ds.SeriesInstanceUID)
+    item, = series.instances
+    unverified = replace(item, image_facts=replace(item.image_facts, spacing_basis="uncalibrated"))
+    app._series_catalog._series_by_uid[ds.SeriesInstanceUID] = replace(series, instances=(unverified,))
+    with pytest.raises(ValueError, match="没有已完成"):
+        capture_results(app.workspaceController, app._series_catalog)
+    assert len(view._measure_controller.committed_measurements) == 2
+    assert not warnings, warnings
+
+
+def test_frontal_and_lateral_are_independent_by_default(scene, tmp_path):
+    window, app, warnings = scene
+    a, b = film(), film()
+    b.StudyInstanceUID, b.ViewPosition, b.SeriesNumber = a.StudyInstanceUID, "LL", 2
+    del b.ImageLaterality
+    snapshot = scan(tmp_path, a, b)
+    app.panelController.update_series_session(snapshot)
+    app.panelController._update_series_record(snapshot)
+    tab, (front, lateral) = open_pair(app, snapshot.series)
+    assert not any(tab.syncOperations.values())
+    assert lateral.overlayInfo["viewPosition"] == "DX · LL"
+    previous = lateral.current_window
+    front.applyWindowPreset(300, 200)
+    front.applyTransformAction("rotate:cw90")
+    front.setZoom(2)
+    QTest.qWait(60)
+    assert lateral.current_window == previous and front.current_window != previous
+    assert lateral.rotationDegrees == 0 and lateral.zoom == 1
+    assert not warnings, warnings
+
+
+def test_montage_uses_each_images_aspect_and_raw_export_keeps_matrix(scene, tmp_path):
+    window, app, warnings = scene
+    a, b = film(), film()
+    b.SeriesInstanceUID, b.StudyInstanceUID = a.SeriesInstanceUID, a.StudyInstanceUID
+    a.PixelAspectRatio, b.PixelAspectRatio = [2, 1], [1, 1]
+    b.InstanceNumber = 2
+    panel = app.panelController
+    snapshot = scan(tmp_path, a, b)
+    panel.update_series_session(snapshot)
+    panel._update_series_record(snapshot)
+    panel.openSeriesView(a.SeriesInstanceUID, "montage")
+    first, second = [find(window, f"montageSliceImage-{i}") for i in (0, 1)]
+    wait_until(lambda: first.property("paintedWidth") > 0 and second.property("paintedWidth") > 0)
+    for item, ratio in ((first, 1), (second, 2)):
+        assert item.property("paintedWidth") / item.property("paintedHeight") == pytest.approx(ratio, abs=.01)
+    assert not warnings, warnings

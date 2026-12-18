@@ -110,6 +110,15 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
             for item in measure.committed_measurements:
                 mid = item.measurement_id
                 kind = "angle" if isinstance(item, AngleMeasurement) else str(item.kind)
+                if stack and kind != "arrow":
+                    from voxplane.application.view_capabilities import physical_spacing
+                    series = catalog.get_series(item.series_uid)
+                    if series and 0 <= item.slice_index < len(series.instances):
+                        source = series.instances[item.slice_index]
+                        if source.image_facts and not physical_spacing(source):
+                            # Keep the historic item in the workspace, without
+                            # issuing a new length from an unverified image scale.
+                            continue
                 row = base(item.series_uid, role, kind, item.slice_index,
                            measure.frame_for(mid), item.sop_instance_uid, stack=stack)
                 row["result_id"] = result_id(kind, mid)
@@ -133,7 +142,7 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                     add_reference(view, row, item, measure.frame_for(mid), measure.source(mid))
             for kind, controller in (("MTF", getattr(view, "mtfController", None)),
                                      ("FWHM", getattr(view, "fwhmController", None))):
-                if controller is None:
+                if controller is None or view.viewport_config.series_meta.presentation_only:
                     continue
                 if controller.roiController.has_active_transaction:
                     raise ValueError(_msg('text.0383'))

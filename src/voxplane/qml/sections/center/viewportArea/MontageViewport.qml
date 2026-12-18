@@ -274,6 +274,7 @@ Item {
 
                 required property int sliceIndex
                 required property string imageSource
+                required property real imageAspect
                 required property string loadState
                 required property string errorText
 
@@ -324,9 +325,11 @@ Item {
 
                         Image {
                             objectName: "montageSliceImage-" + tile.sliceIndex
-                            anchors.fill: parent
+                            anchors.centerIn: parent
+                            width: tile.imageAspect > 0 ? Math.min(parent.width, parent.height * tile.imageAspect) : parent.width
+                            height: tile.imageAspect > 0 ? width / tile.imageAspect : parent.height
                             source: tile.imageSource
-                            fillMode: Image.PreserveAspectFit
+                            fillMode: tile.imageAspect > 0 ? Image.Stretch : Image.PreserveAspectFit
                             cache: false
                             smooth: true
                         }

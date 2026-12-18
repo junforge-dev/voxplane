@@ -261,6 +261,76 @@ def test_pause_discards_a_decoded_but_not_due_frame(scene, tmp_path):
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("stage", ["216", "217"])
+@pytest.mark.parametrize("when", ["before-lookup", "after-decode"])
+def test_replaced_clip_never_publishes_a_queued_frame(scene, tmp_path, stage, when):
+    from test_projection_cine import projection
+    window, app, warnings = scene
+    maker = clip if stage == "216" else projection
+    ds = maker(levels=(22, 188), interval=250)
+    folder = tmp_path / "input"
+    view = open_images(app, folder, ds)
+    wait_until(lambda: center(window, view) == (22,) * 3)
+    tab = app.workspaceController.activeTab
+    clock = Clock()
+    tab.cine.clock = clock
+    seen = []
+    view.imageSourceChanged.connect(lambda: seen.append(view.sliceIndex) if view.imageSource else None)
+    if when == "after-decode":
+        tab.setPlaying(True)
+        wait_until(lambda: tab.cine.staged)
+    path = folder / "image-0.dcm"
+    other = tmp_path / "new.dcm"
+    maker(levels=(199, 33), interval=250).save_as(other, enforce_file_format=True)
+    other.replace(path)
+    if when == "before-lookup":
+        tab.setPlaying(True)
+    else:
+        clock.now += .5
+        tab.cine.tick()
+    wait_until(lambda: not tab.playing)
+    assert not seen and not view.render_pending
+    assert view.loadState == "error" and not view.imageSource and view._frame_meta is None
+    assert not app.exportController.canExportPng and not warnings, warnings
+
+
+@pytest.mark.parametrize("action", ["pause", "seek", "close"])
+def test_late_source_check_cannot_interrupt_a_new_selection(scene, tmp_path, monkeypatch, action):
+    from voxplane.ui.controller.tab import cine_playback
+    window, app, warnings = scene
+    view = open_images(app, tmp_path, clip((22, 155, 234), interval=30))
+    ws = app.workspaceController
+    tab = ws.activeTab
+    start, release, done = Event(), Event(), Event()
+
+    def delayed_check(_):
+        start.set()
+        assert release.wait(8)
+        done.set()
+        raise OSError("obsolete response")
+
+    monkeypatch.setattr(cine_playback, "file_revision", delayed_check)
+    try:
+        tab.setPlaying(True)
+        wait_until(start.is_set)
+        if action == "seek":
+            select(view, 2)
+        elif action == "close":
+            ws.closeTab(tab.tab_config.tab_id)
+        else:
+            tab.pausePlayback()
+    finally:
+        release.set()
+    wait_until(done.is_set)
+    QTest.qWait(70)
+    if action == "close":
+        assert not ws.tabs
+    else:
+        assert not tab.playing and committed(view, 2 if action == "seek" else 0)
+        wait_until(lambda: center(window, view) == ((234 if action == "seek" else 22),) * 3)
+    assert not warnings, warnings
+
+
 def test_failed_lookahead_stops_at_verified_frame_and_next_clip_works(scene, tmp_path, monkeypatch):
     window, app, warnings = scene
     first = clip((25, 75, 125), interval=70)

@@ -600,7 +600,7 @@ class WorkspaceController(QObject):
             )
             return
 
-        if isinstance(tab, TabController) and tab.cine.stage(result, self.handleRenderResult):
+        if isinstance(tab, TabController) and tab.cine.stage(result, self.handleRenderResult, self.handleRenderFailure):
             return
         if isinstance(tab, TabController) and tab.discard_stale_mpr_window_result(result):
             return

@@ -1,17 +1,21 @@
 """One decoded frame of lookahead. A timer never changes the visible frame number."""
 from collections import deque
 from math import ceil
+from pathlib import Path
 from time import monotonic
 
-from PySide6.QtCore import QObject, Property, QTimer, Qt, Signal, Slot
+from PySide6.QtCore import QObject, Property, QThreadPool, QTimer, Qt, Signal, Slot
 from shiboken6 import isValid
-from isotome_core.errors import error_code
+from isotome_core.errors import IsotomeValueError, error_code
+from isotome_core.source_identity import file_revision
 
 from voxplane.core.clip_index import EMPTY
+from voxplane.model import RenderFailure
 
 
 class CinePlayback(QObject):
     changed = Signal()
+    _checked = Signal(str, object)
 
     def __init__(self, tab):
         super().__init__(tab)
@@ -22,6 +26,8 @@ class CinePlayback(QObject):
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.tick)
+        self._checked.connect(self._source_checked, Qt.QueuedConnection)
+        self._checking = False
         self.view = None
         self._pending = self.staged = self._window = None
         self._waiting_swap = False
@@ -129,6 +135,7 @@ class CinePlayback(QObject):
         if self.view is not None and isValid(self.view):
             self.view.cancel_cine_request(self._pending)
         self.view = self._window = self._pending = self.staged = None
+        self._checking = False
         self._waiting_swap = False
         self.changed.emit()
 
@@ -165,11 +172,11 @@ class CinePlayback(QObject):
         self.tab.pausePlayback()
         return True
 
-    def stage(self, result, publish):
+    def stage(self, result, publish, reject):
         """Intercept only this tab's lookahead, before the image provider is updated."""
         if not self._pending or self._pending != result.response_id:
             return False
-        self.staged = result, publish
+        self.staged = result, publish, reject
         self._arm()
         return True
 
@@ -179,13 +186,46 @@ class CinePlayback(QObject):
 
     @Slot()
     def tick(self):
-        if not self.active or not self.staged:
+        if not self.active or not self.staged or self._checking:
             return
         if self._deadline - self.clock() > 1e-7:
             self._arm()
             return
-        result, publish = self.staged
         self.timer.stop()
+        result, _, _ = self.staged
+        revision, request_id = result.source_revision, result.response_id
+        if revision is None:
+            self._source_checked(request_id, None)
+            return
+        # File replacement during the frame interval must invalidate the queued
+        # pixels. A network share can require a full digest, so never do I/O on Qt.
+        self._checking = True
+
+        def check():
+            error = None
+            try:
+                if file_revision(Path(revision[0])) != revision:
+                    error = IsotomeValueError("results.changedSource")
+            except OSError as exc:
+                error = exc
+            if isValid(self):
+                self._checked.emit(request_id, error)
+
+        QThreadPool.globalInstance().start(check)
+
+    @Slot(str, object)
+    def _source_checked(self, request_id, error):
+        if request_id != self._pending or not self.active or not self.staged:
+            return
+        self._checking = False
+        result, publish, reject = self.staged
+        if error is not None:
+            reject(RenderFailure(request_id=request_id, viewport_id=result.viewport_id, error=error))
+            self.tab.pausePlayback()
+            return
+        if self._deadline - self.clock() > 1e-7:
+            self._arm()
+            return
         self.staged = self._pending = None
         if self.tab.activeViewport is not self.view or not self.view.accepts_result(result):
             self.tab.pausePlayback()

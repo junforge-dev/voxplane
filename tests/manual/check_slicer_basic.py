@@ -46,7 +46,7 @@ def generate(root):
             ds.PixelData = truth(bits).tobytes()
             for encoding in ("native", "rle"):
                 if encoding == "rle":
-                    ds.compress(uid.RLELossless)
+                    ds.compress(uid.RLELossless, encoding_plugin="pydicom")
                 path = root / f"{kind}-{bits}-{encoding}.dcm"
                 ds.save_as(path, enforce_file_format=True)
                 files.append(path)

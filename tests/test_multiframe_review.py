@@ -64,7 +64,7 @@ def test_indexed_gray_render_thumbnail_montage_and_png(tmp_path, qt_app, sop, mo
     raw = [v * (257 if bits == 16 else 1) for v in levels]
     ds = clip(raw, sop=sop, modality=modality, bits=bits)
     if compress:
-        ds.compress(uid.RLELossless)
+        ds.compress(uid.RLELossless, encoding_plugin="pydicom")
     snapshot = scan(tmp_path / "in", ds)
     series, = snapshot.series
     assert [i.frame_index for i in series.instances] == [0, 1, 2]

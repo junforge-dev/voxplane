@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from pydicom import dcmwrite, uid
 import pytest
 from PySide6.QtCore import Qt
 
@@ -11,6 +12,7 @@ from basic_images import image, scan
 from test_dicom_tags import qt_app
 from voxplane.application.series_catalog import SeriesCatalog
 from voxplane.application.view_capabilities import view_capabilities
+from voxplane.core.dicom_scanner import DicomFolderScanner
 from voxplane.core.series_export import ExportRequest, export_series, export_sources
 from voxplane.core.volume_manager import VolumeManager
 from voxplane.model import StackRenderRequest
@@ -18,7 +20,6 @@ from voxplane.ui.workers.dicom_render_worker import DicomRenderWorker
 
 
 def test_corrupt_rgb_cannot_be_exported_or_displayed_as_gray(tmp_path, qt_app):
-    from pydicom import uid
     from voxplane.core.series_export import ExportError
 
     ds = image(uid.SecondaryCaptureImageStorage, "CT", np.zeros((40, 60), dtype="u1"))
@@ -96,3 +97,82 @@ def test_synthetic_survey_revisited(case, tmp_path, qt_app):
     for n, path in enumerate(files):
         with Image.open(path) as raster:
             np.testing.assert_array_equal(np.asarray(raster), expected[n])
+
+
+def odd_frame_cases():
+    objects = (
+        (uid.UltrasoundMultiFrameImageStorage, "US", 8, False),
+        (uid.UltrasoundMultiFrameImageStorage, "US", 16, False),
+        (uid.XRayAngiographicImageStorage, "XA", 12, False),
+        (uid.XRayRadiofluoroscopicImageStorage, "RF", 12, False),
+        (uid.MultiFrameGrayscaleByteSecondaryCaptureImageStorage, "OT", 8, False),
+        (uid.MultiFrameGrayscaleWordSecondaryCaptureImageStorage, "OT", 16, False),
+        (uid.MultiFrameGrayscaleWordSecondaryCaptureImageStorage, "OT", 12, True),
+    )
+    for syntax in (uid.ExplicitVRLittleEndian, uid.ImplicitVRLittleEndian, uid.ExplicitVRBigEndian,
+                   uid.RLELossless, uid.JPEGLSLossless, uid.JPEG2000Lossless):
+        for sop, modality, bits, signed in objects:
+            yield sop, modality, bits, signed, syntax, "OB" if bits == 8 else "OW"
+            if syntax == uid.ExplicitVRBigEndian and bits == 8:
+                yield sop, modality, bits, signed, syntax, "OW"
+
+
+@pytest.mark.parametrize("sop,modality,bits,signed,syntax,vr", tuple(odd_frame_cases()))
+def test_odd_grayscale_frames_preserve_samples_and_png_order(qt_app, tmp_path, sop, modality, bits, signed, syntax, vr):
+    # 47 x 65 makes every other byte frame start at an odd offset. Only the full
+    # pixel element is padded. In big-endian OW a word can straddle two frames.
+    rng = np.random.default_rng(20261218 + bits)
+    width = 1 << bits
+    low = -width // 2 if signed else 0
+    dtype = np.int16 if signed else np.uint8 if bits == 8 else np.uint16
+    samples = rng.integers(low, low + width, (7, 47, 65), dtype=dtype)
+    samples[:, 0, 0] = np.arange(7)
+    samples[0, 0, 1], samples[-1, 0, 2] = low, low + width - 1
+    samples[4] = samples[3]
+    ds = image(sop, modality, samples, frames=True)
+    ds.FrameIncrementPointer, ds.FrameTime = 0x00181063, 40
+    ds.BitsStored, ds.HighBit = bits, bits - 1
+    ds.WindowCenter, ds.WindowWidth = low + width // 2, width
+    if syntax.is_compressed:
+        # GDCM 3.2.1's RLE *encoder* can abort on an odd byte frame.
+        ds.compress(syntax, encoding_plugin="pydicom" if syntax == uid.RLELossless else "",
+                    generate_instance_uid=False)
+    else:
+        ds.file_meta.TransferSyntaxUID = syntax
+        stored = samples
+        if bits == 12:
+            unused = rng.integers(0, 16, size=samples.shape, dtype=np.uint16) << 12
+            stored = (samples.astype(np.uint16) & 4095) | unused
+        data = stored.tobytes()
+        if len(data) % 2:
+            data += b"\0"
+        if syntax == uid.ExplicitVRBigEndian and vr == "OW":
+            data = np.frombuffer(data, dtype="u2").byteswap().tobytes()
+        ds.PixelData = data
+        ds["PixelData"].VR = vr
+    path = tmp_path / "object.dcm"
+    dcmwrite(path, ds, enforce_file_format=True)
+    snapshot = list(DicomFolderScanner().scan_files([path], folder=tmp_path))[-1]
+    series, = snapshot.series
+    assert [i.frame_index for i in series.instances] == list(range(len(samples)))
+    catalog = SeriesCatalog()
+    catalog.update(snapshot)
+    worker = DicomRenderWorker(catalog, VolumeManager())
+    output, errors = [], []
+    worker.render_finished.connect(output.append, Qt.DirectConnection)
+    worker.render_failed.connect(errors.append, Qt.DirectConnection)
+    request = ExportRequest.from_sources(export_sources(series.instances), tmp_path / "output", "png", False)
+    files = sorted(export_series(request).directory.glob("*.png"))
+    assert len(files) == len(samples)
+    for n in (6, 2, 4, 3, 0, 5, 1, 6, 0):
+        worker.handleRenderRequest(StackRenderRequest(request_id="odd", viewport_id="v",
+                                                     series_uid=ds.SeriesInstanceUID, slice_index=n,
+                                                     window=None, inverted=False))
+        assert not errors
+        result = output.pop()
+        assert result.frame_meta.instance_meta.frame_index == n
+        np.testing.assert_array_equal(result.modality_pixel, samples[n])
+        linear = (samples[n].astype(float) - low) * 255 / (width - 1)
+        np.testing.assert_allclose(result.image, linear, rtol=0, atol=1)
+        with Image.open(files[n]) as raster:
+            np.testing.assert_array_equal(np.asarray(raster), result.image)

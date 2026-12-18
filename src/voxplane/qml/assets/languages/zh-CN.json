@@ -3,6 +3,12 @@
     "locale": "zh-CN",
     "name": "简体中文",
     "messages": {
+        "basic.recognizable": "像素标记含可识别外观，匿名导出将被阻止。",
+        "basic.stills": "{count} 张",
+        "basic.capture": "二次采集",
+        "basic.burnedYes": "烧录文字标记为 YES。身份隐藏不会清除像素中的文字，匿名导出将被阻止。",
+        "basic.burnedNo": "烧录文字标记为 NO。仍请检查像素中的文字和人脸。",
+        "basic.burnedUnknown": "未说明是否有烧录文字。像素中的姓名和人脸仍会保留，分享前请检查。",
         "basic.polarity": "影像黑白方向与显示 LUT 冲突。请核对标签。",
         "basic.uncalibrated": "未确认长度标定",
         "basic.fiducial": "标记物平面标定",

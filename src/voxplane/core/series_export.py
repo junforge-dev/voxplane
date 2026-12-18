@@ -162,6 +162,9 @@ def export_series(request: ExportRequest, *, cancel=None, progress=None):
             try:
                 source = request.sources[index - 1] if request.sources else None
                 with checked_source(path, source, anonymous=request.anonymous) as (header, _, revision):
+                    if request.format == "png":
+                        from isotome_core.image_facts import check_presentation
+                        check_presentation(header)
                     count = max(1, int(getattr(header, "NumberOfFrames", 1)))
                     if path in selections and max(selections[path]) >= count:
                         raise ValueError("Invalid frame index")

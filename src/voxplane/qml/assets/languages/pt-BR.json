@@ -3,6 +3,12 @@
     "locale": "pt-BR",
     "name": "Português (Brasil)",
     "messages": {
+        "basic.recognizable": "Imagem com características identificáveis. A exportação anônima será bloqueada.",
+        "basic.stills": "Imagens · {count}",
+        "basic.capture": "Captura secundária",
+        "basic.burnedYes": "Texto gravado marcado como YES. Ocultar dados não altera os pixels. Exportação anonimizada bloqueada.",
+        "basic.burnedNo": "Texto gravado marcado como NO. Confira se há texto ou rostos nos pixels.",
+        "basic.burnedUnknown": "Texto gravado não informado. Nomes e rostos nos pixels permanecem. Confira antes de compartilhar.",
         "basic.polarity": "A polaridade diverge da LUT de apresentação. Confira os atributos.",
         "basic.uncalibrated": "Escala de comprimento não verificada",
         "basic.fiducial": "Calibração no plano do marcador",

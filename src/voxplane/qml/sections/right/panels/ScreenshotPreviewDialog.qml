@@ -34,6 +34,14 @@ Components.AppDialog {
             cache: false
         }
         Text { text: root.preview?.dimensions ?? ""; color: Theme.textPrimary }
+        Text {
+            objectName: "previewPixelNotice"
+            text: root.preview?.pixelNotice ?? ""
+            visible: text.length > 0
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            color: Theme.warningColor
+        }
         Text { Layout.fillWidth: true; text: root.preview?.error ?? ""; visible: text.length>0; color: Theme.dangerColor; wrapMode: Text.Wrap }
     }
     footer: Components.AppDialogFooter {

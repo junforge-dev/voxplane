@@ -13,7 +13,7 @@ from uuid import uuid4
 from PySide6.QtCore import QObject, Property, Signal, Slot, QRunnable, QThreadPool, QSaveFile, QIODevice, QTimer, Qt, QPointF, QRectF
 from PySide6.QtGui import QImage, QPainter
 from shiboken6 import isValid
-from voxplane.core.series_export import ExportError, ExportSource, write_dicom
+from voxplane.core.series_export import ExportError, ExportSource, checked_source, write_dicom
 from PySide6.QtQuick import QQuickItem
 from voxplane.ui.file_location import reveal_path
 from voxplane.settings.screenshot_presets import DEFAULTS, validate_options
@@ -98,21 +98,26 @@ class _PixelCheckJob(QRunnable):
         self.signals = _ExportSignals()
 
     def run(self):
-        import pydicom
-        from voxplane.core.dicom_anonymizer import check_pixel_identity
         try:
-            paths = set()
+            sources = {}
             for record in self.series:
                 groups = (record, *getattr(record, "phases", ()))
-                paths.update(Path(i.path) for group in groups for i in group.instances)
-            if not paths:
+                for group in groups:
+                    for item in group.instances:
+                        key = (Path(item.path), item.source_revision, item.sop_instance_uid)
+                        sources.setdefault(key, item)
+            if not sources:
                 raise ValueError(_msg('text.0454'))
-            for path in paths:
+            for item in sources.values():
                 if self.cancel.is_set():
                     self.signals.finished.emit(_msg('text.0450'), False, "")
                     return
-                check_pixel_identity(pydicom.dcmread(path, stop_before_pixels=True))
+                # A new file at the same path cannot vouch for pixels cached in the view.
+                with checked_source(Path(item.path), ExportSource(item, None), anonymous=True):
+                    pass
             self.signals.finished.emit("", False, "")
+        except ExportError as exc:
+            self.signals.finished.emit(error_message(exc), True, "")
         except Exception as exc:
             self.signals.finished.emit(error_message(exc) if error_message(exc).startswith(_msg('text.0141'))
                 else _msg('text.0455'), True, "")
@@ -122,6 +127,7 @@ class ExportController(QObject):
     CAPTURE_TIMEOUT_MS = 10_000
     _i18n_message = Signal()
     _i18n_targetDescription = Signal()
+    _i18n_pixelNotice = Signal()
     targetChanged = Signal()
     changed = Signal()
 
@@ -282,6 +288,11 @@ class ExportController(QObject):
         # A fusion workspace exports both source series in separate directories.
         return [record for meta in tab.tab_config.series_metas
                 if (record := self.catalog.get_series(meta.series_uid)) is not None]
+
+    @_TextProperty(str, notify=_i18n_pixelNotice, notify_name='_i18n_pixelNotice', source_notify='targetChanged')
+    def pixelNotice(self):
+        from voxplane.application.view_capabilities import pixel_notice
+        return pixel_notice(self.current_series())
 
     @Slot()
     @Slot(bool)
@@ -525,7 +536,7 @@ class ExportController(QObject):
         if self._preview_capture:
             try:
                 if image.isNull(): raise ValueError('Empty capture')
-                self._screenshot_preview.set_image(image, options, path)
+                self._screenshot_preview.set_image(image, options, path, pixel_notice=self.pixelNotice)
                 self._finish('')
             except ValueError:
                 self._finish(_msg('text.0470'), True)

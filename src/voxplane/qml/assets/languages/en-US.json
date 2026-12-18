@@ -3,6 +3,12 @@
     "locale": "en-US",
     "name": "English",
     "messages": {
+        "basic.recognizable": "Pixels marked as recognizable. Anonymous export will be blocked.",
+        "basic.stills": "Images · {count}",
+        "basic.capture": "Secondary capture",
+        "basic.burnedYes": "Burned-in text marked YES. Hiding identifiers leaves pixels unchanged. De-identified export is blocked.",
+        "basic.burnedNo": "Burned-in text marked NO. Still check the image for text and faces.",
+        "basic.burnedUnknown": "Burned-in text status unknown. Names and faces in the pixels remain. Review before sharing.",
         "basic.polarity": "Grayscale polarity conflicts with the presentation LUT. Check the tags.",
         "basic.uncalibrated": "Length calibration unverified",
         "basic.fiducial": "Fiducial plane calibration",

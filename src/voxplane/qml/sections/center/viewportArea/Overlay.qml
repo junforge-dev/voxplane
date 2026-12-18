@@ -8,6 +8,8 @@ Item {
     required property var viewportController
     property bool technicalOnly: false
     readonly property string technicalContext: {
+        if (value("presentationKind") === "SC" && !technicalOnly)
+            return qsTrId("basic.capture")
         if (value("scaleBasis") && !technicalOnly)
             return qsTrId(value("scaleBasis"))
         if (cprWorkspace && viewportController?.imageRows > 0

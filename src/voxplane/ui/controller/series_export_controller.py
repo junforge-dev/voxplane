@@ -40,13 +40,14 @@ class _PreviewJob(QRunnable):
         self.generation, self.completed = generation, completed
 
     def run(self):
-        import pydicom
         from voxplane.core.pixel_codecs import decode_pixels
+        from voxplane.core.series_export import checked_source
+        from isotome_core.image_facts import check_presentation
         path = self.source.instance.path
         try:
-            header = pydicom.dcmread(path, stop_before_pixels=True)
-            self.source.check_header(header)
-            pixels = decode_pixels(path, header=header, index=self.index)
+            with checked_source(path, self.source) as (header, stream, _):
+                check_presentation(header)
+                pixels = decode_pixels(stream, header=header, index=self.index)
             if self.full_range:
                 image = full_range_review_image(pixels, inverted=header.PhotometricInterpretation == "MONOCHROME1")
             else:
@@ -59,6 +60,7 @@ class _PreviewJob(QRunnable):
 
 
 class SeriesExportController(QObject):
+    _i18n_pixelNotice = Signal()
     _i18n_message = Signal()
     _i18n_source = Signal()
     changed = Signal()
@@ -132,6 +134,11 @@ class SeriesExportController(QObject):
     def sourceFileCount(self):
         return len(self._sources)
 
+    @_TextProperty(str, notify=_i18n_pixelNotice, notify_name='_i18n_pixelNotice', source_notify='dialogChanged')
+    def pixelNotice(self):
+        from voxplane.application.view_capabilities import pixel_notice
+        return pixel_notice((self._series,)) if self._series else ""
+
     @Property(int, notify=dialogChanged)
     def selectedFrameCount(self):
         return sum(len(source.frames("png")) for source in self._sources)
@@ -171,6 +178,10 @@ class SeriesExportController(QObject):
         for source in self._sources:
             indices = source.frames(file_format)
             if index < len(indices):
+                if source.instance.image_facts and source.instance.image_facts.reason:
+                    self._preview_status = "failed"
+                    self.previewChanged.emit()
+                    return
                 self._preview_can_window = (
                     file_format == "dicom"
                     and source.instance.photometric_interpretation in ("MONOCHROME1", "MONOCHROME2")

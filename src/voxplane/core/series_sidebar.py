@@ -81,16 +81,21 @@ def build_sidebar_rows(records, query: str, collapsed: set[str], thumbnails: dic
                 item = row("series", series.series_instance_uid, series.series_description or _msg('text.0259'))
                 frames = sum(1 if i.frame_index is not None else max(1, i.number_of_frames) for i in series.instances)
                 files = len({i.path for i in series.instances})
+                facts = series.instances[0].image_facts if series.instances else None
+                modality = facts.kind if facts else series.modality
+                stills = bool(facts and not facts.reason and all(
+                    i.image_facts and i.image_facts.frame_count == 1 for i in series.instances))
+                label = _msg("basic.stills", count=files) if stills else ""
                 item.update(
                     seriesInstanceUid=series.series_instance_uid,
                     seriesNumber=series.series_number if series.series_number is not None else -1,
-                    modality=series.modality,
-                    subtitle=" · ".join(filter(None, [series.modality,
+                    modality=modality,
+                    subtitle=" · ".join(filter(None, [modality,
                         f"Series {series.series_number}" if series.series_number is not None else ""])),
                     thumbnailUrl=thumbnails.get(series.series_instance_uid, ""),
                     dicomFileCount=series.dicom_file_count,
-                    countLabel=_msg("series.frameFileCount", frames=frames, files=files),
-                    shortCountLabel=_msg("series.shortFrameFileCount", frames=frames, files=files),
+                    countLabel=label or _msg("series.frameFileCount", frames=frames, files=files),
+                    shortCountLabel=label or _msg("series.shortFrameFileCount", frames=frames, files=files),
                     supports4D=series.supports_four_d,
                 )
                 rows.append(item)

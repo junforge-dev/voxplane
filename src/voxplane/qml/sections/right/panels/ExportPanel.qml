@@ -95,6 +95,15 @@ ColumnLayout {
     }
     Text {
         Layout.fillWidth: true
+        objectName: "capturePixelNotice"
+        text: root.exportController?.pixelNotice ?? ""
+        visible: text.length > 0
+        color: Theme.warningColor
+        wrapMode: Text.Wrap
+        font.pixelSize: 12
+    }
+    Text {
+        Layout.fillWidth: true
         objectName: "exportActualScope"
         text: I18n.format(qsTrId("export.imageScope"), {
             format: root.screenshotDraft.format === "jpeg" ? "JPEG" : "PNG",

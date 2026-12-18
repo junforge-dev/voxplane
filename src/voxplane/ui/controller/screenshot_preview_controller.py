@@ -25,17 +25,21 @@ class ScreenshotPreviewController(QObject):
     @Property(str, notify=changed)
     def dimensions(self): return self._dimensions
     @Property(str, notify=changed)
+    def pixelNotice(self): return self._pixel_notice
+    @Property(str, notify=changed)
     def error(self): return self._error
 
     @Slot()
     def clear(self):
         self._data = b''
+        self._pixel_notice = ''
         self._source = self._dimensions = self._error = self._path = ''
         self._options = {}
         self.changed.emit()
 
-    def set_image(self, image, options, path):
+    def set_image(self, image, options, path, *, pixel_notice=""):
         self.clear()
+        self._pixel_notice = pixel_notice
         buffer = QBuffer(); buffer.open(QIODevice.WriteOnly)
         fmt = options['format']
         if not image.save(buffer, fmt.upper(), options['jpegQuality'] if fmt == 'jpeg' else -1):

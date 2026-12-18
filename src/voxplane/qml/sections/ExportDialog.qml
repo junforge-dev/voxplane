@@ -101,9 +101,9 @@ Components.AppDialog {
             Text {
                 objectName: "exportPixelNotice"
                 Layout.fillWidth: true
-                text: qsTrId("export.pixelNotice")
+                text: dialog.controller?.pixelNotice || qsTrId("export.pixelNotice")
                 wrapMode: Text.Wrap
-                color: Theme.textPrimary
+                color: dialog.controller?.pixelNotice ? Theme.warningColor : Theme.textPrimary
                 font.pixelSize: 13
             }
             RowLayout {

@@ -1,0 +1,139 @@
+name: Basic DICOM viewing on Windows
+
+on:
+  push:
+    branches: ['codex/basic-dicom-viewing']
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64 / ${{ matrix.task }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [regression, performance]
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QUICK_BACKEND: software
+      QT_QPA_PLATFORM: windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: '0.11.26'
+          python-version: '3.13'
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Use the locked source and a desktop large enough for the viewer
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          uv sync --locked --python 3.13 --group dev --group build
+      - name: Check the installed kernel revisions
+        id: kernel
+        run: |
+          @'
+          from importlib.metadata import distribution
+          from pathlib import Path
+          import json, os, re, tomllib
+          config = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          revisions = set()
+          for part in ["isotome-core", "isotome-ai", "isotome-pacs"]:
+              source = json.loads(distribution(part).read_text("direct_url.json"))
+              revision = source["vcs_info"]["commit_id"]
+              assert source["url"] == "https://github.com/junforge-dev/isotome.git"
+              assert source["subdirectory"] == f"packages/{part}"
+              assert re.fullmatch(r"[0-9a-f]{40}", revision)
+              assert config["tool"]["uv"]["sources"][part]["rev"] == revision
+              revisions.add(revision)
+          revision, = revisions
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print("revision=" + revision, file=out)
+          '@ | .venv\Scripts\python.exe -I -
+      - name: Read the tests for the pinned kernel
+        if: matrix.task == 'regression'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          repository: junforge-dev/isotome
+          ref: ${{ steps.kernel.outputs.revision }}
+          path: build/kernel
+          sparse-checkout: tests
+      - name: Test the installed kernel on Windows
+        if: matrix.task == 'regression'
+        working-directory: build/kernel
+        run: >-
+          ..\..\.venv\Scripts\python.exe -I -m pytest -q --tb=short
+          tests/test_spatial_capture.py tests/test_cine_timing.py tests/test_ordinary_multiframe.py
+          tests/test_image_facts.py tests/test_projection_display.py tests/test_ct_domains.py
+          tests/test_windows_file_revision.py --junitxml=../kernel-tests.xml
+      - name: Run isolated import, image, recovery and CT/MR/PET controls
+        if: matrix.task == 'regression'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: >-
+          .venv\Scripts\python.exe tests/run_isolated.py --timeout 900 --fail-on-skip
+          tests/test_basic_import_matrix.py tests/test_basic_baseline.py tests/test_view_capabilities.py
+          tests/test_static_ultrasound.py tests/test_benchmark_basic.py
+          tests/test_color_dicom.py tests/test_dicom_scanner.py tests/test_slice_playback.py
+          tests/test_classic_ct_units.py tests/test_enhanced_ct.py tests/test_enhanced_mr.py tests/test_pet_fusion.py
+          tests/test_dicom_results.py tests/test_scalar_display.py
+          tests/test_four_d.py tests/test_workspace_integrity.py tests/test_series_export.py
+          tests/test_startup_loading.py tests/test_window_template_scroll.py
+          tests/test_manual.py tests/test_manual_tasks.py --output build/controls
+      - name: Prepare Mesa for native graphics tests
+        if: matrix.task == 'regression' && !cancelled()
+        run: |
+          ./scripts/prepare_windows_test_graphics.ps1
+      - name: Verify native presentation and desktop actions
+        if: matrix.task == 'regression' && !cancelled()
+        env:
+          VOXPLANE_NATIVE_QA: '1'
+        run: >-
+          .venv\Scripts\python.exe tests/run_isolated.py --timeout 900 --fail-on-skip
+          tests/test_projection_review.py tests/test_photo_review.py
+          tests/test_static_ultrasound.py tests/test_multiframe_review.py
+          tests/test_cine_review.py tests/test_projection_cine.py
+          tests/test_modality_ui.py tests/test_view_capabilities.py
+          tests/test_open_view_shortcuts.py tests/test_workspace_document_qml.py
+          --output build/native
+      - name: Read VoxPlane 2.14.0 for same-run comparisons
+        if: matrix.task == 'performance'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 37369477d12cca35fc548c71f522c2b172bb3a56
+          sparse-checkout: src
+          path: build/reference
+      - name: Read its matching Isotome revision
+        if: matrix.task == 'performance'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          repository: junforge-dev/isotome
+          ref: 4047dacb139d97e2af7dae07d14e4dfac98c9ac0
+          sparse-checkout: packages
+          path: build/isotome
+      - name: Measure synthetic images in fresh desktop processes
+        if: matrix.task == 'performance'
+        run: |
+          Move-Item build/isotome/packages build/reference/packages
+          .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/performance.jsonl --reference build/reference --repeats 6
+      - name: Keep results only
+        if: '!cancelled()'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: basic-viewing-${{ matrix.task }}
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            build/controls/results.json
+            build/native/results.json
+            build/kernel-tests.xml
+            build/performance.jsonl

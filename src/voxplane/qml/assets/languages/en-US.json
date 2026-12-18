@@ -3,6 +3,7 @@
     "locale": "en-US",
     "name": "English",
     "messages": {
+        "cine.spatial": "Spatial frames · Manual speed",
         "basic.clipPosition": "Clip {clip}/{clips}",
         "basic.stillPosition": "Image {image}/{images}",
         "basic.clipForDicom": "A single frame is saved as PNG. For source DICOM, select the current clip or the whole series first.",

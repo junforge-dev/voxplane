@@ -88,6 +88,7 @@ class CinePlayback(QObject):
         return dict(number=index.by_position[view.sliceIndex] + 1, count=len(index.clips),
                     frame=frame + 1, frameCount=clip.frame_count,
                     source=timing.source if timing else "", timed=bool(timing and self.prefer_source),
+                    spatial=bool(clip.timing and clip.timing.reason == "spatial_frames"),
                     timeMs=timing.times_ms[frame] if timing and frame < len(timing.times_ms) else None,
                     intervalMs=self._interval(clip, frame) if frame + 1 < clip.frame_count else None,
                     recommended=clip.timing.recommended_fps if clip.timing else None,

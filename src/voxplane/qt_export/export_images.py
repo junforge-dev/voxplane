@@ -30,12 +30,14 @@ def full_range_review_image(pixels, *, inverted):
 def frame_image(pixels, dataset, frame_index=0, *, thumbnail=False):
     """Render a decoded frame using its DICOM window and modality transform."""
     from isotome_core.image_facts import check_presentation, presentation_header
-    presentation = check_presentation(dataset)
+    presentation = check_presentation(dataset, frame_index=frame_index)
     dataset = presentation_header(dataset)
     # Enhanced objects can override the shared transform/window per frame.
     from pydicom.dataset import Dataset
     metadata = Dataset()
     metadata.update(dataset)
+    if presentation and presentation.frame_count > 1:
+        metadata._voxplane_frame_index = frame_index
     if hasattr(dataset, "file_meta"):
         metadata.file_meta = dataset.file_meta
     else:

@@ -13,6 +13,7 @@ from test_dicom_tags import qt_app, wait_until
 from test_pacs_qml import scene
 from test_tag_qml import click, descendants, find
 from voxplane.application.series_catalog import SeriesCatalog
+from voxplane.core.dicom_scanner import DicomFolderScanner
 from voxplane.core.series_sidebar import build_sidebar_rows
 from voxplane.core.series_export import ExportRequest, export_sources, export_series
 from voxplane.core.volume_manager import VolumeManager
@@ -94,6 +95,61 @@ def test_indexed_gray_render_thumbnail_montage_and_png(tmp_path, qt_app, sop, mo
             file, = files
             assert file.read_bytes() == series.first_file.read_bytes()
             assert list(pydicom.dcmread(file).pixel_array[:, 0, 0]) == raw
+
+
+@pytest.mark.parametrize("storage", ["SC", "US"])
+def test_spatial_frames_keep_original_numbers_without_a_clock_or_3d(scene, tmp_path, storage):
+    from pydicom.dataset import Dataset
+
+    def item(**fields):
+        obj = Dataset()
+        for key, value in fields.items():
+            setattr(obj, key, value)
+        return obj
+
+    window, app, warnings = scene
+    levels = [31, 63, 177]
+    if storage == "SC":
+        ds = clip(levels, sop=uid.MultiFrameGrayscaleByteSecondaryCaptureImageStorage, interval=None)
+        ds.FrameIncrementPointer = 0x52009230
+        ds.SharedFunctionalGroupsSequence = [item(
+            PixelMeasuresSequence=[item(PixelSpacing=[.4, .2])],
+            PlaneOrientationSequence=[item(ImageOrientationPatient=[1, 0, 0, 0, 1, 0])])]
+        ds.PerFrameFunctionalGroupsSequence = [item(
+            PlanePositionSequence=[item(ImagePositionPatient=[0, 0, 3-i])],
+            FrameContentSequence=[item(InStackPositionNumber=i+1)]) for i in range(3)]
+    else:
+        ds = clip(levels, interval=None)
+        ds.FrameIncrementPointer = 0x00540080
+        ds.SliceVector = [3, 2, 1]
+    view = open_images(app, tmp_path / "in", ds)
+    tab = app.workspaceController.activeTab
+    tab.toolController.activateTool("play")
+    wait_until(lambda: find(window, "cineTiming").isVisible())
+    assert "空间" in find(window, "cineTiming").property("text")
+    assert not tab.cine.info["timed"] and tab.cine.info["timeMs"] is None
+    assert not view.showScaleBar and not app.panelController.canOpenSeriesView(ds.SeriesInstanceUID, "mpr")
+    for n in (2, 0, 1):
+        select(view, n)
+        wait_until(lambda: center(window, view) == (levels[n],) * 3)
+        assert tab.cine.info["frame"] == n + 1
+    series = app._series_catalog.get_series(ds.SeriesInstanceUID)
+    if storage == "SC":
+        assert read_series_thumbnail(series.first_file).size() == QSize(128, 128)
+    files = export_series(ExportRequest.from_sources(
+        export_sources(series.instances), tmp_path / "export", "png", False))
+    images = [QImage(str(path)) for path in sorted(files.directory.glob("*.png"))]
+    assert [im.pixelColor(7, 4).red() for im in images] == levels
+    assert all(im.size() == QSize(128, 64) for im in images)
+    anonymized = export_series(ExportRequest.from_sources(
+        export_sources(series.instances), tmp_path / "anonymous", "dicom", True))
+    exported, = anonymized.directory.iterdir()
+    recovered = pydicom.dcmread(exported)
+    assert recovered.SOPInstanceUID != ds.SOPInstanceUID and recovered.PatientName != ds.PatientName
+    assert recovered.PixelData == ds.PixelData and recovered.FrameIncrementPointer == ds.FrameIncrementPointer
+    restored, = list(DicomFolderScanner().scan(exported.parent))[-1].series
+    assert [i.frame_index for i in restored.instances] == [0, 1, 2]
+    assert not warnings, warnings
 
 
 def test_two_clips_counts_and_current_source_frame(scene, tmp_path):

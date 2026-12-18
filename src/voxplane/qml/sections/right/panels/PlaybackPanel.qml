@@ -46,7 +46,7 @@ ColumnLayout {
         color: Theme.textSecondary
         font.pixelSize: 12
         wrapMode: Text.Wrap
-        text: playbackPanel.cineInfo.timed
+        text: playbackPanel.cineInfo.spatial ? qsTrId("cine.spatial") : playbackPanel.cineInfo.timed
             ? (playbackPanel.cineInfo.source === "FrameTimeVector" ? qsTrId("cine.variable") : qsTrId("cine.fixed"))
             : (playbackPanel.cineInfo.source ? qsTrId("cine.manual") : qsTrId("cine.unknown"))
     }

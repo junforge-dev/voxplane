@@ -3,6 +3,7 @@
     "locale": "pt-BR",
     "name": "Português (Brasil)",
     "messages": {
+        "cine.spatial": "Quadros espaciais · Velocidade manual",
         "basic.clipPosition": "Clipe {clip}/{clips}",
         "basic.stillPosition": "Imagem {image}/{images}",
         "basic.clipForDicom": "O quadro é salvo em PNG. Para manter o DICOM original, selecione Clipe atual ou Série inteira.",

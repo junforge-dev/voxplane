@@ -24,6 +24,11 @@ def check_image(window, view, kind, index):
         assert image.rect().contains(point)
         rgb = image.pixelColor(point).getRgb()[:3]
         expected = (level, 255 - level, 87) if kind == "es" else (level,) * 3
+        if kind == "sc-rgb":
+            high, low = divmod(index, 256)
+            expected = (30 + high * 26, low, 255 - low)
+            if x > .5:
+                expected = expected[::-1]
         assert max(abs(a-b) for a, b in zip(rgb, expected)) <= 2, (kind, index, rgb, expected)
         seen.append(rgb)
     return seen
@@ -78,7 +83,7 @@ def observe(kind, count, reference, controller, window, guard, frame, swaps, dro
     end = frame()
     view = ws.activeViewport
     if view.loadState == "error" or observed != count:
-        assert reference and kind in ("us", "xa") and not view.imageSource
+        assert reference and kind in ("us", "xa", "sc-rgb") and not view.imageSource
         return dict(outcome="frame-layout-unsupported", registered=observed, first_ms=None)
     assert view.sliceCount == count
     first = view.sliceIndex
@@ -96,6 +101,15 @@ def observe(kind, count, reference, controller, window, guard, frame, swaps, dro
 
     for index in seeks(count, first):
         data["seeks_ms"].append(jump(index))
+
+    if kind == "sc-rgb":
+        if view.sliceIndex != count - 1:
+            jump(count - 1)
+        data["last_rgb"] = check_image(window, view, kind, count - 1)
+        if not reference:
+            assert ws.activeTab.cine.info["frame"] == count
+            assert ws.activeTab.cine.info["timeMs"] is None
+            assert not view.showScaleBar and not panel.canOpenSeriesView(uid, "mpr")
 
     if kind in ("us", "xa"):
         # Measure the last 50 frame intervals. No synthetic mouse input or

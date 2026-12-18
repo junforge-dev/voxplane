@@ -125,6 +125,11 @@ jobs:
         run: |
           Move-Item build/isotome/packages build/reference/packages
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/performance.jsonl --reference build/reference --repeats 6
+      - name: Check the full 1,878-frame RGB spatial capture
+        if: matrix.task == 'performance'
+        run: >-
+          .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/spatial.jsonl
+          --cases sc-rgb --repeats 6
       - name: Keep results only
         if: '!cancelled()'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -137,3 +142,4 @@ jobs:
             build/native/results.json
             build/kernel-tests.xml
             build/performance.jsonl
+            build/spatial.jsonl

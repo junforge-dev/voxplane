@@ -3,6 +3,7 @@
 Use a new output path. --reference expects src/voxplane and packages/isotome-*/src
 from a matched source pair. Each row runs in a new process, sharing only the
 unchanged synthetic inputs. Sample the reference first and reverse order by pair.
+Add --cases sc-rgb to run the separate 1,878-frame (1.55 GB) spatial color probe.
 """
 import argparse
 from bisect import bisect_left
@@ -11,13 +12,14 @@ import math
 import os
 from pathlib import Path
 import random
+import struct
 import sys
 from tempfile import TemporaryDirectory
 
 import numpy as np
 import pydicom
 from pydicom import uid
-from pydicom.dataset import FileDataset, FileMetaDataset
+from pydicom.dataset import Dataset, FileDataset, FileMetaDataset
 
 import benchmark_study
 
@@ -54,13 +56,13 @@ def make_object(kind, count, rows, cols, bits, sop):
     ds = FileDataset(None, {}, file_meta=meta, preamble=bytes(128))
     ds.SOPClassUID = meta.MediaStorageSOPClassUID = sop
     ds.StudyInstanceUID, ds.SeriesInstanceUID, ds.FrameOfReferenceUID = (uid.generate_uid() for _ in range(3))
-    ds.Modality = kind.upper()
+    ds.Modality = "XC" if kind == "sc-rgb" else kind.upper()
     ds.PatientID, ds.PatientName = "SYNTHETIC", "Synthetic^Benchmark"
     ds.SeriesNumber, ds.SeriesDescription = 1, f"Synthetic {ds.Modality}"
     ds.Rows, ds.Columns = rows, cols
     ds.BitsAllocated = 8 if bits == 8 else 16
     ds.BitsStored, ds.HighBit, ds.PixelRepresentation = bits, bits - 1, 0
-    if kind == "es":
+    if kind in ("es", "sc-rgb"):
         ds.PhotometricInterpretation, ds.SamplesPerPixel, ds.PlanarConfiguration = "RGB", 3, 0
     else:
         ds.PhotometricInterpretation, ds.SamplesPerPixel = "MONOCHROME2", 1
@@ -76,6 +78,41 @@ def make_object(kind, count, rows, cols, bits, sop):
     return ds
 
 
+def spatial_color_input(folder, small):
+    """Stream a native SC one frame at a time, without allocating a 1.55 GB array."""
+    def item(**attrs):
+        ds = Dataset()
+        for name, value in attrs.items():
+            setattr(ds, name, value)
+        return ds
+
+    count, rows, cols = (8, 96, 128) if small else (1878, 405, 680)
+    ds = make_object("sc-rgb", count, rows, cols, 8, uid.MultiFrameTrueColorSecondaryCaptureImageStorage)
+    ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = uid.generate_uid()
+    ds.InstanceNumber, ds.NumberOfFrames, ds.FrameIncrementPointer = 1, count, 0x00182005
+    ds.SliceLocationVector = list(range(count))
+    ds.SharedFunctionalGroupsSequence = [item(
+        PlaneOrientationSequence=[item(ImageOrientationPatient=[1, 0, 0, 0, 1, 0])],
+        PixelMeasuresSequence=[item(PixelSpacing=[.99, .99], SliceThickness=1)])]
+    ds.PerFrameFunctionalGroupsSequence = [item(
+        PlanePositionSequence=[item(ImagePositionPatient=[0, 0, count - i])]) for i in range(count)]
+    ds.SourceImageSequence = [item(ReferencedSOPClassUID=uid.SecondaryCaptureImageStorage,
+                                   ReferencedSOPInstanceUID=uid.generate_uid()) for _ in range(count)]
+    path = folder / "colors.dcm"
+    ds.save_as(path, enforce_file_format=True)
+    rng = np.random.default_rng(216)
+    with path.open("ab") as stream:
+        # Explicit VR little endian, OB. Both test matrices have an even byte count.
+        stream.write(struct.pack("<HH2s2xI", 0x7FE0, 0x0010, b"OB", 3 * rows * cols * count))
+        for i in range(count):
+            frame = rng.integers(0, 256, (rows, cols, 3), dtype=np.uint8)
+            color = (30 + 26 * (i // 256), i % 256, 255 - i % 256)
+            frame[rows//3:2*rows//3, cols//4:5*cols//12] = color
+            frame[rows//3:2*rows//3, 7*cols//12:3*cols//4] = color[::-1]
+            stream.write(frame)
+    return path, count, path.stat().st_size
+
+
 def create_input(root, kind, *, small=False):
     """Keep generated data out of the process being measured."""
     from benchmark_volume_assembly import generate_case
@@ -88,6 +125,8 @@ def create_input(root, kind, *, small=False):
                 else (archive, count, sizes["zip_bytes"]))
     folder = root / kind
     folder.mkdir()
+    if kind == "sc-rgb":
+        return spatial_color_input(folder, small)
     if kind == "petct":
         count, size = (8, 64) if small else (128, 256)
         ct = generate_case(folder / "ct", "ct", count, size)
@@ -168,7 +207,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--reference", type=Path)
-    parser.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
+    parser.add_argument("--cases", nargs="+", choices=(*CASES, "sc-rgb"), default=CASES)
     parser.add_argument("--repeats", type=int, default=6)
     parser.add_argument("--small", action="store_true", help="Only exercise the harness. Not comparable to full runs.")
     args = parser.parse_args()

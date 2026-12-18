@@ -72,6 +72,24 @@ def test_probe_data_has_independent_frame_markers(tmp_path, bench, kind):
     assert sum(int(getattr(d, "NumberOfFrames", 1)) for d in ds) == count
 
 
+def test_spatial_color_probe_has_independent_pixel_and_location_indices(bench, tmp_path):
+    source, count, size = bench.create_input(tmp_path, "sc-rgb", small=True)
+    assert source.stat().st_size == size
+    ds = pydicom.dcmread(source)
+    assert ds.SOPClassUID == pydicom.uid.MultiFrameTrueColorSecondaryCaptureImageStorage
+    assert ds.Modality == "XC" and ds.NumberOfFrames == count == 8
+    assert ds.FrameIncrementPointer == 0x00182005 and "FrameTime" not in ds
+    assert list(ds.SliceLocationVector) == list(range(count))
+    assert len(ds.PerFrameFunctionalGroupsSequence) == count
+    for i, pixels in enumerate(ds.pixel_array):
+        plane, = ds.PerFrameFunctionalGroupsSequence[i].PlanePositionSequence
+        assert plane.ImagePositionPatient[2] == count - i
+        left = pixels[ds.Rows // 2, ds.Columns // 3]
+        right = pixels[ds.Rows // 2, 2 * ds.Columns // 3]
+        assert tuple(left) == (30, i, 255 - i)
+        assert tuple(right) == (255 - i, i, 30)
+
+
 def test_seeks_are_reproducible_and_missing_swaps_are_rejected(bench):
     indices = bench.seeks(300, 0)
     assert len(indices) == len(set(indices)) == 24 and 0 not in indices

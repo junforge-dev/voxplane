@@ -30,7 +30,7 @@ def full_range_review_image(pixels, *, inverted):
 def frame_image(pixels, dataset, frame_index=0, *, thumbnail=False):
     """Render a decoded frame using its DICOM window and modality transform."""
     from isotome_core.image_facts import check_presentation, presentation_header
-    check_presentation(dataset)
+    presentation = check_presentation(dataset)
     dataset = presentation_header(dataset)
     # Enhanced objects can override the shared transform/window per frame.
     from pydicom.dataset import Dataset
@@ -62,7 +62,9 @@ def frame_image(pixels, dataset, frame_index=0, *, thumbnail=False):
     # Non-HU CT may have sub-unit windows. Render it through the same
     # quantitative display path as the viewer instead of forcing width >= 1.
     scalar_ct = modality == "CT" and not is_enhanced_image(dataset) and classic_ct_value_meta(metadata).unit != "HU"
-    if (pixels.ndim == 2 and modality in ("CT", "MR")
+    # Display images without source VOI must retain the same brightness in
+    # the viewport, thumbnail and PNG, including constant cine frames.
+    if presentation or (pixels.ndim == 2 and modality in ("CT", "MR")
             and (scalar_ct or is_enhanced_image(dataset) or (
                 str(getattr(dataset, "SOPClassUID", "")) == "1.2.840.10008.5.1.4.1.1.4"
                 and int(getattr(dataset, "NumberOfFrames", 1)) == 1))):

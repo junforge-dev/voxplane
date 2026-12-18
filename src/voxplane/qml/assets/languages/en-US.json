@@ -3,6 +3,7 @@
     "locale": "en-US",
     "name": "English",
     "messages": {
+        "basic.ultrasoundRegions": "US region calibration · No global scale",
         "basic.recognizable": "Pixels marked as recognizable. Anonymous export will be blocked.",
         "basic.stills": "Images · {count}",
         "basic.capture": "Secondary capture",

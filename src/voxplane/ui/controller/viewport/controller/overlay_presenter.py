@@ -118,6 +118,8 @@ class OverlayPresenter:
             position_label = " · ".join(filter(None, (facts.kind, view_code, facts.laterality)))
             if facts.kind in ("DX", "CR"):
                 scale_basis = "basic." + (facts.spacing_basis if facts.calibrated else "uncalibrated")
+            elif facts.kind == "US" and facts.ultrasound_regions:
+                scale_basis = "basic.ultrasoundRegions"
         return {
             "scaleBasis": scale_basis,
             "presentationKind": facts.kind if facts else "",

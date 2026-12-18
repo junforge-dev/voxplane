@@ -3,6 +3,7 @@
     "locale": "zh-CN",
     "name": "简体中文",
     "messages": {
+        "basic.ultrasoundRegions": "超声分区标定 · 无全图标尺",
         "basic.recognizable": "像素标记含可识别外观，匿名导出将被阻止。",
         "basic.stills": "{count} 张",
         "basic.capture": "二次采集",

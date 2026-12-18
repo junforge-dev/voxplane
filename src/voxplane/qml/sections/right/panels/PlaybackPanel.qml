@@ -14,6 +14,8 @@ ColumnLayout {
     readonly property bool temporal: !!tabController?.temporalPlayback && !sliceMode
     readonly property string playMode: temporal ? "phase" : "slice"
     readonly property bool running: !!tabController?.playing && tabController.playbackMode === playMode
+    readonly property var cineInfo: tabController?.cine?.info ?? ({})
+    readonly property bool isClip: !!cineInfo.number
 
     required property var tabController
 
@@ -21,8 +23,41 @@ ColumnLayout {
 
     Components.PanelHeading {
         objectName: "playbackHeading"
-        title: playbackPanel.temporal ? qsTrId("playback.fourD") : qsTrId("text.0313")
-        explanation: playbackPanel.temporal ? "" : playbackPanel.sliceMode ? qsTrId("playback.currentPhaseHint") : qsTrId("playback.sliceHint")
+        title: playbackPanel.isClip ? qsTrId("cine.title") : playbackPanel.temporal ? qsTrId("playback.fourD") : qsTrId("text.0313")
+        explanation: playbackPanel.isClip ? qsTrId("cine.end") : playbackPanel.temporal ? "" : playbackPanel.sliceMode ? qsTrId("playback.currentPhaseHint") : qsTrId("playback.sliceHint")
+    }
+
+    ClipNavigator {
+        Layout.fillWidth: true
+        player: playbackPanel.tabController?.cine ?? null
+    }
+    Components.AppCheckBox {
+        visible: !!playbackPanel.cineInfo.source
+        objectName: "cineUseSource"
+        Layout.fillWidth: true
+        checked: !!playbackPanel.cineInfo.timed
+        text: qsTrId("cine.useSource")
+        onClicked: playbackPanel.tabController.cine.useSource(checked)
+    }
+    Text {
+        objectName: "cineTiming"
+        visible: playbackPanel.isClip
+        Layout.fillWidth: true
+        color: Theme.textSecondary
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
+        text: playbackPanel.cineInfo.timed
+            ? (playbackPanel.cineInfo.source === "FrameTimeVector" ? qsTrId("cine.variable") : qsTrId("cine.fixed"))
+            : (playbackPanel.cineInfo.source ? qsTrId("cine.manual") : qsTrId("cine.unknown"))
+    }
+    Text {
+        objectName: "cineHint"
+        visible: !!playbackPanel.cineInfo.recommended
+        Layout.fillWidth: true
+        color: Theme.textSecondary
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
+        text: visible ? qsTrId("cine.recommended").arg(playbackPanel.cineInfo.recommended ?? 0) : ""
     }
 
     Rectangle {
@@ -49,8 +84,12 @@ ColumnLayout {
             spacing: 7
 
             Text {
-                text: qsTrId("playback.frameRate")
+                Layout.fillWidth: !!playbackPanel.cineInfo.timed
+                text: playbackPanel.cineInfo.timed
+                    ? (playbackPanel.cineInfo.intervalMs != null ? qsTrId("cine.next").arg(Math.round(playbackPanel.cineInfo.intervalMs * 100) / 100) : qsTrId("cine.last"))
+                    : qsTrId("playback.frameRate")
                 color: Theme.textSecondary
+                elide: Text.ElideRight
                 font.pixelSize: 12
                 font.weight: Font.DemiBold
             }
@@ -62,7 +101,8 @@ ColumnLayout {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 30
                 from: 1
-                to: 15
+                to: playbackPanel.isClip ? 60 : 15
+                visible: !playbackPanel.cineInfo.timed
                 stepSize: 1
                 snapMode: Basic.Slider.SnapAlways
                 value: playbackPanel.tabController
@@ -80,6 +120,7 @@ ColumnLayout {
 
             Text {
                 objectName: "fpsValue"
+                visible: !playbackPanel.cineInfo.timed
                 Layout.preferredWidth: 48
                 text: (playbackPanel.tabController?.fps ?? 2) + " FPS"
                 color: Theme.textPrimary
@@ -102,6 +143,24 @@ ColumnLayout {
         }
     }
 
+    Text {
+        objectName: "cineError"
+        visible: !!playbackPanel.cineInfo.failedFrame
+        Layout.fillWidth: true
+        color: Theme.warningColor
+        font.pixelSize: 13
+        wrapMode: Text.Wrap
+        text: visible ? qsTrId("cine.decodeError").arg(playbackPanel.cineInfo.failedFrame ?? 0) : ""
+    }
+    Text {
+        objectName: "cineActualRate"
+        visible: playbackPanel.isClip && (playbackPanel.cineInfo.measuredFps ?? 0) > 0
+        Layout.fillWidth: true
+        text: qsTrId("cine.actual").arg((playbackPanel.cineInfo.measuredFps ?? 0).toFixed(1))
+        color: Theme.textPrimary
+        font.pixelSize: 12
+        wrapMode: Text.Wrap
+    }
     Rectangle {
         id: phaseCard
         visible: playbackPanel.temporal

@@ -155,6 +155,8 @@ def tab_snapshot(tab):
                   linkedWindow=tab._linked_mpr_window, phase=tab._current_phase_index,
                   fps=tab._fps, playbackMode=tab.playbackMode, tool=str(tab.toolController.activeTool),
                   toolSelection=tab.toolController.persistent_selection())
+    if getattr(tab, "cine", None) and tab.cine.clip:
+        record["cineSourceTiming"] = tab.cine.prefer_source
     if config.tab_type == TabType.FOUR_D:
         record["phaseIdentifiers"] = tab._phase_identifiers
     if getattr(tab, "_voi_controller", None) is not None:
@@ -278,6 +280,8 @@ def _apply_tab_snapshot(tab, record):
     if tab.temporalPlayback and tab.voiController is not None:
         tab.voiController.set_phase(tab._current_phase_index, ready=False)
     tab.setFps(record.get("fps", 2))
+    if getattr(tab, "cine", None) and tab.cine.clip:
+        tab.cine.useSource(record.get("cineSourceTiming", True))
     tab.phaseChanged.emit()
     tab._target_mpr_state = record.get("mpr")
     tab._mpr_3d_reset_state = tab._target_mpr_state

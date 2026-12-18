@@ -13,6 +13,10 @@ ColumnLayout {
     readonly property int current: viewportController?.sliceIndex ?? -1
     readonly property var shortcuts: typeof appController !== "undefined" ? appController.shortcutController?.bindings ?? [] : []
     spacing: 8
+    ClipNavigator {
+        Layout.fillWidth: true
+        player: panel.viewportController?.workspaceTab?.cine ?? null
+    }
     Text {
         Layout.fillWidth: true
         text: panel.count > 0 ? I18n.format(qsTrId("browse.page"), {page: panel.current + 1, total: panel.count}) : qsTrId("text.1026")

@@ -1,0 +1,284 @@
+"""Ordinary cine playback only advances on an approved, visible frame."""
+from io import BytesIO
+from threading import Event
+
+import numpy as np
+from PIL import Image
+from pydicom import uid
+from pydicom.encaps import generate_frames
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+
+from basic_images import open_images
+from test_dicom_tags import qt_app, wait_until
+from test_multiframe_review import center, clip, committed, select
+from test_pacs_qml import scene
+from test_static_ultrasound import copy_fixture
+from test_tag_qml import click, find
+from voxplane.application.series_catalog import SeriesCatalog
+from voxplane.core.volume_manager import VolumeManager
+from voxplane.model import StackRenderRequest
+from voxplane.ui.workers.dicom_render_worker import DicomRenderWorker
+
+
+def test_jpeg_ybr_source_order_and_every_displayed_frame(qt_app, tmp_path):
+    ds, snapshot = copy_fixture("examples_ybr_color", tmp_path / "in")
+    series, = snapshot.series
+    samples = []
+    for jpeg in generate_frames(ds.PixelData, number_of_frames=30):
+        with Image.open(BytesIO(jpeg)) as pil:
+            samples.append(np.asarray(pil.convert("RGB")))
+    assert len(series.instances) == len(samples) == 30
+    assert len({sample.tobytes() for sample in samples}) == 28
+    catalog = SeriesCatalog()
+    catalog.update(snapshot)
+    worker = DicomRenderWorker(catalog, VolumeManager())
+    output, errors = [], []
+    worker.render_finished.connect(output.append, Qt.DirectConnection)
+    worker.render_failed.connect(errors.append, Qt.DirectConnection)
+    for n in (*range(30), *reversed(range(30)), 0, 29, 4):
+        worker.handleRenderRequest(StackRenderRequest(request_id="r", viewport_id="v", series_uid=ds.SeriesInstanceUID,
+                                                    slice_index=n, window=None, inverted=False))
+        assert not errors
+        result = output.pop()
+        assert result.frame_meta.instance_meta.frame_index == n
+        np.testing.assert_array_equal(result.image, samples[n])
+
+
+def variable():
+    ds = clip((22, 62, 102, 240))
+    ds.FrameIncrementPointer, ds.FrameTimeVector = 0x00181065, [0, 25, 60, 15]
+    ds.RecommendedDisplayFrameRate = 22
+    return ds
+
+
+class Clock:
+    now = 10.
+    def __call__(self):
+        return self.now
+
+
+def test_variable_intervals_are_source_relative_and_never_cross_clips(scene, tmp_path):
+    window, app, warnings = scene
+    first = variable()
+    second = clip((44, 177, 200), parent=first, interval=120)
+    view = open_images(app, tmp_path / "in", first, second)
+    tab = app.workspaceController.activeTab
+    clock = Clock()
+    player = tab.cine
+    player.clock = clock
+    assert player.info["source"] == "FrameTimeVector" and player.info["recommended"] == 22
+    assert player.info["timed"] and player.info["timeMs"] == 0
+    tab.setPlaying(True)
+    for index, ms, gray in [(1, 25, 62), (2, 85, 102), (3, 100, 240)]:
+        wait_until(lambda: player.staged)
+        clock.now = 10 + (ms - 2) / 1000
+        player.tick()
+        assert tab.playing and view.sliceIndex == index - 1
+        clock.now = 10 + ms / 1000
+        player.tick()
+        wait_until(lambda: view.sliceIndex == index and center(window, view) == (gray,) * 3)
+        assert player.info["timeMs"] == ms and player.info["number"] == 1
+    wait_until(lambda: not tab.playing)
+    assert player.info["measuredFps"] == pytest.approx(30)
+    assert committed(view, 3)
+    select(view, 4)
+    assert player.info["number"] == 2 and player.info["intervalMs"] == 120
+    assert player.info["source"] == "FrameTime"
+    tab.setFps(6)
+    assert not player.info["timed"] and player.info["intervalMs"] == pytest.approx(1000 / 6)
+    player.useSource(True)
+    assert player.info["timed"] and player.info["intervalMs"] == 120
+    assert not warnings, warnings
+
+
+def test_missing_pointer_ui_manual_speed_and_workspace(scene, tmp_path):
+    window, app, warnings = scene
+    first = variable()
+    manual = clip((31, 43, 115), parent=first, interval=None)
+    manual.RecommendedDisplayFrameRate = 28
+    view = open_images(app, tmp_path / "in", first, manual)
+    ws = app.workspaceController
+    select(view, 5)
+    tab = ws.activeTab
+    tab.toolController.activateTool("play")
+    assert not tab.cine.info["timed"] and tab.cine.info["timeMs"] is None
+    assert tab.cine.info["recommended"] == 28
+    assert "手动" in find(window, "cineTiming").property("text")
+    assert "28" in find(window, "cineHint").property("text")
+    tab.setFps(24)
+    assert tab.fps == 24
+    manager = app.workspaceDocumentController
+    doc = tmp_path / "saved.voxworkspace"
+    assert manager.save_to(doc)
+    wait_until(lambda: not manager.busy)
+    assert not manager.isError, manager.message
+    assert manager.restore_from(doc)
+    wait_until(lambda: not manager.busy, timeout=20000)
+    assert not manager.isError, manager.message
+    wait_until(lambda: ws.activeViewport is not None and committed(ws.activeViewport, 5))
+    tab = ws.activeTab
+    assert tab.fps == 24 and not tab.playing and not tab.cine.info["timed"]
+    assert tab.cine.info["number"] == 2 and tab.cine.info["frame"] == 2
+    select(ws.activeViewport, 0)
+    assert not tab.cine.info["timed"]
+    tab.cine.useSource(True)
+    assert tab.cine.info["timed"]
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("action", ["pause", "seek", "tab", "close"])
+def test_pending_cine_does_not_replace_paused_pixels(scene, tmp_path, action, monkeypatch):
+    window, app, warnings = scene
+    ds = clip((36, 73, 175, 240), interval=20)
+    view = open_images(app, tmp_path / "in", ds)
+    ws = app.workspaceController
+    tab = ws.activeTab
+    original = tab.tab_config.tab_id
+    text = view.textAnnotationController
+    text.setAnnotationText("First")
+    text.addAnnotation(10, 6, 96, 44)
+    wait_until(lambda: center(window, view) == (36,) * 3)
+    enter, release, decoded = Event(), Event(), Event()
+    from voxplane.core.dicom_loader import DicomLoader
+    read = DicomLoader.read_frame
+    def delayed(self, path, frame_index=None, **kwargs):
+        if frame_index == 1:
+            enter.set()
+            assert release.wait(10)
+        result = read(self, path, frame_index, **kwargs)
+        decoded.set()
+        return result
+    monkeypatch.setattr(DicomLoader, "read_frame", delayed)
+    try:
+        tab.setPlaying(True)
+        wait_until(enter.is_set)
+        QTest.qWait(90)
+        assert view.sliceIndex == 0 and len(text.annotationItems) == 1
+        assert not app.exportController.canExportPng and tab.playing
+        if action == "pause":
+            tab.pausePlayback()
+        elif action == "seek":
+            for index in [3, 2, 0, 3, 2]:
+                view.setSliceIndex(index)
+        elif action == "tab":
+            ws.createTab(ds.SeriesInstanceUID, "Tags", "tag")
+            wait_until(lambda: ws.activeTabType == "tag")
+        else:
+            ws.closeTab(original)
+        if action != "close":
+            assert not tab.playing
+    finally:
+        release.set()
+    wait_until(decoded.is_set)
+    QTest.qWait(60)
+    if action == "close":
+        assert not ws.tabs
+    else:
+        if action == "tab":
+            ws.activateTabId(original)
+        expected = 2 if action == "seek" else 0
+        wait_until(lambda: committed(view, expected))
+        wait_until(lambda: center(window, view) == ((175 if expected else 36),) * 3)
+        assert len(text.annotationItems) == (0 if expected else 1)
+        assert app.exportController.canExportPng
+        app.seriesExportController.openSeries(ds.SeriesInstanceUID)
+        app.seriesExportController.selectExportScope("frame")
+        assert app.seriesExportController._sources[0].selected == (expected,)
+    assert not warnings, warnings
+
+
+def test_actual_playback_ui_and_replay_of_second_clip(scene, tmp_path):
+    window, app, warnings = scene
+    ds = clip((33, 75), interval=40)
+    second = clip((145, 168, 190, 220), parent=ds, interval=80)
+    view = open_images(app, tmp_path / "in", ds, second)
+    select(view, 2)
+    tab = app.workspaceController.activeTab
+    tab.toolController.activateTool("play")
+    player = tab.cine
+    assert player.info["timed"] and player.info["number"] == 2
+    seen = []
+    view.imageSourceChanged.connect(lambda: seen.append(view.sliceIndex))
+    for expected in ([3, 4, 5], [2, 3, 4, 5]):
+        seen.clear()
+        click(window, find(window, "phasePlaybackButton"))
+        wait_until(lambda: not tab.playing and committed(view, 5), timeout=6000)
+        assert seen == expected
+        assert center(window, view) == (220,) * 3
+        assert 0 < player.info["measuredFps"] < 22
+    assert "FPS" in find(window, "cineActualRate").property("text")
+    assert not warnings, warnings
+
+
+def test_playback_switches_source_windows_and_pixel_tools(scene, tmp_path):
+    from basic_images import image
+    window, app, warnings = scene
+    first = clip((30, 65, 120))
+    second = clip((25700, 51400), bits=16, parent=first)
+    rgb = np.zeros((2, 64, 128, 3), dtype=np.uint8)
+    rgb[0, :, :, 0], rgb[1, :, :, 2] = 220, 210
+    color = image(uid.UltrasoundMultiFrameImageStorage, "US", rgb, frames=True)
+    color.InstanceNumber = 3
+    color.StudyInstanceUID, color.SeriesInstanceUID = first.StudyInstanceUID, first.SeriesInstanceUID
+    view = open_images(app, tmp_path / "in", first, second, color)
+    tab = app.workspaceController.activeTab
+    def window_tool():
+        return any(tool["toolType"] == "window" for tool in tab.toolController.tools)
+    assert view.supportsGrayscaleWindow and window_tool()
+    view.applyWindowPreset(85, 80)
+    select(view, 2)
+    assert view.windowWidth == 80
+    tab.toolController.activateTool("play")
+    click(window, find(window, "cineNextClip"))
+    wait_until(lambda: committed(view, 3))
+    assert view.windowWidth == 65535
+    wait_until(lambda: center(window, view) == (100,) * 3)
+    click(window, find(window, "cineNextClip"))
+    wait_until(lambda: committed(view, 5))
+    assert not view.supportsGrayscaleWindow and not window_tool()
+    wait_until(lambda: center(window, view) == (220, 0, 0))
+    click(window, find(window, "cinePreviousClip"))
+    wait_until(lambda: committed(view, 3))
+    assert view.supportsGrayscaleWindow and window_tool()
+    wait_until(lambda: center(window, view) == (100,) * 3)
+    assert not warnings, warnings
+
+
+def test_pause_discards_a_decoded_but_not_due_frame(scene, tmp_path):
+    window, app, warnings = scene
+    ds = clip((32, 88, 218), interval=200)
+    view = open_images(app, tmp_path / "in", ds)
+    tab = app.workspaceController.activeTab
+    tab.setPlaying(True)
+    wait_until(lambda: tab.cine.staged)
+    assert tab.cine._window is window
+    tab.pausePlayback()
+    QTest.qWait(270)
+    assert committed(view, 0) and center(window, view) == (32,) * 3
+    assert not tab.cine.timer.isActive() and not tab.cine.staged
+    assert not warnings, warnings
+
+
+def test_failed_lookahead_stops_at_verified_frame_and_next_clip_works(scene, tmp_path, monkeypatch):
+    window, app, warnings = scene
+    first = clip((25, 75, 125), interval=70)
+    second = clip((54, 105), parent=first)
+    view = open_images(app, tmp_path / "in", first, second)
+    from voxplane.core.dicom_loader import DicomLoader
+    read = DicomLoader.read_frame
+    def damaged(self, path, frame_index=None, **kwargs):
+        if frame_index == 2:
+            raise ValueError("Deliberately unreadable frame")
+        return read(self, path, frame_index, **kwargs)
+    monkeypatch.setattr(DicomLoader, "read_frame", damaged)
+    tab = app.workspaceController.activeTab
+    tab.setPlaying(True)
+    wait_until(lambda: not tab.playing)
+    assert committed(view, 1) and center(window, view) == (75,) * 3
+    assert tab.cine.info["failedFrame"] == 3
+    assert "3" in find(window, "cineError").property("text")
+    tab.cine.selectClip(2)
+    wait_until(lambda: committed(view, 3) and center(window, view) == (54,) * 3)
+    assert not tab.cine.info["failedFrame"] and not warnings, warnings

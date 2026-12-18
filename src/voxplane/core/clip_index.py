@@ -1,6 +1,7 @@
 """Group addressable images by source file without changing stack order."""
 from dataclasses import dataclass
 
+from isotome_core.cine_timing import CineTiming
 from voxplane.model import DicomSeriesRecord
 
 
@@ -11,6 +12,7 @@ class SourceClip:
     positions: tuple[int, ...]
     frame_count: int
     reason: str = ""
+    timing: CineTiming | None = None
 
     @property
     def first(self):
@@ -52,7 +54,7 @@ def clip_index(series: DicomSeriesRecord) -> ClipIndex:
         for pos in positions:
             lookup[pos] = len(clips)
         clips.append(SourceClip(tuple(positions), facts.frame_count if facts else len(positions),
-                                facts.reason if facts else ""))
+                                facts.reason if facts else "", items[positions[0]].cine_timing))
     return ClipIndex(tuple(clips), tuple(lookup), initial)
 
 

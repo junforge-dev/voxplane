@@ -128,6 +128,7 @@ Item {
             if (overlay.clipNumber)
                 return "Clip: " + overlay.clipNumber + " / " + overlay.clipCount
                     + " · Frame: " + overlay.sourceFrameNumber + " / " + overlay.sourceFrameCount
+                    + (overlay.elapsedMs != null ? " · " + Math.round(overlay.elapsedMs * 10) / 10 + " ms" : "")
             if (overlay.presentationKind)
                 return Number(value("sliceCount")) > 1 ? "Image: " + value("sliceIndex") + " / " + value("sliceCount") : ""
             if (value("viewRole") === "mip") return overlay.registrationPreview ? "Reduced-resolution projection" : "Whole-volume projection"

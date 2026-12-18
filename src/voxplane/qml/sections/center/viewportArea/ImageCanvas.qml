@@ -6,6 +6,13 @@ Rectangle {
     id: imageCanvasRoot
     property Item hoverSource: null
     required property var viewportController
+    readonly property var cineWindow: Window.window
+    function attachWindow() {
+        if (cineWindow && typeof viewportController?.attachCineWindow === "function")
+            viewportController.attachCineWindow(cineWindow)
+    }
+    onCineWindowChanged: attachWindow()
+    onViewportControllerChanged: attachWindow()
     property var reservedRegions: []
     property real instructionBottomMargin: 32
     property bool capturingPng: false

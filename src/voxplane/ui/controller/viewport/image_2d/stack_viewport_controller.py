@@ -1,7 +1,7 @@
 import logging
 import uuid
 from dataclasses import replace
-from PySide6.QtCore import Property, QObject, Slot
+from PySide6.QtCore import Property, QObject, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
 from voxplane.model import (
@@ -24,6 +24,8 @@ from .image_2d_viewport_controller import (
 
 logger = logging.getLogger(__name__)
 class StackViewportController(Image2DViewportController):
+    exportReadinessChanged = Signal()
+
     def __init__(
         self,
         viewport_config: ViewportConfig,
@@ -35,6 +37,9 @@ class StackViewportController(Image2DViewportController):
                 "StackViewportController requires a stack viewport config"
             )
         super().__init__(viewport_config, tool_controller, parent)
+        self.cine_window = None
+        self.imageSourceChanged.connect(self.exportReadinessChanged)
+        self.renderRequested.connect(self._export_pending)
         self._review_document = DocumentReviewController(self)
         self._mtf_controller = MtfController(self)
         self._fwhm_controller = FwhmController(self)
@@ -74,8 +79,37 @@ class StackViewportController(Image2DViewportController):
         if self._tool_controller.activePanel == "service" and self._tool_controller.activeService == "service:qa":
             self._qa_controller.activate()
 
+    @Slot(QObject)
+    def attachCineWindow(self, window):
+        self.cine_window = window
+
+    @Slot(object)
+    def _export_pending(self, request):
+        self.exportReadinessChanged.emit()
+
+    @Property(bool, notify=exportReadinessChanged)
+    def exportReady(self):
+        return not self.render_pending and not getattr(self.workspaceTab, "playing", False)
+
+    def cine_request(self, index):
+        request = replace(self._build_render_request(initial=False), slice_index=index)
+        self._latest_request_id = request.request_id
+        self.render_pending = True
+        return request
+
+    def cancel_cine_request(self, pending):
+        if pending and pending == self._latest_request_id:
+            self._latest_request_id = str(uuid.uuid4())
+            self.render_pending = False
+
+    def _pause_cine(self):
+        owner = self.workspaceTab
+        if owner and getattr(getattr(owner, "cine", None), "view", None) is self:
+            owner.pausePlayback()
+
     def refresh_stack(self, meta, change):
         """Refresh geometry, results and the visible slice as one catalog update."""
+        self._pause_cine()
         self.viewport_config = replace(self.viewport_config, series_meta=meta)
         self._last_good_slice = change.positions.get(self._last_good_slice)
         index = self._state.slice_index
@@ -109,12 +143,17 @@ class StackViewportController(Image2DViewportController):
         return max(0, meta.slice_count // 2) if meta.modality.upper() == "MR" else 0
 
     def apply_slice_index(self, index: int) -> None:
+        self._pause_cine()
+        meta = self.viewport_config.series_meta
+        clips = getattr(meta, "clip_index", None)
+        previous = clips.at(self.sliceIndex) if clips else None
+        new_source = meta.presentation_only and (not previous or previous is not clips.at(index))
         if not self._prepare_slice_index_change(index):
             return
-        self._state = replace(
-            self._state,
-            slice_index=index,
-        )
+        if new_source:
+            # Two clips can differ in bit depth, VOI and even color type.
+            self.prefer_voi_lut = False
+            self._state = replace(self._state, window=None, inverted=False)
         self.request_render()
 
     def navigate_to_slice(
@@ -183,6 +222,13 @@ class StackViewportController(Image2DViewportController):
 
     def _apply_specific_render_result(self, result: RenderResult) -> None:
         self.displayed_revision = result.source_revision
+        meta = self.viewport_config.series_meta
+        color = result.frame_meta.pixel_value_meta.quantification == "color"
+        if result.frame_meta.image_facts and color != meta.is_color:
+            meta = replace(meta, is_color=color)
+            self.viewport_config = replace(self.viewport_config, series_meta=meta)
+            if getattr(self.workspaceTab, "activeViewport", None) is self:
+                self._tool_controller.set_series_capabilities(meta)
         self._last_good_slice = result.frame_meta.slice_index
         if (not self._qa_controller.available
                 or result.frame_meta.pixel_value_meta.unit not in ("", "HU")):

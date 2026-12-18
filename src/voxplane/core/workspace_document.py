@@ -360,6 +360,7 @@ def _validate_tab(tab):
             or tab.get("mpr") is not None and not isinstance(tab["mpr"], MprState)
             or tab.get("linkedWindow") is not None and not isinstance(tab["linkedWindow"], WindowLevelChange)
             or type(tab.get("phase")) is not int or tab["phase"] < 0
+            or type(tab.get("cineSourceTiming", True)) is not bool
             or type(tab.get("fps")) not in (int, float) or not 1 <= tab["fps"] <= 60):
         raise ValueError(_msg('text.0222'))
     from voxplane.model import MprFrame

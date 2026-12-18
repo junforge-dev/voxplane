@@ -7,6 +7,7 @@ from types import MappingProxyType
 import numpy as np
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot, Property
+from .cine_playback import CinePlayback
 
 from voxplane.model import (
     MontageRenderResult,
@@ -109,7 +110,8 @@ class TabController(QObject):
                 )
         self._rendering_phase_index: int | None = None
         self._pending_phase_index: int | None = None
-        self._fps = 2
+        self._fps = 15 if any(getattr(getattr(s, "clip_index", None), "clips", ()) for s in tab_config.series_metas) else 2
+        self._cine = CinePlayback(self)
         self._playing = False
         self._playback_mode = "phase" if tab_config.tab_type == TabType.FOUR_D else "slice"
         if tab_config.tab_type == TabType.FOUR_D:
@@ -306,6 +308,10 @@ class TabController(QObject):
     def fps(self) -> int:
         return self._fps
 
+    @Property(QObject, constant=True)
+    def cine(self):
+        return self._cine
+
     @Property(bool, notify=playingChanged)
     def playing(self) -> bool:
         return self._playing
@@ -327,6 +333,9 @@ class TabController(QObject):
     @Property(bool, notify=playbackAvailabilityChanged)
     def slicePlaybackAvailable(self):
         viewport = self.activeViewport
+        clip = self._cine.clip
+        if clip and (clip.reason or len(clip.positions) < 2 or (viewport.render_pending and not self._cine.active)):
+            return False
         return (self._tab_config.tab_type in (TabType.TWO_D, TabType.MPR, TabType.FOUR_D)
                 and isinstance(viewport, (StackViewportController, MprViewportController))
                 and viewport.loadState == "ready" and viewport.sliceCount > 1
@@ -348,6 +357,10 @@ class TabController(QObject):
         return self.slicePlaybackAvailable
 
     def _connect_playback_viewport(self, viewport):
+        if isinstance(viewport, StackViewportController):
+            self.playingChanged.connect(viewport.exportReadinessChanged)
+            if viewport.viewport_config.series_meta.presentation_only:
+                viewport.imageSourceChanged.connect(self.playbackAvailabilityChanged)
         if isinstance(viewport, (StackViewportController, MprViewportController)):
             viewport.sliceChanged.connect(self.playbackAvailabilityChanged.emit)
             viewport.loadStateChanged.connect(self._playback_load_changed)
@@ -380,12 +393,17 @@ class TabController(QObject):
 
     @Slot(int)
     def setFps(self, fps: int) -> None:
-        resolved_fps = max(1, min(15, int(fps)))
+        clip = self._cine.clip
+        resolved_fps = max(1, min(60 if clip else 15, int(fps)))
         if resolved_fps == self._fps:
+            if clip:
+                self._cine.useSource(False)
             return
         self._fps = resolved_fps
         self._phase_timer.setInterval(self._playback_interval_ms())
-        if self._playing:
+        if clip:
+            self._cine.useSource(False)
+        elif self._playing:
             self._phase_timer.start()
         self.fpsChanged.emit()
 
@@ -422,8 +440,13 @@ class TabController(QObject):
                 tools = self._mpr_layout.volumeTools
                 tools.activateTool(ToolType.PLAY.value)
                 tools.lock_to_tool(ToolType.PLAY)
-            self._phase_timer.start()
+            if self._cine.clip:
+                self._cine.start()
+            else:
+                self._phase_timer.start()
         else:
+            if self._cine.active:
+                self._cine.stop()
             # Drain submitted work, but never launch queued phase changes after Stop.
             self._pending_phase_index = None
             self._tool_controller.lock_to_tool(None)
@@ -446,6 +469,9 @@ class TabController(QObject):
     @Slot()
     def _handle_playback_timeout(self) -> None:
         if not self._playing:
+            return
+        if self._cine.active:
+            self._cine.tick()
             return
         if not self.temporalPlayback or self._playback_mode == "slice":
             if not self.playbackAvailable:

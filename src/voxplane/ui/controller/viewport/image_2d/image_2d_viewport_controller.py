@@ -1197,7 +1197,7 @@ class Image2DViewportController(PaletteViewportController):
     def isMrViewport(self):
         return self.viewport_config.series_meta.modality.strip().upper() == "MR"
 
-    @Property(bool, constant=True)
+    @Property(bool, notify=overlayChanged)
     def supportsGrayscaleWindow(self):
         meta = self.viewport_config.series_meta
         return not meta.is_color and (meta.presentation_only or meta.modality.strip().upper() in ("CT", "MR"))

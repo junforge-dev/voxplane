@@ -600,6 +600,8 @@ class WorkspaceController(QObject):
             )
             return
 
+        if isinstance(tab, TabController) and tab.cine.stage(result, self.handleRenderResult):
+            return
         if isinstance(tab, TabController) and tab.discard_stale_mpr_window_result(result):
             return
 
@@ -695,6 +697,8 @@ class WorkspaceController(QObject):
     def handleRenderFailure(self, failure: RenderFailure) -> None:
         tab = self._find_tab_by_viewport_id(failure.viewport_id)
         if tab is None:
+            return
+        if isinstance(tab, TabController) and tab.cine.handle_failure(failure):
             return
         if isinstance(failure.error, OSError):
             failure = replace(failure, error=ValueError(_msg("viewer.sourceUnavailable")))

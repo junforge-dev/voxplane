@@ -1,0 +1,23 @@
+样本,建议批次,检查对象,来源,Modality,SOP Class UID,传输语法,光度解释,Bits Stored,行,列,声明帧数,扫描登记数,2.14.0 与开发代码的二维渲染观察,下一步验收
+M01,2.15 A,CR 普通 X 光,合成样本,CR,1.2.840.10008.5.1.4.1.1.1,Explicit VR Little Endian,MONOCHROME1,8,64,128,1,1,返回图像,灰阶端点与侧别
+M02,2.15 A,DX 供显示,合成样本,DX,1.2.840.10008.5.1.4.1.1.1.1,Explicit VR Little Endian,MONOCHROME2,8,64,128,1,1,返回图像,窗口、比例与患者尺度
+M03,2.15 A,DX 供处理,合成样本,DX,1.2.840.10008.5.1.4.1.1.1.1.1,Explicit VR Little Endian,MONOCHROME2,8,64,128,1,1,返回图像，需限制用途,限制自动显示，提供获取成片的提示
+M04,候补,IO 口内 X 光,合成样本,IO,1.2.840.10008.5.1.4.1.1.1.3,Explicit VR Little Endian,MONOCHROME2,8,64,128,1,1,返回图像,专用样本验证后再列入支持表
+M05,2.15 B,内镜静态图,合成样本,ES,1.2.840.10008.5.1.4.1.1.77.1.1,Explicit VR Little Endian,RGB,8,64,128,1,1,返回图像,多图平铺、原色、标注
+M06,2.15 B,可见光照片,合成样本,XC,1.2.840.10008.5.1.4.1.1.77.1.4,Explicit VR Little Endian,RGB,8,64,128,1,1,返回图像,原色与烧录信息提示
+M07,2.15 C,灰度截图,合成样本,OT,1.2.840.10008.5.1.4.1.1.7,Explicit VR Little Endian,MONOCHROME2,8,64,128,1,1,返回图像,灰阶与标注
+M08,2.15 C,标为 CT 的截图,合成样本,CT,1.2.840.10008.5.1.4.1.1.7,Explicit VR Little Endian,MONOCHROME2,8,64,128,1,1,返回图像,仅按 SC 展示，不推断 HU 或体数据
+M09,2.15 C,RGB 截图,合成样本,OT,1.2.840.10008.5.1.4.1.1.7,Explicit VR Little Endian,RGB,8,64,128,1,1,返回图像,颜色与匿名导出边界
+M10,2.16 A,单帧灰度超声,合成样本,US,1.2.840.10008.5.1.4.1.1.6.1,Explicit VR Little Endian,MONOCHROME2,8,64,128,1,1,返回图像,去除全图毫米假设
+M11,2.16 A,单帧彩色超声,合成样本,US,1.2.840.10008.5.1.4.1.1.6.1,Explicit VR Little Endian,RGB,8,64,128,1,1,返回图像,保持源颜色和比例
+M12,2.16 B,多帧灰度超声,合成样本,US,1.2.840.10008.5.1.4.1.1.3.1,Explicit VR Little Endian,MONOCHROME2,8,64,128,3,1,渲染失败，加载得到整块三维数组,修复逐帧注册和索引读取
+M13,2.16 B,多帧彩色超声,合成样本,US,1.2.840.10008.5.1.4.1.1.3.1,Explicit VR Little Endian,RGB,8,64,128,3,3,跳转 1→3→2→1，帧号与颜色一致,首尾跳转、定位和暂停导出
+M14,2.17,血管造影,合成样本,XA,1.2.840.10008.5.1.4.1.1.12.1,Explicit VR Little Endian,MONOCHROME2,8,64,128,3,1,渲染失败，加载得到整块三维数组,逐帧读取、按段回放、减影提示
+M15,2.17,透视,合成样本,RF,1.2.840.10008.5.1.4.1.1.12.2,Explicit VR Little Endian,MONOCHROME2,8,64,128,3,1,渲染失败，加载得到整块三维数组,分段、时序、原帧方向
+M16,2.16 B,多帧灰度截图,合成样本,OT,1.2.840.10008.5.1.4.1.1.7.2,Explicit VR Little Endian,MONOCHROME2,8,64,128,3,1,渲染失败，加载得到整块三维数组,灰度逐帧、当前帧与整段导出
+M17,2.16 B,多帧真彩截图,合成样本,OT,1.2.840.10008.5.1.4.1.1.7.4,Explicit VR Little Endian,RGB,8,64,128,3,3,跳转 1→3→2→1，帧号与颜色一致,每帧源色和独立标注
+M18,2.16 A,超声 RGB,examples_rgb_color.dcm,US,1.2.840.10008.5.1.4.1.1.6.1,Explicit VR Little Endian,RGB,8,240,320,1,1,RGB 与原始字节一致,原始色块与导出对照
+M19,2.16 A,超声显式大端,ExplVR_BigEnd.dcm,US,1.2.840.10008.5.1.4.1.1.6.1,Explicit VR Big Endian,RGB,8,60,80,1,1,RGB 与原始字节一致,大端读取与通道顺序
+M20,2.16 A,超声调色板,examples_palette.dcm,US,1.2.840.10008.5.1.4.1.1.6.1,Explicit VR Little Endian,PALETTE COLOR,8,350,800,1,1,与手工展开的调色板一致,16 位调色表映射及区域标定限制
+M21,2.16 A,超声 JPEG 2000,examples_jpeg2k.dcm,US,1.2.840.10008.5.1.4.1.1.6.1,JPEG 2000 Image Compression (Lossless Only),YBR_RCT,8,480,640,1,1,逐帧 RGB 与 Pillow 独立解码一致,无损颜色与缩略图一致
+M22,2.16 B,超声 JPEG Baseline,examples_ybr_color.dcm,US,1.2.840.10008.5.1.4.1.1.3.1,JPEG Baseline (Process 1),YBR_FULL_422,8,240,320,30,30,逐帧 RGB 与 Pillow 独立解码一致,保留 30 帧与 33.333 ms 名义间隔，允许像素重复

@@ -1,8 +1,13 @@
 """Group addressable images by source file without changing stack order."""
-from dataclasses import dataclass
+from __future__ import annotations
 
-from isotome_core.cine_timing import CineTiming
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
 from voxplane.model import DicomSeriesRecord
+
+if TYPE_CHECKING:
+    from isotome_core.cine_timing import CineTiming
 
 
 @dataclass(frozen=True, slots=True)

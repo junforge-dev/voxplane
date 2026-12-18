@@ -56,15 +56,18 @@ def display_spacing(item: DicomInstanceMeta) -> PixelSpacing:
 
 def pixel_notice(records) -> str:
     """Consider every source in scope, including files outside the current viewport."""
+    return source_pixel_notice(item for series in records for item in series.instances)
+
+
+def source_pixel_notice(instances) -> str:
     from voxplane.i18n import message
     flags = set()
-    for series in records:
-        for item in series.instances:
-            facts = getattr(item, "image_facts", None)
-            if facts:
-                if facts.recognizable:
-                    return message("basic.recognizable")
-                flags.add(facts.burned_in)
+    for item in instances:
+        facts = getattr(item, "image_facts", None)
+        if facts:
+            if facts.recognizable:
+                return message("basic.recognizable")
+            flags.add(facts.burned_in)
     if not flags:
         return ""
     if "YES" in flags:

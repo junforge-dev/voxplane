@@ -104,6 +104,8 @@ class StackViewportController(Image2DViewportController):
 
     def _initial_slice_index(self) -> int:
         meta = self.viewport_config.series_meta
+        if meta.presentation_only and hasattr(meta, "clip_index"):
+            return meta.clip_index.initial
         return max(0, meta.slice_count // 2) if meta.modality.upper() == "MR" else 0
 
     def apply_slice_index(self, index: int) -> None:
@@ -180,6 +182,7 @@ class StackViewportController(Image2DViewportController):
             raise ValueError("Stack render result has an invalid view type")
 
     def _apply_specific_render_result(self, result: RenderResult) -> None:
+        self.displayed_revision = result.source_revision
         self._last_good_slice = result.frame_meta.slice_index
         if (not self._qa_controller.available
                 or result.frame_meta.pixel_value_meta.unit not in ("", "HU")):

@@ -125,6 +125,9 @@ Item {
             return value("viewPosition") || value("viewType").toUpperCase()
         }
         case "slice": {
+            if (overlay.clipNumber)
+                return "Clip: " + overlay.clipNumber + " / " + overlay.clipCount
+                    + " · Frame: " + overlay.sourceFrameNumber + " / " + overlay.sourceFrameCount
             if (overlay.presentationKind)
                 return Number(value("sliceCount")) > 1 ? "Image: " + value("sliceIndex") + " / " + value("sliceCount") : ""
             if (value("viewRole") === "mip") return overlay.registrationPreview ? "Reduced-resolution projection" : "Whole-volume projection"

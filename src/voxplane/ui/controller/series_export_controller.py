@@ -65,6 +65,7 @@ class SeriesExportController(QObject):
     _i18n_source = Signal()
     changed = Signal()
     dialogChanged = Signal()
+    selectionChanged = Signal()
     sourceChanged = Signal()
     previewChanged = Signal()
     _progress = Signal(int, int)
@@ -91,6 +92,9 @@ class SeriesExportController(QObject):
         self._locked = False
         self._series = None
         self._sources = ()
+        self._selections = {}
+        self._scope = "series"
+        self.dialogChanged.connect(self.selectionChanged)
         self.dialogChanged.connect(self.sourceChanged)
         settings.sectionChanged.connect(self._settings_changed)
         if workspace is not None:
@@ -130,20 +134,40 @@ class SeriesExportController(QObject):
                     number=series.series_number if series.series_number is not None else "—",
                     series=series.series_description or "—")
 
-    @Property(int, notify=dialogChanged)
+    @Property(str, notify=selectionChanged)
+    def exportScope(self):
+        return self._scope
+
+    @Property("QStringList", notify=dialogChanged)
+    def exportScopes(self):
+        return list(self._selections)
+
+    @Slot(str)
+    def selectExportScope(self, scope):
+        if not self._open or self._busy or scope not in self._selections or scope == self._scope:
+            return
+        self.clearPreview()
+        self._scope = scope
+        self._sources = self._selections[scope]
+        self._output = self._message = ""
+        self._done = self._total = 0
+        self.selectionChanged.emit()
+        self.changed.emit()
+
+    @Property(int, notify=selectionChanged)
     def sourceFileCount(self):
         return len(self._sources)
 
-    @_TextProperty(str, notify=_i18n_pixelNotice, notify_name='_i18n_pixelNotice', source_notify='dialogChanged')
+    @_TextProperty(str, notify=_i18n_pixelNotice, notify_name='_i18n_pixelNotice', source_notify='selectionChanged')
     def pixelNotice(self):
-        from voxplane.application.view_capabilities import pixel_notice
-        return pixel_notice((self._series,)) if self._series else ""
+        from voxplane.application.view_capabilities import source_pixel_notice
+        return source_pixel_notice(source.instance for source in self._sources)
 
-    @Property(int, notify=dialogChanged)
+    @Property(int, notify=selectionChanged)
     def selectedFrameCount(self):
         return sum(len(source.frames("png")) for source in self._sources)
 
-    @Property(int, notify=dialogChanged)
+    @Property(int, notify=selectionChanged)
     def sourceFrameCount(self):
         return sum(len(source.frames("dicom")) for source in self._sources)
 
@@ -227,6 +251,26 @@ class SeriesExportController(QObject):
     def totalCount(self):
         return self._total
 
+    def _capture_selections(self, uid):
+        """Freeze a committed frame when opening the dialog. Never use the slider target."""
+        selections = {"series": self._sources}
+        view = getattr(self._workspace, "activeViewport", None)
+        frame = getattr(view, "_frame_meta", None)
+        if (not self._series or len(self._series.instances) < 2 or not getattr(frame, "image_facts", None)
+                or view.viewport_config.series_uid != uid or view.loadState != "ready" or view.render_pending
+                or frame.slice_index != view.sliceIndex or not 0 <= frame.slice_index < len(self._series.instances)
+                or getattr(self._workspace.activeTab, "playing", False)):
+            return selections
+        item = self._series.instances[frame.slice_index]
+        if (item.source_revision != getattr(view, "displayed_revision", None)
+                or item.frame_index != frame.instance_meta.frame_index
+                or item.sop_instance_uid != frame.instance_meta.sop_instance_uid):
+            return selections
+        if item.frame_index is not None:
+            selections["clip"] = tuple(s for s in self._sources if s.instance.path == item.path)
+        selections["frame"] = export_sources((item,))
+        return selections
+
     @Slot(str, bool)
     def openSeries(self, uid, anonymous_locked=False):
         if self._busy or self._closing:
@@ -234,6 +278,8 @@ class SeriesExportController(QObject):
         self.clearPreview()
         self._series = self._catalog.get_series(uid)
         self._sources = export_sources(self._series.instances) if self._series else ()
+        self._scope = "series"
+        self._selections = self._capture_selections(uid)
         self._locked = anonymous_locked
         self._message = "" if self._sources else _msg('text.0140')
         self._output = ""
@@ -249,13 +295,15 @@ class SeriesExportController(QObject):
             self.clearPreview()
             self._series = None
             self._sources = ()
+            self._scope, self._selections = "series", {}
             self.dialogChanged.emit()
 
     @Slot(str, bool)
     def startExport(self, file_format, anonymous):
         if self._busy or self._closing or not self._open:
             return
-        if file_format not in ("png", "dicom") or not self._sources:
+        if (file_format not in ("png", "dicom") or not self._sources
+                or (self._scope == "frame" and "clip" in self._selections and file_format != "png")):
             self._message = _msg('text.0443')
             self.changed.emit()
             return

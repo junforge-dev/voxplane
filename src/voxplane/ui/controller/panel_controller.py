@@ -19,6 +19,7 @@ from voxplane.ui.workers.dicom_scan_worker import (
 from voxplane.core.series_sidebar import build_sidebar_rows
 from voxplane.ui.controller.series_sidebar_model import SeriesSidebarModel
 from voxplane.service.thumbnail_service import ThumbnailRequest, ThumbnailService
+from voxplane.core.clip_index import thumbnail_instance
 
 
 class PanelController(QObject):
@@ -714,8 +715,9 @@ class PanelController(QObject):
             return
         for series in self._scan_series_record.values():
             if series.instances:
-                instance = series.instances[len(series.instances) // 2]
-                self._thumbnail_service.submit(ThumbnailRequest(series.series_instance_uid, instance.path, instance.frame_index))
+                instance = thumbnail_instance(series)
+                self._thumbnail_service.submit(ThumbnailRequest(series.series_instance_uid, instance.path,
+                                                                instance.frame_index, instance.source_revision))
 
     @Slot(object, object)
     def _accept_thumbnail(self, request, image):
@@ -724,8 +726,9 @@ class PanelController(QObject):
         series = self._scan_series_record.get(request.series_uid)
         if not series or not series.instances:
             return
-        representative = series.instances[len(series.instances) // 2]
-        if representative.path != request.path or representative.frame_index != request.frame_index:
+        representative = thumbnail_instance(series)
+        if (representative.path != request.path or representative.frame_index != request.frame_index
+                or representative.source_revision != request.source_revision):
             return
         image_id = "thumbnail-" + request.series_uid
         self._image_provider.set_image(image_id, image)
@@ -801,7 +804,7 @@ class PanelController(QObject):
        return [{
             "patientName": summary.patient_name,
             "seriesInstanceUid": summary.series_instance_uid,
-            "dicomFileCount": summary.dicom_file_count,
+            "dicomFileCount": len({i.path for i in summary.instances}),
             "modality": summary.modality,
             "supports4D": summary.supports_four_d,
         } for series_id,summary  in self._scan_series_record.items()]

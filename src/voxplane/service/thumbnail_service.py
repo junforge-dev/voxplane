@@ -15,6 +15,7 @@ class ThumbnailRequest:
     series_uid: str
     path: Path
     frame_index: int | None = None
+    source_revision: tuple | None = None
 
 
 class _ThumbnailJob(QRunnable):
@@ -24,8 +25,14 @@ class _ThumbnailJob(QRunnable):
 
     def run(self):
         try:
+            from isotome_core.source_identity import file_revision
+            expected = self.request.source_revision
+            if expected and file_revision(self.request.path) != expected:
+                raise ValueError("Source changed before thumbnail decode")
             image = (self.reader(self.request.path) if self.request.frame_index is None
                      else self.reader(self.request.path, self.request.frame_index))
+            if expected and file_revision(self.request.path) != expected:
+                image = QImage()
         except Exception:
             image = QImage()  # Unsupported codecs/non-image objects retain a modality placeholder.
         self.completed.emit(self.request, image)

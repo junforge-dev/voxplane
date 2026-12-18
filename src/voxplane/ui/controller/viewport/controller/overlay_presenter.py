@@ -120,7 +120,13 @@ class OverlayPresenter:
                 scale_basis = "basic." + (facts.spacing_basis if facts.calibrated else "uncalibrated")
             elif facts.kind == "US" and facts.ultrasound_regions:
                 scale_basis = "basic.ultrasoundRegions"
+        index = getattr(series, "clip_index", None)
+        clip = index.at(frame.slice_index) if index and frame else None
         return {
+            "clipNumber": index.by_position[frame.slice_index] + 1 if clip else 0,
+            "clipCount": len(index.clips) if clip else 0,
+            "sourceFrameNumber": (instance.frame_index or 0) + 1 if clip and instance else 0,
+            "sourceFrameCount": clip.frame_count if clip else 0,
             "scaleBasis": scale_basis,
             "presentationKind": facts.kind if facts else "",
             "mrParameters": format_mr_parameters(instance.mr_parameters) if instance and series.modality.upper() == "MR" else "",

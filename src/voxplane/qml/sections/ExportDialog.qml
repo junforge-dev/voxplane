@@ -69,12 +69,51 @@ Components.AppDialog {
             }
             RowLayout {
                 Layout.fillWidth: true
+                visible: dialog.controller?.exportScopes?.includes("frame") ?? false
+                enabled: dialog.controller && !dialog.controller.busy
+                Components.AppButton {
+                    objectName: "exportScopeSeries"
+                    Layout.fillWidth: true
+                    compact: true
+                    text: qsTrId("basic.allImages")
+                    actionRole: dialog.controller?.exportScope === "series" ? "primary" : "neutral"
+                    onClicked: dialog.controller.selectExportScope("series")
+                }
+                Components.AppButton {
+                    objectName: "exportScopeClip"
+                    Layout.fillWidth: true
+                    visible: dialog.controller?.exportScopes?.includes("clip") ?? false
+                    compact: true
+                    text: qsTrId("basic.thisClip")
+                    actionRole: dialog.controller?.exportScope === "clip" ? "primary" : "neutral"
+                    onClicked: dialog.controller.selectExportScope("clip")
+                }
+                Components.AppButton {
+                    objectName: "exportScopeFrame"
+                    Layout.fillWidth: true
+                    compact: true
+                    text: dialog.controller?.exportScopes?.includes("clip")
+                          ? qsTrId("basic.thisFramePng") : qsTrId("basic.thisImage")
+                    actionRole: dialog.controller?.exportScope === "frame" ? "primary" : "neutral"
+                    onClicked: {
+                        if (dialog.controller.exportScopes.includes("clip")) format.currentIndex = 1
+                        dialog.controller.selectExportScope("frame")
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
                 Text { text: qsTrId("text.0650"); color: Theme.textPrimary; font.pixelSize: 13 }
                 Components.AppComboBox {
                     id: format
                     objectName: "exportFormat"
                     Layout.fillWidth: true
                     model: ["DICOM (.dcm)", "PNG (.png)"]
+                    onCurrentIndexChanged: {
+                        if (currentIndex === 0 && dialog.controller?.exportScope === "frame"
+                                && dialog.controller.exportScopes.includes("clip"))
+                            dialog.controller.selectExportScope("clip")
+                    }
                     enabled: dialog.controller && !dialog.controller.busy
                 }
             }

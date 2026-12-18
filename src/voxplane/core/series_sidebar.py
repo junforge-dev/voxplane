@@ -4,6 +4,7 @@ from voxplane.i18n import message as _msg
 from hashlib import sha1
 
 from voxplane.model import DicomSeriesRecord
+from voxplane.core.clip_index import clip_index
 
 
 def patient_key(series: DicomSeriesRecord) -> str:
@@ -52,7 +53,7 @@ def build_sidebar_rows(records, query: str, collapsed: set[str], thumbnails: dic
 
     def row(kind, key, label, **kwargs):
         return dict(kind=kind, key=key, label=label, subtitle="", seriesInstanceUid="",
-                    modality="", thumbnailUrl="", dicomFileCount=0, countLabel="", shortCountLabel="",
+                    modality="", thumbnailUrl="", dicomFileCount=0, frameCount=0, clipCount=0, countLabel="", shortCountLabel="",
                     supports4D=False, expanded=True, **kwargs)
 
     for key, patient in sorted(patients.items(), key=lambda entry: (
@@ -86,6 +87,10 @@ def build_sidebar_rows(records, query: str, collapsed: set[str], thumbnails: dic
                 stills = bool(facts and not facts.reason and all(
                     i.image_facts and i.image_facts.frame_count == 1 for i in series.instances))
                 label = _msg("basic.stills", count=files) if stills else ""
+                clips = clip_index(series).clips
+                if clips:
+                    frames = sum(len(c.positions) for c in clips if not c.reason)
+                    label = _msg("basic.clips", clips=len(clips), frames=frames)
                 item.update(
                     seriesInstanceUid=series.series_instance_uid,
                     seriesNumber=series.series_number if series.series_number is not None else -1,
@@ -93,7 +98,7 @@ def build_sidebar_rows(records, query: str, collapsed: set[str], thumbnails: dic
                     subtitle=" · ".join(filter(None, [modality,
                         f"Series {series.series_number}" if series.series_number is not None else ""])),
                     thumbnailUrl=thumbnails.get(series.series_instance_uid, ""),
-                    dicomFileCount=series.dicom_file_count,
+                    dicomFileCount=files, frameCount=frames, clipCount=len(clips),
                     countLabel=label or _msg("series.frameFileCount", frames=frames, files=files),
                     shortCountLabel=label or _msg("series.shortFrameFileCount", frames=frames, files=files),
                     supports4D=series.supports_four_d,

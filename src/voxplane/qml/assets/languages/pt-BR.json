@@ -3,6 +3,11 @@
     "locale": "pt-BR",
     "name": "Português (Brasil)",
     "messages": {
+        "basic.thisImage": "Imagem atual",
+        "basic.allImages": "Série inteira",
+        "basic.thisClip": "Clipe atual",
+        "basic.thisFramePng": "Imagem atual (PNG)",
+        "basic.clips": "{clips} clipes · {frames} quadros",
         "basic.ultrasoundRegions": "Calibração regional de US · Sem escala global",
         "basic.recognizable": "Imagem com características identificáveis. A exportação anônima será bloqueada.",
         "basic.stills": "Imagens · {count}",

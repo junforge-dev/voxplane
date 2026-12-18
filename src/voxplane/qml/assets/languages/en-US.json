@@ -3,6 +3,11 @@
     "locale": "en-US",
     "name": "English",
     "messages": {
+        "basic.thisImage": "Current image",
+        "basic.allImages": "Whole series",
+        "basic.thisClip": "Current clip",
+        "basic.thisFramePng": "Current image (PNG)",
+        "basic.clips": "{clips} clips · {frames} frames",
         "basic.ultrasoundRegions": "US region calibration · No global scale",
         "basic.recognizable": "Pixels marked as recognizable. Anonymous export will be blocked.",
         "basic.stills": "Images · {count}",

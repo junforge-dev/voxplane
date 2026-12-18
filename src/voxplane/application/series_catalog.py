@@ -1,6 +1,13 @@
+from dataclasses import dataclass
 from pathlib import Path
 
+from voxplane.core.clip_index import ClipIndex, EMPTY, clip_index
 from voxplane.model import DicomFolderScanSnapshot, DicomSeriesRecord, SeriesDisplayMeta
+
+
+@dataclass(frozen=True, slots=True)
+class DisplaySeries(SeriesDisplayMeta):
+    clip_index: ClipIndex = EMPTY
 
 
 class SeriesCatalog:
@@ -67,13 +74,15 @@ class SeriesCatalog:
         series = self._series_by_uid.get(series_uid, None)
         if series is None:
             return None
-        first_instance = series.instances[0] if series.instances else None
+        clips = clip_index(series)
+        first_instance = series.instances[clips.initial] if series.instances else None
         from voxplane.core.ct import ct_hu_tools_supported
         from voxplane.application.view_capabilities import view_capabilities, physical_spacing
         caps = view_capabilities(series)
         color = any(i.samples_per_pixel > 1 or i.photometric_interpretation == "PALETTE COLOR" for i in series.instances)
         calibrated = all(physical_spacing(i) for i in series.instances)
-        return SeriesDisplayMeta(
+        return DisplaySeries(
+            clip_index=clips,
             presentation_only=caps.presentation_only,
             presentation_calibrated=caps.presentation_only and calibrated,
             pixel_aspect=first_instance.image_facts.pixel_aspect if first_instance and first_instance.image_facts else 1.,

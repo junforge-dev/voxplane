@@ -3,6 +3,11 @@
     "locale": "zh-CN",
     "name": "简体中文",
     "messages": {
+        "basic.thisImage": "当前图像",
+        "basic.allImages": "整个序列",
+        "basic.thisClip": "当前片段",
+        "basic.thisFramePng": "当前图像 PNG",
+        "basic.clips": "{clips} 段 · {frames} 帧",
         "basic.ultrasoundRegions": "超声分区标定 · 无全图标尺",
         "basic.recognizable": "像素标记含可识别外观，匿名导出将被阻止。",
         "basic.stills": "{count} 张",

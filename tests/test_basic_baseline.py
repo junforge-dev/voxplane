@@ -21,17 +21,25 @@ from voxplane.model import StackRenderRequest
 from voxplane.ui.workers.dicom_render_worker import DicomRenderWorker
 
 
-def test_corrupt_rgb_cannot_be_exported_or_displayed_as_gray(tmp_path, qt_app):
+@pytest.mark.parametrize("problem", ["missing-components", "signed-components"])
+def test_corrupt_rgb_cannot_be_exported_or_displayed_as_gray(tmp_path, qt_app, problem):
     from voxplane.core.series_export import ExportError
+    from voxplane.qt_export.series_thumbnail import read_series_thumbnail
 
-    ds = image(uid.SecondaryCaptureImageStorage, "CT", np.zeros((40, 60), dtype="u1"))
-    ds.PhotometricInterpretation = "RGB"
+    if problem == "signed-components":
+        values = np.full((40, 60, 3), (255, 130, 0), dtype="u1")
+        ds = image(uid.VLPhotographicImageStorage, "XC", values.view("i1"))
+    else:
+        ds = image(uid.SecondaryCaptureImageStorage, "CT", np.zeros((40, 60), dtype="u1"))
+        ds.PhotometricInterpretation = "RGB"
     series, = scan(tmp_path / "in", ds).series
     request = ExportRequest.from_sources(export_sources(series.instances), tmp_path / "output", "png", False)
     with pytest.raises(ExportError):
         export_series(request)
     policy = view_capabilities(series)
     assert policy.permits("tag") and not policy.permits("2d")
+    with pytest.raises(ValueError):
+        read_series_thumbnail(series.first_file)
     assert not (tmp_path / "output").exists()
 
 

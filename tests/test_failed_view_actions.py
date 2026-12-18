@@ -14,7 +14,7 @@ from test_series_sidebar import sidebar_scene
 from test_tag_qml import find, click, descendants
 
 
-@pytest.mark.parametrize("kind", ["incomplete_mr", "unsupported_color", "rgb_one_sample"])
+@pytest.mark.parametrize("kind", ["incomplete_mr", "unsupported_color", "rgb_one_sample", "signed_rgb"])
 def test_double_click_creates_error_tab_and_blocks_png(scene, tmp_path, monkeypatch, kind):
     window, app, warnings = scene
     if kind == "incomplete_mr":
@@ -26,11 +26,11 @@ def test_double_click_creates_error_tab_and_blocks_png(scene, tmp_path, monkeypa
         dataset.Modality = "OT"
         dataset.SOPClassUID = dataset.file_meta.MediaStorageSOPClassUID = SecondaryCaptureImageStorage
         dataset.PhotometricInterpretation = "HSV" if kind == "unsupported_color" else "RGB"
-        dataset.SamplesPerPixel = 3 if kind == "unsupported_color" else 1
+        dataset.SamplesPerPixel = 1 if kind == "rgb_one_sample" else 3
         if dataset.SamplesPerPixel == 3:
             dataset.PlanarConfiguration = 0
         dataset.BitsAllocated = dataset.BitsStored = 8
-        dataset.HighBit, dataset.PixelRepresentation = 7, 0
+        dataset.HighBit, dataset.PixelRepresentation = 7, int(kind == "signed_rgb")
         dataset.PixelData = np.full((dataset.Rows, dataset.Columns, dataset.SamplesPerPixel), 128, np.uint8).tobytes()
         reason = "暂不支持此彩色 DICOM 的颜色编码"
     path = tmp_path / (kind + ".dcm")

@@ -92,6 +92,39 @@ def test_display_aspect_not_patient_scale_and_real_window_pixels(scene, tmp_path
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("calibrated_first", [True, False])
+def test_mixed_projection_tools_follow_the_committed_image(scene, tmp_path, calibrated_first):
+    from test_multiframe_review import select
+
+    window, app, warnings = scene
+    marked, detector = film(), film()
+    detector.StudyInstanceUID, detector.SeriesInstanceUID = marked.StudyInstanceUID, marked.SeriesInstanceUID
+    marked.PixelSpacing = [0.4, 0.2]
+    marked.PixelSpacingCalibrationType = "FIDUCIAL"
+    marked.PixelSpacingCalibrationDescription = "Reference plane"
+    detector.ImagerPixelSpacing = [0.4, 0.2]
+    ordered = (marked, detector) if calibrated_first else (detector, marked)
+    for n, ds in enumerate(ordered, 1):
+        ds.InstanceNumber = n
+    view = open_images(app, tmp_path, *ordered)
+    tools = app.workspaceController.activeTab.toolController
+    for index in (0, 1, 0):
+        select(view, index)
+        allowed = ordered[index] is marked
+        assert view.hasPhysicalSpacing == view.showScaleBar == allowed
+        assert any(t["toolType"] == "measure" and t["available"] for t in tools.tools) == allowed
+        if allowed:
+            click(window, find(window, "primaryTool-measure"))
+            assert tools.activeTool == "measure"
+            assert view._measurement_context(1, 1, kind=MeasurementKind.LENGTH) is not None
+        else:
+            assert tools.activeTool != "measure"
+            tools.activateTool("measure")
+            assert tools.activeTool != "measure"
+            assert view._measurement_context(1, 1, kind=MeasurementKind.LENGTH) is None
+    assert not warnings, warnings
+
+
 def test_calibration_applies_to_physical_tools_and_report_image(scene, tmp_path):
     window, app, warnings = scene
     ds = film()

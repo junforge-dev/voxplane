@@ -223,12 +223,17 @@ class StackViewportController(Image2DViewportController):
     def _apply_specific_render_result(self, result: RenderResult) -> None:
         self.displayed_revision = result.source_revision
         meta = self.viewport_config.series_meta
-        color = result.frame_meta.pixel_value_meta.quantification == "color"
-        if result.frame_meta.image_facts and color != meta.is_color:
-            meta = replace(meta, is_color=color)
-            self.viewport_config = replace(self.viewport_config, series_meta=meta)
-            if getattr(self.workspaceTab, "activeViewport", None) is self:
-                self._tool_controller.set_series_capabilities(meta)
+        if meta.presentation_only:
+            # The series-wide intersection is safe while loading. Once a
+            # frame is committed, use the same validated scale as its ruler.
+            color = result.frame_meta.pixel_value_meta.quantification == "color"
+            calibrated = self.hasPhysicalSpacing
+            if color != meta.is_color or calibrated != meta.presentation_calibrated:
+                meta = replace(meta, is_color=color, presentation_calibrated=calibrated,
+                               color_calibrated=calibrated)
+                self.viewport_config = replace(self.viewport_config, series_meta=meta)
+                if getattr(self.workspaceTab, "activeViewport", None) is self:
+                    self._tool_controller.set_series_capabilities(meta)
         self._last_good_slice = result.frame_meta.slice_index
         if (not self._qa_controller.available
                 or result.frame_meta.pixel_value_meta.unit not in ("", "HU")):

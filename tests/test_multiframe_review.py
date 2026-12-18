@@ -97,7 +97,7 @@ def test_indexed_gray_render_thumbnail_montage_and_png(tmp_path, qt_app, sop, mo
             assert list(pydicom.dcmread(file).pixel_array[:, 0, 0]) == raw
 
 
-@pytest.mark.parametrize("storage", ["SC", "US"])
+@pytest.mark.parametrize("storage", ["SC", "RGB-SC", "US"])
 def test_spatial_frames_keep_original_numbers_without_a_clock_or_3d(scene, tmp_path, storage):
     from pydicom.dataset import Dataset
 
@@ -109,15 +109,25 @@ def test_spatial_frames_keep_original_numbers_without_a_clock_or_3d(scene, tmp_p
 
     window, app, warnings = scene
     levels = [31, 63, 177]
-    if storage == "SC":
-        ds = clip(levels, sop=uid.MultiFrameGrayscaleByteSecondaryCaptureImageStorage, interval=None)
-        ds.FrameIncrementPointer = 0x52009230
+    colors = [(level,) * 3 for level in levels]
+    if storage in ("SC", "RGB-SC"):
+        if storage == "RGB-SC":
+            colors = [(level, 255 - level, 95) for level in levels]
+            pixels = np.stack([np.full((64, 128, 3), color, dtype="u1") for color in colors])
+            ds = image(uid.MultiFrameTrueColorSecondaryCaptureImageStorage, "XC", pixels, frames=True)
+            ds.FrameIncrementPointer = 0x00182005
+            ds.SliceLocationVector = [1, 2, 3]
+        else:
+            ds = clip(levels, sop=uid.MultiFrameGrayscaleByteSecondaryCaptureImageStorage, interval=None)
+            ds.FrameIncrementPointer = 0x52009230
         ds.SharedFunctionalGroupsSequence = [item(
             PixelMeasuresSequence=[item(PixelSpacing=[.4, .2])],
             PlaneOrientationSequence=[item(ImageOrientationPatient=[1, 0, 0, 0, 1, 0])])]
         ds.PerFrameFunctionalGroupsSequence = [item(
-            PlanePositionSequence=[item(ImagePositionPatient=[0, 0, 3-i])],
-            FrameContentSequence=[item(InStackPositionNumber=i+1)]) for i in range(3)]
+            PlanePositionSequence=[item(ImagePositionPatient=[0, 0, 3-i])]) for i in range(3)]
+        if storage == "SC":
+            for index, group in enumerate(ds.PerFrameFunctionalGroupsSequence):
+                group.FrameContentSequence = [item(InStackPositionNumber=index + 1)]
     else:
         ds = clip(levels, interval=None)
         ds.FrameIncrementPointer = 0x00540080
@@ -131,15 +141,17 @@ def test_spatial_frames_keep_original_numbers_without_a_clock_or_3d(scene, tmp_p
     assert not view.showScaleBar and not app.panelController.canOpenSeriesView(ds.SeriesInstanceUID, "mpr")
     for n in (2, 0, 1):
         select(view, n)
-        wait_until(lambda: center(window, view) == (levels[n],) * 3)
+        wait_until(lambda: center(window, view) == colors[n])
         assert tab.cine.info["frame"] == n + 1
     series = app._series_catalog.get_series(ds.SeriesInstanceUID)
-    if storage == "SC":
-        assert read_series_thumbnail(series.first_file).size() == QSize(128, 128)
+    if storage in ("SC", "RGB-SC"):
+        thumb = read_series_thumbnail(series.first_file)
+        assert thumb.size() == QSize(128, 128)
+        assert thumb.pixelColor(64, 64).getRgb()[:3] == colors[0]
     files = export_series(ExportRequest.from_sources(
         export_sources(series.instances), tmp_path / "export", "png", False))
     images = [QImage(str(path)) for path in sorted(files.directory.glob("*.png"))]
-    assert [im.pixelColor(7, 4).red() for im in images] == levels
+    assert [im.pixelColor(7, 4).getRgb()[:3] for im in images] == colors
     assert all(im.size() == QSize(128, 64) for im in images)
     anonymized = export_series(ExportRequest.from_sources(
         export_sources(series.instances), tmp_path / "anonymous", "dicom", True))
@@ -147,6 +159,8 @@ def test_spatial_frames_keep_original_numbers_without_a_clock_or_3d(scene, tmp_p
     recovered = pydicom.dcmread(exported)
     assert recovered.SOPInstanceUID != ds.SOPInstanceUID and recovered.PatientName != ds.PatientName
     assert recovered.PixelData == ds.PixelData and recovered.FrameIncrementPointer == ds.FrameIncrementPointer
+    if storage == "RGB-SC":
+        assert recovered.SliceLocationVector == ds.SliceLocationVector
     restored, = list(DicomFolderScanner().scan(exported.parent))[-1].series
     assert [i.frame_index for i in restored.instances] == [0, 1, 2]
     assert not warnings, warnings

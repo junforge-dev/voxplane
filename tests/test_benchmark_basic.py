@@ -55,3 +55,17 @@ def test_seeks_are_reproducible_and_missing_swaps_are_rejected(bench):
         bench.display_fps([(1, .01), (2, .06), (3, .1)], [.03, .05, .13])
     with pytest.raises(AssertionError):
         bench.display_fps([(1, .01), (3, .1)], [.03, .13])
+
+
+def test_gray_reader_control_has_known_frames_and_no_spatial_assumptions(bench, tmp_path):
+    import check_slicer_basic as check
+
+    files = check.generate(tmp_path)
+    assert len(files) == 16
+    for path in files:
+        ds = pydicom.dcmread(path)
+        assert ds.Modality in ("US", "XA", "RF", "OT")
+        assert "ImagePositionPatient" not in ds
+        check.verify(path, ds.pixel_array)
+        with pytest.raises(AssertionError):
+            check.verify(path, ds.pixel_array[::-1])

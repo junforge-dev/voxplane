@@ -78,7 +78,12 @@ Flickable {
         })
     }
     function activateGroup(tool, anchor, closeOnly) {
-        if (["play", "slice-play"].includes(tool)) {
+        if (tool === "play" && tabController?.cine?.info?.number && !tabController.playing) {
+            // The flyout is the only place to choose a clip or override its speed.
+            expandedTool = ""
+            toolController.activateTool(tool)
+            rail.panelRequested(tool, closeOnly)
+        } else if (["play", "slice-play"].includes(tool)) {
             toolController.activateTool(tool)
             tabController?.togglePlaybackMode(tool === "slice-play" || !tabController.temporalPlayback ? "slice" : "phase")
         } else if (panelTools.includes(tool) || (tool === "pseudocolor" && paletteUsesToolPanel)) {
@@ -224,7 +229,8 @@ Flickable {
                     actionEnabled: !!rail.viewportController && group.modelData.enabled !== false
                         && (!rail.tabController?.playing || group.running)
                         && (!group.bedAction || (!!rail.viewportController?.bedRemovalAvailable && !rail.viewportController?.editBusy))
-                        && (!group.playback || group.running || (group.playMode === "phase" ? !!rail.tabController?.phasePlaybackAvailable : !!rail.tabController?.slicePlaybackAvailable))
+                        && (!group.playback || group.running || !!rail.tabController?.cine?.canNavigate
+                            || (group.playMode === "phase" ? !!rail.tabController?.phasePlaybackAvailable : !!rail.tabController?.slicePlaybackAvailable))
                     tooltipText: actionEnabled ? tooltipBody + (shortcutHint ? " (" + shortcutHint + ")" : "")
                         : tooltipBody + " · " + (!rail.viewportController ? qsTrId("tools.chooseView")
                             : ToolLabels.unavailable(rail.tabController?.playing, group.playback,

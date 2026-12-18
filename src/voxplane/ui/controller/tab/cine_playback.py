@@ -48,6 +48,11 @@ class CinePlayback(QObject):
         view = self.tab.activeViewport
         return self._index(view).at(getattr(view, "sliceIndex", None))
 
+    @Property(bool, notify=changed)
+    def canNavigate(self):
+        """A single-frame acquisition can still be followed by a playable clip."""
+        return len(self._index(self.tab.activeViewport).clips) > 1
+
     @staticmethod
     def _source_index(view):
         frame = view._frame_meta

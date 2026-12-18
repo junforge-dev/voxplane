@@ -184,7 +184,7 @@ ColumnLayout {
         text: root.exportController ? root.exportController.message : ""
         textFormat: Text.PlainText
         visible: text !== "" && (!root.exportController?.busy || imageFeedback.showing)
-        wrapMode: Text.WrapAnywhere
+        wrapMode: Text.Wrap
         font.pixelSize: 12
         color: root.exportController && root.exportController.isError ? Theme.dangerColor : Theme.textSecondary
     }

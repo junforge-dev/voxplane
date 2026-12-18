@@ -83,4 +83,8 @@ def source_pixel_notice(instances) -> str:
         notices.append(message("basic.burnedYes"))
     elif not identifiable:
         notices.append(message("basic.burnedNo" if flags == {"NO"} else "basic.burnedUnknown"))
-    return "\n".join(notices)
+    # Keep Message objects intact for the live language switch in both export panels.
+    result = notices[0]
+    for notice in notices[1:]:
+        result = result + "\n" + notice
+    return result

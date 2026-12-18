@@ -62,7 +62,7 @@ ColumnLayout {
 
     Rectangle {
         Layout.fillWidth: true
-        Layout.preferredHeight: Theme.toolbarButtonHeight + 8
+        Layout.preferredHeight: Math.max(Theme.toolbarButtonHeight, rateLabel.implicitHeight) + 8
         radius: 8
         color: Theme.controlBackground
         border.width: 1
@@ -84,12 +84,14 @@ ColumnLayout {
             spacing: 7
 
             Text {
+                id: rateLabel
                 Layout.fillWidth: !!playbackPanel.cineInfo.timed
+                Layout.minimumWidth: playbackPanel.cineInfo.timed ? 0 : implicitWidth
                 text: playbackPanel.cineInfo.timed
                     ? (playbackPanel.cineInfo.intervalMs != null ? qsTrId("cine.next").arg(Math.round(playbackPanel.cineInfo.intervalMs * 100) / 100) : qsTrId("cine.last"))
                     : qsTrId("playback.frameRate")
                 color: Theme.textSecondary
-                elide: Text.ElideRight
+                wrapMode: playbackPanel.cineInfo.timed ? Text.Wrap : Text.NoWrap
                 font.pixelSize: 12
                 font.weight: Font.DemiBold
             }

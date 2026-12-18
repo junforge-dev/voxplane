@@ -60,7 +60,8 @@ Rectangle {
         iconSize: Theme.toolbarIconSize
         placeholder: modelData.available === false
         actionEnabled: (!toolBar.playbackActive || running)
-            && (!playback || running || (playMode === "phase" ? !!toolBar.tabController?.phasePlaybackAvailable : !!toolBar.tabController?.slicePlaybackAvailable))
+            && (!playback || running || !!toolBar.tabController?.cine?.canNavigate
+                || (playMode === "phase" ? !!toolBar.tabController?.phasePlaybackAvailable : !!toolBar.tabController?.slicePlaybackAvailable))
             && (!bedAction || (toolBar.volumeController
                 && toolBar.volumeController.bedRemovalAvailable && !toolBar.volumeController.editBusy))
         checked: playback ? running : bedAction ? !!toolBar.volumeController?.bedRemovalEnabled

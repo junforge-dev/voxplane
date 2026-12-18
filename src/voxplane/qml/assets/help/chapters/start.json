@@ -61,11 +61,11 @@
     "id": "supported-images",
     "category": "start",
     "title": "支持的影像与格式",
-    "summary": "按 CT、MR、PET 区分输入条件、视图和操作范围。",
+    "summary": "查找 CT、MR、PET、投影片、照片、超声和造影片段的打开方式与工具限制。",
     "sections": [
       {
         "title": "CT：经典单帧与 Enhanced CT",
-        "body": "支持经典单帧及 Enhanced CT／Legacy Converted Enhanced CT。共享／逐帧参数决定几何、窗值和缩放；按时相等维度分组。规则 HU 灰度体可用 **2D、平铺、对比、MPR 和 3D**。非 HU／补充彩色派生图或包含灰度填充值冲突（PixelPaddingValue）的 CT 会显示明确适用范围提示，不支持 HU 分析、水模 QA、病灶检测或影像组学计算。**4D** 当前仍由多个经典 CT 相位序列组成。",
+        "body": "支持经典单帧 CT、Enhanced CT 和 Legacy Converted Enhanced CT。先核对当前层单位。**a.u.** 表示没有确认物理单位。规则且单位一致的部分 a.u. 灰度组可做 MPR 和 3D。HU 分析、水模 QA 和 CT 分析工具需要可靠的 HU 来源，并受几何和填充值条件限制。派生图按源单位显示。",
         "messageId": "manual.supported-images.section0"
       },
       {
@@ -85,14 +85,24 @@
         "messageId": "manual.supported-images.section3"
       },
       {
-        "title": "彩色影像与其他对象",
-        "body": "常见 **RGB、YBR 和 PALETTE COLOR** 图像支持二维、平铺、缩放、平移、旋转、标注及 PNG 导出；可逐帧解码的普通彩色多帧对象支持翻帧和播放。显示保留源颜色，不应用 CT 窗值、反白、伪彩或 HU／SUV／MTF 等标量分析。有有效 PixelSpacing 时可做物理尺寸测量；缺失标定时隐藏毫米标尺并关闭尺寸测量，超声区域专用标定尚未支持。彩色图像不进行 MPR／3D 重建；视频编码、大型病理切片和厂商专用对象未纳入本次支持。CR、DX、US、XA 等仍需按具体对象验证；可查看 Tag 不代表所有对象均可阅片。",
+        "title": "彩色图与比例尺",
+        "body": "**RGB、YBR 和 PALETTE COLOR** 图像保留源颜色，可缩放、平移、旋转、标注并导出 PNG。彩色图不使用灰阶调窗、伪彩或 MPR／3D。\n\n像素长宽比决定显示形状。只有视口显示可靠标尺时才使用毫米测量。超声分区标定、探测器间距或照片中的标尺文字都不能直接给整幅图定标。",
         "messageId": "manual.supported-images.section4"
       },
       {
         "title": "文件格式与像素解码",
         "body": "文件名不要求 **.dcm** 后缀。ZIP、RAR、7z、TAR 等仅为外层归档；其中仍需是受支持的 DICOM。软件内置未压缩、RLE、JPEG Baseline／Extended（仅 8 位）／Lossless、JPEG-LS 和 JPEG 2000 的解码组件，阅片、缩略图及 PNG 导出使用相同策略。缺少组件、未支持编码与解码失败分别提示。像素解码支持不等于支持所有多帧、彩色或视频对象。**NIfTI（.nii / .nii.gz）、独立 NRRD 影像和厂家原始 MR 数据**不是当前影像导入格式。NRRD 分割可在对应 DICOM 的 MPR / 4D 中通过右侧导入，当前时相体数据和分割可导出 NRRD 供 Slicer 使用。",
         "messageId": "manual.supported-images.section5"
+      },
+      {
+        "title": "X 光、内镜照片和截图",
+        "body": "双击序列打开 **2D**。在 CR 和供显示的 DX 上核对视位、侧别和标定来源，灰度片可调窗。供处理的 DX 请先在设备端生成供显示图。\n\nES 内镜静态图、XC 照片、SC 二次采集可逐张核对。SC 即使标有 CT，也不会启用 HU 分析或体重建。普通 JPEG 和 PNG 请先在来源系统中导出为受支持的 DICOM 对象。",
+        "messageId": "manual.supported-images.stills"
+      },
+      {
+        "title": "超声、血管造影和透视",
+        "body": "US 超声支持静态图和可逐帧读取的普通多帧。SC 可查看灰度或真彩多帧。经典 XA 造影和 RF 透视按文件分段，显示文件中的帧，设备可能已做处理。VoxPlane 不执行减影。\n\n增强 XA／XRF、单比特多帧 SC 及 MPEG、H.264、H.265 视频码流暂不支持。无法显示时可查看标签，核对对象类型和传输语法。",
+        "messageId": "manual.supported-images.cine"
       }
     ],
     "related": [

@@ -32,6 +32,20 @@ def test_offline_manual_describes_decoding_recent_sources_and_zoom(locale):
     assert all(term in orientation for term in ("90°", "20×", "MPR", "CPR"))
 
 
+@pytest.mark.parametrize("locale", ["zh-CN", "en-US", "pt-BR"])
+def test_manual_finds_presentation_objects_cine_and_export_limits(locale):
+    from voxplane.i18n.messages import builtin
+
+    messages = builtin(locale)["messages"]
+    stills = messages["manual.supported-images.stills.body"]
+    assert all(term in stills for term in ("CR", "DX", "ES", "XC", "SC", "HU"))
+    sequences = messages["manual.supported-images.cine.body"]
+    assert all(term in sequences for term in ("US", "SC", "XA", "RF", "MPEG", "H.264"))
+    play = messages["manual.2d.clip.body"]
+    assert all(term in play for term in ("FPS", "PNG", "DICOM"))
+    assert "Burned In Annotation" in messages["manual.export.pixels.body"]
+
+
 def test_manual_content_and_bundled_resources(qt_app):
     content = manual_content()
     categories = {c['id'] for c in content['categories']}

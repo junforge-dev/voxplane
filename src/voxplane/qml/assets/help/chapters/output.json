@@ -35,6 +35,11 @@
         "body": "在 **DICOM 分割与结构化报告** 中选择 SEG 或 SR。每个 SEG 对应一份分割统计 SR；长度、角度和 ROI 另存平面测量 SR，不混入分割统计。不同检查分别保存。\n\n结果保留患者身份与原影像引用，不应用上方匿名化选项。\n\nSlicer 5.12.4 的平面测量 SR 读取仍有限制；可另导出 PDF／CSV 查看。",
         "messageId": "manual.export.section5",
         "important": true
+      },
+      {
+        "title": "分享前逐帧检查像素",
+        "body": "查看 **Burned In Annotation**。YES 表示文件声明像素含文字。NO 或标记缺失都不能保证画面不含身份信息。检查所有导出帧中的姓名、编号、人脸和设备叠加内容。隐藏视口身份或清理 DICOM 标签都会保留这些像素。\n\n若文件标有烧录文字或可识别外观，匿名序列导出会被阻止。请在源系统处理后重新核对。",
+        "messageId": "manual.export.pixels"
       }
     ],
     "summary": "先分清要导出画面、源文件还是测量结果。",

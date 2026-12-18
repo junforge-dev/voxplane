@@ -85,6 +85,7 @@
       "chapters": [
         "quick-start",
         "local-import",
+        "supported-images",
         "2d",
         "workspace"
       ]

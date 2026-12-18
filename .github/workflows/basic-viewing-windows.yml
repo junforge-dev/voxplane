@@ -84,7 +84,7 @@ jobs:
           tests/test_color_dicom.py tests/test_dicom_scanner.py tests/test_slice_playback.py
           tests/test_classic_ct_units.py tests/test_enhanced_ct.py tests/test_enhanced_mr.py tests/test_pet_fusion.py
           tests/test_dicom_results.py tests/test_scalar_display.py tests/test_failed_view_actions.py
-          tests/test_four_d.py tests/test_workspace_integrity.py tests/test_series_export.py
+          tests/test_four_d.py tests/test_workspace_integrity.py tests/test_workspace_results.py tests/test_series_export.py
           tests/test_startup_loading.py tests/test_window_template_scroll.py
           tests/test_manual.py tests/test_manual_tasks.py --output build/controls
       - name: Prepare Mesa for native graphics tests
@@ -99,7 +99,7 @@ jobs:
           .venv\Scripts\python.exe tests/run_isolated.py --timeout 900 --fail-on-skip
           tests/test_projection_review.py tests/test_photo_review.py
           tests/test_static_ultrasound.py tests/test_multiframe_review.py
-          tests/test_cine_review.py tests/test_projection_cine.py
+          tests/test_cine_review.py tests/test_projection_cine.py tests/test_voi_lut_qml.py
           tests/test_modality_ui.py tests/test_view_capabilities.py
           tests/test_open_view_shortcuts.py tests/test_workspace_document_qml.py
           --output build/native

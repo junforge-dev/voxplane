@@ -304,25 +304,27 @@ class SeriesExportController(QObject):
         """Freeze a committed frame when opening the dialog. Never use the slider target."""
         selections = {"series": self._sources}
         view = getattr(self._workspace, "activeViewport", None)
-        if (getattr(getattr(view, "_frame_meta", None), "image_facts", None)
-                and self._series and view.viewport_config.series_uid == uid
-                and getattr(self._workspace.activeTab, "playing", False)):
+        if (not self._series or len(self._series.instances) < 2
+                or getattr(view, "viewportType", "") != "stack" or view.viewport_config.series_uid != uid
+                or not any(item.image_facts for item in self._series.instances)):
+            return "series", selections
+        if getattr(self._workspace.activeTab, "playing", False):
             self._workspace.activeTab.pausePlayback()
         frame = getattr(view, "_frame_meta", None)
-        if (not self._series or len(self._series.instances) < 2 or not getattr(frame, "image_facts", None)
-                or view.viewport_config.series_uid != uid or view.loadState != "ready" or view.render_pending
+        # Do not silently broaden an unconfirmed frame to the entire series.
+        if (not getattr(frame, "image_facts", None) or view.loadState != "ready" or view.render_pending
                 or frame.slice_index != view.sliceIndex or not 0 <= frame.slice_index < len(self._series.instances)
                 or getattr(self._workspace.activeTab, "playing", False)):
-            return selections
+            return "", selections
         item = self._series.instances[frame.slice_index]
         if (item.source_revision != getattr(view, "displayed_revision", None)
                 or item.frame_index != frame.instance_meta.frame_index
                 or item.sop_instance_uid != frame.instance_meta.sop_instance_uid):
-            return selections
+            return "", selections
         if item.frame_index is not None:
             selections["clip"] = tuple(s for s in self._sources if s.instance.path == item.path)
         selections["frame"] = export_sources((item,))
-        return selections
+        return "frame", selections
 
     @Slot(str, bool)
     def openSeries(self, uid, anonymous_locked=False):
@@ -331,11 +333,10 @@ class SeriesExportController(QObject):
         self.clearPreview()
         self._series = self._catalog.get_series(uid)
         self._sources = export_sources(self._series.instances) if self._series else ()
-        self._selections = self._capture_selections(uid)
-        self._scope = "frame" if "frame" in self._selections else "series"
-        self._sources = self._selections[self._scope]
+        self._scope, self._selections = self._capture_selections(uid)
+        self._sources = self._selections.get(self._scope, ())
         self._locked = anonymous_locked
-        self._message = "" if self._sources else _msg('text.0140')
+        self._message = "" if self._selections["series"] else _msg('text.0140')
         self._output = ""
         self._done = self._total = 0
         self._open = True

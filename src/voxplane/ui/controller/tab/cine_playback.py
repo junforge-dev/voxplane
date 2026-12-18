@@ -52,7 +52,9 @@ class CinePlayback(QObject):
     @property
     def clip(self):
         view = self.tab.activeViewport
-        return self._index(view).at(getattr(view, "sliceIndex", None))
+        # A manual seek moves the slider before the new image reaches the screen.
+        frame = getattr(view, "_frame_meta", None)
+        return self._index(view).at(frame.slice_index if frame is not None else None)
 
     @Property(bool, notify=changed)
     def canNavigate(self):
@@ -85,7 +87,7 @@ class CinePlayback(QObject):
         timing = self._valid_timing(clip)
         elapsed = self._samples[-1] - self._samples[0] if len(self._samples) > 1 else 0
         fps = (len(self._samples) - 1) / elapsed if elapsed > 0 and clip is self._last_clip else 0.
-        return dict(number=index.by_position[view.sliceIndex] + 1, count=len(index.clips),
+        return dict(number=index.by_position[view._frame_meta.slice_index] + 1, count=len(index.clips),
                     frame=frame + 1, frameCount=clip.frame_count,
                     source=timing.source if timing else "", timed=bool(timing and self.prefer_source),
                     spatial=bool(clip.timing and clip.timing.reason == "spatial_frames"),

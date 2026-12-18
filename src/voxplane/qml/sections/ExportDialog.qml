@@ -37,7 +37,8 @@ Components.AppDialog {
     function openForSeries() {
         preview.close()
         exportScroll.contentItem.contentY = 0
-        format.currentIndex = dialog.framePngOnly ? 1 : 0
+        // A reused dialog can open before bindings from the previous selection refresh.
+        format.currentIndex = controller.exportScope === "frame" && controller.exportScopes.includes("clip") ? 1 : 0
         anonymous.checked = true
         dialog.open()
     }
@@ -63,7 +64,8 @@ Components.AppDialog {
             Text {
                 objectName: "exportSelectionCount"
                 Layout.fillWidth: true
-                text: (dialog.controller?.selectionPosition ? dialog.controller.selectionPosition + " · " : "")
+                text: dialog.controller?.exportScope === "" ? qsTrId("basic.waitForFrame")
+                      : (dialog.controller?.selectionPosition ? dialog.controller.selectionPosition + " · " : "")
                       + I18n.format(qsTrId("export.selectionCount"), {frames: dialog.controller?.selectedFrameCount ?? 0,
                                                                      files: dialog.controller?.sourceFileCount ?? 0})
                 color: Theme.textSecondary
@@ -72,7 +74,7 @@ Components.AppDialog {
             }
             RowLayout {
                 Layout.fillWidth: true
-                visible: dialog.controller?.exportScopes?.includes("frame") ?? false
+                visible: dialog.controller?.exportScope === "" || !!dialog.controller?.exportScopes?.includes("frame")
                 enabled: dialog.controller && !dialog.controller.busy
                 Components.AppButton {
                     objectName: "exportScopeSeries"
@@ -93,6 +95,7 @@ Components.AppDialog {
                 }
                 Components.AppButton {
                     objectName: "exportScopeFrame"
+                    visible: dialog.controller?.exportScopes?.includes("frame") ?? false
                     Layout.fillWidth: true
                     compact: true
                     text: dialog.controller?.exportScopes?.includes("clip")
@@ -112,7 +115,8 @@ Components.AppDialog {
                     objectName: "exportFormat"
                     Layout.fillWidth: true
                     model: ["DICOM (.dcm)", "PNG (.png)"]
-                    enabled: dialog.controller && !dialog.controller.busy && !dialog.framePngOnly
+                    enabled: dialog.controller && dialog.controller.sourceFileCount > 0
+                             && !dialog.controller.busy && !dialog.framePngOnly
                 }
             }
             Text {

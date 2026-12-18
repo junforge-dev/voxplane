@@ -3,6 +3,7 @@
     "locale": "zh-CN",
     "name": "简体中文",
     "messages": {
+        "basic.waitForFrame": "当前画面尚未确认。请等图像就绪后重新打开导出，或选择整个序列。",
         "montage.byFile": "按源文件显示",
         "cine.spatial": "空间帧 · 手动速度",
         "basic.clipPosition": "片段 {clip}/{clips}",

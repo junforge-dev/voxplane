@@ -128,6 +128,66 @@ def test_missing_pointer_ui_manual_speed_and_workspace(scene, tmp_path):
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("check", ["navigation", "export"])
+def test_pending_manual_seek_keeps_displayed_clip_and_never_widens_export(scene, tmp_path, monkeypatch, check):
+    window, app, warnings = scene
+    first = clip((36, 73, 175), interval=40)
+    second = clip((90, 190), parent=first, interval=75)
+    view = open_images(app, tmp_path / "in", first, second)
+    select(view, 2)
+    tab = app.workspaceController.activeTab
+    tab.toolController.activateTool("play")
+    label = find(window, "cinePosition")
+    assert "片段 1/2 · 帧 3/3" in label.property("text")
+    entered, release = Event(), Event()
+    from voxplane.core.dicom_loader import DicomLoader
+    read = DicomLoader.read_frame
+
+    def delayed(self, path, frame_index=None, **kwargs):
+        if path.name == "image-1.dcm" and frame_index == 0:
+            entered.set()
+            assert release.wait(12)
+        return read(self, path, frame_index, **kwargs)
+
+    monkeypatch.setattr(DicomLoader, "read_frame", delayed)
+    ctrl = app.seriesExportController
+    try:
+        view.setSliceIndex(3)
+        wait_until(entered.is_set)
+        QTest.qWait(50)
+        if check == "navigation":
+            info = tab.cine.info
+            assert (info["number"], info["frame"], info["frameCount"], info["timeMs"]) == (1, 3, 3, 80)
+            assert "片段 1/2 · 帧 3/3" in label.property("text")
+            assert center(window, view) == (175,) * 3
+            assert not tab.slicePlaybackAvailable
+        else:
+            ctrl.openSeries(first.SeriesInstanceUID)
+            assert (ctrl.exportScope, ctrl.sourceFileCount, ctrl.selectedFrameCount) == ("", 0, 0)
+            assert "重新打开" in find(window, "exportSelectionCount").property("text")
+            assert not find(window, "startExport").isEnabled()
+            assert find(window, "exportScopeSeries").isEnabled()
+    finally:
+        release.set()
+    wait_until(lambda: committed(view, 3))
+    if check == "navigation":
+        assert "片段 2/2 · 帧 1/2" in label.property("text")
+        assert center(window, view) == (90,) * 3
+        assert tab.slicePlaybackAvailable
+    else:
+        assert ctrl.exportScope == "" and ctrl.sourceFileCount == 0
+        click(window, find(window, "exportScopeSeries"))
+        assert ctrl.exportScope == "series" and ctrl.selectedFrameCount == 5
+        click(window, find(window, "exportDialogClose"))
+        wait_until(lambda: not ctrl.dialogOpen)
+        ctrl.openSeries(first.SeriesInstanceUID)
+        assert ctrl.exportScope == "frame" and ctrl.selectedFrameCount == 1
+        assert ctrl._sources[0].selected == (0,) and ctrl._sources[0].instance.path.name == "image-1.dcm"
+        assert ctrl.selectionPosition == "片段 2/2 · 帧 1/2"
+        assert find(window, "exportFormat").property("currentIndex") == 1
+    assert not warnings, warnings
+
+
 @pytest.mark.parametrize("action", ["pause", "seek", "tab", "close", "export"])
 def test_pending_cine_does_not_replace_paused_pixels(scene, tmp_path, action, monkeypatch):
     window, app, warnings = scene

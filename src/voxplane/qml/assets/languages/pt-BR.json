@@ -3,6 +3,7 @@
     "locale": "pt-BR",
     "name": "Português (Brasil)",
     "messages": {
+        "basic.waitForFrame": "A imagem atual ainda não foi confirmada. Quando a imagem estiver pronta, reabra a exportação ou selecione a série inteira.",
         "montage.byFile": "Exibição por arquivo",
         "cine.spatial": "Quadros espaciais · Velocidade manual",
         "basic.clipPosition": "Clipe {clip}/{clips}",

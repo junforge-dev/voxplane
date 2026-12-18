@@ -334,8 +334,11 @@ class TabController(QObject):
     def slicePlaybackAvailable(self):
         viewport = self.activeViewport
         clip = self._cine.clip
-        if clip and (clip.reason or len(clip.positions) < 2 or (viewport.render_pending and not self._cine.active)):
-            return False
+        if clip:
+            if clip.reason or len(clip.positions) < 2:
+                return False
+            if not self._cine.active and (viewport.render_pending or viewport._frame_meta.slice_index != viewport.sliceIndex):
+                return False
         return (self._tab_config.tab_type in (TabType.TWO_D, TabType.MPR, TabType.FOUR_D)
                 and isinstance(viewport, (StackViewportController, MprViewportController))
                 and viewport.loadState == "ready" and viewport.sliceCount > 1

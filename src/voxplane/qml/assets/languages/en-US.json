@@ -3,6 +3,7 @@
     "locale": "en-US",
     "name": "English",
     "messages": {
+        "basic.waitForFrame": "The current image is not confirmed. Reopen export when the image is ready or select the entire series.",
         "montage.byFile": "Source display per file",
         "cine.spatial": "Spatial frames · Manual speed",
         "basic.clipPosition": "Clip {clip}/{clips}",

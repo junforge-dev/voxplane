@@ -32,6 +32,12 @@
 
 **独立读取**　用本机 3D Slicer 5.12 的 PythonSlicer 分别调用原生 GDCM 和 DCMTK 读取器。US 和灰度 SC 各 8、16 位，XA 和 RF 各 8、12 位。每种深度各有显式小端和 RLE 无损两份，每份 3 × 64 × 128。16 个文件、48 帧、每条路径 393,216 个样本。Isotome 按 3→1→2 读取后复原顺序。三条路径均与独立生成函数逐点一致。该检查只涉及像素矩阵和顺序，不用 Slicer 推断投影片的空间方向、读片窗或采集时间。
 
+**奇数尺寸和位深**　[44 个合成组合](../../tests/test_basic_baseline.py)各有 7 帧、47 行、65 列，包含像素完全相同的连续两帧。对照 US 8/16 位、XA 与 RF 12 位、SC 8/16 位及有符号 12 位兼容输入。每种均测试原生显式小端、隐式小端、显式大端、RLE、无损 JPEG-LS 和无损 JPEG 2000。大端 8 位另测 OB 与 OW 的跨帧拼字。原生 12 位的未使用高位写随机值。逐帧比对构造整数、原帧号、2D 亮度与导出顺序，允许线性窗取整相差 1 级，PNG 与渲染值要求完全相同。
+
+本机用 pydicom 默认插件生成奇数尺寸测试文件时，GDCM 3.2.1 的 **RLE 编码** 进程异常退出。这组测试和 Slicer 交叉检查显式使用 pydicom 编码。产品的 RLE 读取固定使用 pydicom，保留源 DICOM 时也不需要重新编码。
+
+**可见光静态图**　[颜色测试](../../tests/test_photo_review.py)使用 96 × 64、每通道 8 位的色块和字母。另用 Slicer 随附的 DCMTK `img2dcm -vlp` 从 BMP 和三份 JPEG Baseline 生成 XC，核对 RGB 和 4∶4∶4、4∶2∶2、4∶2∶0 采样，再以相同像素构造 ES。4∶2∶0 是编码器发出警告的兼容样本。8 组均验证缩略图采样、2D、平铺和 PNG。JPEG 与封装前的同一压缩流经 Pillow 解码后的结果比较，不与有损压缩前的色块做相等断言。尚无真实 ES 或 XC 设备导出覆盖。
+
 ### 公开互操作样本
 
 另取[公开脱敏测试集](https://github.com/uavila/dicom-test-files/tree/main/files)的四个文件，仅本机核对。摘要为 SHA-256 前 16 位。每份均生成缩略图，并比较渲染和 PNG。不保留检查数据。
@@ -88,6 +94,13 @@
 - [导入](../../tests/test_basic_import_matrix.py)　混合正常、受限和损坏输入，验证文件夹、ZIP、本机回环 QIDO/WADO 与 C-FIND、C-MOVE、C-STORE。核对收到的传输语法、实例标识与字节，检查取消、重试、重新关联和重复导入。未连接医院 PACS。
 - [桌面](../../tests/test_modality_ui.py)　简中、英文、巴西葡语，包含 940 × 672 紧凑布局，检查可见画面、片段和源帧号、实际导出内容。macOS 使用独立测试窗口和已连接的外接显示器。
 
+### 复核发现的边界
+
+- [导出](../../tests/test_photo_review.py)　[CS 前后空格](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_6.2.html)和非法多值不应掩盖 YES。源 DICOM、PNG、视口截图和带参考图的 PDF 分别检查。去除标签时一并移除可能含身份信息的标定说明和依赖这段说明的[标定类型](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_10.7.html)。重开时保留像素比例，旧版匿名占位符不能赋予测量权限。
+- [工作区](../../tests/test_multiframe_review.py)　移动源文件并反转文件名顺序后，按已核验的原对象和帧恢复。[缺帧、重复和打乱片段](../../tests/test_basic_import_matrix.py)会拒绝载入。[历史值缺乏标定](../../tests/test_projection_review.py)时可以查看过期记录，禁止继续按有效结果导出。
+- [显示](../../tests/test_voi_lut_qml.py)　沿用手动窗或切回各文件自己的默认窗。[平铺模式](../../tests/test_cine_review.py)分别核对窗值、反白和双击。[造影片段](../../tests/test_projection_cine.py)只在对应图块上显示减影提示。
+- [手动跳段](../../tests/test_cine_review.py)　人为延迟下一段解码时，播放栏继续显示屏幕上这一帧的片段、帧号和时间。导出范围保持未选择，须等待画面就绪后重新打开或明确选择整个序列。重新打开后单帧默认 PNG。
+
 ## 性能
 
 ### macOS Apple 芯片
@@ -114,7 +127,7 @@ Apple M5，32 GiB，macOS 27.2.1，Python 3.13.14，Qt 6.11.3，原生窗口 144
 
 **复查超过 5% 的波动**　首次对照中，CT 文件夹为 825.6 → 747.9 ms，ZIP 为 1,216.5 → 1,561.0 ms。后者慢 28.3%，主要增加在解压和建立目录，两个版本的单次耗时都随测试进程明显变化。把 ZIP 调到开头再独立交错测 6 轮，结果为 1,020.8 → 1,013.4 ms，文件夹为 687.0 → 653.0 ms。上表包含两组全部样本，CSV 中序号 7–12 为复测。不据此承诺 ZIP 加速。开发期间扫描器已改为跳过不存在的可选标签，不省略来源、CT 单位或时相验证。
 
-**体积**　与 2.14.0 比较，应用依赖清单与锁文件只更新三个 Isotome 包的提交。按 Git 中 `src/voxplane` 和三个内核包的 `src` 目录统计，含资源的总字节数增加 140,768。逐文件 zlib 级别 6 压缩后合计增加 41,882 字节。不含运行环境和打包器，安装包大小仍需发布构建时实测。
+**体积**　与 2.14.0 比较，应用依赖清单与锁文件只更新三个 Isotome 包的提交。按 Git 中 `src/voxplane` 和三个内核包的 `src` 目录统计，含资源的总字节数增加 151,918。逐文件 zlib 级别 6 压缩后合计增加 44,799 字节。不含运行环境和打包器，安装包大小仍需发布构建时实测。
 
 ## 复测
 
@@ -128,7 +141,8 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
   tests/test_basic_baseline.py tests/test_basic_import_matrix.py tests/test_view_capabilities.py \
   tests/test_projection_review.py tests/test_photo_review.py tests/test_static_ultrasound.py \
   tests/test_multiframe_review.py tests/test_cine_review.py tests/test_projection_cine.py \
-  tests/test_modality_ui.py tests/test_benchmark_basic.py
+  tests/test_modality_ui.py tests/test_benchmark_basic.py tests/test_failed_view_actions.py \
+  tests/test_voi_lut_qml.py tests/test_workspace_results.py tests/test_montage_rendering.py
 uv run --locked --group dev --group build python tests/manual/check_slicer_basic.py \
   /Applications/Slicer.app/Contents/bin/PythonSlicer
 ```

@@ -12,6 +12,8 @@ from basic_images import image, scan
 from test_dicom_tags import qt_app
 from voxplane.application.series_catalog import SeriesCatalog
 from voxplane.application.view_capabilities import view_capabilities
+from voxplane.core.clip_index import clip_index
+from voxplane.core.dicom_loader import DicomLoader
 from voxplane.core.dicom_scanner import DicomFolderScanner
 from voxplane.core.series_export import ExportRequest, export_series, export_sources
 from voxplane.core.volume_manager import VolumeManager
@@ -31,6 +33,44 @@ def test_corrupt_rgb_cannot_be_exported_or_displayed_as_gray(tmp_path, qt_app):
     policy = view_capabilities(series)
     assert policy.permits("tag") and not policy.permits("2d")
     assert not (tmp_path / "output").exists()
+
+
+@pytest.mark.parametrize("count", [16_384, 16_385])
+def test_ordinary_frame_limit_never_turns_a_clip_into_a_still(tmp_path, count):
+    # Pin the documented boundary independently of the kernel's limit. Small
+    # frames make a full-length object inexpensive, with its index in each pixel.
+    values = np.arange(count, dtype="<u2")[:, None, None]
+    samples = np.broadcast_to(values, (count, 16, 16))
+    ds = image(uid.UltrasoundMultiFrameImageStorage, "US", samples, frames=True)
+    ds.FrameTime, ds.FrameIncrementPointer = 40, 0x00181063
+    ds.WindowCenter, ds.WindowWidth = 8192, 16384
+    series, = scan(tmp_path / "source", ds).series
+    policy = view_capabilities(series)
+    assert policy.permits("tag")
+    loader = DicomLoader(maximum_cache_frames=2)
+    if count == 16_385:
+        assert not policy.permits("2d")
+        item, = series.instances
+        assert item.frame_index is None
+        assert item.image_facts.reason == "viewer.frameLayoutUnsupported"
+        with pytest.raises(ValueError):
+            loader.read_frame(series.first_file, 0)
+        return
+
+    assert policy.permits("2d") and len(series.instances) == count
+    clip, = clip_index(series).clips
+    assert len(clip.positions) == count and clip.timing.times_ms[-1] == 655_320
+    first = series.instances[0]
+    assert all(item.cine_timing is first.cine_timing and item.image_facts is first.image_facts
+               for item in series.instances)
+    for index in (0, count - 1, 8192, 25, count - 2, count - 1, 0):
+        item = series.instances[index]
+        assert item.frame_index == index
+        _, pixels = loader.read_frame(series.first_file, index, expected_instance=item)
+        np.testing.assert_array_equal(pixels, samples[index])
+    assert loader.cache_bytes == 2 * pixels.nbytes
+    source, = export_sources(series.instances)
+    assert len(source.frames("png")) == count
 
 
 def survey():

@@ -59,6 +59,9 @@ def test_view_restriction_message_follows_language(scene, tmp_path, locale, term
     (uid.ComputedRadiographyImageStorage, "CR", "CR"),
     (uid.DigitalXRayImageStorageForPresentation, "DX", "DX"),
     (uid.SecondaryCaptureImageStorage, "CT", "SC"),
+    (uid.CTImageStorage, "XA", "CT/XA"),
+    (uid.CTImageStorage, "RF", "CT/RF"),
+    (uid.XRayAngiographicImageStorage, "RF", "XA/RF"),
     (uid.VLEndoscopicImageStorage, "ES", "ES"),
     (uid.VLPhotographicImageStorage, "XC", "XC"),
 ])
@@ -72,6 +75,7 @@ def test_views_for_presentations_even_if_slice_geometry_looks_spatial(tmp_path, 
     meta = catalog.get_series_display_meta(ds.SeriesInstanceUID)
     assert not meta.supports_ct_analysis and meta.modality == kind
     assert not meta.scalar_ct and meta.presentation_only
+    assert not meta.frame_of_reference_uid and not meta.slice_geometries
     series, = snapshot.series
     assert supports_compare(series)
     assert not supports_mpr_compare(replace(series, instances=series.instances * 2))
@@ -104,6 +108,28 @@ def test_sc_render_tools_and_programmatic_open(scene, tmp_path, modality):
         assert panel.seriesViewError(ds.SeriesInstanceUID, kind)
         ws.createTab(ds.SeriesInstanceUID, "", kind)
     assert len(ws.tabs) == 1 and ws.activeTabType == "2d"
+    assert not window.grabWindow().isNull() and not warnings
+
+
+@pytest.mark.parametrize("sop,modality,caption", [
+    (uid.CTImageStorage, "XA", "CT/XA"),
+    (uid.CTImageStorage, "RF", "CT/RF"),
+    (uid.XRayAngiographicImageStorage, "RF", "XA/RF"),
+])
+def test_cross_device_presentation_discloses_both_codes(scene, tmp_path, sop, modality, caption):
+    window, app, warnings = scene
+    ds = image(sop, modality)
+    ds.RescaleSlope, ds.RescaleIntercept, ds.RescaleType = 1, -1024, "HU"
+    ds.WindowCenter, ds.WindowWidth = 60, 330
+    ds.PixelSpacing = [.4, .4]
+    view = open_images(app, tmp_path, ds)
+    assert view.overlayInfo["viewPosition"] == caption
+    assert view._frame_meta.pixel_value_meta.unit == "a.u."
+    assert not view.supportsCtWindow and not view.showScaleBar
+    for kind in ("mpr", "3d", "4d", "cpr"):
+        assert not app.panelController.canOpenSeriesView(ds.SeriesInstanceUID, kind)
+    wait_until(lambda: any(child.isVisible() and caption in str(child.property("text"))
+                           for child in descendants(window.contentItem())))
     assert not window.grabWindow().isNull() and not warnings
 
 

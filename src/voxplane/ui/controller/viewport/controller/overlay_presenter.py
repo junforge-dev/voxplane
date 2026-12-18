@@ -1,6 +1,8 @@
 from math import cos, isfinite, radians, sqrt
 from typing import Sequence
 
+from voxplane.application.view_capabilities import presentation_label
+
 from voxplane.model import (
     FrameDisplayMeta,
     MprPlane,
@@ -133,7 +135,7 @@ class OverlayPresenter:
                 "AP", "PA", "LL", "RL", "LAT", "LATERAL", "RLD", "LLD", "LLO", "RLO",
                 "RAO", "LAO", "RPO", "LPO", "AP AXIAL", "PA AXIAL") else ""
             angles = _projection_angles(facts.positioner, (instance.frame_index or 0) if instance else 0)
-            position_label = " · ".join(filter(None, (facts.kind, angles or view_code, facts.laterality)))
+            position_label = " · ".join(filter(None, (presentation_label(facts), angles or view_code, facts.laterality)))
             if facts.kind in ("DX", "CR"):
                 scale_basis = "basic." + (facts.spacing_basis if facts.calibrated else "uncalibrated")
             elif facts.kind == "US" and facts.ultrasound_regions:

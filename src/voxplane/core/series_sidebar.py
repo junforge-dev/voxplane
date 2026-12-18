@@ -5,6 +5,7 @@ from hashlib import sha1
 
 from voxplane.model import DicomSeriesRecord
 from voxplane.core.clip_index import clip_index
+from voxplane.application.view_capabilities import presentation_label
 
 
 def patient_key(series: DicomSeriesRecord) -> str:
@@ -83,7 +84,7 @@ def build_sidebar_rows(records, query: str, collapsed: set[str], thumbnails: dic
                 frames = sum(1 if i.frame_index is not None else max(1, i.number_of_frames) for i in series.instances)
                 files = len({i.path for i in series.instances})
                 facts = series.instances[0].image_facts if series.instances else None
-                modality = facts.kind if facts else series.modality
+                modality = presentation_label(facts) if facts else series.modality
                 stills = bool(facts and not facts.reason and all(
                     i.image_facts and i.image_facts.frame_count == 1 for i in series.instances))
                 label = _msg("basic.stills", count=files) if stills else ""

@@ -23,15 +23,22 @@ class ViewCapabilities:
         return self.reason or ("basic.partial" if self.partial else "basic.twoDOnly")
 
 
+def presentation_label(facts) -> str:
+    """Disclose both verified codes when the device differs from the storage type."""
+    if (facts.kind, facts.modality) in (("XA", "RF"), ("CT", "XA"), ("CT", "RF")):
+        return f"{facts.kind}/{facts.modality}"
+    return facts.kind
+
+
 def view_capabilities(series: DicomSeriesRecord) -> ViewCapabilities:
     """Keep an inspectable failed object without losing other images in its series."""
     facts = [item.image_facts for item in series.instances if item.image_facts]
     if not facts:
         return ViewCapabilities(series.modality)
-    kinds = {f.kind for f in facts}
+    kinds = {presentation_label(f) for f in facts}
     mixed = len(facts) != len(series.instances) or len(kinds) != 1
     blocked = [f.reason for f in facts if f.reason]
-    return ViewCapabilities("OT" if mixed else facts[0].kind, True,
+    return ViewCapabilities("OT" if mixed else presentation_label(facts[0]), True,
                             blocked[0] if len(blocked) == len(series.instances) else "",
                             mixed or bool(blocked))
 

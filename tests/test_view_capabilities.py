@@ -15,6 +15,46 @@ from voxplane.core.compare import supports_compare, supports_mpr_compare
 from voxplane.qt_export.series_thumbnail import read_series_thumbnail
 
 
+def test_same_selection_refreshes_after_scanning_and_mixed_append(scene, tmp_path):
+    window, app, warnings = scene
+    first, bad = image(), image(uid.DigitalXRayImageStorageForProcessing)
+    bad.StudyInstanceUID, bad.SeriesInstanceUID = first.StudyInstanceUID, first.SeriesInstanceUID
+    bad.InstanceNumber = 2
+    panel = app.panelController
+    panel._set_scanning(True)
+    try:
+        initial = scan(tmp_path, first)
+        panel.update_series_session(initial)
+        panel._update_series_record(initial)
+        panel.selectSeries(first.SeriesInstanceUID)
+        button = find(window, "openView-montage")
+        assert not button.isEnabled()
+    finally:
+        panel._set_scanning(False)
+    wait_until(lambda: button.isEnabled())
+    both = scan(tmp_path, first, bad)
+    panel.update_series_session(both)
+    panel._update_series_record(both)
+    assert panel.activeSeriesUid == first.SeriesInstanceUID
+    wait_until(lambda: not button.isEnabled())
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("locale,term", [("en-US", "processing"), ("pt-BR", "processamento")])
+def test_view_restriction_message_follows_language(scene, tmp_path, locale, term):
+    window, app, warnings = scene
+    ds = image(uid.DigitalXRayImageStorageForProcessing)
+    snapshot = scan(tmp_path, ds)
+    panel = app.panelController
+    panel.update_series_session(snapshot)
+    panel._update_series_record(snapshot)
+    panel.selectSeries(ds.SeriesInstanceUID)
+    app.languageController.selectLanguage(locale)
+    assert term in panel.seriesViewError(ds.SeriesInstanceUID, "2d")
+    assert term in find(window, "openView-2d").parentItem().property("tooltipText")
+    assert not warnings, warnings
+
+
 @pytest.mark.parametrize("sop,modality,kind", [
     (uid.ComputedRadiographyImageStorage, "CR", "CR"),
     (uid.DigitalXRayImageStorageForPresentation, "DX", "DX"),

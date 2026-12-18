@@ -273,8 +273,9 @@ def test_worker_loads_volume_without_2d_image_payload_and_reports_invalid_series
     assert manager.get_or_build.call_count == 1
 
 
-def test_workspace_routes_volume_without_image_provider_and_discards_closed_tab_results(volume):
+def test_workspace_routes_volume_without_image_provider_and_discards_closed_tab_results(volume, series):
     catalog, image_provider = Mock(), Mock()
+    catalog.get_series.return_value = series
     catalog.get_series_display_meta.return_value = SeriesDisplayMeta("", "", "", "", "CT", "test-series")
     workspace = WorkspaceController(catalog, image_provider)
     requests = []

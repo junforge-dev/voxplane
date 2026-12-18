@@ -24,7 +24,8 @@ Rectangle {
         ? appController.settingsController?.values.appearance.sidebarLabels ?? false : false
     readonly property real navigationButtonHeight: Theme.toolbarButtonHeight + (showNavigationLabels ? 8 : 0)
     readonly property string activeSeriesUid: panelController.activeSeriesUid
-    readonly property string activeSeriesModality: panelController.activeSeriesModality
+    readonly property var activeViews: panelController.activeViewTypes
+    readonly property var viewErrors: panelController.activeMrViewErrors
     readonly property var navigationOrder: ["file", "pacs"].concat(typeof appController !== "undefined"
         ? (appController.settingsController?.navigationViewOrder ?? ["2d", "mpr", "3d", "montage", "4d", "tag", "fusion"])
         : ["2d", "mpr", "3d", "montage", "4d", "tag", "fusion"])
@@ -133,7 +134,7 @@ Rectangle {
             normalIconColor: segmented ? Theme.folderAccent : Theme.iconDefault
             disabledIconColor: normalIconColor
             iconName: cancellingAvailable ? "close" : actionData.icon
-            readonly property string viewError: leftPanel.panelController.activeMrViewErrors[actionData.type] ?? ""
+            readonly property string viewError: leftPanel.viewErrors[actionData.type] ?? ""
             fixedShortcutAction: isFileAction && !leftPanel.panelController.scanning ? "open" : ""
             shortcutAction: "open-view-" + actionData.type
             tooltipText: viewError || label + (shortcutHint ? " (" + shortcutHint + ")" : "")
@@ -143,14 +144,8 @@ Rectangle {
                 : isPacsAction ? leftPanel.workspaceController !== null
                 : leftPanel.activeSeriesUid !== ""
                     && actionData.supported
-                    && leftPanel.panelController.canOpenSeriesView(leftPanel.activeSeriesUid, actionData.type === "fusion" ? "mpr" : actionData.type)
-                    && (leftPanel.activeSeriesModality !== "PT"
-                        || ["2d", "tag", "mpr", "3d", "fusion"].includes(actionData.type))
+                    && leftPanel.activeViews.includes(actionData.type === "fusion" ? "mpr" : actionData.type)
                     && (actionData.type !== "montage" || !leftPanel.panelController.scanning)
-                    && (
-                        actionData.type !== "4d"
-                        || leftPanel.panelController.activeSeriesSupportsFourD
-                    )
 
             onTriggered: {
                 if (isFileAction || isPacsAction)

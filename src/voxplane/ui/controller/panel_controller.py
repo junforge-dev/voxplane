@@ -453,7 +453,7 @@ class PanelController(QObject):
     def activeSeriesUid(self):
         return self._active_series_uid
 
-    @Property(bool, notify=selectionChanged)
+    @Property(bool, notify=viewSupportChanged)
     def activeSeriesSupportsFourD(self) -> bool:
         return self.seriesSupportsFourD(self._active_series_uid)
 
@@ -461,9 +461,15 @@ class PanelController(QObject):
     def seriesSupportsFourD(self, series_uid: str) -> bool:
         series = self._scan_series_record.get(series_uid)
         return bool(series is not None and series.supports_four_d)
-    @Property(str, notify=selectionChanged)
+    @Property(str, notify=viewSupportChanged)
     def activeSeriesModality(self) -> str:
         return self.seriesModality(self._active_series_uid)
+
+    @Property("QStringList", notify=viewSupportChanged)
+    def activeViewTypes(self):
+        # A scan can add or remove eligible views without changing the selected UID.
+        # The transient montage lock is bound separately to scanningChanged.
+        return self._series_views(self._active_series_uid)
 
     @_TextProperty('QVariantMap', notify=_i18n_activeMrViewErrors, notify_name='_i18n_activeMrViewErrors', source_notify='viewSupportChanged')
     def activeMrViewErrors(self):
@@ -481,7 +487,7 @@ class PanelController(QObject):
             caps = view_capabilities(series)
             if caps.presentation_only:
                 reason = caps.error(view)
-                return str(_msg(reason)) if reason else ""
+                return str(localize(_msg(reason))) if reason else ""
         error = ct_view_error(series, view) or mr_view_error(series, view)
         if not error and view == "4d" and series is not None and not series.supports_four_d:
             error = _msg("playback.unsupported4D")
@@ -843,23 +849,26 @@ class PanelController(QObject):
 
     @Slot(str, str, result=bool)
     def canOpenSeriesView(self, series_uid: str, tab_type: str) -> bool:
-        if series_uid not in self._scan_series_record or tab_type not in ('2d', 'mpr', '3d', 'cpr', 'montage', '4d', 'tag'):
-            return False
+        return (tab_type != 'montage' or not self._scanning) and tab_type in self._series_views(series_uid)
+
+    def _series_views(self, series_uid):
+        if series_uid not in self._scan_series_record:
+            return []
         series = self._series_catalog.get_series(series_uid)
         if series is None:
-            return False
-        if tab_type == "4d" and not series.supports_four_d:
-            return False
+            return []
         from voxplane.application.view_capabilities import view_capabilities
         caps = view_capabilities(series)
-        if not caps.permits(tab_type) and tab_type != "2d":
-            return False
         modality = caps.modality.strip().upper()
-        if modality == "PT" and tab_type not in ("2d", "tag", "mpr", "3d"):
-            return False
-        if tab_type == 'cpr' and modality not in ('CT', 'MR'):
-            return False
-        return tab_type != 'montage' or not self._scanning
+        views = ["2d", "tag"]  # 2D opens tags when there is no presentable object.
+        views.extend(v for v in ("mpr", "3d") if caps.permits(v))
+        if modality != "PT" and caps.permits("montage"):
+            views.append("montage")
+        if modality in ("CT", "MR") and caps.permits("cpr"):
+            views.append("cpr")
+        if modality != "PT" and caps.permits("4d") and series.supports_four_d:
+            views.append("4d")
+        return views
 
     @Slot(str, str)
     def openSeriesView(self, active_series_uid: str, tab_type: str):

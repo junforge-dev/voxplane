@@ -57,6 +57,12 @@ def physical_spacing(item: DicomInstanceMeta) -> PixelSpacing | None:
     return spacing if all(isfinite(v) and v > 0 for v in (spacing.row, spacing.column)) else None
 
 
+def permits_measurement_result(item: DicomInstanceMeta) -> bool:
+    """Historic annotations remain readable even when their scale is no longer verified."""
+    facts = item.image_facts
+    return not facts or (not facts.reason and physical_spacing(item) is not None)
+
+
 def display_spacing(item: DicomInstanceMeta) -> PixelSpacing:
     """Grid for rendering and source coordinates, never permission to measure."""
     # Preserve existing coordinate keys for annotations on legacy uncalibrated images.

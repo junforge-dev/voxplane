@@ -73,10 +73,11 @@ def test_still_source_rgb_unchanged_in_all_paths(qt_app, tmp_path, sop, modality
     assert "1 张" in rows[-1]["countLabel"]
 
 
-@pytest.mark.parametrize("flag", ["YES", "NO", None])
+@pytest.mark.parametrize("flag", ["YES", " YES", "NO", None])
 def test_disclosure_and_anonymous_boundary(scene, tmp_path, flag):
     window, app, warnings = scene
     ds, expected = photo(uid.SecondaryCaptureImageStorage, "CT", flag)
+    flag = flag.strip() if flag else None
     view = open_images(app, tmp_path / "in", ds)
     ws = app.workspaceController
     assert not view.supportsCtWindow and not view.hasPhysicalSpacing
@@ -105,6 +106,9 @@ def test_disclosure_and_anonymous_boundary(scene, tmp_path, flag):
     controller = app.seriesExportController
     controller.openSeries(ds.SeriesInstanceUID)
     assert controller.pixelNotice == app.exportController.pixelNotice == notice.property("text")
+    controller.previewFrame("dicom", 0)
+    wait_until(lambda: controller.previewStatus != "loading")
+    assert controller.previewStatus == (flag or "unknown").lower()
     controller.closeDialog()
     record = app._series_catalog.get_series(ds.SeriesInstanceUID)
     for fmt in ("png", "dicom"):
@@ -126,6 +130,19 @@ def test_disclosure_and_anonymous_boundary(scene, tmp_path, flag):
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("keyword", ["BurnedInAnnotation", "RecognizableVisualFeatures"])
+@pytest.mark.parametrize("fmt", ["png", "dicom"])
+def test_padded_pixel_identity_blocks_anonymous_files(tmp_path, keyword, fmt):
+    ds, _ = photo()
+    setattr(ds, keyword, " YES")
+    record, = scan(tmp_path / "input", ds).series
+    target = tmp_path / "anonymous"
+    request = ExportRequest.from_sources(export_sources(record.instances), target, fmt, True)
+    with pytest.raises(ExportError):
+        export_series(request)
+    assert not target.exists()
+
+
 def test_full_range_export_preview_cannot_bypass_processing_restriction(scene, tmp_path):
     _, app, warnings = scene
     ds = image(uid.DigitalXRayImageStorageForProcessing)
@@ -138,10 +155,11 @@ def test_full_range_export_preview_cannot_bypass_processing_restriction(scene, t
     assert not warnings, warnings
 
 
-@pytest.mark.parametrize("flag", ["YES", "NO", None])
+@pytest.mark.parametrize("flag", ["YES", " YES", "NO", None])
 def test_screenshot_shows_actual_burn_risk_and_preserves_colors(scene, tmp_path, flag):
     window, app, warnings = scene
     ds, _ = photo(flag=flag)
+    flag = flag.strip() if flag else None
     view = open_images(app, tmp_path / "sources", ds)
     app.workspaceController.activeTab.toolController.activateTool("export")
     exposure = find(window, "capturePixelNotice")
@@ -179,10 +197,11 @@ def test_swapping_header_cannot_clear_anonymous_export_block(scene, tmp_path):
     assert not warnings, warnings
 
 
-def test_recognizable_photo_warns_even_when_no_text_is_declared(scene, tmp_path):
+@pytest.mark.parametrize("value", ["YES", " YES"])
+def test_recognizable_photo_warns_even_when_no_text_is_declared(scene, tmp_path, value):
     window, app, warnings = scene
     ds, _ = photo(uid.VLPhotographicImageStorage, "XC", "NO")
-    ds.RecognizableVisualFeatures = "YES"
+    ds.RecognizableVisualFeatures = value
     open_images(app, tmp_path / "sources", ds)
     app.workspaceController.activeTab.toolController.activateTool("export")
     assert "可识别" in find(window, "capturePixelNotice").property("text")

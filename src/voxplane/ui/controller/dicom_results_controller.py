@@ -133,6 +133,11 @@ def capture_dicom_results(workspace, catalog, *, report=True):
             for item in measurements:
                 frame = measure.frame_for(item.measurement_id)
                 instances = _instances(catalog, item.series_uid, sop=item.sop_instance_uid)
+                if getattr(view, "viewportType", "") == "stack":
+                    from voxplane.application.view_capabilities import permits_measurement_result
+                    if (not 0 <= item.slice_index < len(instances)
+                            or not permits_measurement_result(instances[item.slice_index])):
+                        raise ValueError(_msg("results.missingPlane"))
                 if frame is not None and len(frame) == 7:
                     context = frame[6]
                     if isinstance(context, (tuple, list)) and len(context) == 2 and context[0] == "phase":

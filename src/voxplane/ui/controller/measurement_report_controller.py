@@ -111,11 +111,11 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                 mid = item.measurement_id
                 kind = "angle" if isinstance(item, AngleMeasurement) else str(item.kind)
                 if stack and kind != "arrow":
-                    from voxplane.application.view_capabilities import physical_spacing
+                    from voxplane.application.view_capabilities import permits_measurement_result
                     series = catalog.get_series(item.series_uid)
                     if series and 0 <= item.slice_index < len(series.instances):
                         source = series.instances[item.slice_index]
-                        if source.image_facts and not physical_spacing(source):
+                        if not permits_measurement_result(source):
                             # Keep the historic item in the workspace, without
                             # issuing a new length from an unverified image scale.
                             continue

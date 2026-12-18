@@ -125,6 +125,78 @@ def test_mixed_projection_tools_follow_the_committed_image(scene, tmp_path, cali
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("anonymous", [True, False])
+def test_calibration_is_not_promoted_after_dicom_export(scene, tmp_path, anonymous):
+    import pydicom
+    from voxplane.core.series_export import ExportRequest, export_sources, export_series
+
+    _, app, warnings = scene
+    ds = film()
+    ds.PixelSpacing = [0.4, 0.2]
+    ds.PixelSpacingCalibrationType, ds.PixelSpacingCalibrationDescription = "FIDUCIAL", "Only this plane"
+    record, = scan(tmp_path / "input", ds).series
+    request = ExportRequest.from_sources(export_sources(record.instances), tmp_path / "out", "dicom", anonymous)
+    output, = export_series(request).directory.iterdir()
+    copy = pydicom.dcmread(output)
+    np.testing.assert_array_equal(ds.pixel_array, copy.pixel_array)
+    view = open_images(app, tmp_path / "copy", copy)
+    assert view.hasPhysicalSpacing == view.showScaleBar == (not anonymous)
+    assert ("PixelSpacingCalibrationDescription" in copy) == (not anonymous)
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("keyword", ["BurnedInAnnotation", "RecognizableVisualFeatures"])
+def test_anonymous_pdf_cannot_include_padded_pixel_identity_flags(scene, tmp_path, keyword):
+    _, app, warnings = scene
+    ds = film()
+    ds.PixelSpacing = [0.4, 0.2]
+    ds.PixelSpacingCalibrationType, ds.PixelSpacingCalibrationDescription = "FIDUCIAL", "Target"
+    setattr(ds, keyword, " YES")
+    view = open_images(app, tmp_path / "input", ds)
+    assert draw(view, 10, 0) == pytest.approx(2)
+    report = app.exportController.measurementReport
+    file = tmp_path / "image.pdf"
+    assert report.export_to(file, format="pdf", include_images=True, anonymous=True)
+    wait_until(lambda: not report.busy)
+    assert report.isError and not file.exists(), report.message
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_legacy_uncalibrated_workspace_values_stay_visible_but_not_exportable(scene, tmp_path, closed):
+    from voxplane.ui.workspace_results import collect_results
+
+    _, app, warnings = scene
+    ds = film()
+    ds.PixelSpacing = [0.4, 0.2]
+    ds.PixelSpacingCalibrationType, ds.PixelSpacingCalibrationDescription = "FIDUCIAL", "Known plane"
+    view = open_images(app, tmp_path / "in", ds)
+    assert draw(view, 10, 0) == pytest.approx(2)
+    ws, catalog = app.workspaceController, app._series_catalog
+    if closed:
+        assert ws.closeTab(ws.activeTabId)
+    ctrl = app.workspaceResults
+    ctrl.refresh("workspace")
+    row, = collect_results(ws, catalog)
+    assert row["status"] == "ready"
+    ctrl.select([row["result_id"]])
+    assert ctrl.selectedIds == [row["result_id"]]
+    series = catalog.get_series(ds.SeriesInstanceUID)
+    item, = series.instances
+    unverified = replace(item, image_facts=replace(item.image_facts, spacing_basis="uncalibrated"))
+    catalog._series_by_uid[ds.SeriesInstanceUID] = replace(series, instances=(unverified,))
+    target = tmp_path / "history.csv"
+    assert not ctrl.export_to(target)
+    assert not target.exists()
+    row, = collect_results(ws, catalog)
+    assert row["status"] == "stale" and row["length_mm"] == pytest.approx(2)
+    ctrl.refresh("workspace")
+    ctrl.select([row["result_id"]])
+    assert not ctrl.selectedIds
+    assert not ctrl.export_to(tmp_path / "history.pdf", format="pdf", include_images=True)
+    assert not warnings, warnings
+
+
 def test_calibration_applies_to_physical_tools_and_report_image(scene, tmp_path):
     window, app, warnings = scene
     ds = film()
@@ -156,6 +228,9 @@ def test_calibration_applies_to_physical_tools_and_report_image(scene, tmp_path)
     app._series_catalog._series_by_uid[ds.SeriesInstanceUID] = replace(series, instances=(unverified,))
     with pytest.raises(ValueError, match="没有已完成"):
         capture_results(app.workspaceController, app._series_catalog)
+    from voxplane.ui.controller.dicom_results_controller import capture_dicom_results
+    with pytest.raises(ValueError):
+        capture_dicom_results(app.workspaceController, app._series_catalog)
     assert len(view._measure_controller.committed_measurements) == 2
     assert not warnings, warnings
 

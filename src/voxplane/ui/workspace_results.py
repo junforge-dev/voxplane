@@ -327,8 +327,10 @@ class _Inventory:
             else:
                 instance = series.instances[item.slice_index]
                 row["_frame_index"] = instance.frame_index
-                if instance.sop_instance_uid != item.sop_instance_uid or (
-                        "frameIndex" in source and source["frameIndex"] != instance.frame_index):
+                from voxplane.application.view_capabilities import permits_measurement_result
+                if (not permits_measurement_result(instance)
+                        or instance.sop_instance_uid != item.sop_instance_uid
+                        or ("frameIndex" in source and source["frameIndex"] != instance.frame_index)):
                     row["status"] = "stale"
         if isinstance(item, RoiMeasurement):
             for field in ("width_mm", "height_mm", "area_mm2", "perimeter_mm", "pixel_count", "mean",

@@ -42,7 +42,7 @@ class _PreviewJob(QRunnable):
     def run(self):
         from voxplane.core.pixel_codecs import decode_pixels
         from voxplane.core.series_export import checked_source
-        from isotome_core.image_facts import check_presentation
+        from isotome_core.image_facts import check_presentation, pixel_identity_flag
         path = self.source.instance.path
         try:
             with checked_source(path, self.source) as (header, stream, _):
@@ -52,7 +52,7 @@ class _PreviewJob(QRunnable):
                 image = full_range_review_image(pixels, inverted=header.PhotometricInterpretation == "MONOCHROME1")
             else:
                 image = frame_image(pixels, header, self.index)
-            flag = str(header.get("BurnedInAnnotation", "")).upper()
+            flag = pixel_identity_flag(header, "BurnedInAnnotation")
             status = {"YES": "yes", "NO": "no"}.get(flag, "unknown")
         except Exception:
             image, status = None, "failed"

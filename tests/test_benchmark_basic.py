@@ -1,5 +1,6 @@
 """The native perf harness must use unambiguous synthetic pixels and real swaps."""
 from pathlib import Path
+import sys
 
 import pydicom
 import pytest
@@ -10,6 +11,31 @@ def bench(monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).parent / "manual"))
     import benchmark_basic_images
     return benchmark_basic_images
+
+
+def test_sample_process_tracks_the_worker_behind_a_launcher(tmp_path, bench):
+    # Windows venv launchers wait for the real interpreter. Reproduce that
+    # process tree on every platform, with a measurable allocation in the leaf.
+    worker = tmp_path / "payload.py"
+    worker.write_text(
+        "import sys, time\n"
+        f"sys.path.insert(0, {str(Path(bench.__file__).parent)!r})\n"
+        "from benchmark_study_worker import report_worker_pid\n"
+        "report_worker_pid()\n"
+        "payload = bytearray(b'x') * (48 * 1024**2)\n"
+        "time.sleep(.5)\n"
+        "print('{}')\n", encoding="utf8")
+    launcher = "import subprocess, sys; sys.exit(subprocess.call([sys.executable, sys.argv[1]]))"
+    run = bench.benchmark_study.sample_process(
+        [sys.executable, "-c", launcher, str(worker)], tmp_path, "launcher")
+    assert run["sampled_rss_bytes"] >= 48 * 1024**2
+    assert run["worker_is_child"] is True
+
+
+def test_sample_process_refuses_to_guess_when_worker_is_missing(tmp_path, bench):
+    with pytest.raises(RuntimeError, match="worker RSS"):
+        bench.benchmark_study.sample_process(
+            [sys.executable, "-c", "print('{}')"], tmp_path, "missing")
 
 
 @pytest.mark.parametrize("kind", ["dx", "es", "us", "xa", "mr", "petct"])

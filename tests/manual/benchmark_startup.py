@@ -102,6 +102,9 @@ def main():
     parser.add_argument("--qml-import-root")
     args = parser.parse_args()
     if args.worker:
+        if "VOXPLANE_BENCHMARK_PID_FILE" in os.environ:
+            from benchmark_study_worker import report_worker_pid
+            report_worker_pid()
         worker(args.qml_import_root)
         return
     if args.runs < 1:

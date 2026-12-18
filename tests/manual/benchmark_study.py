@@ -77,9 +77,26 @@ def worker(source, count, route, shots, profile):
     return run
 
 
+def _reported_worker(pid_file, launcher_pid):
+    # A Windows venv launcher can live for the entire run without hosting Qt.
+    # Only follow the explicitly identified interpreter in this process tree.
+    try:
+        data = pid_file.read_text(encoding="ascii")
+    except FileNotFoundError:
+        return None
+    if not data.endswith("\n"):  # The report is still being written.
+        return None
+    worker = psutil.Process(int(data))
+    if worker.pid != launcher_pid and psutil.Process(launcher_pid) not in worker.parents():
+        raise RuntimeError("Unexpected benchmark process")
+    return worker
+
+
 def sample_process(cmd, profile, route, environ=None):
     """Measure a fresh desktop process with its own profile, no driver RSS."""
+    pid_file = profile / "worker.pid"
     env = dict(os.environ if environ is None else environ, HOME=str(profile), CFFIXED_USER_HOME=str(profile),
+               VOXPLANE_BENCHMARK_PID_FILE=str(pid_file),
                XDG_CONFIG_HOME=str(profile/".config"), XDG_CACHE_HOME=str(profile/".cache"))
     if sys.platform == "darwin" and env.get("VOXPLANE_TEST_SCREEN"):
         env["QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"] = "1"
@@ -87,14 +104,17 @@ def sample_process(cmd, profile, route, environ=None):
     with (profile/"stdout").open("w+") as out, (profile/"stderr").open("w+") as err:
         with subprocess.Popen(cmd, stdout=out, stderr=err, env=env) as proc:
             peak = 0
+            process = None
             start = monotonic()
             try:
-                process = psutil.Process(proc.pid)
                 while proc.poll() is None:
                     try:
-                        peak = max(peak, process.memory_info().rss)
+                        if process is None:
+                            process = _reported_worker(pid_file, proc.pid)
+                        if process is not None:
+                            peak = max(peak, process.memory_info().rss)
                     except psutil.NoSuchProcess:
-                        break
+                        pass  # A launcher can outlive its worker.
                     try:
                         proc.wait(.05)
                     except subprocess.TimeoutExpired:
@@ -102,14 +122,22 @@ def sample_process(cmd, profile, route, environ=None):
                             raise TimeoutError(route)
             finally:
                 if proc.poll() is None:
+                    if process is not None and process.pid != proc.pid:
+                        try:
+                            process.kill()
+                        except psutil.NoSuchProcess:
+                            pass
                     proc.kill()
                 proc.wait()
             err.seek(0)
             log = err.read()
             if proc.returncode:
                 raise RuntimeError(f"Study process returned {proc.returncode}\n{log[-2200:]}")
+            if process is None or not peak:
+                raise RuntimeError(f"{route}: no sample of worker RSS")
             out.seek(0)
             run = json.load(out)
+    run["worker_is_child"] = process.pid != proc.pid
     run["sampled_rss_bytes"] = peak
     return run
 

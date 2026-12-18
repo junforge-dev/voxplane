@@ -11,6 +11,13 @@ from tempfile import TemporaryDirectory
 from time import perf_counter, sleep
 
 
+def report_worker_pid():
+    """Identify the interpreter doing the work, even behind a venv launcher."""
+    if dest := os.environ.pop("VOXPLANE_BENCHMARK_PID_FILE", None):
+        with open(dest, "x", encoding="ascii") as stream:
+            print(os.getpid(), file=stream)
+
+
 @contextmanager
 def observe_preparation(store):
     """Time path expansion and archive extraction in the worker that performs them."""
@@ -181,6 +188,7 @@ def vtk_pixels(view, count):
 
 
 def run(root, source, count, route, shots, *, measure=None):
+    report_worker_pid()
     from importlib.resources import files
     from PySide6 import __version__ as qt_version
     from PySide6.QtCore import QUrl, QTimer, Qt

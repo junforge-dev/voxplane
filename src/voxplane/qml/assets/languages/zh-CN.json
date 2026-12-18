@@ -3,6 +3,9 @@
     "locale": "zh-CN",
     "name": "简体中文",
     "messages": {
+        "basic.clipPosition": "片段 {clip}/{clips}",
+        "basic.stillPosition": "图像 {image}/{images}",
+        "basic.clipForDicom": "单帧保存为 PNG。要保留源 DICOM，请先选“当前片段”或“整个序列”。",
         "cine.tryClip": "打开片段 %1",
         "cine.derived": "设备派生图像",
         "cine.sourceFrame": "文件内原始帧",

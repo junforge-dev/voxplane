@@ -13,7 +13,9 @@ Components.AppDialog {
     objectName: "exportDialog"
     property var controller: null
     property var settingsController: null
-    readonly property bool dicomFormat: format.currentIndex === 0
+    readonly property bool framePngOnly: controller?.exportScope === "frame"
+                                          && controller.exportScopes.includes("clip")
+    readonly property bool dicomFormat: !framePngOnly && format.currentIndex === 0
     signal manualRequested()
     parent: Basic.Overlay.overlay
     anchors.centerIn: parent
@@ -35,7 +37,7 @@ Components.AppDialog {
     function openForSeries() {
         preview.close()
         exportScroll.contentItem.contentY = 0
-        format.currentIndex = 0
+        format.currentIndex = dialog.framePngOnly ? 1 : 0
         anonymous.checked = true
         dialog.open()
     }
@@ -45,9 +47,9 @@ Components.AppDialog {
         clip: true
         contentWidth: availableWidth
         Basic.ScrollBar.horizontal.policy: Basic.ScrollBar.AlwaysOff
-        Basic.ScrollBar.vertical: Components.AppScrollBar {}
+        Basic.ScrollBar.vertical: Components.AppScrollBar { id: exportBar }
         ColumnLayout {
-            width: exportScroll.availableWidth
+            width: Math.max(0, exportScroll.availableWidth - exportBar.width - 4)
             spacing: 9
             Text {
                 objectName: "exportSourceSummary"
@@ -61,7 +63,8 @@ Components.AppDialog {
             Text {
                 objectName: "exportSelectionCount"
                 Layout.fillWidth: true
-                text: I18n.format(qsTrId("export.selectionCount"), {frames: dialog.controller?.selectedFrameCount ?? 0,
+                text: (dialog.controller?.selectionPosition ? dialog.controller.selectionPosition + " · " : "")
+                      + I18n.format(qsTrId("export.selectionCount"), {frames: dialog.controller?.selectedFrameCount ?? 0,
                                                                      files: dialog.controller?.sourceFileCount ?? 0})
                 color: Theme.textSecondary
                 wrapMode: Text.Wrap
@@ -109,13 +112,17 @@ Components.AppDialog {
                     objectName: "exportFormat"
                     Layout.fillWidth: true
                     model: ["DICOM (.dcm)", "PNG (.png)"]
-                    onCurrentIndexChanged: {
-                        if (currentIndex === 0 && dialog.controller?.exportScope === "frame"
-                                && dialog.controller.exportScopes.includes("clip"))
-                            dialog.controller.selectExportScope("clip")
-                    }
-                    enabled: dialog.controller && !dialog.controller.busy
+                    enabled: dialog.controller && !dialog.controller.busy && !dialog.framePngOnly
                 }
+            }
+            Text {
+                objectName: "exportClipHint"
+                Layout.fillWidth: true
+                visible: dialog.framePngOnly
+                text: qsTrId("basic.clipForDicom")
+                color: Theme.textSecondary
+                wrapMode: Text.Wrap
+                font.pixelSize: 13
             }
             Text {
                 Layout.fillWidth: true
@@ -233,7 +240,7 @@ Components.AppDialog {
             text: dialog.controller?.outputDirectory ? qsTrId("export.again") : qsTrId("text.0657")
             actionRole: "primary"
             enabled: dialog.controller && !dialog.controller.busy && dialog.controller.sourceFileCount > 0
-            onClicked: dialog.controller.startExport(format.currentIndex === 0 ? "dicom" : "png", anonymous.checked)
+            onClicked: dialog.controller.startExport(dialog.dicomFormat ? "dicom" : "png", anonymous.checked)
         }
     }
 }

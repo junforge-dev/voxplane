@@ -60,6 +60,8 @@ class _PreviewJob(QRunnable):
 
 
 class SeriesExportController(QObject):
+    _i18n_source_position = Signal()
+    _i18n_preview_position = Signal()
     _i18n_projection = Signal()
     _i18n_pixelNotice = Signal()
     _i18n_message = Signal()
@@ -84,6 +86,7 @@ class SeriesExportController(QObject):
         self._preview_pool.setMaxThreadCount(1)
         self._generation = 0
         self._preview_url = self._preview_status = ""
+        self._preview_position = None
         self._preview_facts = None
         self._preview_can_window = False
         self._preview_completed.connect(self._on_preview)
@@ -169,6 +172,32 @@ class SeriesExportController(QObject):
     def selectedFrameCount(self):
         return sum(len(source.frames("png")) for source in self._sources)
 
+    def _source_position(self, instance, index):
+        """Use the original order of files, even for a one-frame export."""
+        facts = instance.image_facts
+        sources = self._selections.get("series", ())
+        if not facts or not sources:
+            return ""
+        number = next((i for i, s in enumerate(sources, 1) if s.instance.path == instance.path), None)
+        if number is None:
+            return ""
+        if index is None:
+            return _msg("basic.clipPosition", clip=number, clips=len(sources))
+        if instance.frame_index is None and facts.kind not in ("XA", "RF"):
+            return _msg("basic.stillPosition", image=number, images=len(sources)) if len(sources) > 1 else ""
+        return _msg("cine.position", clip=number, clips=len(sources), frame=index + 1, frames=instance.number_of_frames)
+
+    @_TextProperty(str, notify=_i18n_source_position, notify_name='_i18n_source_position', source_notify='selectionChanged')
+    def selectionPosition(self):
+        if self._scope == "series" or not self._sources:
+            return ""
+        item = self._sources[0].instance
+        return self._source_position(item, None if self._scope == "clip" else (item.frame_index or 0))
+
+    @_TextProperty(str, notify=_i18n_preview_position, notify_name='_i18n_preview_position', source_notify='previewChanged')
+    def previewPosition(self):
+        return self._source_position(*self._preview_position) if self._preview_position else ""
+
     @Property(int, notify=selectionChanged)
     def sourceFrameCount(self):
         return sum(len(source.frames("dicom")) for source in self._sources)
@@ -203,6 +232,7 @@ class SeriesExportController(QObject):
     def clearPreview(self):
         self._generation += 1
         self._preview_pool.clear()
+        self._preview_position = None
         self._preview_facts = None
         self._preview_url = self._preview_status = ""
         self._preview_can_window = False
@@ -219,6 +249,7 @@ class SeriesExportController(QObject):
         for source in self._sources:
             indices = source.frames(file_format)
             if index < len(indices):
+                self._preview_position = (source.instance, indices[index])
                 self._preview_facts = source.instance.image_facts
                 if source.instance.image_facts and source.instance.image_facts.reason:
                     self._preview_status = "failed"
@@ -273,6 +304,10 @@ class SeriesExportController(QObject):
         """Freeze a committed frame when opening the dialog. Never use the slider target."""
         selections = {"series": self._sources}
         view = getattr(self._workspace, "activeViewport", None)
+        if (getattr(getattr(view, "_frame_meta", None), "image_facts", None)
+                and self._series and view.viewport_config.series_uid == uid
+                and getattr(self._workspace.activeTab, "playing", False)):
+            self._workspace.activeTab.pausePlayback()
         frame = getattr(view, "_frame_meta", None)
         if (not self._series or len(self._series.instances) < 2 or not getattr(frame, "image_facts", None)
                 or view.viewport_config.series_uid != uid or view.loadState != "ready" or view.render_pending
@@ -296,8 +331,9 @@ class SeriesExportController(QObject):
         self.clearPreview()
         self._series = self._catalog.get_series(uid)
         self._sources = export_sources(self._series.instances) if self._series else ()
-        self._scope = "series"
         self._selections = self._capture_selections(uid)
+        self._scope = "frame" if "frame" in self._selections else "series"
+        self._sources = self._selections[self._scope]
         self._locked = anonymous_locked
         self._message = "" if self._sources else _msg('text.0140')
         self._output = ""

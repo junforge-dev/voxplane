@@ -128,7 +128,7 @@ def test_missing_pointer_ui_manual_speed_and_workspace(scene, tmp_path):
     assert not warnings, warnings
 
 
-@pytest.mark.parametrize("action", ["pause", "seek", "tab", "close"])
+@pytest.mark.parametrize("action", ["pause", "seek", "tab", "close", "export"])
 def test_pending_cine_does_not_replace_paused_pixels(scene, tmp_path, action, monkeypatch):
     window, app, warnings = scene
     ds = clip((36, 73, 175, 240), interval=20)
@@ -159,6 +159,12 @@ def test_pending_cine_does_not_replace_paused_pixels(scene, tmp_path, action, mo
         assert not app.exportController.canExportPng and tab.playing
         if action == "pause":
             tab.pausePlayback()
+        elif action == "export":
+            export = app.seriesExportController
+            export.openSeries(ds.SeriesInstanceUID)
+            assert export.exportScope == "frame" and export._sources[0].selected == (0,)
+            click(window, find(window, "exportDialogClose"))
+            wait_until(lambda: not export.dialogOpen)
         elif action == "seek":
             for index in [3, 2, 0, 3, 2]:
                 view.setSliceIndex(index)
@@ -184,7 +190,7 @@ def test_pending_cine_does_not_replace_paused_pixels(scene, tmp_path, action, mo
         assert len(text.annotationItems) == (0 if expected else 1)
         assert app.exportController.canExportPng
         app.seriesExportController.openSeries(ds.SeriesInstanceUID)
-        app.seriesExportController.selectExportScope("frame")
+        assert app.seriesExportController.exportScope == "frame"
         assert app.seriesExportController._sources[0].selected == (expected,)
     assert not warnings, warnings
 

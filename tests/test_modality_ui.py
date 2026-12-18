@@ -95,6 +95,34 @@ def test_compact_source_selection_and_safety(scene, tmp_path, locale, stage):
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("locale", LOCALES)
+def test_export_source_and_range_controls_clear_the_scrollbar(scene, tmp_path, locale):
+    window, app, warnings = scene
+    app.languageController.selectLanguage(locale)
+    window.setProperty("availableWindowWidth", 940)
+    window.setProperty("availableWindowHeight", 672)
+    window.resize(940, 672)
+    ds = clip()
+    view = open_images(app, tmp_path / "in", ds)
+    view.setSliceIndex(1)
+    wait_until(lambda: committed(view, 1))
+    app.settingsController.setValue("export", "directory", str(tmp_path / ("examples/" * 26)))
+    app.seriesExportController.openSeries(ds.SeriesInstanceUID)
+    count = displayed(window, "exportSelectionCount")
+    segment, frame = LOCALES[locale][2:4]
+    assert f"{segment} 1/1" in count.property("text") and f"{frame} 2/3" in count.property("text")
+    summary = count.property("text") + " " + displayed(window, "exportOutputCount").property("text")
+    assert not any(plural in summary for plural in ("1 files", "1 frames", "1 arquivos", "1 quadros"))
+    hint = displayed(window, "exportClipHint")
+    assert "DICOM" in hint.property("text") and hint.property("paintedHeight") <= hint.height() + 1
+    button = displayed(window, "exportScopeFrame")
+    edge = button.mapToScene(QPointF(button.width(), button.height()/2))
+    for bar in descendants(window.contentItem()):
+        if bar.objectName() == "appScrollBar" and bar.isVisible():
+            assert not bar.contains(bar.mapFromScene(edge - QPointF(2, 0)))
+    assert not warnings, warnings
+
+
 @pytest.mark.parametrize("compact", [True, False])
 def test_still_projection_can_navigate_to_cine_without_playing_itself(scene, tmp_path, compact):
     window, app, warnings = scene

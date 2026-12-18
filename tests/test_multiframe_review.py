@@ -118,6 +118,8 @@ def test_two_clips_counts_and_current_source_frame(scene, tmp_path):
         assert "Frame: " + str(frame) in find(window, "overlay-topLeft").property("text")
     c = app.seriesExportController
     c.openSeries(first.SeriesInstanceUID)
+    assert (c.exportScope, c.sourceFileCount, c.sourceFrameCount, c.selectedFrameCount) == ("frame", 1, 2, 1)
+    click(window, find(window, "exportScopeSeries"))
     assert (c.sourceFileCount, c.sourceFrameCount, c.selectedFrameCount) == (2, 5, 5)
     assert not warnings, warnings
 
@@ -195,14 +197,19 @@ def test_dialog_exports_confirmed_frame_or_clip_and_dicom_never_crops(scene, tmp
     app.settingsController.setValue("export", "directory", str(tmp_path / "exports"))
     controller = app.seriesExportController
     controller.openSeries(first.SeriesInstanceUID)
-    assert controller.exportScope == "series"
-    button = find(window, "exportScopeFrame")
-    click(window, button)
     fmt = find(window, "exportFormat")
     assert controller.exportScope == "frame" and fmt.property("currentIndex") == 1
+    assert not fmt.isEnabled()
+    assert find(window, "exportClipHint").isVisible()
+    controller.startExport("dicom", False)
+    assert not controller.busy and not controller.outputDirectory
     assert (controller.sourceFileCount, controller.selectedFrameCount) == (1, 1)
+    assert "片段 2/2 · 帧 2/2" in find(window, "exportSelectionCount").property("text")
     assert "1" in find(window, "exportOutputCount").property("text")
     if scope != "frame":
+        click(window, find(window, "exportScopeClip"))
+        assert "片段 2/2" in find(window, "exportSelectionCount").property("text")
+        assert fmt.isEnabled()
         fmt.setProperty("currentIndex", 0)
         wait_until(lambda: controller.exportScope == "clip")
         assert controller.sourceFrameCount == controller.selectedFrameCount == 2
@@ -256,6 +263,9 @@ def test_changing_format_never_expands_one_photo_to_all_files(scene, tmp_path):
     app.settingsController.setValue("export", "directory", str(tmp_path / "exports"))
     c = app.seriesExportController
     c.openSeries(first.SeriesInstanceUID)
+    assert c.exportScope == "frame" and "NO" in c.pixelNotice
+    assert "图像 2/2" in find(window, "exportSelectionCount").property("text")
+    click(window, find(window, "exportScopeSeries"))
     assert "YES" in c.pixelNotice
     click(window, find(window, "exportScopeFrame"))
     assert "NO" in c.pixelNotice

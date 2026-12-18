@@ -106,10 +106,15 @@ def test_dicom_preview_masks_are_per_file_and_detector_aspect_is_respected(scene
     export = app.seriesExportController
     export.openSeries(first.SeriesInstanceUID)
     assert "未执行减影" in find(window, "exportPixelNotice").property("text")
+    assert export.exportScope == "frame"
+    click(window, find(window, "exportScopeSeries"))
+    find(window, "exportFormat").setProperty("currentIndex", 0)
     click(window, find(window, "reviewExportFrames"))
     frame = find(window, "exportPreviewImage")
     wait_until(lambda: frame.property("ready"))
     note = find(window, "exportProjectionNotice")
+    position = find(window, "exportPreviewSource")
+    assert position.isVisible() and "片段 1/2 · 帧 1/2" in position.property("text")
     assert note.isVisible() and "未执行减影" in note.property("text")
     assert abs(frame.property("paintedWidth") - frame.property("paintedHeight")) < 2
     for level in (95, 132):
@@ -121,6 +126,7 @@ def test_dicom_preview_masks_are_per_file_and_detector_aspect_is_respected(scene
             return shot.pixelColor(p.toPoint()).red() == level
         wait_until(correct)
     assert "未执行减影" not in note.property("text")
+    assert "片段 2/2 · 帧 1/2" in position.property("text")
     assert not warnings, warnings
 
 

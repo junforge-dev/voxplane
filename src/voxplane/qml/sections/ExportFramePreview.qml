@@ -66,6 +66,14 @@ Components.AppDialog {
             }
         }
         Text {
+            objectName: "exportPreviewSource"
+            Layout.fillWidth: true
+            text: preview.controller?.previewPosition ?? ""
+            visible: text.length > 0
+            color: Theme.textPrimary
+            wrapMode: Text.Wrap
+        }
+        Text {
             objectName: "exportProjectionNotice"
             Layout.fillWidth: true
             text: preview.controller?.previewProjectionNotice ?? ""

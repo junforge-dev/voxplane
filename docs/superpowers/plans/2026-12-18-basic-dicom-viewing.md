@@ -127,7 +127,7 @@ for n in (0, 2, 1, 0):
 
 - [x] 各批分别验证一组预期通过、一组预期限用、一组损坏输入。混入同一 ZIP，检查已有序列仍可用。通过本机 PACS 测试端取回同一组并对照实际收到的传输语法。导入取消、重试、关闭和重复打开后不能重复实例、残留临时影像或崩溃。
 - [x] 按[精确操作指南](../../automation-ui.md)同时核对可见画面和状态。macOS 仅给独立测试进程传 `VOXPLANE_TEST_SCREEN=T27qs-20`，未连接时使用主屏。每一批都复测紧凑布局、三种语言、旧工作区重新关联、源文件被替换、快速反向翻帧与跨页签迟到帧。
-- [ ] 在 VoxPlane 使用开发和构建依赖运行下列本地回归，并带上本批新增的测试文件。站点测试会重新编码动画，单文件超时设置为 900 秒。涉及桌面图形的用例另在 Apple 芯片 Mac 和 Windows x64 真实环境复核。命令示例使用 macOS shell。
+- [x] 在 VoxPlane 使用开发和构建依赖运行下列本地回归，并带上本批新增的测试文件。站点测试会重新编码动画，单文件超时设置为 900 秒。涉及桌面图形的用例另在 Apple 芯片 Mac 和 Windows x64 真实环境复核。命令示例使用 macOS shell。
 
 ```sh
 VOXPLANE_TEST_SCREEN=T27qs-20 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
@@ -139,4 +139,4 @@ VOXPLANE_TEST_SCREEN=T27qs-20 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=softwar
 ```
 
 - [x] 先在原版本采样，再同机对照候选版本。新输入若原版无法显示，写明失败原因，禁止用错误页耗时作首图基线。沿用[性能记录](../../performance.md)的首图定义。对无损像素、时间、长度和帧号用已知真值及独立读取复核，不能只拿另一款共用 Isotome 的产品作标准。
-- [ ] 将样本来源、对象、编码、位深、帧数、支持操作、平台、实测值和已知限制逐行填入验证记录。按[产品验收条件](../../modality-roadmap.md)审核证据，补丁集内独立提交文档。准备打包或正式发布时另按[发布检查表](../../release-checklist.md)执行。
+- [x] 将样本来源、对象、编码、位深、帧数、支持操作、平台、实测值和已知限制逐行填入[验证记录](../../validation/basic-images-20261218.md)。按[产品验收条件](../../modality-roadmap.md)审核证据，补丁集内独立提交文档。准备打包或正式发布时另按[发布检查表](../../release-checklist.md)执行。

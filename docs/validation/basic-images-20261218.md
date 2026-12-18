@@ -32,6 +32,8 @@
 
 **独立读取**　用本机 3D Slicer 5.12 的 PythonSlicer 分别调用原生 GDCM 和 DCMTK 读取器。US 和灰度 SC 各 8、16 位，XA 和 RF 各 8、12 位。每种深度各有显式小端和 RLE 无损两份，每份 3 × 64 × 128。16 个文件、48 帧、每条路径 393,216 个样本。Isotome 按 3→1→2 读取后复原顺序。三条路径均与独立生成函数逐点一致。该检查只涉及像素矩阵和顺序，不用 Slicer 推断投影片的空间方向、读片窗或采集时间。
 
+**跨模态复测**　另对两份仅含数值图案的本地测试 ZIP 做独立核对。包含 2 张 DX、ES、XC、单帧 SC 各 1 张、两段 US 共 72 帧、XA 32 帧、RF 20 帧、两种排列的真彩空间 SC 各 3 帧，共 11 个对象、135 帧。直接从未压缩像素字节按声明分量排列生成对照，Isotome 倒序请求原帧。Slicer 5.12 中的 GDCM 对两张 12 位 MONOCHROME1 DX 输出 4095 减存储值，DCMTK 和 Isotome 保留存储值。按各自规则核对，三组的最大分量误差均为 0。
+
 **奇数尺寸和位深**　[44 个合成组合](../../tests/test_basic_baseline.py)各有 7 帧、47 行、65 列，包含像素完全相同的连续两帧。对照 US 8/16 位、XA 与 RF 12 位、SC 8/16 位及有符号 12 位兼容输入。每种均测试原生显式小端、隐式小端、显式大端、RLE、无损 JPEG-LS 和无损 JPEG 2000。大端 8 位另测 OB 与 OW 的跨帧拼字。原生 12 位的未使用高位写随机值。逐帧比对构造整数、原帧号、2D 亮度与导出顺序，允许线性窗取整相差 1 级，PNG 与渲染值要求完全相同。
 
 本机用 pydicom 默认插件生成奇数尺寸测试文件时，GDCM 3.2.1 的 **RLE 编码** 进程异常退出。这组测试和 Slicer 交叉检查显式使用 pydicom 编码。产品的 RLE 读取固定使用 pydicom，保留源 DICOM 时也不需要重新编码。
@@ -86,7 +88,15 @@
 
 **XA 样本的限制**　另按 v26 索引筛选经典 XA 存储对象，核对 39 个序列中 48 份文件的技术头。来自上表的 cmb_mml、cmb_aml、cmb_crc 和 eay131 各 31、10、6 和 1 份，均为单帧。这里统计的是文件头，包含表中的 XA 样本。多帧造影的帧序、时间、角度、减影指令和播放速度仍用可独立计算的合成文件核对。
 
-**两个从实际文件发现并修复的边界**
+### 真彩多帧 SC 的空间顺序
+
+[NLM Visible Human Project 在 IDC 的 DICOM 转换](https://learn.canceridc.dev/data/introduction)中有 6 份真彩多帧 SC，设备模态为 XC。IDC v26 索引标注 CC BY 4.0，来源标识为 `10.5281/zenodo.24544425`。从公开文件分段读取分类和几何所需的技术头，跳过源影像引用列表和像素数据。没有将它们计入上表的逐像素设备验证，也不算作独立 XC 照片存储对象。
+
+- 三份 1,730 帧、三份 1,878 帧。均为 680 × 405、8 位、RGB 交错、显式小端。帧增量指针指向[切片位置向量](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.6.4.html)。向量每次增加 1，共享方向下的逐帧 z 值每次减少 1。软件按文件内的帧序浏览，不按坐标重排，也不给空间位置赋予播放时间。
+- [微型回放](../../tests/test_multiframe_review.py)核对三帧色块、共享像素比例、标签、原帧号、逐帧 PNG 和匿名 DICOM 重开。位置缺失、直接分量有符号、比例冲突或不支持的显示变换会阻止出图。只在二维使用共享比例，不提供毫米标尺、容积重建或自动时间轴。[真彩 SC 功能组](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_A.8.5.5.html)
+- 另生成同帧数和矩阵的合成文件，跳到末帧、折回首帧及中间帧，比较窗口像素、原帧号和导出的末帧 PNG。下文的 1.55 GB 性能用例使用可重复生成的纹理和双侧色块。它没有使用公开文件的像素。
+
+### 其他两个从实际文件发现并修复的边界
 
 - 39 帧 SC 以每帧功能组记录位置。仅当共享像素比例有效、灰度变换一致且逐帧没有其他显示变换时，才逐帧显示这种布局。227 帧 US 的帧增量指针指向切片索引。两者都保留原文件帧序，使用手动速度，不推断采集时间或重建几何。参见 [SC 功能组](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_A.8.3.5.html)和[多帧顺序](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.6.6.html)。
 - CT 存储对象的设备模态是 XA，文件声明 HU。保留窗值和数值变换，标注 CT/XA，限制在二维，不把它当作已验证的定量 CT。另用合成样本确认 [RF 设备可以生成 XA 对象](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.3.html)，按 XA 对象解释帧号与减影指令。与设备模态不同的 SC 始终保留截图身份。
@@ -100,6 +110,23 @@
 - [导入](../../tests/test_basic_import_matrix.py)　混合正常、受限和损坏输入，验证文件夹、ZIP、本机回环 QIDO/WADO 与 C-FIND、C-MOVE、C-STORE。核对收到的传输语法、实例标识与字节，检查取消、重试、重新关联和重复导入。未连接医院 PACS。
 - [桌面](../../tests/test_modality_ui.py)　简中、英文、巴西葡语，包含 940 × 672 紧凑布局，检查可见画面、片段和源帧号、实际导出内容。macOS 使用独立测试窗口和已连接的外接显示器。
 
+### 从两种 PACS 取回文件
+
+在 Mac 上使用两种本地测试服务 Orthanc 25.10.3 和 dcm4chee 5.35.0。仅发送本机生成的图案，未接入医院系统。基于项目的 [DICOMweb](../pacs-lab.md) 和 [DIMSE](../pacs-dimse-lab.md) 配置合并服务，在隔离端口运行。DICOM 传回地址只监听本机。分两轮分别向空库写入 104 份合成 CT、MR 实例，执行查询、分页、取消、重试、重复导入及原生 2D、MPR、3D 检查。常规回归需显式开启的 [15 项 DICOMweb](../../tests/test_pacs_live.py) 和 [10 项 DIMSE](../../tests/test_dimse_live.py) 用例两轮都通过。
+
+**新增模态**　另将 8 个序列的 10 个对象分别以显式 VR 小端和 RLE 无损发送给两套测试服务。含有标定和只有探测器间距的 DX、ES、XC、带烧录字母的单帧 SC、两段 US、带掩模的 XA、不等时 RF 和真彩空间 SC。每组共 132 帧。逐帧核对原始对象、像素和顺序，检查窗口中的限定工具、片段终点、空间帧和减影提示。
+
+| 两种服务的取回路径 | 显式小端输入 | RLE 输入的实际返回格式 |
+| --- | --- | --- |
+| Orthanc · QIDO / WADO | 显式 VR 小端 | 显式 VR 小端，RGB 交错 |
+| Orthanc · C-FIND / C-MOVE / C-STORE | 显式 VR 小端 | RLE 无损 |
+| dcm4chee · QIDO / WADO | 显式 VR 小端 | 显式 VR 小端，RGB 分平面 |
+| dcm4chee · C-FIND / C-MOVE / C-STORE | 显式 VR 小端 | 显式 VR 小端，RGB 分平面 |
+
+- dcm4chee 解压 RLE 时，把 8 位 RGB 的红、绿、蓝三个通道在帧内分开存放，并将 Planar Configuration 设为 1。[多帧真彩 SC 的对象约束](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_A.8.5.4.html)要求 RGB 交错，因此早期开发版只能查看这份空间 SC 的标签。对照[像素平面定义](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.6.3.html)和[原字节测试](https://github.com/junforge-dev/isotome/blob/f0d6ca0efd39333d615f9d963cadbf7207bd470c/tests/test_spatial_capture.py)，新增的兼容路径只接受明确声明的 8 位无符号、未压缩小端分平面 RGB 空间布局。按声明解码，提示核实颜色。原文件及标记不变，不会自动纠正错误标记。查看、平铺、跨文件导出预览和三种语言的窄窗口均已复核。
+- 从上述 RLE 输入取回的四份真彩空间 SC 均为 320 × 160、3 帧。3D Slicer 自带的 GDCM 与 DCMTK 分别读取全部 RGB 分量，8 次比较与压缩前像素的最大差值均为 0。单独检查内核的 C-GET 时，两套服务将 10 个显式小端对象以隐式小端返回。保留实际传输语法，132 帧内容一致。
+- [三组混合输入](../../tests/test_basic_import_matrix.py)各包含一份正常、受限、像素截断的文件。用独立标识分别写入两套服务，四条路径合计 12 组检查均符合预期。测试结束后已清理临时服务和数据库。
+
 ### 复核发现的边界
 
 - [导出](../../tests/test_photo_review.py)　[CS 前后空格](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_6.2.html)和非法多值不应掩盖 YES。源 DICOM、PNG、视口截图和带参考图的 PDF 分别检查。去除标签时一并移除可能含身份信息的标定说明和依赖这段说明的[标定类型](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_10.7.html)。重开时保留像素比例，旧版匿名占位符不能赋予测量权限。
@@ -107,33 +134,102 @@
 - [显示](../../tests/test_voi_lut_qml.py)　沿用手动窗或切回各文件自己的默认窗。[平铺模式](../../tests/test_cine_review.py)分别核对窗值、反白和双击。[造影片段](../../tests/test_projection_cine.py)只在对应图块上显示减影提示。
 - [手动跳段](../../tests/test_cine_review.py)　人为延迟下一段解码时，播放栏继续显示屏幕上这一帧的片段、帧号和时间。导出范围保持未选择，须等待画面就绪后重新打开或明确选择整个序列。重新打开后单帧默认 PNG。
 
+## 回归结果
+
+下列数字来自不同轮次，有重叠，不相加。每个阶段均先确认失败或受限情况，再用扩展用例和原生窗口复查。
+
+| 阶段 | 分进程回归 | Mac 原生窗口复查 |
+| --- | --- | --- |
+| 2.15 投影与照片 | 先后通过 331、336、405 项，每轮另有 1 项需原生窗口 | 29 项，另查静态超声和投影灰阶 |
+| 2.16 灰度多帧与回放 | 片段索引由 318 扩至 394 项，加入时序后通过 605 项，另有 1 项需原生 OpenGL | 播放 31 项，并复查 2D、MPR、3D 与工作区恢复 |
+| 2.17 造影与透视 | 549 项通过，含首段损坏、切换、减影提示和原文件取回 | 34 项，逐图块复核源帧号及提示 |
+
+**候选版 `115b6b2a` 锁定内核后**
+
+- Isotome 在 Mac 的 Python 3.14 源码环境和 Python 3.13 独立安装环境中分别通过 585 项。[Linux CI](https://github.com/junforge-dev/isotome/actions/runs/50266516375) 在源码与独立安装环境中分别通过 584 项，各跳过 1 项仅在 Mac 运行的内存回收检查。VoxPlane 的三个内核包都指向同一提交，121 个 Python 源文件逐一比较相同。
+- VoxPlane 在 Mac 上按文件隔离运行 370 个测试文件，计 5,478 项，5,370 项通过，108 项跳过，失败及错误均为 0。跳过项中 32 项来自手工目录，25 项依赖测试服务或外部数据，已在隔离环境中另跑两轮，其他项涉及原生窗口、可选运行时、安装器或专用数据。单独运行 34 个本批相关文件，664 项全部通过。另按显示、导出和旧数据回归范围运行 25 个文件，498 项全部通过。下方精简命令覆盖其中 15 个文件、255 项，也无跳过。
+- Mac 原生窗口在 T27qs-20 上通过 150 项。另在仅安装运行依赖的新环境中，用独立用户目录启动应用，关闭本次测试的自动更新检查。拖入包含 8 个序列、10 个 DICOM 对象、132 帧的合成 ZIP，核对缩略图、各序列实际显示、跨段往返和退出确认。首次装载运行库的等待不纳入下方启动对比。
+- [Windows x64](https://github.com/junforge-dev/voxplane/actions/runs/50268055174)对已安装的内核执行 311 项，VoxPlane 离屏隔离测试 486 项，桌面窗口测试 177 项，均通过、无跳过。使用托管桌面与软件渲染，未做实体显卡或安装包验收。
+
+**测试时的弹窗关闭**　Mac 后台连续重复紧凑布局操作时，曾在选择菜单已关闭的情况下继续点击。记录到 AppKit 全局事件回调经 Cocoa 插件调用 Qt 的 `closeAllPopups`，符合 [Qt 对窗口外点击的处理](https://github.com/qt/qtbase/blob/v6.11.3/src/plugins/platforms/cocoa/qcocoawindow.mm#L1800-L1828)。后续整组运行曾有 1 项在等待中文版造影面板展开时超时，未取得该次的回调栈。保留正常的菜单关闭行为，原用例所在的 17 项布局测试和随后整组 150 项均通过。
+
+**补充分段测速之后**　[测试提交 `0eccadd9`](https://github.com/junforge-dev/voxplane/commit/0eccadd92aa568d79851da405fbf78c9ee631c9c)增加两项测速用例，应用和内核保持不变。34 个本批文件通过 666 项，文末 15 个文件通过 257 项，均无跳过。[Windows 复查](https://github.com/junforge-dev/voxplane/actions/runs/50271265003)通过 311 项内核、488 项离屏和 177 项桌面测试，均无跳过。
+
+- Mac 补查导入期间切换窗口、向原生视图拖入文件、3D 截图、视口选中框和工作区恢复。第一次组合运行时，测试环境回落到 800 × 800 的离屏窗口，8 项均失败。明确设置 `QT_QPA_PLATFORM=cocoa` 并核对 T27qs-20 上的实际窗口后，8 项全部通过。
+- 另一次运行在中文深色主题重新排序标签后，中键关闭等待超时。单测复查六种语言与主题组合均通过，中文深色条件下再独立重复 18 次均通过。原文件复跑 52 项通过，1 项需要实际桌面拖拽。未改动该用例或产品的中键行为，无法确认最初超时的具体原因。
+- 同一提交再次运行 370 个文件，5,480 项中 5,372 项通过，108 项跳过，失败及错误均为 0。以上 34 个文件包含在内，均无跳过。
+
 ## 性能
 
-### macOS Apple 芯片
+对照 [VoxPlane 2.14.0](https://github.com/junforge-dev/voxplane/tree/v2.14.0) 与 Isotome `4047dacb`，开发版使用 [VoxPlane `115b6b2a`](https://github.com/junforge-dev/voxplane/commit/115b6b2a22af6dda35461bdecdda8201a3a1ceb9) 与 [Isotome `f0d6ca0`](https://github.com/junforge-dev/isotome/commit/f0d6ca0efd39333d615f9d963cadbf7207bd470c)。
 
-Apple M5，32 GiB，macOS 27.2.1，Python 3.13.14，Qt 6.11.3，原生窗口 1440 × 900，DPR 1。对照 [VoxPlane 2.14.0](https://github.com/junforge-dev/voxplane/tree/v2.14.0) 与 Isotome `4047dacb`，开发版使用 [VoxPlane `f22bc6ee`](https://github.com/junforge-dev/voxplane/commit/f22bc6ee297ef378964079985703285ad78ff19e) 与 [Isotome `8e55767`](https://github.com/junforge-dev/isotome/commit/8e557671760778843f9dc5f5f022d4c313dc04cc)。[逐次记录 CSV](basic-images-20261218-macos.csv)
-
-两个版本用同一环境、同一组合成输入，交替先后，每次启动独立进程和临时用户配置。不清空系统文件缓存。每项各 6 次，CT 文件夹和 ZIP 再各追加 6 次。场景生成、安装和 Python 解释器启动不计时。以下均为源码实测，不能代替安装包冷启动、医院网络或诊断设备测速。
+两版在各自平台使用同一环境、同一组合成输入。每对交替先后，每次启动独立进程和临时用户配置，不清空系统文件缓存。每项各 6 次。Mac 的 CT 文件夹、ZIP 和 ES 再各追加 6 次。1,878 帧真彩 SC 只测开发版，使用与公开文件同规格的合成像素，逐次核对首尾帧颜色及位置。场景生成、安装和 Python 解释器启动不计时。以下源码实测不能代替安装包冷启动、医院网络或诊断设备测速。
 
 - **首图**以毫秒计。空工作区从应用导入到首次交帧。影像从发起导入到目标视图交帧，含目录扫描或解压。每次核对帧身份和窗口像素。PET/CT 同时检查 CT、PET、融合和 MIP 四窗。旧版灰度 US 和 XA 只登记 1 帧并报错，不记首图时间。
 - **跳帧 P95** 以毫秒计。每次跳到 24 个不重复位置，取第 23 个有序耗时，再按各轮取中位数。US 和 XA 按 40 ms 帧间隔播放，检查末段 50 次间隔的连续帧号和不同的窗口交帧事件。数字代表软件交帧速度，不是采集帧率。
 - **数据量**以十进制 MB 计，**峰值内存**以 MiB 计。每 50 ms 采样一次桌面进程的常驻内存，列出各轮最高采样值。短暂峰值可能漏采。除内存以外，各列显示中位数，耗时变化负值表示更快。
 
+### macOS Apple 芯片
+
+Apple M5，32 GiB，macOS 27.2.1，Python 3.13.14，Qt 6.11.3，原生窗口 1440 × 900，DPR 1。[150 条逐次记录](basic-images-20261218-macos.csv)
+
 | 合成输入 | MB | 首图 2.14.0 → 开发版 | 变化 | 跳帧 P95 | 实际 FPS | 峰值内存 2.14.0 → 开发版 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 空工作区启动 | — | 847.4 → 838.2 | -1.1% | — | — | 280 → 269 |
-| DX · 4096 × 4096 · 16 位 | 33.56 | 356.8 → 295.2 | -17.3% | — | — | 1544 → 819 |
-| ES · 100 张 RGB · 1920 × 1080 | 622.17 | 188.4 → 193.9 | +2.9% | 20.6 | — | 423 → 430 |
-| US · 300 帧 · 640 × 480 · 8 位 | 92.16 | 未显示 → 194.7 | — | 12.4 | 24.6 | — → 367 |
-| XA · 300 帧 · 1024 × 1024 · 12 位 | 629.15 | 未显示 → 218.6 | — | 20.3 | 24.3 | — → 426 |
-| CT · 1000 层 · 512 × 512 | 525.17 | 582.8 → 576.1 | -1.2% | — | — | 366 → 356 |
-| 同规格 CT · ZIP | 299.75 | 786.2 → 797.8 | +1.5% | — | — | 374 → 364 |
-| MR · 128 层 · 256 × 256 | 16.90 | 247.2 → 256.9 | +3.9% | 12.6 | — | 347 → 349 |
-| PET/CT · 各 128 层 · 256 × 256 | 33.80 | 719.4 → 725.3 | +0.8% | — | — | 485 → 476 |
+| 空工作区启动 | — | 830.1 → 842.5 | +1.5% | — | — | 271 → 274 |
+| 真彩 SC · 1878 帧 · 680 × 405 | 1551.92 | 272.1 | — | 23.6 | — | 354 |
+| DX · 4096 × 4096 · 16 位 | 33.56 | 358.4 → 292.8 | -18.3% | — | — | 1941 → 821 |
+| ES · 100 张 RGB · 1920 × 1080 | 622.17 | 202.3 → 209.7 | +3.7% | 20.4 | — | 431 → 431 |
+| US · 300 帧 · 640 × 480 · 8 位 | 92.16 | 未显示 → 199.6 | — | 16.6 | 24.7 | — → 364 |
+| XA · 300 帧 · 1024 × 1024 · 12 位 | 629.15 | 未显示 → 204.9 | — | 20.1 | 24.6 | — → 427 |
+| CT · 1000 层 · 512 × 512 | 525.17 | 580.0 → 577.1 | -0.5% | — | — | 371 → 357 |
+| 同规格 CT · ZIP | 299.75 | 773.7 → 772.6 | -0.1% | — | — | 375 → 360 |
+| MR · 128 层 · 256 × 256 | 16.90 | 248.1 → 242.0 | -2.5% | 11.6 | — | 348 → 346 |
+| PET/CT · 各 128 层 · 256 × 256 | 33.80 | 695.5 → 712.6 | +2.5% | — | — | 470 → 478 |
 
-**CT 复查**　前 6 轮文件夹为 588.9 → 578.8 ms，ZIP 为 803.0 → 830.6 ms。第二轮先测 ZIP，得到 783.2 → 777.0 ms，文件夹为 579.0 → 576.1 ms。上表包括两轮全部样本，CSV 中序号 7–12 为复测。ZIP 两轮变化方向不同，不能据此承诺加速。开发中改用稀疏标签扫描，保留来源、CT 单位和时相验证。此前版本 `bb9ab122` 的 ZIP 单轮曾慢 28.3%，可查[先前的原始记录](https://github.com/junforge-dev/voxplane/blob/f22bc6ee297ef378964079985703285ad78ff19e/docs/validation/basic-images-20261218-macos.csv)。
+**峰值复核**　DX 旧版有一次达到 1,941 MiB，其余五次在 1,472–1,544 MiB。开发版六次为 708–821 MiB。表中未剔除最高值。
 
-**体积**　与 2.14.0 比较，应用依赖清单与锁文件只更新三个 Isotome 包的提交。按 Git 中 `src/voxplane` 和三个内核包的 `src` 目录统计，含资源的总字节数增加 151,918。逐文件 zlib 级别 6 压缩后合计增加 44,799 字节。不含运行环境和打包器，安装包大小仍需发布构建时实测。
+**首图复核**　ES 首轮 199.6 → 202.4 ms，目录登记占 63.5 → 67.6 ms。第二轮 209.4 → 210.7 ms，登记占 69.3 → 75.8 ms。上表按两轮全部数据计算中位数，CSV 中序号 7–12 为复测。缺失标签的查询已优化，同机照片浏览依然略慢。
+
+CT 文件夹两轮分别为 580.7 → 573.1 和 577.8 → 578.4 ms。ZIP 分别为 760.9 → 772.1 和 778.0 → 773.1 ms。两组都接近持平。开发中使用稀疏标签扫描，保留来源、CT 单位和时相验证。早期提交 `bb9ab122` 的 ZIP 单轮曾慢 28.3%，可查[先前的原始记录](https://github.com/junforge-dev/voxplane/blob/f22bc6ee297ef378964079985703285ad78ff19e/docs/validation/basic-images-20261218-macos.csv)。
+
+本轮窗口没有拦截到外部输入。上一次 Mac 复核（`62bd3458`）中，旧版 ZIP 第 6 对拦截了 77 次输入事件，仍处于预定 2D 视图。当时保留全部 12 对的中位数为 781.1 → 775.8 ms，排除该对为 783.8 → 775.6 ms。两次复核的样本分开统计。
+
+### Windows x64
+
+[GitHub Actions 托管环境](https://github.com/junforge-dev/voxplane/actions/runs/50268055174)，Windows Server 2022，Python 3.13.17，Qt 6.11.3，原生窗口 1440 × 900，DPR 1，Qt Quick 软件渲染。同一任务内交错比较。虚拟机负载与图形环境可能变化，不能用来推算实体电脑的速度或跨平台排名。[114 条逐次记录](basic-images-20261218-windows.csv)
+
+| 合成输入 | MB | 首图 2.14.0 → 开发版 | 变化 | 跳帧 P95 | 实际 FPS | 峰值内存 2.14.0 → 开发版 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 空工作区启动 | — | 2271.2 → 2244.7 | -1.2% | — | — | 235 → 200 |
+| 真彩 SC · 1878 帧 · 680 × 405 | 1551.92 | 1031.4 | — | 22.6 | — | 259 |
+| DX · 4096 × 4096 · 16 位 | 33.56 | 2271.6 → 1694.6 | -25.4% | — | — | 1259 → 535 |
+| ES · 100 张 RGB · 1920 × 1080 | 622.17 | 672.8 → 719.2 | +6.9% | 37.3 | — | 308 → 313 |
+| US · 300 帧 · 640 × 480 · 8 位 | 92.16 | 未显示 → 512.3 | — | 42.2 | 17.8 | — → 257 |
+| XA · 300 帧 · 1024 × 1024 · 12 位 | 629.15 | 未显示 → 577.8 | — | 66.2 | 14.6 | — → 302 |
+| CT · 1000 层 · 512 × 512 | 525.17 | 3542.1 → 3381.5 | -4.5% | — | — | 256 → 253 |
+| 同规格 CT · ZIP | 299.75 | 4905.3 → 4792.8 | -2.3% | — | — | 257 → 254 |
+| MR · 128 层 · 256 × 256 | 16.90 | 1010.6 → 1040.3 | +2.9% | 49.5 | — | 247 → 248 |
+| PET/CT · 各 128 层 · 256 × 256 | 33.80 | 3061.3 → 2999.5 | -2.0% | — | — | 367 → 371 |
+
+Windows 托管桌面的实际交帧为 US 17.8、XA 14.6 FPS，均低于输入指定的 25 FPS。播放逐一提交各帧，负载高时可能变慢。
+
+**ES 首图**　100 张照片的首图慢 6.9%，超过 5% 的复核线。六对均变慢，两对分别增加 102.0、93.5 ms。文件准备时间为 53.0 → 52.9 ms，准备完成至目录登记结束为 246.1 → 273.1 ms，导入合计为 307.6 → 339.3 ms。每列单独取中位数。此前两次独立对照的首图分别为 [501.0 → 482.2 ms](https://github.com/junforge-dev/voxplane/actions/runs/50258748711) 和 [672.6 → 679.9 ms](https://github.com/junforge-dev/voxplane/actions/runs/50261167216)。不同任务的绝对耗时波动很大，本轮退步保留在表中。
+
+**大文件跳帧**　Windows 真彩 SC 首轮第 2 次和第 22 次跳帧分别为 836.7 和 681.2 ms，当轮 P95 为 681.2 ms，首图 1,776.8 ms。其余五轮 P95 为 22.3–23.0 ms。[上一轮](https://github.com/junforge-dev/voxplane/actions/runs/50261167216)同样在首轮出现过两次长等待，第 1 次和第 21 次分别为 666.8 和 567.4 ms。Mac 六轮 P95 最高 27.9 ms，最慢一次 64.8 ms。各平台表格均包含首轮，P95 的中位数无法反映这些长等待。CSV 保留每轮首次和最慢跳帧（`seek_first_ms`、`seek_max_ms`）以及窗口拦截的输入事件数（`ignored_inputs`）。
+
+**采样修正**　[初次 Windows 测试](https://github.com/junforge-dev/voxplane/actions/runs/50251944543)中，虚拟环境启动器的内存约 3 MiB，不代表应用。该轮内存数据已弃用。现在用[进程记录和父子关系核验](../../tests/manual/benchmark_study.py)定位实际承载 Qt 的解释器。CSV 中 `worker_is_child` 在 Windows 上全为 True，在 Mac 上全为 False。该次回归还发现一个需要焦点的 Escape 操作被跳过。修正了测试的窗口焦点和链接显示等待条件，再次验证无跳过。
+
+### Windows 延迟复核
+
+在[后续 Windows 任务](https://github.com/junforge-dev/voxplane/actions/runs/50271265003)中，`0eccadd9` 只改了测试和工作流，应用与内核代码不变。先按原方法复测，再开[分段计时](../../tests/manual/benchmark_image_phases.py)单独跑 6 轮。在[逐次记录](basic-images-20261218-windows-phases.csv)中，ES 每行对应一次导入，真彩 SC 每行对应一次跳帧。`normal` 和 `profile` 分开统计，分段耗时存在嵌套，不可相加。
+
+- **100 张 ES**　常规首图 478.9 → 492.5 ms，慢 2.8%。分段计时中，100 次文件头读取合计中位数为 42.2 → 37.9 ms，200 次文件版本校验为 19.5 → 19.7 ms。解释 100 份实例信息为 40.0 → 56.3 ms，其中最慢的一份为 1.0 → 9.9 ms。开发版会额外核对像素组织、标定和图像内的身份风险。这些开销能解释部分差异，无法解释全部波动。
+- **1,878 帧真彩 SC**　常规 144 次跳帧中 4 次超过 100 ms，最长 615.6 ms。分段计时的另外 144 次有 3 次超过 100 ms。最长一次为 548.5 ms，帧读取占 537.3 ms，其中源文件版本校验为 197.0 ms，像素读取和解码为 339.3 ms。图像就绪后等窗口交帧用了 2.9 ms。
+- **结论**　分段测得的 144 次跳帧中，帧读取中位数为 2.9 ms。共 288 次版本校验，没有回退到全文件哈希。长等待主要在源文件访问阶段。当前测量无法进一步区分文件系统、设备与宿主机调度。保留读帧前后两次校验，避免用已替换文件的像素覆盖旧检查。
+
+### 体积
+
+与 2.14.0 比较，运行依赖清单与锁文件只更新三个 Isotome 包的提交。按 Git 中 `src/voxplane` 和三个内核包的 `src` 目录统计，含资源的总字节数增加 156,151。逐文件 zlib 级别 6 压缩后合计增加 46,044 字节。不含运行环境和打包器，安装包大小仍需发布构建时实测。
 
 ## 复测
 
@@ -162,7 +258,15 @@ git -C ../isotome archive 4047dacb139d97e2af7dae07d14e4dfac98c9ac0 packages | ta
 VOXPLANE_TEST_SCREEN=T27qs-20 PYTHONDONTWRITEBYTECODE=1 \
   .venv/bin/python tests/manual/benchmark_basic_images.py "$base/full.jsonl" --reference "$base" --repeats 6
 VOXPLANE_TEST_SCREEN=T27qs-20 PYTHONDONTWRITEBYTECODE=1 \
-  .venv/bin/python tests/manual/benchmark_basic_images.py "$base/ct.jsonl" --reference "$base" --cases ct-zip ct --repeats 6
+  .venv/bin/python tests/manual/benchmark_basic_images.py "$base/more.jsonl" --reference "$base" --cases ct-zip ct es --repeats 6
+VOXPLANE_TEST_SCREEN=T27qs-20 PYTHONDONTWRITEBYTECODE=1 \
+  .venv/bin/python tests/manual/benchmark_basic_images.py "$base/spatial.jsonl" --cases sc-rgb --repeats 6
+
+# 可选，诊断数据单独输出
+VOXPLANE_TEST_SCREEN=T27qs-20 PYTHONDONTWRITEBYTECODE=1 VOXPLANE_BENCHMARK_PHASES=1 \
+  .venv/bin/python tests/manual/benchmark_basic_images.py "$base/trace-spatial.jsonl" --cases sc-rgb --repeats 6
+VOXPLANE_TEST_SCREEN=T27qs-20 PYTHONDONTWRITEBYTECODE=1 VOXPLANE_BENCHMARK_PHASES=1 \
+  .venv/bin/python tests/manual/benchmark_basic_images.py "$base/trace-es.jsonl" --cases es --reference "$base" --repeats 6
 ```
 
 ## 范围

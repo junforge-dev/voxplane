@@ -860,7 +860,7 @@ class PanelController(QObject):
         from voxplane.application.view_capabilities import view_capabilities
         caps = view_capabilities(series)
         modality = caps.modality.strip().upper()
-        views = ["2d", "tag"]  # 2D opens tags when there is no presentable object.
+        views = ["2d", "tag"]  # 2D can also open an error tab or redirect to tags.
         views.extend(v for v in ("mpr", "3d") if caps.permits(v))
         if modality != "PT" and caps.permits("montage"):
             views.append("montage")
@@ -875,7 +875,7 @@ class PanelController(QObject):
         if not self.canOpenSeriesView(active_series_uid, tab_type):
             return
         from voxplane.application.view_capabilities import view_capabilities
-        if tab_type == "2d" and not view_capabilities(self._series_catalog.get_series(active_series_uid)).permits("2d"):
+        if tab_type == "2d" and not view_capabilities(self._series_catalog.get_series(active_series_uid)).permits_tab("2d"):
             tab_type = "tag"
         self.tabCreateRequested.emit(active_series_uid, tab_type)
 

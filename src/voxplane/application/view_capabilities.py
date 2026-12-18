@@ -17,6 +17,11 @@ class ViewCapabilities:
             return True
         return not self.reason and (view == "2d" or (view in ("montage", "compare2d") and not self.partial))
 
+    def permits_tab(self, view: str) -> bool:
+        # A color decoder error still belongs in the failed 2D tab even when
+        # detected at scan time. Do not authorize rendering, comparison or export.
+        return self.permits(view) or (view == "2d" and self.reason == "viewer.colorEncodingUnsupported")
+
     def error(self, view: str) -> str:
         if self.permits(view):
             return ""

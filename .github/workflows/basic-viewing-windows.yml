@@ -83,7 +83,7 @@ jobs:
           tests/test_static_ultrasound.py tests/test_benchmark_basic.py
           tests/test_color_dicom.py tests/test_dicom_scanner.py tests/test_slice_playback.py
           tests/test_classic_ct_units.py tests/test_enhanced_ct.py tests/test_enhanced_mr.py tests/test_pet_fusion.py
-          tests/test_dicom_results.py tests/test_scalar_display.py
+          tests/test_dicom_results.py tests/test_scalar_display.py tests/test_failed_view_actions.py
           tests/test_four_d.py tests/test_workspace_integrity.py tests/test_series_export.py
           tests/test_startup_loading.py tests/test_window_template_scroll.py
           tests/test_manual.py tests/test_manual_tasks.py --output build/controls

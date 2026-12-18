@@ -1,7 +1,11 @@
 """Still DICOM photographs, annotated captures and export safety."""
+from io import BytesIO
+
 import numpy as np
+from PIL import Image
 import pydicom
 from pydicom import uid
+from pydicom.encaps import encapsulate
 import pytest
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QImage
@@ -54,10 +58,25 @@ def assert_render_paths(tmp_path, ds, rgb):
         np.testing.assert_array_equal(result.image, rgb)
     output = export_series(ExportRequest.from_sources(export_sources(series.instances), tmp_path / "plain", "png", False))
     png, = output.directory.glob("*.png")
-    from PIL import Image
     with Image.open(png) as raster:
         np.testing.assert_array_equal(np.asarray(raster), rgb)
     return series
+
+
+@pytest.mark.parametrize("sop,modality", [(uid.VLPhotographicImageStorage, "XC"), (uid.VLEndoscopicImageStorage, "ES")])
+@pytest.mark.parametrize("subsampling", [0, 1, 2], ids=["444", "422", "420"])
+def test_jpeg_photo_uses_codestream_color_once(qt_app, tmp_path, sop, modality, subsampling):
+    ds, source = photo(sop, modality)
+    jpeg = BytesIO()
+    Image.fromarray(source).save(jpeg, format="JPEG", quality=95, subsampling=subsampling)
+    # Match DCMTK img2dcm's DICOM declaration even when JPEG chroma sampling differs.
+    ds.file_meta.TransferSyntaxUID = uid.JPEGBaseline8Bit
+    ds.PhotometricInterpretation = "YBR_FULL_422"
+    ds.PixelData = encapsulate([jpeg.getvalue()])
+    with Image.open(jpeg) as decoded:
+        expected = np.asarray(decoded.convert("RGB"))
+    series = assert_render_paths(tmp_path, ds, expected)
+    assert series.instances[0].image_facts.kind == modality
 
 
 @pytest.mark.parametrize("sop,modality", [

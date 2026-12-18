@@ -76,6 +76,9 @@ class SeriesCatalog:
         return SeriesDisplayMeta(
             is_color=color, color_calibrated=bool(calibrated),
             supports_ct_analysis=not color and ct_hu_tools_supported(series),
+            scalar_ct=bool(series.modality.upper() == "CT" and first_instance
+                           and first_instance.ct_scalar_domain and all(
+                               i.ct_scalar_domain == first_instance.ct_scalar_domain for i in series.instances)),
             series_uid=series.series_instance_uid,
             patient_name=series.patient_name,
             patient_id=series.patient_id,
@@ -84,6 +87,8 @@ class SeriesCatalog:
             study_description=series.study_description,
             series_description=series.series_description,
             phase_identifiers=series.phase_identifiers,
+            phase_descriptions=tuple((p.phase_identifier, p.instances[0].series_description)
+                                     for p in series.phases if p.instances),
             supports_four_d=series.supports_four_d,
             initial_phase_identifier=series.initial_phase_identifier,
             slice_count=series.dicom_file_count,

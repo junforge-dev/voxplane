@@ -192,10 +192,13 @@ ApplicationWindow {
         if (typeof appController.configureNativeWindow === "function")
             appController.configureNativeWindow(window)
         window.windowManager?.registerWindow(window.workspaceController.windowId, window)
+        window.placementReady = true
         if (!window.detached && window.documentController?.automaticRecovery && window.documentController.recoveryAvailable)
             Qt.callLater(() => workspaceDocumentDialog.open())
     }
-    visible: !detached
+    // In GUI tests, position the native window before its first show event.
+    property bool placementReady: !window.windowManager?.deferTestWindowShow
+    visible: !detached && placementReady
     title: "VoxPlane"
     color: Theme.appBackground
     onClosing: close => {

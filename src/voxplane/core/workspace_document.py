@@ -461,6 +461,10 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         pass
     available = {s.series_instance_uid: s for s in latest.series} if latest else {}
     missing, selected, all_instances, legacy_groups, saved_phases = [], [], {}, {}, {}
+    # Older workspaces could link CT series by timestamps alone. Look up
+    # peers within this study only for an explicitly saved, digest-bound
+    # partition. Actual grouping is rechecked after all signatures resolve.
+    saved_ct = set()
     for record in document["series"]:
         series = available.get(record["uid"])
         if series is None:
@@ -474,6 +478,14 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
                 legacy_groups[record["uid"]] = record["instances"]
         current = {i.frame_identity: i for group in (series, *series.phases)
                    for i in group.instances} if series else {}
+        if (series and series.modality.upper() == "CT" and record.get("phases")
+                and all(_valid_digest(sig.get("content_digest")) for sig in record["instances"])):
+            saved_ct.add(record["uid"])
+            if not series.phases:
+                for peer in available.values():
+                    if (peer.modality.upper() == "CT" and peer.study_instance_uid == series.study_instance_uid
+                            and peer.frame_of_reference_uid == series.frame_of_reference_uid):
+                        current.update((i.frame_identity, i) for i in peer.instances)
         candidates = defaultdict(list)
         for instance in current.values():
             candidates[instance.sop_instance_uid, instance.frame_index].append(instance)
@@ -498,7 +510,9 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
     groups = {}
     for instance in all_instances.values():
         groups.setdefault((instance.study_instance_uid, instance.series_instance_uid), []).append(instance)
-    series = [s for s in _build_series_from_map(groups) if s.series_instance_uid in selected]
+    previous = (saved_phases[uid] for uid in saved_ct if uid in saved_phases)
+    series = [s for s in _build_series_from_map(groups, saved_ct_phases=previous)
+              if s.series_instance_uid in selected]
     for uid, instances in legacy_groups.items():
         if uid in selected:
             series.append(_build_series_record(instances))

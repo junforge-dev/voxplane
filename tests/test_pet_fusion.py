@@ -84,6 +84,7 @@ def paired_series(tmp_path):
                 ds.SeriesTime = "130000"
                 ds.AcquisitionDateTime = f"2024010113{z * 10:02d}00"
             if modality == "CT":
+                ds.ImageType = ["ORIGINAL", "PRIMARY", "AXIAL"]
                 ds.SOPClassUID = CTImageStorage
                 ds.file_meta.MediaStorageSOPClassUID = CTImageStorage
             path = _write_dataset(ds, tmp_path / f"{modality}-{z}.dcm")

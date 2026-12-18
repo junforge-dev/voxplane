@@ -200,10 +200,20 @@ def test_six_enhanced_frames_in_two_series_hash_their_physical_file_once(monkeyp
         for attempt in range(2):
             records = [source_manifest(s, store, tmp_path / "source.voxworkspace", digests=digests)
                        for s in snapshot.series]
-            assert sum(len(r["instances"]) for r in records) == 6
+            # Each display group can also open the full cycle independently.
+            # All six source frames must occur once per manifest, partitioned 3+3.
+            for record in records:
+                assert len(record["instances"]) == 6
+                assert [len(p["instances"]) for p in record["phases"]] == [3, 3]
+                assert sorted(i for p in record["phases"] for i in p["instances"]) == list(range(6))
             assert {i["content_digest"] for r in records for i in r["instances"]} == {sha256(path.read_bytes()).hexdigest()}
             assert reads == [path]
             digests = model.SourceDigests(digests.by_revision)
+        for record in records:
+            restored, missing = load_referenced_series({"series": [record]}, tmp_path / "source.voxworkspace", store)
+            assert not missing and len(restored.series) == 1
+            assert restored.series[0].supports_four_d
+            assert restored.series[0].phase_identifiers == (1, 2)
     finally:
         store.cleanup()
 

@@ -332,7 +332,7 @@ class MprVoiController(QObject):
 
     @Property(bool, constant=True)
     def canDraw(self):
-        return self.tools._modality != "MR"
+        return self.tools._modality != "MR" and self.tools._supports_ct_analysis
 
     @Property(bool, notify=changed)
     def enabled(self):
@@ -476,7 +476,7 @@ class MprVoiController(QObject):
                 self.cancel()
                 self._begin_refine(viewport, column, row)
             return
-        if (viewport.viewport_config.series_meta.modality.upper() == "MR"
+        if (not self.canDraw or viewport.viewport_config.series_meta.modality.upper() == "MR"
                 or not self._phase_ready or not self._enabled or viewport._plane_geometry is None or viewport._voi_volume is None
                 or getattr(viewport, "_voi_phase", self.phaseIndex) != self.phaseIndex):
             return
@@ -600,7 +600,7 @@ class MprVoiController(QObject):
                 depthAuto=True, normalSpacing=d["geometry"].navigation_spacing,
                 name=(_msg('text.0276') if kind == "segmentation" else "VOI") + f" {len(self.records)+1}",
                 color=self._next_color(), visible=True,
-                unit=meta.unit_id, unitLabel=meta.unit or ("HU" if viewport.viewport_config.series_meta.modality.upper() == "CT" else _msg('text.0568')),
+                unit=meta.unit_id, unitLabel=meta.unit or _msg('text.0568'),
                 unitOptions=[dict(id=o.unit_id, label=o.unit) for o in meta.unit_options if o.available],
                 pet=pet, threshold=2.5 if meta.is_suv else 300. if not pet else 0., percent=False,
                 depthMax=max(d["region"].size[2], float(np.linalg.norm(

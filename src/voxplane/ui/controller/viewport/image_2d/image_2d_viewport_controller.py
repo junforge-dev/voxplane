@@ -778,6 +778,10 @@ class Image2DViewportController(PaletteViewportController):
         phase = getattr(self, "_displayed_phase_identifier", None)
         if frame is not None and len(phases) > 1 and phase in phases:
             info.update(phaseNumber=phases.index(phase) + 1, phaseCount=len(phases))
+            for identifier, description in series.phase_descriptions:
+                if identifier == phase:
+                    info["seriesDescription"] = description.strip() or "--"
+                    break
         return info
 
     @Slot(result=bool)

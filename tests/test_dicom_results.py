@@ -54,6 +54,7 @@ def source(tmp_path):
             StudyDate="20260916",
             StudyTime="120000",
             Modality="CT",
+            ImageType=["ORIGINAL", "PRIMARY", "AXIAL"],
             SeriesNumber=1,
             InstanceNumber=k + 1,
             Rows=9,
@@ -637,3 +638,80 @@ def test_smooth_roi_sr_exports_boundary_not_control_polygon(source, tmp_path):
     actual = np.asarray(group.roi.GraphicData).reshape(-1,2)
     np.testing.assert_allclose(actual, expected, atol=1e-5)
     assert len(actual) > len(item.points)+1
+
+
+def _change_ct_unit(series, token, *, only=None):
+    paths = []
+    for k, instance in enumerate(series.instances):
+        paths.append(instance.path)
+        if only is None or k == only:
+            data = pydicom.dcmread(instance.path)
+            data.ImageType = ["DERIVED", "SECONDARY"]
+            data.RescaleType = token
+            data.save_as(instance.path, enforce_file_format=True)
+    return list(DicomFolderScanner().scan_files(paths, folder=paths[0].parent, can_publish=lambda:False))[-1]
+
+
+@pytest.mark.parametrize("scope", ["stack", "mpr", "segment"])
+def test_report_cannot_relabel_uncalibrated_sources_as_hu(source, tmp_path, scope):
+    series, volume = source
+    result = freehand(series, volume)
+    region = segmentation(series, volume)
+    # Same SOP and patient coordinates. The calibration alone changed.
+    new = _change_ct_unit(series, "US", only=1 if scope == "stack" else 0).series[0]
+    roi = replace(result, instances=new.instances, is_mpr=scope == "mpr")
+    mask = replace(region, instances=new.instances)
+    with pytest.raises(ValueError):
+        if scope == "segment":
+            write_results(tmp_path, segments=[mask])
+        else:
+            write_results(tmp_path, planar=[roi])
+    assert not list(tmp_path.glob("*voxplane-results-*"))
+    if scope == "segment":
+        # SEG alone carries no stale quantitative statistics.
+        root, count = write_results(tmp_path, segments=[mask], report=False)
+        assert count == 1 and (root / "SEG-001.dcm").exists()
+
+
+@pytest.mark.parametrize(("token", "unit", "scheme", "code"), [
+    ("US", "a.u.", "UCUM", "[arb'U]"), ("MGML", "mg/mL", "UCUM", "mg/ml"),
+    ("ED", "ED", "UCUM", "10*23/ml"), ("EDW", "EDW", "UCUM", "{ratio}"),
+    ("HU_MOD", "HU_MOD", "DCM", "129321"), ("Z_EFF", "Z_EFF", "DCM", "129320"),
+])
+def test_report_encodes_the_measured_ct_domain_without_rescaling_again(source, tmp_path, token, unit, scheme, code):
+    series, volume = source
+    roi = freehand(series, volume)
+    rescanned = _change_ct_unit(series, token).series[0]
+    measurement = replace(roi.measurement, metrics=replace(roi.measurement.metrics, unit=unit))
+    output, _ = write_results(tmp_path, planar=[replace(roi, measurement=measurement, instances=rescanned.instances)])
+    sr = hd.sr.srread(output / "SR-001.dcm")
+    mean = next(i for i in walk(sr) if i.get("ValueType") == "NUM"
+                and i.ConceptNameCodeSequence[0].CodeMeaning == "Mean")
+    numeric = mean.MeasuredValueSequence[0]
+    assert float(numeric.NumericValue) == measurement.metrics.mean
+    coded = numeric.MeasurementUnitsCodeSequence[0]
+    assert (coded.CodingSchemeDesignator, coded.CodeValue) == (scheme, code)
+
+
+def test_historical_roi_is_retained_but_not_export_ready_when_its_slice_loses_hu(source, tmp_path):
+    from voxplane.application.series_catalog import SeriesCatalog
+    from voxplane.ui.workspace_results import _Inventory
+
+    series, volume = source
+    roi = freehand(series, volume)
+    mid = roi.measurement.measurement_id
+    state = dict(measurements={mid: roi.measurement}, frames={mid: roi.frame})
+    uid = series.series_instance_uid
+    snapshot = dict(type="2d", series=[uid], edits=dict(views={"plane|stack": state}))
+    for index, expected in ((0, "ready"), (1, "stale")):
+        scan = _change_ct_unit(series, "US", only=index)
+        catalog = SeriesCatalog()
+        catalog.update(scan)
+        inventory = _Inventory(catalog)
+        inventory.collect(snapshot)
+        row, = inventory.rows
+        assert row["status"] == expected
+        assert row["unit"] == "HU" and row["mean"] == roi.measurement.metrics.mean
+        if expected == "ready":
+            # Other slices in the same stack do not own this measurement.
+            write_results(tmp_path, planar=[replace(roi, instances=scan.series[0].instances)])

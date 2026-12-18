@@ -40,6 +40,7 @@ def test_restores_older_measurements_qa_cpr_and_loads_settings(qt_app, tmp_path)
     assert report['settings']['updates']['enabled'] is False
     assert report['tabs'][0]['measurements'][0]['length_mm'] == 10
     assert report['tabs'][0]['qa']['water_ct_hu'] == 7
+    assert report['tabs'][0]['qa_historical'] and report['tabs'][0]['source_unit'] == 'a.u.'
     assert report['tabs'][1]['ready'] is True
 
 

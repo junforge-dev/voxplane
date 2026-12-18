@@ -96,3 +96,50 @@ def test_workspace_rejects_ambiguous_phase_manifest(tmp_path, bad):
         with pytest.raises(ValueError): read_document(path)
     finally:
         store.cleanup()
+
+
+def test_unconfirmed_time_needs_complete_verified_historical_phases(tmp_path):
+    """Opening a folder differs from reopening an exact saved partition."""
+    import numpy as np
+    import pydicom
+    import pytest
+    from voxplane.core.local_import import LocalImportStore
+    from voxplane.core.workspace_document import load_referenced_series, source_manifest
+    from voxplane.core.dicom_scanner import DicomFolderScanner
+    from voxplane.core.series_import import merge_import_snapshot
+    from voxplane.model import DicomPhaseRecord
+    from voxplane.core.volume_manager import VolumeManager
+
+    records = _cross_series_four_d(tmp_path / "source", source_keyword="AcquisitionTime",
+                                   source_values=("090000", "090100", "090200"))
+    files = [i.path for r in records for i in r.instances]
+    for path in files:
+        ds = pydicom.dcmread(path)
+        ds.SeriesDescription = "Routine"
+        ds.save_as(path, enforce_file_format=True)
+    fresh = list(DicomFolderScanner().scan_files(files, folder=tmp_path))[-1]
+    assert not any(s.supports_four_d for s in fresh.series)
+    saved = replace(fresh.series[0], phase_source_keyword="AcquisitionTime",
+                    phases=tuple(DicomPhaseRecord(i, s.instances) for i, s in zip((8, 4, 6), fresh.series)))
+    store = LocalImportStore()
+    path = tmp_path / "legacy.vxp"
+    manifest = source_manifest(saved, store, path)
+    document = {"series": [manifest]}
+    restored, missing = load_referenced_series(document, path, store)
+    assert not missing and len(restored.series) == 1
+    anchor = restored.series[0]
+    assert anchor.supports_four_d and anchor.phase_identifiers == (8, 4, 6)
+    for phase in saved.phases:
+        volume = VolumeManager().get_or_build(anchor, phase.phase_identifier)
+        expected = pydicom.dcmread(phase.instances[0].path).pixel_array
+        np.testing.assert_array_equal(volume.modality_pixels[0], expected)
+    merged = merge_import_snapshot(fresh, {anchor.series_instance_uid: anchor})
+    assert all(s.supports_four_d for s in merged.series)
+    a, b = [p["instances"] for p in manifest["phases"][:2]]
+    a[0], b[0] = b[0], a[0]
+    with pytest.raises(ValueError):
+        load_referenced_series(document, path, store)
+    a[0], b[0] = b[0], a[0]
+    manifest["instances"][0]["content_digest"] = "0" * 64
+    _, missing = load_referenced_series(document, path, store)
+    assert missing == [anchor.series_instance_uid]

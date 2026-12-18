@@ -1,6 +1,8 @@
 """Window limits reserve usable image space, including small-screen adaptation."""
+import os
+
 import pytest
-from PySide6.QtCore import QPointF, QRect
+from PySide6.QtCore import QEvent, QObject, QPointF, QRect
 from PySide6.QtGui import QGuiApplication, QWindow
 from PySide6.QtTest import QTest
 from shiboken6 import delete, isValid
@@ -28,6 +30,53 @@ def test_destroying_sized_windows_does_not_invalidate_shared_screens(qt_app):
         geometry.shutdown()
         delete(window)
         assert all(isValid(screen) and not screen.availableGeometry().isEmpty() for screen in screens)
+
+
+def test_screen_override_is_opt_in_and_falls_back_to_primary(qt_app, monkeypatch):
+    from voxplane.ui.window_geometry import requested_test_screen
+    monkeypatch.delenv("VOXPLANE_TEST_SCREEN", raising=False)
+    assert requested_test_screen() is None
+    monkeypatch.setenv("VOXPLANE_TEST_SCREEN", "nonexistent-test-monitor")
+    assert requested_test_screen() == QGuiApplication.primaryScreen()
+    for screen in QGuiApplication.screens():
+        if screen.name():
+            monkeypatch.setenv("VOXPLANE_TEST_SCREEN", screen.name())
+            assert requested_test_screen() == screen
+            window = QWindow()
+            geometry = WindowGeometry(window)
+            assert screen.availableGeometry().contains(window.geometry())
+            geometry.shutdown()
+            delete(window)
+
+
+@pytest.fixture
+def first_show_positions(qt_app):
+    class Recorder(QObject):
+        def eventFilter(self, window, event):
+            if event.type() == QEvent.Show and isinstance(window, QWindow):
+                positions.setdefault(window, window.geometry())
+            return False
+
+    positions = {}
+    recorder = Recorder()
+    qt_app.installEventFilter(recorder)
+    try:
+        yield positions
+    finally:
+        qt_app.removeEventFilter(recorder)
+
+
+@pytest.mark.skipif(not os.getenv("VOXPLANE_TEST_SCREEN"), reason="requires a test display request")
+def test_first_show_on_requested_screen(first_show_positions, sidebar_scene):
+    from voxplane.ui.window_geometry import requested_test_screen
+    window, app, records, _ = sidebar_scene
+    tab, _ = open_scene(app, records)
+    # A detached window normally needs another tab to remain in the main window.
+    app.workspaceController.createTab(records[1].series_instance_uid, 'Synthetic CT', '2d')
+    wait_until(lambda: app.workspaceController.activeLoadState.status == 'ready')
+    _, other = detached(app, tab)
+    for candidate in (window, other):
+        assert requested_test_screen().availableGeometry().contains(first_show_positions[candidate])
 
 
 def assert_reading_area(window):

@@ -49,12 +49,19 @@ class CprRenderOutput:
     preview: bool
     cache: CprCurveCache | None
     source_fingerprint: str
+    legacy_fingerprint: str = ""
 
 
 def compute_cpr(request: CprRenderInput) -> CprRenderOutput:
     check_render_cancelled()
     volume, references = request.volume, []
     fingerprint = request.source_fingerprint or volume_content_fingerprint(volume)
+    # Older workspaces assumed HU for untyped Classic CT. Check their exact
+    # content digest once on the worker without altering live calibration.
+    legacy = ""
+    if not request.source_fingerprint and volume.pixel_value_meta.ct_unit_basis == "missing":
+        historical = replace(volume.pixel_value_meta, unit="HU")
+        legacy = volume_content_fingerprint(replace(volume, pixel_value_meta=historical))
     centers = request.reference_centers or (volume.geometry.center_patient,) * 2
     mpr = MprReslicer(max_output_dimension=512 if request.preview else 1024)
     for plane, position in zip(request.reference_planes, centers):
@@ -82,7 +89,7 @@ def compute_cpr(request: CprRenderInput) -> CprRenderOutput:
         section = replace(section, source_fingerprint=fingerprint)
         cache = CprCurveCache(volume, request.path, curve)
     check_render_cancelled()
-    return CprRenderOutput(request.generation, tuple(references), curve, section, request.preview, cache, fingerprint)
+    return CprRenderOutput(request.generation, tuple(references), curve, section, request.preview, cache, fingerprint, legacy)
 
 
 _pool = None

@@ -187,7 +187,12 @@ class VolumeViewportController(ViewportController):
 
     @Property(bool, constant=True)
     def supportsCtWindow(self):
-        return self.viewport_config.series_meta.modality.strip().upper() == "CT"
+        return (self.viewport_config.series_meta.modality.strip().upper() == "CT"
+                and self.viewport_config.series_meta.supports_ct_analysis)
+
+    @Property(bool, constant=True)
+    def supportsGrayscaleWindow(self):
+        return self.viewport_config.series_meta.modality.upper() in ("CT", "MR")
 
     @Property(bool, constant=True)
     def isMrViewport(self):
@@ -227,7 +232,7 @@ class VolumeViewportController(ViewportController):
 
     @Slot(float, float)
     def applyWindowPreset(self, center, width):
-        if (self._disposed or self._load_state != "ready" or not (self.supportsCtWindow or self.isMrViewport)
+        if (self._disposed or self._load_state != "ready" or not self.supportsGrayscaleWindow
                 or not np.isfinite([center, width]).all() or width < self.minimumWindowWidth):
             return
         from voxplane.model import WindowLevel
@@ -244,7 +249,7 @@ class VolumeViewportController(ViewportController):
 
     @Property(bool, notify=loadStateChanged)
     def bedRemovalAvailable(self):
-        return self._load_state == "ready" and self.viewport_config.series_meta.modality.strip().upper() == "CT"
+        return self._load_state == "ready" and self.supportsCtWindow
 
     @Property(bool, notify=editStateChanged)
     def editBusy(self):
@@ -370,6 +375,8 @@ class VolumeViewportController(ViewportController):
         ))
 
     def _set_display_state(self, state):
+        if self.viewport_config.series_meta.scalar_ct and VOLUME_PRESET_BY_ID[state.preset_id].ct_only:
+            state = self._default_display() if self.volume is not None else VolumeDisplayState()
         if state != self.display_state:
             self.display_state = state
             self.displayStateChanged.emit()

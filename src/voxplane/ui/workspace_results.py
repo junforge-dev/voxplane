@@ -129,6 +129,19 @@ def _ai_reviews(groups, records):
                     yield task, run, index, lesion, mask_id
 
 
+def _historical_hu_is_stale(row, series):
+    """Keep legacy values inspectable without exporting them as current HU."""
+    if (row["status"] != "ready" or row["unit"] != "HU" or not series
+            or series.modality.upper() != "CT"):
+        return False
+    if row["view"] == "stack":
+        index = row["slice"] - 1
+        return not (0 <= index < len(series.instances) and series.instances[index].ct_hu_pixels)
+    phase = row["_phase_identifier"]
+    group = series.phase_by_identifier(phase) if phase is not None else series
+    return not group or not group.instances or not all(i.ct_hu_supported for i in group.instances)
+
+
 class _Inventory:
     def __init__(self, catalog):
         self.catalog = catalog
@@ -245,6 +258,8 @@ class _Inventory:
                            name=record.get("name", ""), _mask_id=key, _record=record,
                            _volume_fingerprint=summary.get("fingerprint", ""), _mask_source=source,
                            view="3D", algorithm="VoxPlane", version=version, mask_revision=digest, **metrics)
+            if _historical_hu_is_stale(row, self.catalog.get_series(record["series"])):
+                row["status"] = "stale"
             masks[key] = row
         for group in groups.values():
             for mask_id, report in group.get("radiomics", {}).items():
@@ -319,6 +334,8 @@ class _Inventory:
             for field in ("width_mm", "height_mm", "area_mm2", "perimeter_mm", "pixel_count", "mean",
                           "std", "minimum", "maximum", "unit"):
                 row[field] = getattr(item.metrics, field)
+            if _historical_hu_is_stale(row, series):
+                row["status"] = "stale"
             value = row["area_mm2"]
         elif kind == "angle":
             row["angle_deg"] = value = item.angle

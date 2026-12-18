@@ -120,7 +120,7 @@ def test_fractional_phase_insert_keeps_existing_explicit_integer_ids(tmp_path):
     for record, suffix in zip(records, ('0', '0.5', '2')):
         for instance in record.instances:
             ds = pydicom.dcmread(instance.path)
-            ds.SeriesDescription = 'Mixed_ph' + suffix
+            ds.SeriesDescription = 'Mixed_ph' + suffix + '%'
             ds.save_as(instance.path, enforce_file_format=True)
     initial = scan_records(tmp_path, [records[0], records[2]])
     catalog = {r.series_instance_uid: r for r in initial.series}

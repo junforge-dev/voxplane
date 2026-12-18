@@ -17,7 +17,10 @@ METRICS = ("length_mm", "angle_deg", "width_mm", "height_mm", "area_mm2", "perim
 COLUMNS = ("schema", "study", "series", "result_id", "revision", "type", "view", "slice",
            "frame", "phase", "algorithm", "version", "region_id", "mask_revision",
            "review", "unit", *METRICS)
-UNITS = {"HU", "SUV", "SUVbw", "SUVlbm", "SUVbsa", "Bq/ml", "Bq/mL", "kBq/ml", "kBq/mL",
+# Retain the multiplier of material maps. Never pass arbitrary DICOM text to CSV.
+UNITS = {"HU", "HU_MOD", "mg/mL", "mg/ml", "mg/cm3", "ml/100ml/s", "Z_EFF", "ED", "EDW",
+         "10^-2MGML", "10^-2 Z_EFF", "10^-2ED", "10^-3EDW", "10^-1 PCT",
+         "10*23/ml", "{ratio}", "[hnsf'U]", "[arb'U]", "SUV", "SUVbw", "SUVlbm", "SUVbsa", "Bq/ml", "Bq/mL", "kBq/ml", "kBq/mL",
          "BQML", "CNTS", "counts", "%", "mm", "ms", "s", "1/s", "mm²/s", "Source", "a.u.", "AU"}
 VIEWS = {"stack", "axial", "coronal", "sagittal", "fusion", "mip", "ct", "pet", "3D"}
 

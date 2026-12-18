@@ -58,11 +58,22 @@ def _tab_state(tab):
         raise ValueError(f'Unsupported diagnostic tab type: {kind}')
     view = tab.activeViewport
     qa = view.qaController.currentResult
+    historical = False
+    # The old synthetic workspace predates mandatory HU eligibility checks.
+    # Verify preservation separately from availability for live measurements.
+    if (not view.qaController.available and not qa
+            and view._frame_meta.pixel_value_meta.ct_unit_basis == "missing"):
+        from dataclasses import asdict
+        records = view.qaController.persistent_state()["records"]
+        if len(records) == 1:
+            qa = asdict(records[0]["result"])
+            historical = True
     return dict(type=kind, ready=view.loadState == 'ready' and bool(view.imageSource),
                 center_hu=float(view._modality_pixel[view._modality_pixel.shape[0]//2, view._modality_pixel.shape[1]//2]),
                 image_shape=list(view._modality_pixel.shape),
                 view={key: getattr(view._state, key) for key in ('zoom', 'pan_x', 'rotation_degrees')},
                 measurements=[dict(length_mm=item.length_mm) for item in view._measure_controller._measurements.values()],
+                qa_historical=historical, source_unit=view._frame_meta.pixel_value_meta.unit,
                 qa=dict(water_ct_hu=qa.get('water_ct_hu'), noise_hu=qa.get('noise_hu'),
                         roi_count=len(qa.get('rois', [])), roi_diameter_mm=view.qaController.roiDiameterMm,
                         edge_clearance_mm=view.qaController.edgeClearanceMm))

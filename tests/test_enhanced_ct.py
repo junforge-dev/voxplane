@@ -77,6 +77,14 @@ def test_enhanced_ct_pixels_windows_geometry_and_volumes(tmp_path, storage, comp
         d.compress(RLELossless, generate_instance_uid=False)
     path, snapshot = save_and_scan(tmp_path, d)
     assert snapshot.dicom_file_count == 1 and len(snapshot.series) == 2
+    for record in snapshot.series:
+        assert record.supports_four_d and record.phase_identifiers == (1, 2)
+        assert record.initial_phase_identifier == record.instances[0].phase_value("TemporalPositionIndex")
+        for phase in record.phases:
+            actual = VolumeManager().get_or_build(record, phase.phase_identifier).modality_pixels
+            for z, instance in enumerate(phase.instances):
+                f = instance.frame_index
+                np.testing.assert_allclose(actual[z], raw[f]*(.5+f/4)-1024+f)
     loader = DicomLoader()
     identities = []
     for series in snapshot.series:
@@ -141,6 +149,11 @@ def test_enhanced_ct_uses_normalized_frame_calibration_and_eligibility(tmp_path,
     elif bad_attribute == "zero-slope":
         bad_group.PixelValueTransformationSequence[0].RescaleSlope = 0
     else:
+        from copy import deepcopy
+        shared = d.SharedFunctionalGroupsSequence[0]
+        for group in d.PerFrameFunctionalGroupsSequence:
+            group.CTImageFrameTypeSequence = deepcopy(shared.CTImageFrameTypeSequence)
+        del shared.CTImageFrameTypeSequence
         bad_group.CTImageFrameTypeSequence = [item(FrameType=["ORIGINAL", "PRIMARY", "SCOUT", "NONE"])]
     path, snapshot = save_and_scan(tmp_path, d)
     assert len(snapshot.series) == (3 if bad_attribute == "projection" else 2)
@@ -165,6 +178,8 @@ def test_enhanced_ct_uses_normalized_frame_calibration_and_eligibility(tmp_path,
 @pytest.mark.parametrize('kind', ['unknown-dimension', 'kernel', 'stack'])
 def test_nonspatial_dimensions_never_become_slices(tmp_path, kind):
     d = enhanced_ct_dataset()
+    if kind == 'kernel':
+        del d.SharedFunctionalGroupsSequence[0].CTReconstructionSequence
     for f, group in enumerate(d.PerFrameFunctionalGroupsSequence):
         content = group.FrameContentSequence[0]
         content.TemporalPositionIndex = 1
@@ -294,3 +309,117 @@ def test_unsupported_ct_cannot_enter_compare(qt_app, tmp_path):
         assert app.workspaceController.activeTab is not None
     finally:
         app.shutdown()
+
+
+@pytest.mark.parametrize("token, expected", [
+    ("MGML", "mg/mL"), ("PCT", "%"), ("HU_MOD", "HU_MOD"), ("10^-2MGML", "10^-2MGML"),
+    ("EDW", "EDW"), ("Z_EFF", "Z_EFF"), ("US", "a.u."),
+])
+def test_ct_source_to_research_csv_retains_value_and_unit(tmp_path, token, expected):
+    import csv
+    from io import StringIO
+    from voxplane.qt_export.workspace_results import research_csv
+
+    d = enhanced_ct_dataset()
+    for f in d.PerFrameFunctionalGroupsSequence:
+        p = f.PixelValueTransformationSequence[0]
+        p.RescaleType, p.RescaleSlope, p.RescaleIntercept = token, .25, 3
+    d.SharedFunctionalGroupsSequence[0].CTImageFrameTypeSequence[0].FrameType = [
+        "DERIVED", "PRIMARY", "AXIAL", "NONE"]
+    path, _ = save_and_scan(tmp_path, d)
+    loader = DicomLoader()
+    meta, pixels = loader.read_frame(path, 0)
+    result = loader.load_dataset(meta, None, False, modality_pixels=pixels)
+    mean = float(result.modality_pixel.mean())
+    row = dict(type="roi", status="ready", features={}, feature_units={}, _mask_id="",
+               study="S", series="A", result_id="R", revision=1, view="stack",
+               slice=0, phase=1, version="1", unit=result.pixel_value_meta.unit, mean=mean)
+    exported = next(csv.DictReader(StringIO(research_csv([row]).decode("utf-8-sig"))))
+    assert float(exported["mean"]) == 31.5 * .25 + 3
+    assert exported["unit"] == result.pixel_value_meta.unit == expected
+    assert result.pixel_value_meta.source_unit == token
+
+
+@pytest.mark.parametrize("problem", ["stale", "wrong_group", "overflow", "two_functions"])
+def test_invalid_or_misplaced_ct_mapping_cannot_replace_declared_values(tmp_path, problem):
+    d = enhanced_ct_dataset()
+    for f in d.PerFrameFunctionalGroupsSequence:
+        p = f.PixelValueTransformationSequence[0]
+        p.RescaleType = "US"
+        mapping = item(RealWorldValueFirstValueMapped=0, RealWorldValueLastValueMapped=63,
+                       RealWorldValueSlope=2., RealWorldValueIntercept=1.,
+                       MeasurementUnitsCodeSequence=[item(CodeValue="mg/mL", CodingSchemeDesignator="UCUM",
+                                                          CodeMeaning="Concentration")])
+        if problem == "stale":
+            d.RealWorldValueMappingSequence = [mapping]
+        elif problem == "wrong_group":
+            f.PlanePositionSequence[0].RealWorldValueMappingSequence = [mapping]
+        else:
+            if problem == "overflow":
+                mapping.RealWorldValueSlope = 1e40
+            else:
+                mapping.RealWorldValueLUTData = list(range(64))
+            f.RealWorldValueMappingSequence = [mapping]
+    path, _ = save_and_scan(tmp_path, d)
+    loader = DicomLoader()
+    header, values = loader.read_frame(path, 0)
+    with np.errstate(over="raise", invalid="raise"):
+        frame = loader.load_dataset(header, None, False, modality_pixels=values)
+    assert frame.pixel_value_meta.unit == "a.u."
+    if problem in ("overflow", "two_functions"):
+        assert frame.pixel_value_meta.warning
+    np.testing.assert_array_equal(frame.modality_pixel, np.arange(64).reshape(8, 8) * .5 - 1024)
+
+
+def test_non_hu_cursor_preserves_small_signed_nonzero_measurements():
+    from types import SimpleNamespace
+    from voxplane.model import PixelValueMeta
+    from voxplane.ui.controller.viewport.controller.cursor_controller import CursorController
+    controller = CursorController(SimpleNamespace(
+        series_meta=SimpleNamespace(modality="CT", supports_ct_analysis=False)))
+    controller.set_pixel_value_meta(PixelValueMeta(unit="mg/mL"))
+    for value in (.03671, -.00205, .000000125, 2.3456):
+        controller.updatePosition(0, 0, value)
+        assert float(controller.cursorInfo["value"]) == pytest.approx(value, rel=1e-5)
+        assert controller.cursorInfo["unit"] == "mg/mL"
+
+
+@pytest.mark.parametrize("different", [True, False])
+def test_enhanced_energy_never_disappears_in_frame_flattening(tmp_path, different):
+    d = enhanced_ct_dataset()
+    d.MultienergyCTAcquisition = "YES"
+    group = d.SharedFunctionalGroupsSequence[0]
+    group.CTImageFrameTypeSequence[0].FrameType = ["DERIVED", "PRIMARY", "VOLUME", "NONE", "VMI"]
+    for f in d.PerFrameFunctionalGroupsSequence:
+        time = f.FrameContentSequence[0].TemporalPositionIndex
+        kev = (time if different else 1) * 40.
+        f.MultienergyCTCharacteristicsSequence = [item(MonoenergeticEnergyEquivalent=kev)]
+    _, snapshot = save_and_scan(tmp_path, d)
+    assert len(snapshot.series) == 2
+    for record in snapshot.series:
+        assert record.supports_four_d is (not different)
+        assert not ct_view_error(record, "2d") and not ct_view_error(record, "mpr")
+        volume = VolumeManager().get_or_build(record)
+        assert volume.pixel_value_meta.unit == "HU"
+
+
+def test_independent_ct_measurement_survives_invalid_display_transform(tmp_path):
+    d = enhanced_ct_dataset()
+    for f in d.PerFrameFunctionalGroupsSequence:
+        del f.PixelValueTransformationSequence[0].RescaleSlope
+        f.RealWorldValueMappingSequence = [item(
+            RealWorldValueSlope=.5, RealWorldValueIntercept=-20,
+            RealWorldValueFirstValueMapped=0, RealWorldValueLastValueMapped=63,
+            MeasurementUnitsCodeSequence=[item(CodeValue="mg/mL", CodingSchemeDesignator="UCUM",
+                                              CodeMeaning="Concentration")])]
+    d.PixelPaddingValue = 1
+    path, scan = save_and_scan(tmp_path, d)
+    loader = DicomLoader()
+    header, pixels = loader.read_frame(path, 0)
+    result = loader.load_dataset(header, None, False, modality_pixels=pixels)
+    expected = np.arange(64, dtype=np.float32).reshape(8, 8)
+    expected[0, 1] = np.nan
+    np.testing.assert_equal(result.window_pixels, expected)
+    np.testing.assert_equal(result.modality_pixel, expected * .5 - 20)
+    assert result.pixel_value_meta.unit == "mg/mL" and result.pixel_value_meta.ct_unit_basis == "rwvm"
+    assert all(ct_view_error(s, "mpr") for s in scan.series)

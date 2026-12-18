@@ -56,6 +56,7 @@ def make_water_series(folder):
         ds.BitsAllocated, ds.BitsStored, ds.HighBit = 16, 16, 15
         ds.SamplesPerPixel, ds.PixelRepresentation = 1, 1
         ds.PhotometricInterpretation = "MONOCHROME2"
+        ds.ImageType = ["ORIGINAL", "PRIMARY", "AXIAL"]
         ds.RescaleIntercept, ds.RescaleSlope = -1024, 2
         ds.WindowCenter, ds.WindowWidth = 0, 100
         ds.PixelData = stored.tobytes()

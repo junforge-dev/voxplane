@@ -186,6 +186,10 @@ class OverlayPresenter:
                 else ""
             ),
             "derivedMapping": derived,
+            # A mixed stack has no single scalar domain. Describe the
+            # rendered frame, including after a custom range is selected.
+            "ctUnitUnknown": bool(is_ct and value_meta and value_meta.unit == "a.u."
+                                  and value_meta.ct_unit_basis in ("unspecified", "missing")),
             "mappingMode": "custom" if custom else "source",
             "mappingLower": _display_number(bounds[0], 3) if bounds else "",
             "mappingUpper": _display_number(bounds[1], 3) if bounds else "",

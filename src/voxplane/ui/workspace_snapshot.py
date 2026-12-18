@@ -98,7 +98,7 @@ def apply_edits(tab, state, *, restore_qa=True, previous_signature=None):
             view._cancel_edit()
             view._clear_crop_selection()
             view.crop_mask, view._bed_mask = record.get("crop"), record.get("bed")
-            view._bed_enabled = bool(record.get("bedEnabled", False))
+            view._bed_enabled = bool(record.get("bedEnabled", False)) and view.bedRemovalAvailable
             view._update_mask()
     voi = getattr(tab, "_voi_controller", None)
     if voi is not None:

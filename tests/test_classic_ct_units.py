@@ -40,7 +40,7 @@ def ct_stack(root, image_type, rescale_type, multi_energy=None, storage=CTImageS
 @pytest.mark.parametrize('image_type,source,energy,storage,expected', [
     (r'ORIGINAL\PRIMARY\AXIAL', None, None, CTImageStorage, 'HU'),
     (r'DERIVED\PRIMARY\AXIAL', 'HU', 'YES', CTImageStorage, 'HU'),
-    (None, None, None, CTImageStorage, 'HU'),  # Legacy workspace source
+    (None, None, None, CTImageStorage, 'a.u.'),  # Unverified legacy source
     (r'DERIVED\SECONDARY\AXIAL', 'HU', None, CTImageStorage, 'HU'),
     (r'DERIVED\SECONDARY\AXIAL', 'MGML', None, CTImageStorage, 'mg/mL'),
     (r'DERIVED\SECONDARY\AXIAL', None, None, CTImageStorage, 'a.u.'),
@@ -57,8 +57,10 @@ def test_classic_ct_stack_units(tmp_path, image_type, source, energy, storage, e
     hu = expected == 'HU'
     assert catalog.get_series_display_meta(series.series_instance_uid).supports_ct_analysis == hu
     assert not ct_view_error(series, '2d')
-    for view in ('mpr', 'cpr', '3d', '4d', 'comparempr', 'petctfusion'):
-        assert bool(ct_view_error(series, view)) == (not hu)
+    scalar = hu or image_type is None
+    assert bool(ct_view_error(series, 'petctfusion')) == (not hu)
+    for view in ('mpr', 'cpr', '3d', '4d', 'comparempr'):
+        assert bool(ct_view_error(series, view)) == (not scalar)
 
     ds = pydicom.dcmread(series.first_file)
     loaded = DicomLoader().load_dataset(ds, None, False)
@@ -66,8 +68,8 @@ def test_classic_ct_stack_units(tmp_path, image_type, source, energy, storage, e
     if source:
         assert loaded.pixel_value_meta.source_unit == source
     np.testing.assert_equal(loaded.modality_pixel, ds.pixel_array.astype(float) * 2 - 3)
-    if hu:
-        assert VolumeManager().get_or_build(series).pixel_value_meta.unit == 'HU'
+    if scalar:
+        assert VolumeManager().get_or_build(series).pixel_value_meta.unit == expected
     else:
         with pytest.raises(VolumeBuildError):
             VolumeManager().get_or_build(series)
@@ -218,3 +220,173 @@ def test_non_hu_phase_blocks_four_d_without_disabling_the_hu_stack(tmp_path):
     catalog.update(snapshot)
     hu = catalog.get_series_display_meta(records[0].series_instance_uid)
     assert hu.supports_ct_analysis and not hu.supports_four_d
+
+
+def test_unspecified_ct_without_voi_uses_volume_distribution(tmp_path):
+    snapshot = ct_stack(tmp_path, r"DERIVED\SECONDARY", "US")
+    paths = [i.path for i in snapshot.series[0].instances]
+    for index, path in enumerate(paths):
+        ds = pydicom.dcmread(path)
+        for key in ("WindowCenter", "WindowWidth"):
+            if key in ds:
+                delattr(ds, key)
+        ds.PixelData = np.full_like(ds.pixel_array, 100 * index).tobytes()
+        ds.save_as(path, enforce_file_format=True)
+    series = list(DicomFolderScanner().scan_files(paths, folder=tmp_path))[-1].series[0]
+    assert not series.supports_four_d and not ct_view_error(series, "mpr")
+    volume = VolumeManager().get_or_build(series)
+    low, high = np.nanpercentile(volume.modality_pixels, [1, 99])
+    assert high > low
+    assert volume.default_window.center == pytest.approx((low + high) / 2)
+    assert volume.default_window.width == pytest.approx(high - low)
+    assert volume.pixel_value_meta.unit == "a.u."
+
+
+def test_unspecified_ct_qml_window_phase_and_volume(scene, tmp_path):
+    """A displayable CT cycle must never acquire HU capabilities through MPR or 3D."""
+    from test_four_d import _cross_series_four_d
+    window, app, warnings = scene
+    folder = tmp_path / 'cycle'
+    records = _cross_series_four_d(folder, phase_count=4, description_base="Breathing")
+    paths = [i.path for record in records for i in record.instances]
+    for path in paths:
+        ds = pydicom.dcmread(path)
+        ds.ImageType, ds.RescaleType = ["DERIVED", "SECONDARY"], "US"
+        ds.WindowCenter, ds.WindowWidth = 31, 55
+        ds.save_as(path, enforce_file_format=True)
+    snapshot = list(DicomFolderScanner().scan_files(paths, folder=folder))[-1]
+    selected = snapshot.series[1]
+    uid = selected.series_instance_uid
+    app.panelController.acceptPacsImport(snapshot)
+    ws = app.workspaceController
+    wait_until(lambda: ws.activeLoadState.status == 'ready')
+    ws.createTab(uid, "Cycle", "2d")
+    wait_until(lambda: ws.activeLoadState.status == 'ready')
+    view = ws.activeViewport
+    assert view.supportsGrayscaleWindow and not view.supportsCtWindow
+    assert view.displayMappingEditor == "window" and not view.windowPresets
+    assert (view.windowCenter, view.windowWidth) == (31, 55)
+    assert not view.qaController.available
+    wait_until(lambda: any('单位未指定' in str(node.property('text'))
+                           for node in descendants(window.contentItem())
+                           if node.objectName() == 'cornerInformationLine' and node.isVisible()))
+    assert app.panelController.canOpenSeriesView(uid, '4d')
+    ws.createTab(uid, 'Cycle', '4d')
+    wait_until(lambda: ws.activeTabType == '4d' and ws.activeLoadState.status == 'ready')
+    tab = ws.activeTab
+    assert tab.currentPhaseIndex == 1 and not tab.voiController.canDraw
+    plane = tab.activeViewport
+    assert plane.overlayInfo["seriesDescription"] == "Breathing_ph1"
+    plane.applyWindowPreset(15, 80)
+    wait_until(lambda: plane.windowWidth == 80)
+    tab.setPhaseIndex(3)
+    # A pending request does not change the identity of pixels on screen.
+    assert plane.overlayInfo["seriesDescription"] == "Breathing_ph1"
+    wait_until(lambda: tab.currentPhaseIndex == 3 and not plane.render_pending)
+    assert plane.overlayInfo["phaseNumber"] == 4 and plane.overlayInfo["seriesDescription"] == "Breathing_ph3"
+    wait_until(lambda: sum("Breathing_ph3" in str(node.property("text"))
+                           for node in descendants(window.contentItem())
+                           if node.objectName() == "cornerInformationLine" and node.isVisible()) >= 3)
+    assert (plane.windowCenter, plane.windowWidth) == (15, 80)
+    assert plane._frame_meta.pixel_value_meta.unit == 'a.u.'
+    np.testing.assert_allclose(plane._modality_pixel[np.isfinite(plane._modality_pixel)], 40)
+    tab.mprLayout.setLayout('quad')
+    volume = tab.mprLayout.volumeViewport
+    wait_until(lambda: volume.volume is not None)
+    assert volume.currentPresetId == 'general'
+    assert not volume.bedRemovalAvailable and not volume.supportsCtWindow
+    volume.applyVolumePreset('cardiac')
+    assert volume.currentPresetId == 'general'
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("unit", ["mg/mL", "HU_MOD", "ml/100ml/s", "a.u.", "HU"])
+def test_research_result_keeps_ct_unit(unit):
+    import csv
+    from io import StringIO
+    from voxplane.qt_export.workspace_results import research_csv
+    row = dict(type="roi", status="ready", features={}, feature_units={}, _mask_id="",
+               study="S", series="A", result_id="R", revision=1, view="stack",
+               slice=1, phase=0, version="1", unit=unit, mean=3.5)
+    exported = next(csv.DictReader(StringIO(research_csv([row]).decode("utf-8-sig"))))
+    assert exported["unit"] == unit and float(exported["mean"]) == 3.5
+
+
+def test_mixed_ct_keeps_each_visible_slice_unit_and_warning(scene, tmp_path):
+    window, app, warnings = scene
+    original = ct_stack(tmp_path, r"DERIVED\SECONDARY\AXIAL", "HU").series[0]
+    paths = [i.path for i in original.instances]
+    for path, token in zip(paths, ("HU", "US", "MGML"), strict=True):
+        d = pydicom.dcmread(path)
+        d.RescaleType = token
+        d.save_as(path, enforce_file_format=True)
+    snapshot = list(DicomFolderScanner().scan_files(paths, folder=tmp_path))[-1]
+    uid = snapshot.series[0].series_instance_uid
+    app.panelController.acceptPacsImport(snapshot)
+    ws = app.workspaceController
+    wait_until(lambda: ws.activeLoadState.status == "ready" and ws.activeViewport is not None)
+    view = ws.activeViewport
+    assert not view.qaController.available and not view.windowPresets
+    assert app.panelController.seriesViewError(uid, "mpr")
+    assert app.panelController.seriesViewError(uid, "fusion")
+
+    def lines():
+        return " ".join(str(node.property("text")) for node in descendants(window.contentItem())
+                        if node.objectName() == "cornerInformationLine" and node.isVisible())
+
+    for idx in (0, 1, 2, 1, 0):
+        expected = ("HU", "a.u.", "mg/mL")[idx]
+        view.setSliceIndex(idx)
+        wait_until(lambda: view._frame_meta.slice_index == idx and not view.render_pending)
+        view.updateCursorPosition(64, 64, 64, 64, 64, 64, True, 1, 1)
+        assert view.cursorController.cursorInfo["unit"] == expected
+        assert view._frame_meta.pixel_value_meta.unit == expected
+        wait_until(lambda: expected in lines())
+        assert ("单位未指定" in lines()) == (idx == 1), lines()
+        assert view.displayMapping["mode"] != "custom"
+        if idx == 1:
+            view.setDisplayMappingMode("custom")
+            view.setDisplayRange(-12., 400.)
+            wait_until(lambda: view.displayMapping["mode"] == "custom" and not view.render_pending)
+            assert view.displayMapping["upper"] == 400
+            assert "单位未指定" in lines()
+    assert not warnings
+
+
+def test_material_ct_uses_mapped_samples_for_cursor_but_rescaled_pixels_for_voi(scene, tmp_path):
+    from voxplane.qt_export.export_images import frame_image
+
+    window, app, warnings = scene
+    stack = ct_stack(tmp_path, r"DERIVED\SECONDARY\AXIAL", "US", "YES").series[0]
+    paths = [i.path for i in stack.instances]
+    for path in paths:
+        data = pydicom.dcmread(path)
+        code = Dataset()
+        code.CodeValue, code.CodingSchemeDesignator, code.CodeMeaning = "mg/mL", "UCUM", "Concentration"
+        entry = Dataset()
+        entry.MeasurementUnitsCodeSequence = [code]
+        entry.RealWorldValueSlope, entry.RealWorldValueIntercept = .005, .001
+        entry.RealWorldValueFirstValueMapped = int(data.pixel_array.min())
+        entry.RealWorldValueLastValueMapped = int(data.pixel_array.max())
+        expected = frame_image(data.pixel_array, data)
+        data.RealWorldValueMappingSequence = [entry]
+        data.save_as(path, enforce_file_format=True)
+        assert frame_image(data.pixel_array, data) == expected
+    snapshot = list(DicomFolderScanner().scan_files(paths, folder=tmp_path))[-1]
+    app.panelController.acceptPacsImport(snapshot)
+    ws = app.workspaceController
+    wait_until(lambda: ws.activeViewport is not None and bool(ws.activeViewport.imageSource))
+    view = ws.activeViewport
+    assert not view.qaController.available and not view.supportsCtWindow
+    assert app.panelController.seriesViewError(stack.series_instance_uid, "mpr")
+    view.updateCursorPosition(64, 64, 64, 64, 64, 64, True, 1, 1)
+    cursor = view.cursorController.cursorInfo
+    # Stored 7 -> display 2 * 7 - 3 = 11, measured 7 * .005 + .001 = .036 mg/mL.
+    assert cursor["unit"] == "mg/mL" and float(cursor["value"]) == pytest.approx(.036)
+    source = pydicom.dcmread(paths[view._frame_meta.slice_index]).pixel_array.astype(float)
+    np.testing.assert_equal(view._frame_meta.window_pixels, source * 2 - 3)
+    np.testing.assert_allclose(view._modality_pixel, source * .005 + .001, rtol=1e-6)
+    wait_until(lambda: any("0.036 mg/mL" in str(item.property("text"))
+                           for item in descendants(window.contentItem())
+                           if item.objectName() == "cornerInformationLine" and item.isVisible()))
+    assert not warnings

@@ -184,3 +184,31 @@ def test_stack_and_cached_montage_combine_manual_and_source_polarity(tmp_path, m
             combined = manual ^ (photometric == "MONOCHROME1")
             expected = [0, 191, 106, 21, 0] if combined else [0, 63, 148, 233, 255]
             assert result.image[0].tolist() == expected
+
+
+@pytest.mark.parametrize("slope", [.005, -.005])
+def test_subunit_ct_png_and_thumbnail_preserve_display_range(tmp_path, slope):
+    from voxplane.core.series_thumbnail import read_series_thumbnail
+    from voxplane.core.series_export import ExportRequest, export_series
+    from PySide6.QtGui import QImage
+    d = make_dicom(tmp_path / "map.dcm")
+    d.Modality = "CT"
+    d.NumberOfFrames = 1
+    d.RescaleType = "US"
+    d.ImageType = ["DERIVED", "SECONDARY", "AXIAL"]
+    d.RescaleSlope, d.RescaleIntercept = slope, 0
+    del d.WindowCenter, d.WindowWidth
+    stored = np.tile(np.repeat(np.arange(12, dtype="<u2"), 4), (32, 1))
+    d.Rows, d.Columns = stored.shape
+    d.PixelData = stored.tobytes()
+    path = tmp_path / "map.dcm"
+    d.save_as(path, enforce_file_format=True)
+    result = export_series(ExportRequest((path,), tmp_path / "out", "png", True))
+    png = QImage(str(next(result.directory.glob("*.png"))))
+    thumb = read_series_thumbnail(path)
+    viewer = DicomLoader().load_dataset(d, None, False)
+    assert np.ptp(viewer.image) == 255
+    for image in (png, thumb):
+        for x in range(12):
+            red = image.pixelColor(int((x+.5) * image.width() / 12), image.height() // 2).red()
+            assert red == int(viewer.image[16, 4*x+2])

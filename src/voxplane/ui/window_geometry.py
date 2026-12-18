@@ -1,7 +1,17 @@
 """Keep logical window sizes inside the current screen's usable desktop."""
+import os
+
 from PySide6.QtCore import QEvent, QObject, QPoint, QSize, QTimer
 from PySide6.QtGui import QGuiApplication, QWindow
 from shiboken6 import isValid
+
+
+def requested_test_screen():
+    name = os.environ.get("VOXPLANE_TEST_SCREEN")
+    if not name:
+        return None
+    return next((screen for screen in QGuiApplication.screens() if screen.name() == name),
+                QGuiApplication.primaryScreen())
 
 
 class WindowGeometry(QObject):
@@ -19,7 +29,10 @@ class WindowGeometry(QObject):
         # PySide 6.11 can incorrectly parent a QWindow.screen() wrapper to the
         # window, invalidating the shared screen on window destruction. Obtain
         # the screen through the application; screenChanged supplies later moves.
-        self._screen_changed(QGuiApplication.screenAt(window.position()) or QGuiApplication.primaryScreen())
+        target = requested_test_screen()
+        if target is not None:
+            window.setScreen(target)
+        self._screen_changed(target or QGuiApplication.screenAt(window.position()) or QGuiApplication.primaryScreen())
         self.initialize()
         # X11 window managers can supply decorations only after mapping.
         # Refit once when they arrive, then leave manual placement alone.

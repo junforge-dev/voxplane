@@ -188,7 +188,7 @@ def generate(root, case):
         arrays['display0']=arrays['pixels0']*factor
     np.savez_compressed(root/'truth.npz',**arrays)
     manifest=dict(schema=1,case=asdict(case),shape=shape,sources=sources,
-        expected_volume=not(case.defect and case.defect!='duplicate-file') and not (case.phases>1 and not case.enhanced),
+        expected_volume=not(case.defect and case.defect!='duplicate-file'),
         unit='HU' if case.modality=='CT' else ('a.u.' if case.modality=='MR' else
              ('Bq/ml' if case.pet_missing else 'SUVbw')),
         files=[dict(path=p.name,sha256=hashlib.sha256(p.read_bytes()).hexdigest()) for p in paths])

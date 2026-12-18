@@ -63,6 +63,13 @@ class CursorController(QObject):
                 "label": self._value_label(),
             }
 
+        modality = self.viewport_config.series_meta.modality.upper()
+        value = pointer.pointer_value
+        precision = 3 if modality in ("PT", "MR") else 1
+        # Material maps and perfusion values can be many orders smaller
+        # than HU. Never round a finite nonzero sample to a displayed zero.
+        detail = ((modality == "CT" and self._pixel_value_meta.unit != "HU")
+                  or (value is not None and 0 < abs(value) < .5 * 10 ** -precision))
         return {
             "inside": True,
             "x": _display_number(
@@ -73,19 +80,15 @@ class CursorController(QObject):
                 pointer.pointer_y,
                 precision=0,
             ),
-            "value": _display_number(
-                pointer.pointer_value,
-                precision=(
-                    3
-                    if self.viewport_config.series_meta.modality.upper() in ("PT", "MR")
-                    else 1
-                ),
-            ),
+            "value": (format(value, ".6g") if detail and value is not None and np.isfinite(value)
+                      else _display_number(value, precision=precision)),
             "unit": self._pixel_value_meta.unit,
             "label": self._value_label(),
         }
 
     def _value_label(self) -> str:
+        if self.viewport_config.series_meta.modality.upper() == "CT" and self._pixel_value_meta.unit == "a.u.":
+            return "CT"
         if not self.viewport_config.series_meta.supports_ct_analysis:
             return "Value"
         return (

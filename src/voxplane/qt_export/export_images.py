@@ -54,8 +54,13 @@ def frame_image(pixels, dataset, frame_index=0, *, thumbnail=False):
         rgb = color_pixels(pixels, metadata)
         fmt = QImage.Format_RGB888 if rgb.shape[2] == 3 else QImage.Format_RGBA8888
         return QImage(rgb.data, rgb.shape[1], rgb.shape[0], rgb.strides[0], fmt).copy()
-    if (pixels.ndim == 2 and str(getattr(dataset, "Modality", "")).upper() in ("CT", "MR")
-            and (is_enhanced_image(dataset) or (
+    from voxplane.core.ct import classic_ct_value_meta
+    modality = str(getattr(dataset, "Modality", "")).upper()
+    # Non-HU CT may have sub-unit windows. Render it through the same
+    # quantitative display path as the viewer instead of forcing width >= 1.
+    scalar_ct = modality == "CT" and not is_enhanced_image(dataset) and classic_ct_value_meta(metadata).unit != "HU"
+    if (pixels.ndim == 2 and modality in ("CT", "MR")
+            and (scalar_ct or is_enhanced_image(dataset) or (
                 str(getattr(dataset, "SOPClassUID", "")) == "1.2.840.10008.5.1.4.1.1.4"
                 and int(getattr(dataset, "NumberOfFrames", 1)) == 1))):
         result = DicomLoader().load_dataset(metadata, None, False,

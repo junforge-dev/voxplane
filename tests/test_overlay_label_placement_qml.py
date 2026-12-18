@@ -24,7 +24,16 @@ def test_restored_water_qa_labels_leave_the_scale_readable(scene, tmp_path):
     window, app, warnings = scene
     window.resize(1440, 900)
     doc = app.workspaceDocumentController
-    source = Path(__file__).parent / "fixtures/upgrades/v2.5.0/workspace.voxworkspace"
+    # Exercise live QA overlays on a calibrated copy. The untouched upgrade
+    # fixture lacks ImageType and remains history-only in the upgrade tests.
+    import shutil
+    import pydicom
+    root = shutil.copytree(Path(__file__).parent / "fixtures/upgrades/v2.5.0", tmp_path / "calibrated")
+    for path in (root / "images").glob("*.dcm"):
+        ds = pydicom.dcmread(path)
+        ds.RescaleType = "HU"
+        ds.save_as(path, enforce_file_format=True)
+    source = root / "workspace.voxworkspace"
     assert doc.restore_from(source)
     wait_until(lambda: not doc.busy)
     assert not doc.isError, doc.message

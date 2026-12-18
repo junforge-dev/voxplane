@@ -143,11 +143,14 @@ Item {
         case "sliceThickness": return label("sliceThickness", petWorkspace ? "Source thickness: " : overlay.cprRole ? "Source thk: " : "Thickness: ", " mm")
         case "window": {
             if (overlay.sourceColor === true) return ""
+            if (overlay.ctUnitUnknown && overlay.mappingMode !== "custom")
+                return windowLabels(false).join("   ") + "\n" + qsTrId("ct.unitUnknown")
             if (overlay.derivedMapping) {
                 const mode = overlay.mappingMode === "custom" ? "Custom range" : "Source mapping"
-                return value("mappingLower") && value("mappingUpper")
+                const range = value("mappingLower") && value("mappingUpper")
                     ? mode + ": " + value("mappingLower") + " – " + value("mappingUpper") + " " + value("pixelUnit")
                     : mode
+                return overlay.ctUnitUnknown ? range + "\n" + qsTrId("ct.unitUnknown") : range
             }
             if (value("modality") === "PT") {
                 const lines = [label("petDisplayUpper", petWorkspace ? "Display range: 0 – " : "PET Range: 0 – ", " " + value("pixelUnit"))]

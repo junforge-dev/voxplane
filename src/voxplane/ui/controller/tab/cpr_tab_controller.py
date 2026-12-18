@@ -41,6 +41,7 @@ class CprTabController(TabController):
         self._volume = self._result = self._drag = None
         self._fingerprinted_volume = None
         self._fingerprint = ""
+        self._legacy_fingerprint = ""
         self._source_mismatch = False
         self._export_scope = "curved"
         self._historical_requests = {}
@@ -598,7 +599,9 @@ class CprTabController(TabController):
         if self._closed or result.generation != self._generation:
             return
         expected = self._session["source"]["fingerprint"]
-        if expected and expected != result.source_fingerprint:
+        if self._fingerprinted_volume is not self._volume or result.legacy_fingerprint:
+            self._legacy_fingerprint = result.legacy_fingerprint
+        if expected and expected not in (result.source_fingerprint, self._legacy_fingerprint):
             self._reject_source()
             return
         self._fingerprinted_volume, self._fingerprint = self._volume, result.source_fingerprint
@@ -1257,7 +1260,7 @@ class CprTabController(TabController):
             self._reject_source()
             return
         if (self._fingerprint and state["source"]["fingerprint"]
-                and self._fingerprint != state["source"]["fingerprint"]):
+                and state["source"]["fingerprint"] not in (self._fingerprint, self._legacy_fingerprint)):
             self._reject_source()
             return
         self._request_cpr()

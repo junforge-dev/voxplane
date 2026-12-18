@@ -112,6 +112,11 @@ def _cross_series_four_d(
                 if source_keyword is None
                 else description_base
             )
+            # Timestamps and acquisition numbers need independent evidence
+            # of a dynamic scan, including incremental imports without a count.
+            if source_keyword in {"FrameAcquisitionNumber", "FrameAcquisitionDateTime",
+                                  "AcquisitionDateTime", "AcquisitionTime", "ContentTime"}:
+                dataset.SeriesDescription += " 4D CT"
             dataset.SeriesNumber = 100 + phase_identifier
             dataset.FrameOfReferenceUID = (
                 "1.2.826.0.1.3680043.10.543.300"
@@ -308,7 +313,7 @@ _ALTERNATIVE_PHASE_SOURCES = (
     ("FrameReferenceTime", (0.0, 1000.0)),
     ("PhaseDelay", (0, 100)),
     ("PhaseDescription", ("EARLY", "LATE")),
-    ("AcquisitionNumber", (7, 8)),
+    # Acquisition numbers alone do not identify a temporal cycle.
     (
         "FrameAcquisitionDateTime",
         ("20260904100000", "20260904100100"),
@@ -585,3 +590,29 @@ def test_gated_description_links_full_cycle_before_repeated_content_times(tmp_pa
 def test_gated_description_rejects_ambiguous_or_invalid_percentages(description):
     from voxplane.core.dicom_scanner import _series_description_phase_marker
     assert _series_description_phase_marker(description) is None
+
+
+def test_phase_description_follows_rendered_identifier_not_order_or_pending_selection(tmp_path):
+    from dataclasses import replace
+    records = _cross_series_four_d(tmp_path, description_base="Motion")
+    first = records[0]
+    # A retained tab can display a subset with non-contiguous source IDs.
+    assigned = tuple(replace(phase, phase_identifier=i) for i, phase in zip((7, 9, 0), first.phases))
+    selected = replace(first, phases=assigned)
+    catalog = SeriesCatalog()
+    catalog._series_by_uid[selected.series_instance_uid] = selected
+    meta = catalog.get_series_display_meta(selected.series_instance_uid)
+    meta = replace(meta, phase_identifiers=(7, 0))
+    tab = TabController(TabConfig("cycle", "4D", TabType.FOUR_D, (meta,)))
+    requests = []
+    tab.renderRequested.connect(requests.append)
+    frame = MprFrame.standard_lps((10.0, 20.0, 30.0))
+    tab.init_render()
+    _finish_requests(tab, requests, frame)
+    view = tab.activeViewport
+    assert view.overlayInfo["seriesDescription"] == "Motion_ph0"
+    tab.setPhaseIndex(1)
+    assert view.overlayInfo["seriesDescription"] == "Motion_ph0"
+    _finish_requests(tab, requests, frame)
+    assert view.overlayInfo["phaseNumber"] == 2 and view.overlayInfo["phaseCount"] == 2
+    assert view.overlayInfo["seriesDescription"] == "Motion_ph2"

@@ -80,7 +80,7 @@ class ViewportController(QObject):
         series = self.viewport_config.series_meta
         if series.modality.upper() == 'PT':
             return 'pet-range'
-        if not series.supports_ct_analysis:
+        if not series.supports_ct_analysis and not series.scalar_ct:
             return 'scalar-range'
         return 'window'
 

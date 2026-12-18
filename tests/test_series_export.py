@@ -303,6 +303,8 @@ def test_anonymous_enhanced_ct_preserves_frame_groups(tmp_path, dimension, with_
     from voxplane.core.dicom_scanner import DicomFolderScanner
 
     dataset = enhanced_ct_dataset()
+    if dimension == "kernel":
+        del dataset.SharedFunctionalGroupsSequence[0].CTReconstructionSequence
     for index, group in enumerate(dataset.PerFrameFunctionalGroupsSequence):
         content = group.FrameContentSequence[0]
         half = index // 3

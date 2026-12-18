@@ -9,6 +9,8 @@ from PySide6.QtGui import QGuiApplication, QWindow
 from PySide6.QtQml import QQmlComponent, qmlEngine
 from shiboken6 import isValid
 
+from voxplane.ui.window_geometry import WindowGeometry, requested_test_screen
+
 from .window_workspace_controller import WindowWorkspaceController
 
 logger = logging.getLogger(__name__)
@@ -152,11 +154,14 @@ class WindowManager(QObject):
             if changed:
                 self.windowsChanged.emit()
 
+    @Property(bool, constant=True)
+    def deferTestWindowShow(self):
+        return requested_test_screen() is not None
+
     @Slot(str, QObject)
     def registerWindow(self, window_id, window):
         if window_id in self.sessions and isinstance(window, QWindow):
             self.windows[window_id] = window
-            from voxplane.ui.window_geometry import WindowGeometry
             self._window_geometry[window_id] = WindowGeometry(window)
             self.windowsChanged.emit()
 
@@ -361,10 +366,14 @@ class WindowManager(QObject):
         # so no retired window can retain QML contexts after engine destruction.
         QObject.setParent(window, engine)
         self.windows[key] = window
-        screen = (QGuiApplication.screenAt(point.toPoint())
+        target = requested_test_screen()
+        screen = (target or QGuiApplication.screenAt(point.toPoint())
                   or QGuiApplication.screenAt(main.position()) or QGuiApplication.primaryScreen())
         window.setScreen(screen)
-        self._window_geometry[key].initialize(point.toPoint())
+        position = point.toPoint()
+        if target is not None and not target.availableGeometry().contains(position):
+            position = None
+        self._window_geometry[key].initialize(position)
         if not self.moveTab(tab_id, key, 0):
             self._retire(key)
             return False

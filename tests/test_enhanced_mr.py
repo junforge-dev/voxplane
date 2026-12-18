@@ -291,3 +291,37 @@ def test_mr_3d_padding_mask_survives_cropping_and_mip_reset(tmp_path, polarity):
         assert np.isnan(volume.modality_pixels[0,0,0])
     finally:
         backend.dispose()
+
+
+@pytest.mark.parametrize("problem", ("missing", "incomplete", "misplaced", "missing-geometry"))
+def test_enhanced_mr_never_assembles_calibration_or_geometry_from_stale_attributes(tmp_path, problem):
+    d = enhanced_dataset()
+    d.RescaleSlope, d.RescaleIntercept, d.RescaleType = 100, 5, "ms"
+    d.ImagePositionPatient = [10., 12., 99.]
+    group = d.PerFrameFunctionalGroupsSequence[0]
+    if problem == "missing-geometry":
+        del group.PlanePositionSequence
+        _, snapshot = save_and_scan(tmp_path, d)
+        assert mr_view_error(snapshot.series[0], "2d")
+        return
+    if problem == "incomplete":
+        del group.PixelValueTransformationSequence[0].RescaleSlope
+    else:
+        del d.SharedFunctionalGroupsSequence[0].PixelValueTransformationSequence
+        del group.PixelValueTransformationSequence
+    if problem == "misplaced":
+        p = group.PlanePositionSequence[0]
+        p.RescaleSlope, p.RescaleIntercept, p.RescaleType = 20, -4, "ms"
+    path, snapshot = save_and_scan(tmp_path, d)
+    loader = DicomLoader()
+    header, pixels = loader.read_frame(path, 0)
+    result = loader.load_dataset(header, None, False, modality_pixels=pixels)
+    np.testing.assert_equal(result.modality_pixel, d.pixel_array[0])
+    assert result.pixel_value_meta.unit == "a.u." and result.pixel_value_meta.warning
+    assert result.instance_meta.image_position == (0, 0, 4)
+    assert result.instance_meta.voi_lut is None
+    group = next(s for s in snapshot.series if any(i.frame_index == 0 for i in s.instances))
+    assert not mr_view_error(group, "2d")
+    assert mr_view_error(group, "mpr") and mr_view_error(group, "3d")
+    with pytest.raises(ValueError, match="像素标定"):
+        VolumeManager().get_or_build(group)

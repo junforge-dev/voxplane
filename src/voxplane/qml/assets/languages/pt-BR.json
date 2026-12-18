@@ -3,6 +3,11 @@
     "locale": "pt-BR",
     "name": "Português (Brasil)",
     "messages": {
+        "cine.tryClip": "Abrir clipe %1",
+        "cine.derived": "Imagem derivada",
+        "cine.sourceFrame": "Quadro armazenado",
+        "cine.notSubtracted": "O VoxPlane não aplicou a subtração",
+        "cine.includesDerived": "Inclui imagens derivadas.",
         "cine.decodeError": "Falha ao ler o quadro %1. Pausa no último quadro legível.",
         "cine.title": "Reproduzir clipe",
         "cine.end": "Para no último quadro do clipe.",

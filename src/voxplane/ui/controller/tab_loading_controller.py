@@ -90,6 +90,35 @@ class TabLoadingController(QObject):
         self._completed.clear()
         self.changed.emit()
 
+    @Property(int, notify=changed)
+    def alternateClip(self):
+        """A corrupt first payload must not strand a valid adjacent acquisition."""
+        if self._closed or self._status != "error" or self._snapshot_pending or len(self._expected) != 1:
+            return 0
+        view = getattr(self.parent(), "activeViewport", None)
+        if not hasattr(view, "cine_request"):
+            return 0
+        index = getattr(view.viewport_config.series_meta, "clip_index", None)
+        if not index or not index.at(view.sliceIndex):
+            return 0
+        current = index.by_position[view.sliceIndex]
+        for offset in range(1, len(index.clips)):
+            candidate = (current + offset) % len(index.clips)
+            if not index.clips[candidate].reason:
+                return candidate + 1
+        return 0
+
+    @Slot()
+    def openAlternateClip(self):
+        number = self.alternateClip
+        if number:
+            view = self.parent().activeViewport
+            target = view.viewport_config.series_meta.clip_index.clips[number - 1].first
+            self.restart()
+            # Until one frame loads the ordinary slider has no slice count.
+            # This position is already bounded by the source index.
+            view.apply_slice_index(target)
+
     @Slot(object)
     def observe_request(self, request):
         if not self._closed and self._status != "ready":

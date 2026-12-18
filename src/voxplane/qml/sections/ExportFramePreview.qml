@@ -51,15 +51,27 @@ Components.AppDialog {
                     id: frame
                     objectName: "exportPreviewImage"
                     readonly property bool ready: status === Image.Ready
-                    width: actualSize.checked ? implicitWidth : viewport.width
-                    height: actualSize.checked ? implicitHeight : viewport.height
+                    readonly property real pixelAspect: preview.fileFormat === "dicom" && !actualSize.checked
+                        ? preview.controller?.previewPixelAspect ?? 1 : 1
+                    readonly property real fit: Math.min(viewport.width / Math.max(1, implicitWidth),
+                                                         viewport.height / Math.max(1, implicitHeight * pixelAspect))
+                    width: actualSize.checked ? implicitWidth : fit * implicitWidth
+                    height: actualSize.checked ? implicitHeight : fit * implicitHeight * pixelAspect
                     x: (viewport.contentWidth - width) / 2
                     y: (viewport.contentHeight - height) / 2
                     source: preview.controller?.previewUrl ?? ""
-                    fillMode: Image.PreserveAspectFit
+                    fillMode: Image.Stretch
                     cache: false
                 }
             }
+        }
+        Text {
+            objectName: "exportProjectionNotice"
+            Layout.fillWidth: true
+            text: preview.controller?.previewProjectionNotice ?? ""
+            visible: text.length > 0
+            color: Theme.warningColor
+            wrapMode: Text.Wrap
         }
         Text {
             objectName: "exportPreviewFlag"

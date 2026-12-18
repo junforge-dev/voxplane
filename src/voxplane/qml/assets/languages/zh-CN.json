@@ -3,6 +3,11 @@
     "locale": "zh-CN",
     "name": "简体中文",
     "messages": {
+        "cine.tryClip": "打开片段 %1",
+        "cine.derived": "设备派生图像",
+        "cine.sourceFrame": "文件内原始帧",
+        "cine.notSubtracted": "VoxPlane 未执行减影",
+        "cine.includesDerived": "包含设备派生图像。",
         "cine.decodeError": "无法读取第 %1 帧。已暂停，保留当前画面。",
         "cine.title": "片段播放",
         "cine.end": "播至当前片段末帧后停止。",

@@ -60,6 +60,7 @@ class _PreviewJob(QRunnable):
 
 
 class SeriesExportController(QObject):
+    _i18n_projection = Signal()
     _i18n_pixelNotice = Signal()
     _i18n_message = Signal()
     _i18n_source = Signal()
@@ -83,6 +84,7 @@ class SeriesExportController(QObject):
         self._preview_pool.setMaxThreadCount(1)
         self._generation = 0
         self._preview_url = self._preview_status = ""
+        self._preview_facts = None
         self._preview_can_window = False
         self._preview_completed.connect(self._on_preview)
         self._cancel = Event()
@@ -183,10 +185,25 @@ class SeriesExportController(QObject):
     def previewCanWindow(self):
         return self._preview_can_window
 
+    @Property(float, notify=previewChanged)
+    def previewPixelAspect(self):
+        return self._preview_facts.pixel_aspect if self._preview_facts else 1.
+
+    @_TextProperty(str, notify=_i18n_projection, notify_name='_i18n_projection', source_notify='previewChanged')
+    def previewProjectionNotice(self):
+        facts = self._preview_facts
+        if not facts or facts.kind not in ("XA", "RF") or facts.reason:
+            return ""
+        notice = _msg("cine.derived" if facts.derived else "cine.sourceFrame")
+        if facts.has_mask_operation or facts.subtraction_requested:
+            notice += " · " + _msg("cine.notSubtracted")
+        return notice
+
     @Slot()
     def clearPreview(self):
         self._generation += 1
         self._preview_pool.clear()
+        self._preview_facts = None
         self._preview_url = self._preview_status = ""
         self._preview_can_window = False
         if self._image_provider is not None:
@@ -202,6 +219,7 @@ class SeriesExportController(QObject):
         for source in self._sources:
             indices = source.frames(file_format)
             if index < len(indices):
+                self._preview_facts = source.instance.image_facts
                 if source.instance.image_facts and source.instance.image_facts.reason:
                     self._preview_status = "failed"
                     self.previewChanged.emit()

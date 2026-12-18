@@ -8,6 +8,9 @@ Item {
     required property var viewportController
     property bool technicalOnly: false
     readonly property string technicalContext: {
+        if (overlay.subtractionPending || overlay.projectionDerived)
+            return [qsTrId(overlay.projectionDerived ? "cine.derived" : "cine.sourceFrame"),
+                    overlay.subtractionPending ? qsTrId("cine.notSubtracted") : ""].filter(Boolean).join("\n")
         if (value("presentationKind") === "SC" && !technicalOnly)
             return qsTrId("basic.capture")
         if (value("scaleBasis") && !technicalOnly)

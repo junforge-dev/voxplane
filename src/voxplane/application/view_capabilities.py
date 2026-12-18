@@ -62,14 +62,25 @@ def pixel_notice(records) -> str:
 def source_pixel_notice(instances) -> str:
     from voxplane.i18n import message
     flags = set()
+    identifiable = derived = mask = False
     for item in instances:
         facts = getattr(item, "image_facts", None)
         if facts:
-            if facts.recognizable:
-                return message("basic.recognizable")
+            identifiable |= facts.recognizable
+            derived |= facts.kind in ("XA", "RF") and facts.derived
+            mask |= facts.has_mask_operation or facts.subtraction_requested
             flags.add(facts.burned_in)
     if not flags:
         return ""
+    notices = []
+    if derived:
+        notices.append(message("cine.includesDerived"))
+    if mask:
+        notices.append(message("cine.notSubtracted"))
+    if identifiable:
+        notices.append(message("basic.recognizable"))
     if "YES" in flags:
-        return message("basic.burnedYes")
-    return message("basic.burnedNo" if flags == {"NO"} else "basic.burnedUnknown")
+        notices.append(message("basic.burnedYes"))
+    elif not identifiable:
+        notices.append(message("basic.burnedNo" if flags == {"NO"} else "basic.burnedUnknown"))
+    return "\n".join(notices)

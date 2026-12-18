@@ -3,6 +3,11 @@
     "locale": "en-US",
     "name": "English",
     "messages": {
+        "cine.tryClip": "Open clip %1",
+        "cine.derived": "Derived image",
+        "cine.sourceFrame": "Stored frame",
+        "cine.notSubtracted": "No subtraction applied by VoxPlane",
+        "cine.includesDerived": "Includes derived images.",
         "cine.decodeError": "Frame %1 could not be read. Paused on the last readable frame.",
         "cine.title": "Clip playback",
         "cine.end": "Playback stops at the end of this clip.",

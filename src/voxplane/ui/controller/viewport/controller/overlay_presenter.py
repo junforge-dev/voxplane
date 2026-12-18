@@ -74,6 +74,23 @@ def _format_view_position(
     return f"{plane_name}, {direction_label}: {distance:.2f}mm"
 
 
+def _projection_angles(positioner, index):
+    """Do not turn an equipment column angle into patient laterality."""
+    if not positioner:
+        return ""
+    primary, secondary, column = positioner.at(index)
+    labels = []
+    if primary is not None:
+        code = "LAO" if primary > 0 else "RAO" if primary < 0 else "Primary"
+        labels.append(f"{code} {abs(primary):.4g}°")
+    if secondary is not None:
+        code = "CRA" if secondary > 0 else "CAU" if secondary < 0 else "Secondary"
+        labels.append(f"{code} {abs(secondary):.4g}°")
+    if column is not None:
+        labels.append(f"Column {column:+.4g}°")
+    return ("≈ " if positioner.estimated(index) else "") + " · ".join(labels)
+
+
 class OverlayPresenter:
     def build(
         self,
@@ -115,7 +132,8 @@ class OverlayPresenter:
             view_code = facts.view_position if facts.view_position in (
                 "AP", "PA", "LL", "RL", "LAT", "LATERAL", "RLD", "LLD", "LLO", "RLO",
                 "RAO", "LAO", "RPO", "LPO", "AP AXIAL", "PA AXIAL") else ""
-            position_label = " · ".join(filter(None, (facts.kind, view_code, facts.laterality)))
+            angles = _projection_angles(facts.positioner, (instance.frame_index or 0) if instance else 0)
+            position_label = " · ".join(filter(None, (facts.kind, angles or view_code, facts.laterality)))
             if facts.kind in ("DX", "CR"):
                 scale_basis = "basic." + (facts.spacing_basis if facts.calibrated else "uncalibrated")
             elif facts.kind == "US" and facts.ultrasound_regions:
@@ -125,6 +143,8 @@ class OverlayPresenter:
         times = clip.timing.times_ms if clip and clip.timing else ()
         source_index = (instance.frame_index or 0) if clip and instance else 0
         return {
+            "projectionDerived": bool(facts and facts.derived and facts.kind in ("XA", "RF")),
+            "subtractionPending": bool(facts and (facts.has_mask_operation or facts.subtraction_requested)),
             "clipNumber": index.by_position[frame.slice_index] + 1 if clip else 0,
             "clipCount": len(index.clips) if clip else 0,
             "sourceFrameNumber": source_index + 1 if clip else 0,

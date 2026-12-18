@@ -9,6 +9,8 @@ Rectangle {
     objectName: "workspaceLoadingState"
     property bool loading: true
     property bool allowClose: true
+    property int alternateClip: 0
+    signal alternateRequested()
     property string message: qsTrId("text.0895")
     property var activityKey: null
     signal closeRequested()
@@ -47,6 +49,12 @@ Rectangle {
         RowLayout {
             Layout.alignment: Qt.AlignHCenter
             spacing: 10
+            Components.AppButton {
+                objectName: "recoverOtherClip"
+                visible: root.allowClose && !root.loading && root.alternateClip > 0
+                text: qsTrId("cine.tryClip").arg(root.alternateClip)
+                onClicked: root.alternateRequested()
+            }
             Components.AppButton {
                 objectName: "cancelWorkspaceLoad"
                 visible: root.allowClose

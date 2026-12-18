@@ -9,6 +9,9 @@ def supports_compare(series):
     """Use the same image stacks as 2D; exclude reports and unsupported PET."""
     from voxplane.core.mr import mr_series_error
     from voxplane.core.ct import ct_series_error
+    if series and series.instances and any(i.image_facts for i in series.instances):
+        from voxplane.application.view_capabilities import view_capabilities
+        return view_capabilities(series).permits("compare2d")
     return bool(series and series.instances and not mr_series_error(series)
                 and not ct_series_error(series) and all(
         (item.rows or 0) > 0 and (item.columns or 0) > 0
@@ -26,7 +29,8 @@ def relative_slice(index, source_count, target_count):
 def supports_mpr_compare(series):
     """Offer reconstructable scalar stacks; the volume loader validates geometry."""
     from voxplane.core.ct import ct_series_error
-    if not supports_compare(series) or ct_series_error(series, volume=True):
+    if (not supports_compare(series) or any(i.image_facts for i in series.instances)
+            or ct_series_error(series, volume=True)):
         return False
     instances = series.instances
     return bool(len(instances) >= 2 and all(

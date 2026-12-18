@@ -196,8 +196,6 @@ class DicomRenderWorker(QObject):
                 f"series_uid={request.series_uid}"
             )
 
-        validate_pet_2d_series(series)
-        validate_mr_series(series)
         instances = series.instances
         if not instances:
             raise LookupError(
@@ -207,6 +205,9 @@ class DicomRenderWorker(QObject):
 
         slice_index = min(max(0, request.slice_index), len(instances) - 1)
         instance = instances[slice_index]
+        if not instance.image_facts:
+            validate_pet_2d_series(series)
+            validate_mr_series(series)
         cache_key = (request.series_uid, instance.frame_identity, check_source_revision(instance),
                      series.pet_series_start)
         cached = self._montage_cache.get(cache_key)
@@ -305,9 +306,6 @@ class DicomRenderWorker(QObject):
                     "Series not found: "
                     f"series_uid={request.series_uid}"
                 )
-            validate_pet_2d_series(series)
-            validate_mr_series(series)
-
             instances = series.instances
             slice_count = len(instances)
             if slice_count == 0:
@@ -321,6 +319,9 @@ class DicomRenderWorker(QObject):
             )
 
             instance = instances[actual_slice_index]
+            if not instance.image_facts:
+                validate_pet_2d_series(series)
+                validate_mr_series(series)
             dicom_load_result = self._stack_loader.load_a_dicom(
                 instance_path=instance.path, expected_instance=instance,
                 render_request=request,

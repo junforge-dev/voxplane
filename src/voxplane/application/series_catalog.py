@@ -69,13 +69,14 @@ class SeriesCatalog:
             return None
         first_instance = series.instances[0] if series.instances else None
         from voxplane.core.ct import ct_hu_tools_supported
-        import math
+        from voxplane.application.view_capabilities import view_capabilities, physical_spacing
+        caps = view_capabilities(series)
         color = any(i.samples_per_pixel > 1 or i.photometric_interpretation == "PALETTE COLOR" for i in series.instances)
-        calibrated = all(i.pixel_spacing and all(math.isfinite(v) and v > 0
-            for v in (i.pixel_spacing.row, i.pixel_spacing.column)) for i in series.instances)
+        calibrated = all(physical_spacing(i) for i in series.instances)
         return SeriesDisplayMeta(
+            presentation_only=caps.presentation_only,
             is_color=color, color_calibrated=bool(calibrated),
-            supports_ct_analysis=not color and ct_hu_tools_supported(series),
+            supports_ct_analysis=not caps.presentation_only and not color and ct_hu_tools_supported(series),
             scalar_ct=bool(series.modality.upper() == "CT" and first_instance
                            and first_instance.ct_scalar_domain and all(
                                i.ct_scalar_domain == first_instance.ct_scalar_domain for i in series.instances)),
@@ -83,7 +84,7 @@ class SeriesCatalog:
             patient_name=series.patient_name,
             patient_id=series.patient_id,
             patient_id_issuer=series.patient_id_issuer,
-            modality=series.modality,
+            modality=caps.modality,
             study_description=series.study_description,
             series_description=series.series_description,
             phase_identifiers=series.phase_identifiers,
@@ -95,17 +96,18 @@ class SeriesCatalog:
             study_uid=series.study_instance_uid,
             study_date=series.study_date,
             study_time=series.study_time,
-            frame_of_reference_uid=series.frame_of_reference_uid,
-            slice_geometries=tuple((i.image_position_patient, i.image_orientation_patient,
-                                    i.pixel_spacing, i.rows, i.columns) for i in series.instances),
+            frame_of_reference_uid="" if caps.presentation_only else series.frame_of_reference_uid,
+            slice_geometries=() if caps.presentation_only else tuple(
+                (i.image_position_patient, i.image_orientation_patient, i.pixel_spacing, i.rows, i.columns)
+                for i in series.instances),
             rows=series.rows,
             columns=series.columns,
             series_number=series.series_number,
             pixel_spacing=(
-                first_instance.pixel_spacing
+                physical_spacing(first_instance)
                 if first_instance else None
             ),
-            mr_parameters=first_instance.mr_parameters if first_instance else None,
+            mr_parameters=first_instance.mr_parameters if first_instance and not caps.presentation_only else None,
             patient_sex=(
                 first_instance.patient_sex if first_instance else ""
             ),

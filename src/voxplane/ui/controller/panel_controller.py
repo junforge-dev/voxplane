@@ -462,8 +462,7 @@ class PanelController(QObject):
         return bool(series is not None and series.supports_four_d)
     @Property(str, notify=selectionChanged)
     def activeSeriesModality(self) -> str:
-        series = self._scan_series_record.get(self._active_series_uid)
-        return series.modality.strip().upper() if series is not None else ""
+        return self.seriesModality(self._active_series_uid)
 
     @_TextProperty('QVariantMap', notify=_i18n_activeMrViewErrors, notify_name='_i18n_activeMrViewErrors', source_notify='viewSupportChanged')
     def activeMrViewErrors(self):
@@ -476,6 +475,12 @@ class PanelController(QObject):
         from voxplane.core.ct import ct_view_error
         from voxplane.i18n.messages import localize
         series = self._scan_series_record.get(series_uid)
+        if series is not None:
+            from voxplane.application.view_capabilities import view_capabilities
+            caps = view_capabilities(series)
+            if caps.presentation_only:
+                reason = caps.error(view)
+                return str(_msg(reason)) if reason else ""
         error = ct_view_error(series, view) or mr_view_error(series, view)
         if not error and view == "4d" and series is not None and not series.supports_four_d:
             error = _msg("playback.unsupported4D")
@@ -483,8 +488,9 @@ class PanelController(QObject):
 
     @Slot(str, result=str)
     def seriesModality(self, series_uid: str) -> str:
+        from voxplane.application.view_capabilities import view_capabilities
         series = self._scan_series_record.get(series_uid)
-        return series.modality.strip().upper() if series is not None else ""
+        return view_capabilities(series).modality.strip().upper() if series is not None else ""
 
     @Slot(str)
     def selectSeries(self, series_uid):
@@ -841,7 +847,11 @@ class PanelController(QObject):
             return False
         if tab_type == "4d" and not series.supports_four_d:
             return False
-        modality = series.modality.strip().upper()
+        from voxplane.application.view_capabilities import view_capabilities
+        caps = view_capabilities(series)
+        if not caps.permits(tab_type) and tab_type != "2d":
+            return False
+        modality = caps.modality.strip().upper()
         if modality == "PT" and tab_type not in ("2d", "tag", "mpr", "3d"):
             return False
         if tab_type == 'cpr' and modality not in ('CT', 'MR'):
@@ -852,6 +862,9 @@ class PanelController(QObject):
     def openSeriesView(self, active_series_uid: str, tab_type: str):
         if not self.canOpenSeriesView(active_series_uid, tab_type):
             return
+        from voxplane.application.view_capabilities import view_capabilities
+        if tab_type == "2d" and not view_capabilities(self._series_catalog.get_series(active_series_uid)).permits("2d"):
+            tab_type = "tag"
         self.tabCreateRequested.emit(active_series_uid, tab_type)
 
     @Slot(str, result=bool)

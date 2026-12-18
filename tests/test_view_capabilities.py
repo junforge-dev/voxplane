@@ -1,0 +1,130 @@
+"""Open paths have a common SOP-based capability policy."""
+from dataclasses import replace
+
+from pydicom import uid
+import pytest
+from PySide6.QtCore import Qt, QPointF
+from PySide6.QtTest import QTest
+
+from basic_images import image, scan, open_images
+from test_dicom_tags import qt_app, wait_until
+from test_pacs_qml import scene
+from test_tag_qml import descendants, find
+from voxplane.application.series_catalog import SeriesCatalog
+from voxplane.core.compare import supports_compare, supports_mpr_compare
+from voxplane.qt_export.series_thumbnail import read_series_thumbnail
+
+
+@pytest.mark.parametrize("sop,modality,kind", [
+    (uid.ComputedRadiographyImageStorage, "CR", "CR"),
+    (uid.DigitalXRayImageStorageForPresentation, "DX", "DX"),
+    (uid.SecondaryCaptureImageStorage, "CT", "SC"),
+    (uid.VLEndoscopicImageStorage, "ES", "ES"),
+    (uid.VLPhotographicImageStorage, "XC", "XC"),
+])
+def test_views_for_presentations_even_if_slice_geometry_looks_spatial(tmp_path, sop, modality, kind):
+    ds = image(sop, modality)
+    ds.PixelSpacing, ds.ImagePositionPatient = [0.1, 0.1], [0, 0, 0]
+    ds.ImageOrientationPatient = [1, 0, 0, 0, 1, 0]
+    snapshot = scan(tmp_path, ds)
+    catalog = SeriesCatalog()
+    catalog.update(snapshot)
+    meta = catalog.get_series_display_meta(ds.SeriesInstanceUID)
+    assert not meta.supports_ct_analysis and meta.modality == kind
+    assert not meta.scalar_ct and meta.presentation_only
+    series, = snapshot.series
+    assert supports_compare(series)
+    assert not supports_mpr_compare(replace(series, instances=series.instances * 2))
+    from voxplane.application.view_capabilities import view_capabilities
+    allowed = view_capabilities(series)
+    assert all(allowed.permits(key) for key in ("tag", "2d", "montage"))
+    assert not any(allowed.permits(key) for key in ("mpr", "3d", "cpr", "4d", "fusion", "comparempr"))
+
+
+@pytest.mark.parametrize("modality", ["CT", "PT", "MR"])
+def test_sc_render_tools_and_programmatic_open(scene, tmp_path, modality):
+    window, app, warnings = scene
+    ds = image(uid.SecondaryCaptureImageStorage, modality)
+    ds.RescaleType, ds.RescaleSlope, ds.RescaleIntercept = "HU", 1, -100
+    view = open_images(app, tmp_path, ds)
+    ws, panel = app.workspaceController, app.panelController
+    assert view._frame_meta.pixel_value_meta.unit == "a.u."
+    assert not view.supportsCtWindow and not view.showScaleBar
+    tools = ws.activeTab.toolController
+    available = {item["toolType"] for item in tools.tools}
+    assert {"window", "pan", "zoom", "annotate"} <= available
+    assert not {"service", "segmentation", "voi", "cpr", "measure"} & available
+    for action in ("service:mtf", "service:fwhm", "service:qa", "mpr:voi", "measure:length"):
+        tools.selectInteraction(action)
+        assert tools.activeInteraction != action
+    tools.restore_selection({"version": 1, "tool": "service", "interaction": "service:mtf"})
+    assert tools.activeTool != "service" and not tools.windowPresets
+    for kind in ("mpr", "3d", "4d", "cpr"):
+        assert not panel.canOpenSeriesView(ds.SeriesInstanceUID, kind)
+        assert panel.seriesViewError(ds.SeriesInstanceUID, kind)
+        ws.createTab(ds.SeriesInstanceUID, "", kind)
+    assert len(ws.tabs) == 1 and ws.activeTabType == "2d"
+    assert not window.grabWindow().isNull() and not warnings
+
+
+def test_processing_dx_keeps_tags_with_reason_and_no_thumbnail(scene, tmp_path):
+    window, app, warnings = scene
+    ds = image(uid.DigitalXRayImageStorageForProcessing)
+    snap = scan(tmp_path, ds)
+    series, = snap.series
+    assert not supports_compare(series)
+    with pytest.raises(ValueError):
+        read_series_thumbnail(series.first_file)
+    panel, ws = app.panelController, app.workspaceController
+    panel.update_series_session(snap)
+    panel._update_series_record(snap)
+    panel.selectSeries(ds.SeriesInstanceUID)
+    QTest.qWait(80)
+    row = find(window, "series-" + ds.SeriesInstanceUID)
+    QTest.mouseDClick(window, Qt.LeftButton,
+                      pos=row.mapToScene(QPointF(.6 * row.width(), row.height() * .5)).toPoint())
+    wait_until(lambda: ws.activeTabType == "tag" and not ws.activeTab.tagController.loading)
+    assert "处理" in panel.seriesViewError(ds.SeriesInstanceUID, "2d")
+    assert find(window, "sourceViewNotice").isVisible() and not app.exportController.canExportPng
+    QTest.keyClick(window, Qt.Key_D)
+    ws.createTab(ds.SeriesInstanceUID, "processing", "mpr")
+    assert len(ws.tabs) == 1 and ws.activeTabType == "tag"
+    assert not warnings
+
+
+def test_mixed_series_safe_intersection(tmp_path):
+    a, b = image(), image(uid.DigitalXRayImageStorageForProcessing)
+    b.StudyInstanceUID, b.SeriesInstanceUID = a.StudyInstanceUID, a.SeriesInstanceUID
+    series, = scan(tmp_path, a, b).series
+    from voxplane.application.view_capabilities import view_capabilities
+    caps = view_capabilities(series)
+    assert caps.permits("2d") and not caps.permits("mpr")
+    assert not caps.permits("montage") and not supports_compare(series)
+    assert [i.image_facts.reason for i in series.instances] == ["", "basic.processing"]
+
+
+def test_dropping_and_restoring_an_image_cannot_turn_it_into_an_mpr(scene, tmp_path):
+    window, app, warnings = scene
+    photo = image(uid.VLPhotographicImageStorage, "XC")
+    dx = image(uid.DigitalXRayImageStorageForProcessing)
+    dx.SeriesNumber = 2
+    dx.StudyInstanceUID = photo.StudyInstanceUID
+    snap = scan(tmp_path, photo, dx)
+    app.panelController.update_series_session(snap)
+    app.panelController._update_series_record(snap)
+    ws = app.workspaceController
+    ws.createTab(photo.SeriesInstanceUID, "photo", "2d")
+    wait_until(lambda: ws.activeViewport and ws.activeViewport.loadState == "ready")
+    layout = ws.activeTab.twoDLayout
+    original = ws.activeViewport
+    layout.setMode(0, "coronal")
+    assert layout.cells[0]["mode"] == "stack" and ws.activeViewport is original
+    saved = layout.snapshot()
+    saved["cells"][0].update(mode="sagittal", modes=["stack", "sagittal"])
+    layout.restore(saved)
+    assert layout.cells[0]["mode"] == "stack" and ws.activeViewport is original
+    wait_until(lambda: any(i.objectName() == "twoDPlane-0" for i in descendants(window.contentItem())))
+    assert not any(i.objectName() == "twoDPlane-0" and i.isVisible() for i in descendants(window.contentItem()))
+    assert not layout.loadSeries(0, dx.SeriesInstanceUID)
+    assert layout.cells[0]["viewport"] is original
+    assert not warnings

@@ -82,6 +82,7 @@ class ToolController(QObject):
             supports_ct_analysis: bool = True,
             is_color: bool = False,
             color_calibrated: bool = False,
+            can_measure: bool = True,
     ):
         super().__init__(parent)
 
@@ -93,6 +94,7 @@ class ToolController(QObject):
         self._supports_ct_analysis = supports_ct_analysis and not is_color
         self._is_color = is_color
         self._color_calibrated = color_calibrated
+        self._can_measure = can_measure
         self._active_tool = ToolType.WINDOW
         self._active_panel: ToolType | None = ToolType.WINDOW
         self._active_interaction = InteractionType.WINDOW
@@ -116,10 +118,10 @@ class ToolController(QObject):
     def set_series_capabilities(self, meta):
         """Refresh tools when a mixed 2D layout activates a different source."""
         values = (meta.modality.upper(), meta.supports_ct_analysis and not meta.is_color,
-                  meta.is_color, meta.color_calibrated)
-        if values == (self._modality, self._supports_ct_analysis, self._is_color, self._color_calibrated):
+                  meta.is_color, meta.color_calibrated, not meta.presentation_only or meta.color_calibrated)
+        if values == (self._modality, self._supports_ct_analysis, self._is_color, self._color_calibrated, self._can_measure):
             return
-        self._modality, self._supports_ct_analysis, self._is_color, self._color_calibrated = values
+        self._modality, self._supports_ct_analysis, self._is_color, self._color_calibrated, self._can_measure = values
         self._i18n_tools.emit()
         self.windowPresetsChanged.emit()
         self.resetStateChanged.emit()
@@ -235,7 +237,8 @@ class ToolController(QObject):
             return
         if not definition.enabled:
             return
-        if not tool_available(tool_type, self._tab_type, self._modality, self._supports_ct_analysis, self._is_color, self._color_calibrated):
+        if not tool_available(tool_type, self._tab_type, self._modality, self._supports_ct_analysis,
+                              self._is_color, self._color_calibrated, self._can_measure):
             logger.warning(
                 "Tool %s is not available for tab type %s",
                 tool_type.value,
@@ -339,6 +342,8 @@ class ToolController(QObject):
             )
             return
 
+        if not self._can_measure and interaction.value.startswith("measure:"):
+            return
         if self._is_color and (interaction == InteractionType.WINDOW
                 or (interaction.value.startswith("measure:") and not self._color_calibrated)):
             return
@@ -514,7 +519,8 @@ class ToolController(QObject):
 
     @_TextProperty(list, notify=_i18n_tools, notify_name='_i18n_tools')
     def tools(self) -> list[dict]:
-        return build_tool_items(self._tab_type, self._modality, self._supports_ct_analysis, self._is_color, self._color_calibrated)
+        return build_tool_items(self._tab_type, self._modality, self._supports_ct_analysis,
+                                self._is_color, self._color_calibrated, self._can_measure)
 
     @Property('QVariantMap', notify=_i18n_tools)
     def toolbarGroups(self) -> dict:
@@ -587,6 +593,7 @@ def build_tool_items(
         supports_ct_analysis: bool = True,
         is_color: bool = False,
         color_calibrated: bool = False,
+        can_measure: bool = True,
 ) -> list[dict]:
     items = [
         {
@@ -607,7 +614,7 @@ def build_tool_items(
             "enabled": definition.enabled,
         }
         for definition in TOOL_CATALOG
-        if tool_available(definition.tool_type, tab_type, modality, supports_ct_analysis, is_color, color_calibrated)
+        if tool_available(definition.tool_type, tab_type, modality, supports_ct_analysis, is_color, color_calibrated, can_measure)
     ]
     priority = {tool: index for index, tool in enumerate(TOOL_ORDER)}
     items.sort(key=lambda item: priority[item["toolType"]])
@@ -629,7 +636,10 @@ def tool_available(
     supports_ct_analysis: bool = True,
     is_color: bool = False,
     color_calibrated: bool = False,
+    can_measure: bool = True,
 ) -> bool:
+    if not can_measure and tool == ToolType.MEASURE:
+        return False
     if is_color:
         allowed = {ToolType.PAN, ToolType.ZOOM, ToolType.ROTATE, ToolType.SCROLL,
                    ToolType.SLICE_PLAY, ToolType.PLAY, ToolType.ANNOTATE, ToolType.EXPORT, ToolType.RESET,

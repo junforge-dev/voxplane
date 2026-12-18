@@ -140,6 +140,7 @@ class TwoDLayoutController(QObject):
     def cells(self):
         positions = placements(self._layout, self._rows, self._columns)[2]
         return [dict(index=i, mode=cell["mode"], viewport=cell["views"].get(cell["mode"]),
+                     allowPlanes=bool(cell["views"] and not next(iter(cell["views"].values())).viewport_config.series_meta.presentation_only),
                      seriesUid=cell["uid"], label=(next(iter(cell["views"].values())).viewport_config.series_meta.series_description or cell["uid"])
                      if cell["views"] else "", **position)
                 for i, (cell, position) in enumerate(zip(self._cells, positions))]
@@ -203,7 +204,8 @@ class TwoDLayoutController(QObject):
             return False
         catalog = self.tab.parent()._series_catalog
         meta = catalog.get_series_display_meta(uid)
-        if meta is None:
+        from voxplane.application.view_capabilities import view_capabilities
+        if meta is None or not view_capabilities(catalog.get_series(uid)).permits("2d"):
             return False
         cell = self._cells[index]
         if cell["uid"] != uid:
@@ -245,6 +247,8 @@ class TwoDLayoutController(QObject):
         cell = self._cells[index]
         if not cell["uid"]:
             return
+        if mode != "stack" and not self.cells[index]["allowPlanes"]:
+            return
         previous_view = cell["views"].get(cell["mode"])
         was_focused = previous_view is not None and self.tab.focusedViewportId == previous_view.viewportId
         view = cell["views"].get(mode)
@@ -280,7 +284,8 @@ class TwoDLayoutController(QObject):
             cell = self._cells[i]
             cell["display"] = saved.get("display", self._display_defaults)
             meta = catalog.get_series_display_meta(uid)
-            if meta is None:
+            from voxplane.application.view_capabilities import view_capabilities
+            if meta is None or not view_capabilities(catalog.get_series(uid)).permits("2d"):
                 continue
             if cell["uid"] != uid:
                 for old in cell["views"].values():
@@ -289,7 +294,7 @@ class TwoDLayoutController(QObject):
                     self.tab.imageRemovalRequested.emit(old.viewportId)
                     old.deleteLater()
                 cell = self._cells[i] = dict(uid=uid, mode="stack", views={}, display=saved.get("display", self._display_defaults))
-            for mode in saved.get("modes", ["stack"]):
+            for mode in (["stack"] if meta.presentation_only else saved.get("modes", ["stack"])):
                 if mode in MODES and mode not in cell["views"]:
                     cell["views"][mode] = self._new_view(i, mode, meta)
             cell["mode"] = saved.get("mode") if saved.get("mode") in cell["views"] else "stack"

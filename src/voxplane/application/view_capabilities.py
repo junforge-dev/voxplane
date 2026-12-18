@@ -1,0 +1,49 @@
+"""Desktop view policy. Keep source metadata separate from display privileges."""
+from dataclasses import dataclass
+from math import isfinite
+
+from voxplane.model import DicomInstanceMeta, DicomSeriesRecord, PixelSpacing
+
+
+@dataclass(frozen=True, slots=True)
+class ViewCapabilities:
+    modality: str
+    presentation_only: bool = False
+    reason: str = ""
+    partial: bool = False
+
+    def permits(self, view: str) -> bool:
+        if not self.presentation_only or view == "tag":
+            return True
+        return not self.reason and (view == "2d" or (view in ("montage", "compare2d") and not self.partial))
+
+    def error(self, view: str) -> str:
+        if self.permits(view):
+            return ""
+        return self.reason or ("basic.partial" if self.partial else "basic.twoDOnly")
+
+
+def view_capabilities(series: DicomSeriesRecord) -> ViewCapabilities:
+    """Keep an inspectable failed object without losing other images in its series."""
+    facts = [item.image_facts for item in series.instances if item.image_facts]
+    if not facts:
+        return ViewCapabilities(series.modality)
+    kinds = {f.kind for f in facts}
+    mixed = len(facts) != len(series.instances) or len(kinds) != 1
+    blocked = [f.reason for f in facts if f.reason]
+    return ViewCapabilities("OT" if mixed else facts[0].kind, True,
+                            blocked[0] if len(blocked) == len(series.instances) else "",
+                            mixed or bool(blocked))
+
+
+def physical_spacing(item: DicomInstanceMeta) -> PixelSpacing | None:
+    """Only a reliable patient-plane scale can authorize new physical measurements."""
+    spacing = item.pixel_spacing
+    facts = item.image_facts
+    # Preserve the existing explicit image scale of legacy OT color captures.
+    # A capture bearing CT/US source tags does not inherit that device's scale.
+    legacy_color = (facts and facts.kind == "SC" and facts.modality == "OT"
+                    and (item.samples_per_pixel == 3 or item.photometric_interpretation == "PALETTE COLOR"))
+    if spacing is None or (facts and not legacy_color):
+        return None
+    return spacing if all(isfinite(v) and v > 0 for v in (spacing.row, spacing.column)) else None

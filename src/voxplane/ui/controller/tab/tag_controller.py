@@ -17,6 +17,7 @@ class TagController(QObject):
     _i18n_errorMessage = Signal()
     _i18n_pageError = Signal()
     _i18n_pageItems = Signal()
+    _i18n_sourceNotice = Signal()
 
 
     stateChanged = Signal()
@@ -56,6 +57,11 @@ class TagController(QObject):
     @Property(int, notify=stateChanged)
     def currentPage(self):
         return self._page
+
+    @_TextProperty(str, notify=_i18n_sourceNotice, notify_name='_i18n_sourceNotice', source_notify='stateChanged')
+    def sourceNotice(self):
+        facts = self._series.instances[self._page - 1].image_facts if self._page else None
+        return _msg(facts.reason) if facts and facts.reason else ""
 
     @Property(str, notify=stateChanged)
     def sopInstanceUid(self):

@@ -1196,7 +1196,8 @@ class Image2DViewportController(PaletteViewportController):
 
     @Property(bool, constant=True)
     def supportsGrayscaleWindow(self):
-        return not self.viewport_config.series_meta.is_color and self.viewport_config.series_meta.modality.strip().upper() in ("CT", "MR")
+        meta = self.viewport_config.series_meta
+        return not meta.is_color and (meta.presentation_only or meta.modality.strip().upper() in ("CT", "MR"))
 
     @Property(float, notify=overlayChanged)
     def minimumWindowWidth(self):
@@ -1797,6 +1798,8 @@ class Image2DViewportController(PaletteViewportController):
 
     @Property(bool, notify=viewportSettingsChanged)
     def showScaleBar(self) -> bool:
+        if self.viewport_config.series_meta.presentation_only and not self.hasPhysicalSpacing:
+            return False
         return (not self.viewport_config.series_meta.is_color or self.viewport_config.series_meta.color_calibrated) and self._state.display_settings.show_scale_bar and self._settings_controller.section("scale")["enabled"]
 
     @Property(bool, notify=viewportSettingsChanged)

@@ -73,6 +73,16 @@ Rectangle {
         anchors.margins: 14
         spacing: 12
 
+        Text {
+            objectName: "sourceViewNotice"
+            Layout.fillWidth: true
+            text: panel.tagController?.sourceNotice ?? ""
+            visible: text.length > 0
+            color: Theme.warningColor
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+        }
+
         GridLayout {
             id: controls
             Layout.fillWidth: true

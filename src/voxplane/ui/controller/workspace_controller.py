@@ -421,6 +421,10 @@ class WorkspaceController(QObject):
         tab_type: TabType,
         *, tab_id=None, phase_identifiers=None,
     ) -> tuple[TabController | None, bool]:
+        from voxplane.application.view_capabilities import view_capabilities
+        series = self._series_catalog.get_series(series_uid)
+        if series is not None and not view_capabilities(series).permits(tab_type.value):
+            return None, False
         tab_id = tab_id or self._view_id(
             f'{series_uid}_{tab_type}', new_session=False, tab_type=tab_type, series_uids=(series_uid,))
         if tab_id == self._active_tab_id:

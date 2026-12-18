@@ -514,6 +514,7 @@ class TabController(QObject):
             modality=modality,
             supports_ct_analysis=all(m.supports_ct_analysis for m in self._tab_config.series_metas),
             is_color=any(m.is_color for m in self._tab_config.series_metas),
+            can_measure=all(not m.presentation_only or m.color_calibrated for m in self._tab_config.series_metas),
             color_calibrated=all(not m.is_color or m.color_calibrated for m in self._tab_config.series_metas),
             parent=self
         )

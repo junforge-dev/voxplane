@@ -227,6 +227,9 @@ def test_native_volume_focus_can_open_selected_series(sidebar_scene):
     window.requestActivate()
     canvas = volume._host.vtk_widget
     QTest.mouseClick(canvas.windowHandle(), Qt.LeftButton, Qt.NoModifier, QPoint(60, 60))
+    # Native focus handoff is asynchronous. Passing a null window to QTest
+    # aborts the process before the failed check can be reported.
+    wait_until(lambda: QGuiApplication.focusWindow() is not None)
     QTest.keyClick(QGuiApplication.focusWindow(), Qt.Key_D)
     wait_until(lambda: ws.activeTabType == '2d' and ws.activeLoadState.status == 'ready')
     assert len(ws.tabs) == 2

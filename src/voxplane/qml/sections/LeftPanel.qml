@@ -143,6 +143,7 @@ Rectangle {
                 : isPacsAction ? leftPanel.workspaceController !== null
                 : leftPanel.activeSeriesUid !== ""
                     && actionData.supported
+                    && leftPanel.panelController.canOpenSeriesView(leftPanel.activeSeriesUid, actionData.type === "fusion" ? "mpr" : actionData.type)
                     && (leftPanel.activeSeriesModality !== "PT"
                         || ["2d", "tag", "mpr", "3d", "fusion"].includes(actionData.type))
                     && (actionData.type !== "montage" || !leftPanel.panelController.scanning)
@@ -707,7 +708,9 @@ Rectangle {
             requested: seriesMenuItem.viewError !== "" && reasonHover.hovered
         }
         HoverHandler { id: reasonHover }
-        enabled: actionEnabled && (leftPanel.panelController.seriesModality(seriesContextMenu.contextSeriesUid) !== "PT"
+        enabled: actionEnabled && (!["2d", "mpr", "cpr", "tag", "3d", "4d", "montage", "fusion"].includes(actionCode)
+            || leftPanel.panelController.canOpenSeriesView(seriesContextMenu.contextSeriesUid, actionCode === "fusion" ? "mpr" : actionCode))
+            && (leftPanel.panelController.seriesModality(seriesContextMenu.contextSeriesUid) !== "PT"
             || !["montage", "4d"].includes(actionCode))
         implicitWidth: 244
         implicitHeight: 30

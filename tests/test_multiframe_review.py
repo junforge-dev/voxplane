@@ -97,8 +97,7 @@ def test_indexed_gray_render_thumbnail_montage_and_png(tmp_path, qt_app, sop, mo
             assert list(pydicom.dcmread(file).pixel_array[:, 0, 0]) == raw
 
 
-@pytest.mark.parametrize("storage", ["SC", "RGB-SC", "US"])
-def test_spatial_frames_keep_original_numbers_without_a_clock_or_3d(scene, tmp_path, storage):
+def spatial_capture(storage):
     from pydicom.dataset import Dataset
 
     def item(**fields):
@@ -107,14 +106,16 @@ def test_spatial_frames_keep_original_numbers_without_a_clock_or_3d(scene, tmp_p
             setattr(obj, key, value)
         return obj
 
-    window, app, warnings = scene
     levels = [31, 63, 177]
     colors = [(level,) * 3 for level in levels]
-    if storage in ("SC", "RGB-SC"):
-        if storage == "RGB-SC":
+    if storage != "US":
+        if storage in ("RGB-SC", "RGB-planar"):
             colors = [(level, 255 - level, 95) for level in levels]
             pixels = np.stack([np.full((64, 128, 3), color, dtype="u1") for color in colors])
             ds = image(uid.MultiFrameTrueColorSecondaryCaptureImageStorage, "XC", pixels, frames=True)
+            if storage == "RGB-planar":
+                ds.PlanarConfiguration = 1
+                ds.PixelData = pixels.transpose(0, 3, 1, 2).tobytes()
             ds.FrameIncrementPointer = 0x00182005
             ds.SliceLocationVector = [1, 2, 3]
         else:
@@ -132,6 +133,13 @@ def test_spatial_frames_keep_original_numbers_without_a_clock_or_3d(scene, tmp_p
         ds = clip(levels, interval=None)
         ds.FrameIncrementPointer = 0x00540080
         ds.SliceVector = [3, 2, 1]
+    return ds, colors
+
+
+@pytest.mark.parametrize("storage", ["SC", "RGB-SC", "RGB-planar", "US"])
+def test_spatial_frames_keep_original_numbers_without_a_clock_or_3d(scene, tmp_path, storage):
+    window, app, warnings = scene
+    ds, colors = spatial_capture(storage)
     view = open_images(app, tmp_path / "in", ds)
     tab = app.workspaceController.activeTab
     tab.toolController.activateTool("play")
@@ -144,7 +152,7 @@ def test_spatial_frames_keep_original_numbers_without_a_clock_or_3d(scene, tmp_p
         wait_until(lambda: center(window, view) == colors[n])
         assert tab.cine.info["frame"] == n + 1
     series = app._series_catalog.get_series(ds.SeriesInstanceUID)
-    if storage in ("SC", "RGB-SC"):
+    if storage != "US":
         thumb = read_series_thumbnail(series.first_file)
         assert thumb.size() == QSize(128, 128)
         assert thumb.pixelColor(64, 64).getRgb()[:3] == colors[0]
@@ -159,10 +167,88 @@ def test_spatial_frames_keep_original_numbers_without_a_clock_or_3d(scene, tmp_p
     recovered = pydicom.dcmread(exported)
     assert recovered.SOPInstanceUID != ds.SOPInstanceUID and recovered.PatientName != ds.PatientName
     assert recovered.PixelData == ds.PixelData and recovered.FrameIncrementPointer == ds.FrameIncrementPointer
-    if storage == "RGB-SC":
+    if storage in ("RGB-SC", "RGB-planar"):
         assert recovered.SliceLocationVector == ds.SliceLocationVector
+        assert recovered.PlanarConfiguration == ds.PlanarConfiguration
     restored, = list(DicomFolderScanner().scan(exported.parent))[-1].series
     assert [i.frame_index for i in restored.instances] == [0, 1, 2]
+    assert restored.instances[0].image_facts.planar_rgb_capture == (storage == "RGB-planar")
+    assert not warnings, warnings
+
+
+def mixed_color_captures():
+    planar, colors = spatial_capture("RGB-planar")
+    normal, _ = spatial_capture("RGB-SC")
+    normal.StudyInstanceUID = planar.StudyInstanceUID
+    normal.SeriesInstanceUID = planar.SeriesInstanceUID
+    normal.InstanceNumber, planar.InstanceNumber = 1, 2
+    return normal, planar, colors
+
+
+def test_planar_capture_notice_follows_file_and_export(scene, tmp_path):
+    window, app, warnings = scene
+    normal, planar, colors = mixed_color_captures()
+    view = open_images(app, tmp_path / "in", normal, planar)
+    ws = app.workspaceController
+    select(view, 3)
+    wait_until(lambda: center(window, view) == colors[0])
+    for locale, label in (("zh-CN", "分平面 RGB"), ("en-US", "Planar RGB"), ("pt-BR", "RGB planar")):
+        app.languageController.selectLanguage(locale)
+        wait_until(lambda: label in find(window, "overlay-topRight").property("text"))
+        assert label in app.exportController.pixelNotice
+    app.languageController.selectLanguage("zh-CN")
+    select(view, 2)
+    wait_until(lambda: "分平面 RGB" not in find(window, "overlay-topRight").property("text"))
+    select(view, 4)
+    ws.activeTab.toolController.activateTool("export")
+    assert "分平面 RGB" in find(window, "capturePixelNotice").property("text")
+    click(window, find(window, "exportPng"))
+    wait_until(lambda: app.exportController.screenshotPreview.ready)
+    assert "分平面 RGB" in find(window, "previewPixelNotice").property("text")
+    assert not warnings, warnings
+
+
+def test_planar_capture_notice_is_per_montage_tile(scene, tmp_path):
+    window, app, warnings = scene
+    normal, planar, _ = mixed_color_captures()
+    open_images(app, tmp_path / "in", normal, planar)
+    ws = app.workspaceController
+    app.panelController.openSeriesView(normal.SeriesInstanceUID, "montage")
+    wait_until(lambda: ws.activeTabType == "montage" and ws.activeLoadState.status == "ready")
+    wait_until(lambda: len(ws.activeViewport._display_frames) == 6)
+    notices = [t for t in descendants(window.contentItem())
+               if t.objectName().startswith("montageProjectionNotice-") and t.isVisible()]
+    assert {t.objectName() for t in notices} == {f"montageProjectionNotice-{i}" for i in (3, 4, 5)}
+    assert all("分平面 RGB" in t.property("text") for t in notices)
+    assert not warnings, warnings
+
+
+def test_planar_capture_export_scope_and_per_file_preview(scene, tmp_path):
+    window, app, warnings = scene
+    normal, planar, _ = mixed_color_captures()
+    view = open_images(app, tmp_path / "in", normal, planar)
+    select(view, 0)
+    controller = app.seriesExportController
+    controller.openSeries(normal.SeriesInstanceUID)
+    assert controller.exportScope == "frame"
+    assert "分平面 RGB" not in find(window, "exportPixelNotice").property("text")
+    click(window, find(window, "exportScopeSeries"))
+    assert "分平面 RGB" in find(window, "exportPixelNotice").property("text")
+    find(window, "exportFormat").setProperty("currentIndex", 0)
+    click(window, find(window, "reviewExportFrames"))
+    frame = find(window, "exportPreviewImage")
+    wait_until(lambda: frame.property("ready"))
+    assert not controller.previewProjectionNotice
+    position = find(window, "exportPreviewSource")
+    for step, clip_number, frame_number in (("Next", 1, 2), ("Next", 1, 3), ("Next", 2, 1), ("Previous", 1, 3)):
+        click(window, find(window, "exportPreview" + step))
+        expected = f"片段 {clip_number}/2 · 帧 {frame_number}/3"
+        wait_until(lambda: frame.property("ready") and expected in position.property("text"))
+        if clip_number == 2:
+            assert "分平面 RGB" in find(window, "exportProjectionNotice").property("text")
+        else:
+            assert not controller.previewProjectionNotice
+    assert abs(frame.property("paintedWidth") - frame.property("paintedHeight")) < 2
     assert not warnings, warnings
 
 

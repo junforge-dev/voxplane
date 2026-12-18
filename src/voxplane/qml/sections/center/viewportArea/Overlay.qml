@@ -8,6 +8,8 @@ Item {
     required property var viewportController
     property bool technicalOnly: false
     readonly property string technicalContext: {
+        if (overlay.planarRgbCapture)
+            return qsTrId("basic.checkPlanarRgb")
         if (overlay.subtractionPending || overlay.projectionDerived)
             return [qsTrId(overlay.projectionDerived ? "cine.derived" : "cine.sourceFrame"),
                     overlay.subtractionPending ? qsTrId("cine.notSubtracted") : ""].filter(Boolean).join("\n")

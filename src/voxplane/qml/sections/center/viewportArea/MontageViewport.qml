@@ -386,7 +386,7 @@ Item {
                     anchors.left: parent.left
                     anchors.top: parent.top
                     anchors.margins: 4
-                    visible: !!(tile.sourceInfo?.mask || tile.sourceInfo?.derived)
+                    visible: !!(tile.sourceInfo?.mask || tile.sourceInfo?.derived || tile.sourceInfo?.planarRgb)
                     width: Math.min(parent.width - 8, notice.implicitWidth + 10)
                     height: notice.paintedHeight + 6
                     radius: 5
@@ -396,7 +396,8 @@ Item {
                         objectName: "montageProjectionNotice-" + tile.sliceIndex
                         anchors.centerIn: parent
                         width: parent.width - 10
-                        text: tile.sourceInfo?.mask ? qsTrId("cine.notSubtracted") : qsTrId("cine.derived")
+                        text: tile.sourceInfo?.planarRgb ? qsTrId("basic.planarRgb")
+                              : tile.sourceInfo?.mask ? qsTrId("cine.notSubtracted") : qsTrId("cine.derived")
                         color: Theme.overlayText
                         wrapMode: Text.Wrap
                         font.pixelSize: 10

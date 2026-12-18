@@ -221,6 +221,8 @@ class SeriesExportController(QObject):
     @_TextProperty(str, notify=_i18n_projection, notify_name='_i18n_projection', source_notify='previewChanged')
     def previewProjectionNotice(self):
         facts = self._preview_facts
+        if facts and facts.planar_rgb_capture:
+            return _msg("basic.checkPlanarRgb")
         if not facts or facts.kind not in ("XA", "RF") or facts.reason:
             return ""
         notice = _msg("cine.derived" if facts.derived else "cine.sourceFrame")

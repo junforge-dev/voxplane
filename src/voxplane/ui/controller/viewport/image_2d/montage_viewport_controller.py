@@ -725,6 +725,7 @@ class MontageViewportController(PaletteViewportController):
                                   frame=(result.frame_meta.instance_meta.frame_index or 0) + 1,
                                   frames=clip.frame_count,
                                   derived=facts.kind in ("XA", "RF") and facts.derived,
+                                  planarRgb=facts.planar_rgb_capture,
                                   mask=facts.has_mask_operation or facts.subtraction_requested)
                 self._slice_model.update(slice_index, image_aspect=ratio, source_info=source)
             self._display_frames[slice_index] = result.frame_meta

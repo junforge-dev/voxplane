@@ -38,6 +38,8 @@
         "basic.recognizable": "Pixels marked as recognizable. Anonymous export will be blocked.",
         "basic.stills": "Images · {count}",
         "basic.capture": "Secondary capture",
+        "basic.planarRgb": "Planar RGB",
+        "basic.checkPlanarRgb": "Planar RGB · Check colors against the original",
         "basic.burnedYes": "Burned-in text marked YES. Hiding identifiers leaves pixels unchanged. De-identified export is blocked.",
         "basic.burnedNo": "Burned-in text marked NO. Still check the image for text and faces.",
         "basic.burnedUnknown": "Burned-in text status unknown. Names and faces in the pixels remain. Review before sharing.",

@@ -147,6 +147,7 @@ class OverlayPresenter:
         return {
             "projectionDerived": bool(facts and facts.derived and facts.kind in ("XA", "RF")),
             "subtractionPending": bool(facts and (facts.has_mask_operation or facts.subtraction_requested)),
+            "planarRgbCapture": bool(facts and facts.planar_rgb_capture),
             "clipNumber": index.by_position[frame.slice_index] + 1 if clip else 0,
             "clipCount": len(index.clips) if clip else 0,
             "sourceFrameNumber": source_index + 1 if clip else 0,

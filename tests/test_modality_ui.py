@@ -7,7 +7,7 @@ from PySide6.QtTest import QTest
 
 from basic_images import open_images
 from test_dicom_tags import qt_app, wait_until
-from test_multiframe_review import center, clip, committed
+from test_multiframe_review import center, clip, committed, spatial_capture
 from test_mpr_volume_tools_qml import item_window
 from test_pacs_qml import scene
 from test_photo_review import photo
@@ -38,6 +38,28 @@ def open_tool(window, name):
         screen = QGuiApplication.screenAt(window.frameGeometry().center())
         assert screen.availableGeometry().contains(panel.frameGeometry().center())
     return panel
+
+
+@pytest.mark.parametrize("locale,label,review", [
+    ("zh-CN", "分平面 RGB", "核实颜色"),
+    ("en-US", "Planar RGB", "Check colors"),
+    ("pt-BR", "RGB planar", "Confira as cores"),
+])
+def test_compact_planar_capture_warning_is_fully_visible(scene, tmp_path, locale, label, review):
+    window, app, warnings = scene
+    app.languageController.selectLanguage(locale)
+    window.setProperty("availableWindowWidth", 940)
+    window.setProperty("availableWindowHeight", 672)
+    window.resize(940, 672)
+    ds, colors = spatial_capture("RGB-planar")
+    view = open_images(app, tmp_path / "in", ds)
+    wait_until(lambda: center(window, view) == colors[0])
+    corner = displayed(window, "overlay-topRight")
+    for message in (label, review):
+        row = next(t for t in descendants(corner) if t.objectName() == "cornerInformationLine"
+                   and t.isVisible() and message in t.property("text"))
+        assert not row.property("truncated"), (row.property("text"), row.width())
+    assert not warnings, warnings
 
 
 @pytest.mark.parametrize("locale", LOCALES)

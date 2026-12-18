@@ -251,22 +251,27 @@ def test_export_help_long_result_link_and_measurement_instructions(sidebar_scene
     wait_until(lambda: not report.busy)
     assert not report.isError, report.message
     link = find(window, 'measurementReportResultPath')
-    wait_until(lambda: link.isVisible())
-    QTest.qWait(80)
+    flick = find(window, 'toolDetailFlickable')
+
+    # A link becomes visible before ColumnLayout places it and the panel scrolls.
+    # Require the entire row to stay inside the clip throughout the real click.
+    def revealed():
+        return (link.isVisible() and link.height() > 0 and link.width() > 0
+                and 0 <= link.mapToItem(flick, QPointF()).y() <= flick.height() - link.height()
+                and link.property('contentItem').property('truncated'))
+
+    wait_until(revealed)
     panel_width = find(window, 'rightPanel').width()
     assert panel_width == 240
     assert link.property('text') == str(path)
     assert link.property('contentItem').property('truncated')
     calls = []
     monkeypatch.setattr('voxplane.ui.controller.measurement_report_controller.reveal_path', lambda path: calls.append(path) or True)
-    flick = find(window, 'toolDetailFlickable')
-    assert 0 <= link.mapToItem(flick, QPointF()).y() <= flick.height() - link.height()
-    click(window, link)
+    click(window, link, ready=revealed)
     assert calls == [str(path)]
     assert window.grabWindow().save(str(tmp_path / 'export-help-links.png'))
     # Revealing a result may scroll the panel down; the manual entry is now in its header.
-    find(window, 'toolDetailFlickable').setProperty('contentY', 0)
-    QTest.qWait(80)
+    flick.setProperty('contentY', 0)
     click(window, find(window, 'exportManualLink'))
     wait_until(lambda: ws.activeTabType == 'manual')
     assert ws.manualController.chapterId == 'export'
@@ -350,10 +355,10 @@ def test_cancel_slow_restore_without_losing_current_view(sidebar_scene, tmp_path
     assert not manager.isError, manager.message
     original.activeViewport.setZoom(2)
     if action == "escape":
-        if QGuiApplication.platformName() != "offscreen":
+        if QGuiApplication.platformName() != "offscreen" and os.environ.get("VOXPLANE_NATIVE_QA") != "1":
             pytest.skip("Escape needs a focused test window")
         window.requestActivate()
-        wait_until(window.isActive)
+        wait_until(lambda: window.isActive() and QGuiApplication.focusWindow() is window)
     release = Event()
     entered = Event()
     read = module.load_referenced_series
@@ -377,9 +382,11 @@ def test_cancel_slow_restore_without_losing_current_view(sidebar_scene, tmp_path
             click(window, button)
         else:
             from PySide6.QtGui import QKeySequence
+            assert QGuiApplication.focusWindow() is window
             for action_id in ("nextTab", "previousTab"):
                 QTest.keySequence(window, QKeySequence(app.shortcutController.fixedSequence(action_id)))
                 assert workspace.activeTab is original
+            assert QGuiApplication.focusWindow() is window
             QTest.keyClick(window, Qt.Key_Escape)
         wait_until(manager._cancel.is_set)
         assert not button.isEnabled() and "取消" in status.property("text")

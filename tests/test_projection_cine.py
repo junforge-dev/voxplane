@@ -7,12 +7,13 @@ from pydicom.encaps import encapsulate
 import pytest
 from PySide6.QtCore import QPointF
 from PySide6.QtGui import QImage
+from PySide6.QtTest import QTest
 
 from basic_images import image, open_images, scan
 from test_dicom_tags import qt_app, wait_until
 from test_multiframe_review import center, clip, committed, select
 from test_pacs_qml import scene
-from test_tag_qml import find, click
+from test_tag_qml import find, click, descendants
 from voxplane.core.series_export import ExportError, ExportRequest, export_sources, export_series
 
 XA, RF = uid.XRayAngiographicImageStorage, uid.XRayRadiofluoroscopicImageStorage
@@ -64,6 +65,48 @@ def test_different_clips_restore_angles_rate_and_original_frame(scene, tmp_path,
     label = find(window, "overlay-topLeft").property("text")
     assert ("LAO 45°" in label and "CAU 17°" in label if sop == XA else "Column -14°" in label)
     assert "Clip: 2 / 2" in label and "Frame: 2 / 2" in label and "120 ms" in label
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("sop", [XA, RF])
+def test_montage_labels_original_clip_frame_and_only_affected_mask_tiles(scene, tmp_path, sop):
+    window, app, warnings = scene
+    first = projection(sop)
+    other = projection(sop, levels=(180, 190), parent=first, mask=True)
+    open_images(app, tmp_path / "clips", first, other)
+    ws = app.workspaceController
+    app.panelController.openSeriesView(first.SeriesInstanceUID, "montage")
+    wait_until(lambda: ws.activeTabType == "montage" and ws.activeLoadState.status == "ready")
+    view = ws.activeViewport
+    wait_until(lambda: view._active_request is None and len(view._display_frames) == 5)
+    window.setProperty("availableWindowWidth", 940)
+    window.setProperty("availableWindowHeight", 672)
+    window.resize(940, 672)
+    view.setColumnCount(6)
+    for locale, segment, frame, caution in [
+        ("zh-CN", "片段", "帧", "未执行减影"),
+        ("en-US", "Clip", "Frame", "No subtraction"),
+        ("pt-BR", "Clipe", "Quadro", "não aplicou a subtração"),
+    ]:
+        app.languageController.selectLanguage(locale)
+        QTest.qWait(90)
+        badges = [t for t in descendants(window.contentItem())
+                  if t.objectName().startswith("montageSourcePosition-") and t.isVisible()]
+        assert len(badges) == 5
+        notes = [t for t in descendants(window.contentItem())
+                 if t.objectName().startswith("montageProjectionNotice-") and t.isVisible()]
+        assert {t.objectName() for t in notes} == {"montageProjectionNotice-3", "montageProjectionNotice-4"}
+        for index in (3, 4):
+            label = find(window, f"montageSourcePosition-{index}")
+            notice = find(window, f"montageProjectionNotice-{index}")
+            assert f"{segment} 2/2" in label.property("text")
+            assert f"{frame} {index - 2}/2" in label.property("text")
+            assert caution in notice.property("text")
+            assert notice.mapToScene(QPointF(0, notice.height())).y() < label.mapToScene(QPointF()).y()
+            for item in (label, notice):
+                assert not item.property("truncated")
+                assert item.property("paintedWidth") <= item.width() + 1
+                assert item.property("paintedHeight") <= item.height() + 1
     assert not warnings, warnings
 
 

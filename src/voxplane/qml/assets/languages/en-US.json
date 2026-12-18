@@ -3,6 +3,7 @@
     "locale": "en-US",
     "name": "English",
     "messages": {
+        "montage.byFile": "Source display per file",
         "cine.spatial": "Spatial frames · Manual speed",
         "basic.clipPosition": "Clip {clip}/{clips}",
         "basic.stillPosition": "Image {image}/{images}",

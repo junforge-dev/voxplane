@@ -3,6 +3,7 @@
     "locale": "zh-CN",
     "name": "简体中文",
     "messages": {
+        "montage.byFile": "按源文件显示",
         "cine.spatial": "空间帧 · 手动速度",
         "basic.clipPosition": "片段 {clip}/{clips}",
         "basic.stillPosition": "图像 {image}/{images}",

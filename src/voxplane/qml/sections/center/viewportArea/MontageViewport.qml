@@ -103,13 +103,22 @@ Item {
                         }
 
                         Text {
+                            objectName: "montageSourceSummary"
                             Layout.fillWidth: true
-                            text: I18n.format(montageRoot.viewportController?.voiLutActive
-                                ? qsTrId("montage.summaryLut") : qsTrId("montage.summary"), {
-                                count: montageRoot.viewportController?.sliceCount,
-                                width: montageRoot.viewportController?.hasWindow ? montageRoot.formatNumber(montageRoot.viewportController?.windowWidth) : "—",
-                                center: montageRoot.viewportController?.hasWindow ? montageRoot.formatNumber(montageRoot.viewportController?.windowCenter) : "—",
-                                modality: montageRoot.viewportController?.modality || "—"})
+                            text: {
+                                const view = montageRoot.viewportController
+                                const counts = view?.presentationCounts
+                                const width = view?.hasWindow ? montageRoot.formatNumber(view.windowWidth) : "—"
+                                const center = view?.hasWindow ? montageRoot.formatNumber(view.windowCenter) : "—"
+                                const modality = view?.modality || "—"
+                                if (counts?.count) {
+                                    const count = I18n.format(counts.clips ? qsTrId("basic.clips") : qsTrId("basic.stills"), counts)
+                                    const display = view.usesSourceWindows ? qsTrId("montage.byFile") : "WW " + width + " / WL " + center
+                                    return [count, display, modality].join(" · ")
+                                }
+                                return I18n.format(view?.voiLutActive ? qsTrId("montage.summaryLut") : qsTrId("montage.summary"),
+                                                   {count: view?.sliceCount, width, center, modality})
+                            }
                             color: Theme.textMuted
                             font.pixelSize: 11
                             elide: Text.ElideRight
@@ -275,6 +284,7 @@ Item {
                 required property int sliceIndex
                 required property string imageSource
                 required property real imageAspect
+                required property var sourceInfo
                 required property string loadState
                 required property string errorText
 
@@ -373,20 +383,48 @@ Item {
                 }
 
                 Rectangle {
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.margins: 4
+                    visible: !!(tile.sourceInfo?.mask || tile.sourceInfo?.derived)
+                    width: Math.min(parent.width - 8, notice.implicitWidth + 10)
+                    height: notice.paintedHeight + 6
+                    radius: 5
+                    color: Theme.imageBadgeBackground
+                    Text {
+                        id: notice
+                        objectName: "montageProjectionNotice-" + tile.sliceIndex
+                        anchors.centerIn: parent
+                        width: parent.width - 10
+                        text: tile.sourceInfo?.mask ? qsTrId("cine.notSubtracted") : qsTrId("cine.derived")
+                        color: Theme.overlayText
+                        wrapMode: Text.Wrap
+                        font.pixelSize: 10
+                        font.weight: Font.DemiBold
+                    }
+                }
+                Rectangle {
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
-                    anchors.margins: 7
-                    width: sliceLabel.implicitWidth + 12
-                    height: 23
+                    anchors.margins: tile.sourceInfo?.clip ? 4 : 7
+                    width: Math.min(parent.width - 8, sliceLabel.implicitWidth + 12)
+                    height: Math.max(23, sliceLabel.paintedHeight + 6)
                     radius: 5
                     color: Theme.imageBadgeBackground
 
                     Text {
                         id: sliceLabel
-                        objectName: "montageSliceLabel"
+                        objectName: tile.sourceInfo?.clip ? "montageSourcePosition-" + tile.sliceIndex : "montageSliceLabel"
                         anchors.centerIn: parent
-                        text: (tile.sliceIndex + 1) + " / "
-                            + montageRoot.viewportController?.sliceCount
+                        width: parent.width - 10
+                        text: {
+                            if (!tile.sourceInfo?.clip)
+                                return (tile.sliceIndex + 1) + " / " + montageRoot.viewportController?.sliceCount
+                            const label = I18n.format(qsTrId("cine.position"), tile.sourceInfo)
+                            return tile.width < 150 ? label.replace(" · ", "\n") : label
+                        }
+                        wrapMode: Text.Wrap
+                        horizontalAlignment: Text.AlignRight
                         color: Theme.overlayText
                         font.pixelSize: 10
                         font.weight: Font.DemiBold

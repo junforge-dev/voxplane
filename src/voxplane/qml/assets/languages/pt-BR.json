@@ -3,6 +3,7 @@
     "locale": "pt-BR",
     "name": "Português (Brasil)",
     "messages": {
+        "montage.byFile": "Exibição por arquivo",
         "cine.spatial": "Quadros espaciais · Velocidade manual",
         "basic.clipPosition": "Clipe {clip}/{clips}",
         "basic.stillPosition": "Imagem {image}/{images}",

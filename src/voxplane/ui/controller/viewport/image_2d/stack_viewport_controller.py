@@ -152,7 +152,7 @@ class StackViewportController(Image2DViewportController):
             return
         if new_source:
             # Two clips can differ in bit depth, VOI and even color type.
-            self.prefer_voi_lut = False
+            self.prefer_voi_lut = True
             self._state = replace(self._state, window=None, inverted=False)
         self.request_render()
 
@@ -224,6 +224,9 @@ class StackViewportController(Image2DViewportController):
         self.displayed_revision = result.source_revision
         meta = self.viewport_config.series_meta
         if meta.presentation_only:
+            if result.frame_meta.source_window is not None:
+                self._baseline_window = result.frame_meta.source_window
+                self._baseline_prefer_voi_lut = True
             # The series-wide intersection is safe while loading. Once a
             # frame is committed, use the same validated scale as its ruler.
             color = result.frame_meta.pixel_value_meta.quantification == "color"

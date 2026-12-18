@@ -48,6 +48,48 @@ def assert_stripes(window, item, path, expected):
     np.testing.assert_allclose(samples, expected, atol=1, rtol=0)
 
 
+def test_projection_table_and_reset_follow_current_file_even_after_reopen(scene, tmp_path):
+    from basic_images import image, open_images
+    from test_multiframe_review import select, committed
+
+    window, app, warnings = scene
+    first, second = (image(data=STRIPES.copy()) for _ in range(2))
+    first.WindowCenter, first.WindowWidth = 512, 1024
+    second.InstanceNumber = 2
+    second.SeriesInstanceUID, second.StudyInstanceUID = first.SeriesInstanceUID, first.StudyInstanceUID
+    # A valid explicit window takes precedence over a table. This file
+    # provides only its table and a 0..7 numerical fallback.
+    lut = Dataset()
+    lut.LUTDescriptor = [8, 0, 8]
+    lut.add_new(0x00283006, "OW", np.array(TABLE, "<u2").tobytes())
+    second.VOILUTSequence = [lut]
+    stack = open_images(app, tmp_path / "slices", first, second)
+    assert stack.current_window == WindowLevel(512, 1024)
+    select(stack, 1)
+    assert stack.voiLutActive and stack.current_window == WindowLevel(3.5, 7)
+    assert_stripes(window, find(window, "dicomPixelLayer"), tmp_path / "second.png", TABLE)
+    for reopen in (False, True):
+        stack.applyWindowPreset(12, 24)
+        wait_until(lambda: committed(stack, 1))
+        assert not stack.voiLutActive
+        if reopen:
+            manager, file = app.workspaceDocumentController, tmp_path / "display.voxworkspace"
+            assert manager.save_to(file)
+            wait_until(lambda: not manager.busy)
+            assert manager.restore_from(file)
+            wait_until(lambda: not manager.busy, timeout=20000)
+            stack = app.workspaceController.activeViewport
+            wait_until(lambda: committed(stack, 1))
+            assert not stack.voiLutActive and stack.current_window == WindowLevel(12, 24)
+        click(window, find(window, "activeToolReset"))
+        wait_until(lambda: committed(stack, 1))
+        assert stack.voiLutActive and stack.current_window == WindowLevel(3.5, 7)
+        assert_stripes(window, find(window, "dicomPixelLayer"), tmp_path / f"reset-{reopen}.png", TABLE)
+    select(stack, 0)
+    assert not stack.voiLutActive and stack.current_window == WindowLevel(512, 1024)
+    assert not warnings, warnings
+
+
 def test_source_lut_survives_navigation_inversion_and_window_reset(scene, tmp_path):
     window, app, warnings = scene
     window.resize(1440, 900)

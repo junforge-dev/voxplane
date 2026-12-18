@@ -218,6 +218,67 @@ def test_actual_playback_ui_and_replay_of_second_clip(scene, tmp_path):
     assert not warnings, warnings
 
 
+def test_montage_uses_each_clip_window_until_manual_adjustment_and_on_double_click(scene, tmp_path):
+    from PySide6.QtCore import QPointF
+    from voxplane.model import ToolType
+    window, app, warnings = scene
+    first = clip((30, 65, 120))
+    second = clip((25700, 51400), bits=16, parent=first)
+    stack = open_images(app, tmp_path / "in", first, second)
+    stack.applyWindowPreset(70, 100)
+    panel, ws = app.panelController, app.workspaceController
+    panel.openSeriesView(first.SeriesInstanceUID, "montage")
+    wait_until(lambda: ws.activeTabType == "montage" and ws.activeLoadState.status == "ready")
+    montage = ws.activeViewport
+    tile = find(window, "montageSliceImage-3")
+
+    def point():
+        return tile.mapToScene(QPointF(tile.width()/2, tile.height()/2))
+
+    def check(level):
+        wait_until(lambda: montage._active_request is None and len(montage._display_frames) == 5)
+        QTest.qWait(90)
+        shot = window.grabWindow()
+        assert shot.pixelColor((point() * shot.devicePixelRatio()).toPoint()).red() == level
+
+    check(100)
+    summary = find(window, "montageSourceSummary")
+    assert "2 段 · 5 帧" in summary.property("text") and "WW" not in summary.property("text")
+    assert montage.supportsGrayscaleWindow and not montage.supportsCtWindow
+    montage.toggleInverted()
+    assert montage.inverted
+    check(155)
+    montage.applyWindowPreset(128, 256)
+    check(0)
+    assert "WW 256 / WL 128" in summary.property("text")
+    montage.reset_tool_state(ToolType.WINDOW)
+    check(100)
+    assert "WW" not in summary.property("text")
+    QTest.mouseDClick(window, Qt.LeftButton, Qt.NoModifier, point().toPoint())
+    wait_until(lambda: ws.activeViewport is stack and committed(stack, 3))
+    assert stack.windowWidth == 65535
+    wait_until(lambda: center(window, stack) == (100,) * 3)
+    assert not warnings, warnings
+
+
+def test_manual_window_persists_inside_a_clip_and_reset_uses_that_clip(scene, tmp_path):
+    window, app, warnings = scene
+    first = clip((30, 65, 120))
+    second = clip((25700, 51400), bits=16, parent=first)
+    view = open_images(app, tmp_path / "in", first, second)
+    select(view, 3)
+    view.applyWindowPreset(500, 1000)
+    select(view, 4)
+    assert view.windowWidth == 1000
+    click(window, find(window, "activeToolReset"))
+    wait_until(lambda: committed(view, 4))
+    assert view.windowWidth == 65535
+    wait_until(lambda: center(window, view) == (200,) * 3)
+    select(view, 0)
+    assert view.windowWidth == 255
+    assert not warnings, warnings
+
+
 def test_playback_switches_source_windows_and_pixel_tools(scene, tmp_path):
     from basic_images import image
     window, app, warnings = scene

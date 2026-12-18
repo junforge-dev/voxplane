@@ -84,6 +84,7 @@ class MontageSliceModel(QAbstractListModel):
     LoadStateRole = Qt.UserRole + 3
     ErrorTextRole = Qt.UserRole + 4
     AspectRole = Qt.UserRole + 5
+    SourceInfoRole = Qt.UserRole + 6
 
     def __init__(self, slice_count: int, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -98,6 +99,7 @@ class MontageSliceModel(QAbstractListModel):
                 "loadState": "empty",
                 "errorText": "",
                 "imageAspect": 0.,
+                "sourceInfo": None,
             }
             for index in range(max(0, int(slice_count)))
         ]
@@ -117,6 +119,7 @@ class MontageSliceModel(QAbstractListModel):
             self.LoadStateRole: b"loadState",
             self.ErrorTextRole: b"errorText",
             self.AspectRole: b"imageAspect",
+            self.SourceInfoRole: b"sourceInfo",
         }
 
     @translated_model_data
@@ -138,6 +141,7 @@ class MontageSliceModel(QAbstractListModel):
         *,
         image_source: str | None = None,
         image_aspect: float | None = None,
+        source_info: dict | None = None,
         load_state: str | None = None,
         error_text: str | None = None,
     ) -> None:
@@ -147,6 +151,7 @@ class MontageSliceModel(QAbstractListModel):
         changed_roles: list[int] = []
         values = (
             ("imageAspect", image_aspect, self.AspectRole),
+            ("sourceInfo", source_info, self.SourceInfoRole),
             ("imageSource", image_source, self.ImageSourceRole),
             ("loadState", load_state, self.LoadStateRole),
             ("errorText", error_text, self.ErrorTextRole),
@@ -165,6 +170,7 @@ class MontageSliceModel(QAbstractListModel):
         self.update(
             slice_index,
             image_source="",
+            source_info={} if item["sourceInfo"] else None,
             load_state="empty",
             error_text="",
         )
@@ -271,7 +277,8 @@ class MontageViewportController(PaletteViewportController):
 
     @Property(bool, constant=True)
     def supportsGrayscaleWindow(self):
-        return self.modality.upper() in ("CT", "MR")
+        meta = self.viewport_config.series_meta
+        return not meta.is_color and (meta.presentation_only or self.modality.upper() in ("CT", "MR"))
 
     @Property(float, notify=displayStateChanged)
     def minimumWindowWidth(self):
@@ -396,6 +403,13 @@ class MontageViewportController(PaletteViewportController):
     @Property(int, notify=sliceCountChanged)
     def sliceCount(self) -> int:
         return self._state.slice_count or 0
+
+    @Property("QVariantMap", notify=sliceCountChanged)
+    def presentationCounts(self):
+        meta = self.viewport_config.series_meta
+        if not meta.presentation_only:
+            return {}
+        return dict(count=self.sliceCount, clips=len(meta.clip_index.clips), frames=self.sliceCount)
 
     @Property(bool, notify=detailsExpandedChanged)
     def detailsExpanded(self):
@@ -524,6 +538,11 @@ class MontageViewportController(PaletteViewportController):
         self._dirty_indices.add(0)
         self._start_next_request()
 
+    @Property(bool, notify=displayStateChanged)
+    def usesSourceWindows(self) -> bool:
+        # Source display is per file. An explicit window is a grid-wide edit.
+        return self.viewport_config.series_meta.presentation_only and self.prefer_voi_lut
+
     def request_render(self) -> None:
         if self._disposed:
             return
@@ -533,7 +552,7 @@ class MontageViewportController(PaletteViewportController):
             for index, pixels in self._display_samples.items():
                 from voxplane.core.display_mapping import map_display
                 frame = self._display_frames[index]
-                window = self._state.window
+                window = (frame.source_window or frame.window) if self.usesSourceWindows else self._state.window
                 minimum = self.minimumWindowWidth
                 if is_pet:
                     if frame.pixel_value_meta.unit != self._baseline_window_unit:
@@ -623,7 +642,7 @@ class MontageViewportController(PaletteViewportController):
             viewport_id=self.viewport_config.viewport_id,
             series_uid=self.viewport_config.series_uid,
             slice_index=slice_index,
-            window=self._state.window if self._baseline_window else None,
+            window=self._state.window if self._baseline_window and not self.usesSourceWindows else None,
             prefer_voi_lut=self.prefer_voi_lut,
             window_unit=self._baseline_window_unit if self.modality.upper() == "PT" else None,
             inverted=self.inverted,
@@ -696,13 +715,23 @@ class MontageViewportController(PaletteViewportController):
         if slice_index in self._retained_indices:
             if result.frame_meta.image_facts:
                 geometry = result.frame_meta.geometry
-                ratio = geometry.columns / max(1, geometry.rows) / result.frame_meta.image_facts.pixel_aspect
-                self._slice_model.update(slice_index, image_aspect=ratio)
+                facts = result.frame_meta.image_facts
+                ratio = geometry.columns / max(1, geometry.rows) / facts.pixel_aspect
+                clips = self.viewport_config.series_meta.clip_index
+                clip = clips.at(slice_index)
+                source = None
+                if clip:
+                    source = dict(clip=clips.by_position[slice_index] + 1, clips=len(clips.clips),
+                                  frame=(result.frame_meta.instance_meta.frame_index or 0) + 1,
+                                  frames=clip.frame_count,
+                                  derived=facts.kind in ("XA", "RF") and facts.derived,
+                                  mask=facts.has_mask_operation or facts.subtraction_requested)
+                self._slice_model.update(slice_index, image_aspect=ratio, source_info=source)
+            self._display_frames[slice_index] = result.frame_meta
             if result.modality_pixel is not None:
                 self._display_samples[slice_index] = result.frame_meta.window_pixels if result.frame_meta.window_pixels is not None else result.modality_pixel
                 self._display_palettes[slice_index] = result.frame_meta.supplemental_overlay
                 self._display_values[slice_index] = result.modality_pixel
-                self._display_frames[slice_index] = result.frame_meta
                 self.accept_mapping_frame(result.frame_meta)
             self._publish_slice(slice_index)
         else:
@@ -1038,11 +1067,17 @@ class MontageViewportController(PaletteViewportController):
     def openSlice(self, slice_index: int) -> None:
         if not 0 <= slice_index < self.sliceCount or self._state.window is None:
             return
+        window = self._state.window
+        if self.usesSourceWindows:
+            frame = self._display_frames.get(slice_index)
+            if frame is None:
+                return
+            window = frame.source_window or frame.window
         self.sliceOpenRequested.emit(
             self.seriesUid,
             slice_index,
-            self._state.window.center,
-            self._state.window.width,
+            window.center,
+            window.width,
             self.inverted,
         )
 

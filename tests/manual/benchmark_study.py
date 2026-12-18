@@ -69,12 +69,20 @@ def make_case(root, count):
 def worker(source, count, route, shots, profile):
     script = Path(__file__).with_name("benchmark_study_worker.py")
     cmd = [sys.executable, str(script), str(source), str(count), route, str(shots or "")]
-    env = dict(os.environ, HOME=str(profile), CFFIXED_USER_HOME=str(profile),
+    if shots:
+        shots.mkdir(parents=True, exist_ok=True)
+    run = sample_process(cmd, profile, route)
+    assert [s["view"] for s in run["steps"]] == route.split("-")
+    assert run["slices"] == count and run["source"] == source_kind(source)
+    return run
+
+
+def sample_process(cmd, profile, route, environ=None):
+    """Measure a fresh desktop process with its own profile, no driver RSS."""
+    env = dict(os.environ if environ is None else environ, HOME=str(profile), CFFIXED_USER_HOME=str(profile),
                XDG_CONFIG_HOME=str(profile/".config"), XDG_CACHE_HOME=str(profile/".cache"))
     if sys.platform == "darwin" and env.get("VOXPLANE_TEST_SCREEN"):
         env["QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"] = "1"
-    if shots:
-        shots.mkdir(parents=True, exist_ok=True)
     # Drain stdout and stderr via files so a noisy driver cannot stall the sampler.
     with (profile/"stdout").open("w+") as out, (profile/"stderr").open("w+") as err:
         with subprocess.Popen(cmd, stdout=out, stderr=err, env=env) as proc:
@@ -102,8 +110,6 @@ def worker(source, count, route, shots, profile):
                 raise RuntimeError(f"Study process returned {proc.returncode}\n{log[-2200:]}")
             out.seek(0)
             run = json.load(out)
-    assert [s["view"] for s in run["steps"]] == route.split("-")
-    assert run["slices"] == count and run["source"] == source_kind(source)
     run["sampled_rss_bytes"] = peak
     return run
 

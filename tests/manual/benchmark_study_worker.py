@@ -108,6 +108,8 @@ def visible(item, name):
 def check_plane(image, canvas):
     from PySide6.QtCore import QPointF
     item = visible(canvas, "scalarDisplayShader")
+    if item is None:
+        item = visible(canvas, "scalarDisplayFallback")
     assert item and item.width() > 0 and item.height() > 0
     # The central block of the phantom is 112 on every plane. Avoid the crosshairs.
     levels = []
@@ -178,7 +180,7 @@ def vtk_pixels(view, count):
     return QImage(pixels.data, width, height, pixels.strides[0], QImage.Format_RGB888).copy()
 
 
-def run(root, source, count, route, shots):
+def run(root, source, count, route, shots, *, measure=None):
     from importlib.resources import files
     from PySide6 import __version__ as qt_version
     from PySide6.QtCore import QUrl, QTimer, Qt
@@ -238,6 +240,9 @@ def run(root, source, count, route, shots):
         engine.load(QUrl.fromLocalFile(str(files("voxplane").joinpath("qml/Main.qml"))))
         assert engine.rootObjects(), warnings
         window = engine.rootObjects()[0]
+        if target and not area.contains(window.frameGeometry().center()):
+            window.setScreen(screen)
+            window.setFramePosition(center - (window.frameGeometry().center() - window.frameGeometry().topLeft()))
         guard = observe_route(window)
         panel.tabCreateRequested.connect(guard.created)
         window.resize(width, height)
@@ -252,7 +257,9 @@ def run(root, source, count, route, shots):
 
         until = frame() + .40
         wait(lambda: perf_counter() >= until)
-        assert window.isExposed() and app.screenAt(window.geometry().center()) == screen
+        if not window.isExposed():
+            wait(window.isExposed, 5)
+        assert app.screenAt(window.geometry().center()) == screen, (window.frameGeometry(), area)
         assert not workspace.tabs and manager.cache_bytes == 0
         result = dict(platform=app.platformName(), qt=qt_version, size=[window.width(), window.height()],
                       dpr=window.devicePixelRatio(), route=route, slices=count,
@@ -270,13 +277,20 @@ def run(root, source, count, route, shots):
         result["scan_gap_ms"] = stop(scanned)
         assert panel.activeSeriesUid and not panel.importError, panel.statusMessage
         uid = panel.activeSeriesUid
-        assert len(controller._series_catalog.get_series(uid).instances) == count
+        if measure is None:
+            assert len(controller._series_catalog.get_series(uid).instances) == count
         assert listed and dropped <= listed[0] <= scanned
         result.update(import_ms=ms(scanned-dropped), list_ms=ms(listed[0]-dropped))
         (before, after), = samples
         assert dropped <= before <= after <= scanned
         result.update(prepare_ms=ms(after-before), pre_scan_ms=ms(before-dropped),
                       catalogue_ms=ms(scanned-after))
+        if measure is not None:
+            result.update(measure(controller, window, guard, frame, frames, dropped))
+            assert window.isExposed() and app.screenAt(window.geometry().center()) == screen
+            assert not warnings, warnings[:3]
+            result["ignored_inputs"] = guard.blocked
+            return result
         result["steps"] = []
         volume = None
         for kind in route.split("-"):

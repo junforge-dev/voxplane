@@ -20,7 +20,7 @@ import time
 def worker(qml_import_root=None):
     started = time.perf_counter()
     from importlib.resources import files
-    from PySide6.QtCore import QTimer, QUrl
+    from PySide6.QtCore import QEventLoop, Qt, QTimer, QUrl
     from PySide6.QtQml import QQmlApplicationEngine
     from PySide6.QtWidgets import QApplication
     from shiboken6 import delete
@@ -28,6 +28,9 @@ def worker(qml_import_root=None):
     from voxplane.ui.dicom_image_provider import DicomImageProvider
     from voxplane.ui.svg_icon_provider import SvgIconProvider
 
+    target = os.environ.get("VOXPLANE_TEST_SCREEN")
+    if sys.platform == "darwin" and target:
+        QApplication.setAttribute(Qt.AA_PluginApplication)
     app = QApplication([])
     imported = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="voxplane-startup-") as directory:
@@ -50,12 +53,22 @@ def worker(qml_import_root=None):
         engine.rootContext().setContextProperty("appController", controller)
         sample = {}
         try:
+            if target:
+                screen = next((s for s in app.screens() if s.name() == target), app.primaryScreen())
+                area = screen.availableGeometry()
+                width, height = min(area.width(), 1440), min(area.height(), 900)
+                engine.setInitialProperties(dict(x=area.center().x()-width//2, y=area.center().y()-height//2,
+                                                 width=width, height=height))
             controller.render_service.prepare_decoder()
             engine.load(QUrl.fromLocalFile(str(files("voxplane").joinpath("qml/Main.qml"))))
             loaded = time.perf_counter()
             if not engine.rootObjects():
                 raise RuntimeError(warnings)
             window = engine.rootObjects()[0]
+            if target and not area.contains(window.frameGeometry().center()):
+                window.setScreen(screen)
+                window.setFramePosition(area.center() - (window.frameGeometry().center() - window.frameGeometry().topLeft()))
+            loop = QEventLoop()
             def first_frame():
                 if sample:
                     return
@@ -63,21 +76,23 @@ def worker(qml_import_root=None):
                               qml_s=loaded-constructed, first_frame_s=time.perf_counter()-started,
                               vtk_loaded=any(m.startswith("vtkmodules.vtk") for m in sys.modules),
                               highdicom_loaded="highdicom" in sys.modules)
-                app.quit()
+                loop.quit()
             window.frameSwapped.connect(first_frame)
             timeout = QTimer()
             timeout.setSingleShot(True)
-            timeout.timeout.connect(app.quit)
+            timeout.timeout.connect(loop.quit)
             timeout.start(15000)
-            app.exec()
+            loop.exec()
             timeout.stop()
             if not sample or warnings:
                 raise RuntimeError({"sample": sample, "warnings": warnings})
+            if target:
+                assert app.screenAt(window.geometry().center()) == screen
             window.hide()
         finally:
             controller.shutdown()
             delete(engine)
-        print(json.dumps(sample))
+        print(json.dumps(sample), flush=True)
 
 
 def main():

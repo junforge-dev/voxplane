@@ -10,6 +10,7 @@ import pytest
 
 from basic_images import image
 import test_pacs
+from test_dimse import client as dimse_client, peer
 from test_dicom_tags import qt_app
 from test_multiframe_review import clip
 from test_pacs import STUDY, SERIES, pacs_server, profile
@@ -157,3 +158,29 @@ def test_qido_wado_bytes_cancel_and_retry(qt_app, tmp_path, stage, pacs_server, 
     finally:
         result.discard()
     assert not list(tmp_path.glob("import-*"))
+
+
+@pytest.mark.parametrize("stage", ["215", "216", "217"])
+def test_dimse_store_preserves_identity_syntax_and_pixels(qt_app, tmp_path, stage, peer):
+    files = cases(stage)
+    peer.datasets = [pydicom.dcmread(BytesIO(data)) for data in files.values()]
+    for sop in {ds.SOPClassUID for ds in peer.datasets}:
+        peer.ae.add_requested_context(sop, uid.ExplicitVRLittleEndian)
+    client = dimse_client(peer)
+    result = import_series(client, client.series(STUDY, 0, 20), tmp_path, lambda *_: None)
+    try:
+        # C-STORE constructs its own Part 10 file meta. Compare the complete
+        # received dataset, then check the actual file consumed by the viewer.
+        received = {}
+        for path in result.folder.glob("*.dcm"):
+            ds = pydicom.dcmread(path)
+            n = int(ds.InstanceNumber)
+            assert ds.file_meta.TransferSyntaxUID == uid.ExplicitVRLittleEndian
+            assert ds == peer.datasets[n - 1]
+            assert ds.PixelData == peer.datasets[n - 1].PixelData
+            received[n] = path.read_bytes()
+        assert set(received) == set(files)
+        check_snapshot(result.snapshot, stage, received)
+    finally:
+        result.discard()
+    assert not result.folder.exists()

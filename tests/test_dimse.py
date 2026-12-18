@@ -83,8 +83,8 @@ class DimsePeer:
         elif q.QueryRetrieveLevel == 'SERIES':
             assert q.StudyInstanceUID == STUDY
             row = Dataset(); row.StudyInstanceUID, row.SeriesInstanceUID = STUDY, SERIES
-            row.Modality, row.SeriesNumber, row.NumberOfSeriesRelatedInstances = 'CT', 1, 3
-            row.SeriesDescription = 'Axial CT'
+            row.Modality, row.SeriesNumber, row.NumberOfSeriesRelatedInstances = self.datasets[0].Modality, 1, 3
+            row.SeriesDescription = 'Axial CT' if row.Modality == 'CT' else f'Synthetic {row.Modality}'
             yield 0xFF00, row
         else:
             assert q.QueryRetrieveLevel == 'IMAGE' and q.SeriesInstanceUID == SERIES

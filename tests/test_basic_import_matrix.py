@@ -130,6 +130,23 @@ def test_folder_zip_cancel_retry_relocate_and_reopen(qt_app, tmp_path, stage):
     assert not second_cache.exists() and new_path.exists()
 
 
+@pytest.mark.parametrize("order", [(0, 0, 2), (0, 1), (1, 0, 2)])
+def test_workspace_cannot_drop_repeat_or_scramble_an_ordinary_clip(tmp_path, order):
+    folder = tmp_path / "input"
+    folder.mkdir()
+    clip().save_as(folder / "clip.dcm", enforce_file_format=True)
+    series, = list(DicomFolderScanner().scan(folder))[-1].series
+    store = LocalImportStore(tmp_path / "cache")
+    try:
+        doc = tmp_path / "incomplete.voxworkspace"
+        manifest = source_manifest(series, store, doc)
+        manifest["instances"] = [manifest["instances"][i] for i in order]
+        with pytest.raises(ValueError):
+            load_referenced_series({"series": [manifest]}, doc, store)
+    finally:
+        store.cleanup()
+
+
 @pytest.mark.parametrize("stage", ["215", "216", "217"])
 def test_qido_wado_bytes_cancel_and_retry(qt_app, tmp_path, stage, pacs_server, monkeypatch):
     sources = cases(stage)

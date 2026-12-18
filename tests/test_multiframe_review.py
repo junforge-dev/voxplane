@@ -230,6 +230,48 @@ def test_same_pixels_different_frames_and_open_workspace_after_append(scene, tmp
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("missing_number", [False, True])
+def test_relocated_clips_keep_saved_frame_and_annotation_when_names_reverse(scene, tmp_path, missing_number):
+    window, app, warnings = scene
+    a = clip((31, 69))
+    b = clip((145, 183), parent=a, interval=75)
+    b.InstanceNumber = a.InstanceNumber
+    if missing_number:
+        del a.InstanceNumber, b.InstanceNumber
+    folder, moved = tmp_path / "input", tmp_path / "relocated"
+    view = open_images(app, folder, a, b)
+    select(view, 3)
+    assert view._frame_meta.instance_meta.sop_instance_uid == b.SOPInstanceUID
+    text = view.textAnnotationController
+    text.setAnnotationText("B, second frame")
+    text.addAnnotation(16, 8, 100, 38)
+    assert len(text.annotationItems) == 1
+    manager = app.workspaceDocumentController
+    doc = tmp_path / "relocate.voxworkspace"
+    assert manager.save_to(doc)
+    wait_until(lambda: not manager.busy)
+    assert not manager.isError, manager.message
+    moved.mkdir()
+    (folder / "image-0.dcm").rename(moved / "Z.dcm")
+    (folder / "image-1.dcm").rename(moved / "A.dcm")
+    assert manager.restore_from(doc, extra_paths=[moved])
+    wait_until(lambda: not manager.busy, timeout=20000)
+    assert not manager.isError, manager.message
+    ws = app.workspaceController
+    wait_until(lambda: ws.activeViewport and committed(ws.activeViewport, 3))
+    current = ws.activeViewport
+    assert current._frame_meta.instance_meta.sop_instance_uid == b.SOPInstanceUID
+    assert current._frame_meta.instance_meta.frame_index == 1
+    assert ws.activeTab.cine.info["timeMs"] == 75
+    assert len(current.textAnnotationController.annotationItems) == 1
+    wait_until(lambda: center(window, current) == (183,) * 3)
+    select(current, 1)
+    assert current._frame_meta.instance_meta.sop_instance_uid == a.SOPInstanceUID
+    assert not current.textAnnotationController.annotationItems
+    wait_until(lambda: center(window, current) == (69,) * 3)
+    assert not warnings, warnings
+
+
 def test_unreadable_first_file_does_not_initially_hide_second_clip(scene, tmp_path):
     window, app, warnings = scene
     bad = clip()

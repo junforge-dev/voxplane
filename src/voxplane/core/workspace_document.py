@@ -3,6 +3,7 @@ from voxplane.i18n import message as _msg
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import file_digest, sha256
+from itertools import groupby
 from isotome_core.source_identity import check_source_revision, file_revision
 from pathlib import Path
 from sys import float_info
@@ -441,6 +442,23 @@ def _validate_tab(tab):
                 raise ValueError(_msg('text.0225'))
 
 
+def _validate_presentation_order(resolved):
+    """Each saved physical source occurs once with all its original frames."""
+    seen = set()
+    for identity, group in groupby(resolved, key=lambda item: item.file_identity):
+        items = list(group)
+        if identity in seen:
+            raise ValueError(_msg('results.changedSource'))
+        seen.add(identity)
+        first = items[0]
+        if first.frame_index is None:
+            if len(items) != 1:
+                raise ValueError(_msg('results.changedSource'))
+        elif (len(items) != first.number_of_frames
+              or any(item.frame_index != n for n, item in enumerate(items))):
+            raise ValueError(_msg('results.changedSource'))
+
+
 def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=lambda: False,
                            progress=lambda text: None, digests=None):
     if digests is None:
@@ -462,6 +480,7 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         pass
     available = {s.series_instance_uid: s for s in latest.series} if latest else {}
     missing, selected, all_instances, legacy_groups, saved_phases = [], [], {}, {}, {}
+    saved_presentations = {}
     # Older workspaces could link CT series by timestamps alone. Look up
     # peers within this study only for an explicitly saved, digest-bound
     # partition. Actual grouping is rechecked after all signatures resolve.
@@ -501,6 +520,9 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             all_instances[instance.frame_identity] = instance
         if record["uid"] in legacy_groups:
             legacy_groups[record["uid"]] = resolved
+        if any(item.image_facts for item in resolved):
+            _validate_presentation_order(resolved)
+            saved_presentations[record["uid"]] = resolved
         _validate_phase_manifest(record)
         if "phases" in record:
             saved_phases[record["uid"]] = tuple(DicomPhaseRecord(
@@ -518,6 +540,16 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         if uid in selected:
             series.append(_build_series_record(instances))
     for index, record in enumerate(series):
+        order = saved_presentations.get(record.series_instance_uid)
+        if order is not None:
+            # The scanner's path tie-breaker may reverse equal-number clips
+            # after relocation. Saved viewport and annotation indices refer
+            # to the manifest order, not to the new file names.
+            if (record.phases or record.series_instance_uid in saved_phases
+                    or {i.frame_identity for i in order} != {i.frame_identity for i in record.instances}):
+                raise ValueError(_msg('results.changedSource'))
+            series[index] = _build_series_record(order, preserve_order=True)
+            continue
         phases = saved_phases.get(record.series_instance_uid)
         if phases is not None:
             # Restore saved identifiers only when each complete source group

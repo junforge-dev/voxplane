@@ -32,6 +32,7 @@ The Mac build is ad hoc signed and **has no Apple notarization**. macOS may bloc
 - [Local files](https://junforge-dev.github.io/voxplane/en/local-import.html) — Drop files, folders, ZIP, RAR, 7z, TAR or GZ archives together. Add slices, skip duplicates and bookmark folders.
 - [PACS](https://junforge-dev.github.io/voxplane/en/pacs.html) — Query and retrieve via DICOMweb (QIDO-RS, WADO-RS) or DIMSE (C-ECHO, C-FIND, C-MOVE and a C-STORE receiver during import).
 - [Image types](https://junforge-dev.github.io/voxplane/en/supported-images.html) — Classic and Enhanced CT/MR, static or whole-body PET, and color 2D images. Browse [Enhanced MR](https://junforge-dev.github.io/voxplane/en/mr.html) by echo, diffusion direction, b-value and phase.
+- [In development for 2.15–2.17](docs/image-support.md) — CR/DX radiographs, ES endoscopy stills, XC photos, SC captures, US ultrasound, XA angiography and RF fluoroscopy. Step through supported DICOM clips, pause to annotate and export a frame. These changes are unreleased.
 - [Compression and tags](docs/compressed-dicom.md) — Decode RLE, JPEG, JPEG-LS, JPEG 2000 and full HTJ2K frames. Inspect DICOM tags, transfer syntax and lossy compression history.
 
 ### Viewing and reconstruction
@@ -41,7 +42,7 @@ The Mac build is ad hoc signed and **has no Apple notarization**. macOS may bloc
 - [Multiplanar reconstruction](https://junforge-dev.github.io/voxplane/en/mpr.html) — Orthogonal and oblique MPR, linked crosshairs, a four-pane layout with 3D and adjustable MIP, MinIP, Mean and Sum slabs.
 - [Curved planar reformation](https://junforge-dev.github.io/voxplane/en/cpr.html) — Edit multiple CPR paths in CT or MR, inspect cross-sections and measure along a path.
 - [3D rendering](https://junforge-dev.github.io/voxplane/en/volume.html) — Explore CT, MR and PET volumes. CT offers 20 presets, table removal and freehand cropping. Reconstruction requires regular spatial sampling.
-- [4D CT](https://junforge-dev.github.io/voxplane/en/4d.html) — Play matching classic CT series, one per phase. Browse phases sharing a single series UID in 2D.
+- [4D CT](https://junforge-dev.github.io/voxplane/en/4d.html) — Version 2.14.0 plays matching classic CT series, one per phase. The development build also recognizes complete, explicitly labeled phases within a single series.
 
 ### Fusion and quantification
 

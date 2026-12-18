@@ -32,6 +32,7 @@ Mac 包采用临时签名，**未经 Apple 公证**，首次启动可能被拦�
 - [本地打开](https://junforge-dev.github.io/voxplane/zh/local-import.html)　拖入文件、文件夹、ZIP、RAR、7z、TAR 或 GZ，支持混合导入、追加补片、重复影像去重和目录收藏。
 - [PACS](https://junforge-dev.github.io/voxplane/zh/pacs.html)　DICOMweb 查询和下载（QIDO-RS、WADO-RS），传统 DICOM（DIMSE）支持 C-ECHO、C-FIND、C-MOVE 和导入期间的 C-STORE 接收。
 - [影像类型](https://junforge-dev.github.io/voxplane/zh/supported-images.html)　经典与增强 CT/MR、静态或全身 PET、彩色 2D。[增强 MR](https://junforge-dev.github.io/voxplane/zh/mr.html) 按回波、扩散方向、b 值和时相分组。
+- [开发版 2.15–2.17](docs/image-support.md)　CR／DX X 光、内镜静态图 ES、照片 XC、二次采集 SC、超声 US、造影 XA 与透视 RF。可逐帧核对、暂停标注、导出当前帧。仅限受支持的 DICOM 对象，尚未发布。
 - [压缩与标签](docs/compressed-dicom.md)　RLE、JPEG、JPEG-LS、JPEG 2000、HTJ2K 整帧解码。查看 DICOM Tag、传输语法和有损压缩记录。
 
 ### 阅片与重建
@@ -41,7 +42,7 @@ Mac 包采用临时签名，**未经 Apple 公证**，首次启动可能被拦�
 - [MPR 多平面重建](https://junforge-dev.github.io/voxplane/zh/mpr.html)　正交与斜切面、十字定位、含 3D 的四宫格，厚层投影可选 MIP、MinIP、Mean、Sum。
 - [CPR 曲面重建](https://junforge-dev.github.io/voxplane/zh/cpr.html)　在 CT 或 MR 上编辑多条三维路径，沿路径查看曲面图、横截面并测量。
 - [3D 体绘制](https://junforge-dev.github.io/voxplane/zh/volume.html)　CT、MR、PET 三维浏览，CT 提供 20 种预设、去床板和自由裁剪。重建需要规则的空间采样。
-- [4D CT](https://junforge-dev.github.io/voxplane/zh/4d.html)　播放几何匹配的多时相经典 CT，每相一个序列。共用一个序列 UID 的时相可在 2D 浏览。
+- [4D CT](https://junforge-dev.github.io/voxplane/zh/4d.html)　2.14.0 可播放几何匹配的多序列经典 CT。开发版还可识别同一序列中标记明确、切片完整的时相。
 
 ### 融合与定量
 

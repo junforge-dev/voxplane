@@ -53,6 +53,9 @@ def test_display_aspect_not_patient_scale_and_real_window_pixels(scene, tmp_path
     assert view._measurement_context(1, 1, kind=MeasurementKind.ARROW) is not None
     assert not view.showScaleBar and view.supportsGrayscaleWindow
     assert view.displayMappingEditor == "window"
+    assert view.displayMapping["kind"] == "window" and not view.displayMapping["canCustomize"]
+    assert view.displayMapping["domain"] == "presentation"
+    assert not hasattr(view, "_mapping_default_range")
     assert view.overlayInfo["viewPosition"] == "DX · PA · L"
     assert view.overlayInfo["scaleBasis"] == "basic.uncalibrated"
     raw = frame_image(ds.pixel_array, ds)

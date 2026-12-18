@@ -139,7 +139,8 @@ class ViewportController(QObject):
         if editor != self._mapping_editor:
             self._mapping_editor = editor
             self.displayMappingKindChanged.emit()
-        if not self.viewport_config.series_meta.supports_ct_analysis and frame.source_palette is None:
+        presentation = frame.pixel_value_meta.quantification in ("color", "display")
+        if not presentation and not self.viewport_config.series_meta.supports_ct_analysis and frame.source_palette is None:
             import numpy as np
             pixels = getattr(self, '_modality_pixel', None)
             if pixels is None:
@@ -150,7 +151,7 @@ class ViewportController(QObject):
                 self._mapping_default_range = (low, max(high, low+0.001))
         state = getattr(self, '_state', None)
         if state is not None and state.display_mapping.mode == 'custom' and (
-                state.display_mapping.unit != frame.pixel_value_meta.unit or frame.pixel_value_meta.quantification == 'color'):
+                state.display_mapping.unit != frame.pixel_value_meta.unit or presentation):
             self._state = replace(state, display_mapping=DisplayMappingIntent())
         self.displayMappingChanged.emit()
 

@@ -792,8 +792,7 @@ class PanelController(QObject):
         for series in self._scan_series_record.values():
             if series.instances:
                 instance = thumbnail_instance(series)
-                self._thumbnail_service.submit(ThumbnailRequest(series.series_instance_uid, instance.path,
-                                                                instance.frame_index, instance.source_revision))
+                self._thumbnail_service.submit(ThumbnailRequest.from_scan(series.series_instance_uid, instance))
 
     @Slot(object, object)
     def _accept_thumbnail(self, request, image):

@@ -429,6 +429,61 @@ def test_dialog_exports_confirmed_frame_or_clip_and_dicom_never_crops(scene, tmp
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("storage", ["SC", "RGB-SC", "RGB-planar"])
+def test_scanned_thumbnail_rechecks_only_the_addressed_plane(qt_app, tmp_path, monkeypatch, storage):
+    from isotome_core import ordinary_frames
+    from voxplane.service.thumbnail_service import ThumbnailRequest, ThumbnailService
+
+    ds, colors = spatial_capture(storage)
+    series, = scan(tmp_path / "in", ds).series
+    middle = series.instances[1]
+    assert middle.source_revision and middle.frame_index == 1
+    original = ordinary_frames._simple_sc_planes
+    checks = []
+
+    def record(metadata, count, index):
+        checks.append(index)
+        return original(metadata, count, index)
+
+    monkeypatch.setattr(ordinary_frames, "_simple_sc_planes", record)
+    service = ThumbnailService()
+    images = []
+    service.finished.connect(lambda req, image: images.append(image))
+    try:
+        service.submit(ThumbnailRequest.from_scan(ds.SeriesInstanceUID, middle))
+        wait_until(lambda: images)
+        assert images[0].pixelColor(64, 64).getRgb()[:3] == colors[1]
+        assert checks and set(checks) == {1}
+        checks.clear()
+        service.submit(ThumbnailRequest(ds.SeriesInstanceUID, middle.path, 1))
+        wait_until(lambda: len(images) == 2)
+        assert not images[1].isNull() and None in checks
+    finally:
+        service.shutdown()
+
+
+def test_unscanned_spatial_thumbnail_rejects_invalid_neighbour(qt_app, tmp_path):
+    from isotome_core.source_identity import file_revision
+    from voxplane.service.thumbnail_service import ThumbnailRequest, ThumbnailService
+
+    ds, _ = spatial_capture("RGB-SC")
+    del ds.PerFrameFunctionalGroupsSequence[0].PlanePositionSequence
+    path = tmp_path / "invalid.dcm"
+    ds.save_as(path, enforce_file_format=True)
+    with pytest.raises(ValueError):
+        read_series_thumbnail(path, 1)
+    # A live file revision alone says nothing about the other planes.
+    service = ThumbnailService()
+    images = []
+    service.finished.connect(lambda req, image: images.append(image))
+    try:
+        service.submit(ThumbnailRequest(ds.SeriesInstanceUID, path, 1, file_revision(path)))
+        wait_until(lambda: images)
+        assert images[0].isNull()
+    finally:
+        service.shutdown()
+
+
 def test_thumbnail_rejects_replacement_before_read(qt_app, tmp_path):
     from voxplane.service.thumbnail_service import ThumbnailService, ThumbnailRequest
     ds = clip()

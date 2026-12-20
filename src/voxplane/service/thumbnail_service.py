@@ -16,6 +16,15 @@ class ThumbnailRequest:
     path: Path
     frame_index: int | None = None
     source_revision: tuple | None = None
+    planes_checked: bool = False
+
+    @classmethod
+    def from_scan(cls, series_uid, instance):
+        facts = instance.image_facts
+        index = instance.frame_index
+        checked = (facts is not None and facts.kind == "SC" and not facts.reason
+                   and index is not None and 0 <= index < facts.frame_count)
+        return cls(series_uid, instance.path, index, instance.source_revision, checked)
 
 
 class _ThumbnailJob(QRunnable):
@@ -29,8 +38,11 @@ class _ThumbnailJob(QRunnable):
             expected = self.request.source_revision
             if expected and file_revision(self.request.path) != expected:
                 raise ValueError("Source changed before thumbnail decode")
-            image = (self.reader(self.request.path) if self.request.frame_index is None
-                     else self.reader(self.request.path, self.request.frame_index))
+            path, index = self.request.path, self.request.frame_index
+            if self.reader is None:
+                image = read_series_thumbnail(path, index, scanned=bool(expected) and self.request.planes_checked)
+            else:
+                image = self.reader(path) if index is None else self.reader(path, index)
             if expected and file_revision(self.request.path) != expected:
                 image = QImage()
         except Exception:
@@ -42,7 +54,7 @@ class ThumbnailService(QObject):
     finished = Signal(object, object)
     _completed = Signal(object, object)
 
-    def __init__(self, parent=None, *, reader=read_series_thumbnail):
+    def __init__(self, parent=None, *, reader=None):
         super().__init__(parent)
         self._reader = reader
         self._pool = QThreadPool(self)

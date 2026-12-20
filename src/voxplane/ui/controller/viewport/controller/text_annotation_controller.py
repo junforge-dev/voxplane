@@ -39,6 +39,7 @@ class TextAnnotationController(QObject):
         super().__init__(parent)
         self._annotations: dict[str, TextAnnotation] = {}
         self._current_slice: int | None = None
+        self._placement_enabled = True
         self._frame_key: tuple | None = None
         self._pixel_fingerprint = ""
         self._source_pixels: dict[str, str] = {}
@@ -50,6 +51,12 @@ class TextAnnotationController(QObject):
         self._default_color = self._color = DEFAULTS["measurement"]["annotationColor"]
         self._follows_default_color = True
         self._font_size = 16
+
+    def set_placement_enabled(self, enabled: bool) -> None:
+        # Keep committed text visible while a linked image is being refined.
+        self._placement_enabled = enabled
+        if not enabled:
+            self.cancelDraft()
 
     def set_current_slice(self, slice_index: int | None) -> None:
         if slice_index == self._current_slice:
@@ -271,7 +278,7 @@ class TextAnnotationController(QObject):
         if head_row is None:
             head_row = tail_row - 30.0
         if (
-            self._current_slice is None
+            not self._placement_enabled or self._current_slice is None
             or not all(isfinite(value) for value in (
                 tail_column, tail_row, head_column, head_row
             ))
@@ -306,7 +313,7 @@ class TextAnnotationController(QObject):
                 "color": self._display_color(annotation), "fontSize": annotation.font_size}
 
     def paste_copy(self, payload, points) -> str:
-        if self._draft_id or self._frame_key is None or self._current_slice is None:
+        if not self._placement_enabled or self._draft_id or self._frame_key is None or self._current_slice is None:
             return ""
         (tail_column, tail_row), (head_column, head_row) = points
         if math.hypot(head_column - tail_column, head_row - tail_row) < 0.5:
@@ -331,7 +338,7 @@ class TextAnnotationController(QObject):
 
     def beginAnnotation(self, tail_column: float, tail_row: float) -> bool:
         if (
-            self._current_slice is None
+            not self._placement_enabled or self._current_slice is None
             or self._frame_key is None
             or not isfinite(tail_column)
             or not isfinite(tail_row)

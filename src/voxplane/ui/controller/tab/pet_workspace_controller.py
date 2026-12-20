@@ -10,6 +10,7 @@ from math import ceil
 
 import numpy as np
 from PySide6.QtCore import QObject, Property, Signal, Slot, QSaveFile, QIODevice, QUrl, QTimer, Qt
+from shiboken6 import isValid
 
 from voxplane.model import (MprPlane, TabType, ToolType, ViewportConfig,
                                   TwoDViewType, WindowLevel)
@@ -31,6 +32,7 @@ class PetWorkspaceController(TabController):
     _i18n_registrationStatus = Signal()
     _i18n_warning = Signal()
     settingsChanged = Signal()
+    outputReadinessChanged = Signal()
     volumeViewRequested = Signal()
     snapshotCommitted = Signal(object)
     sourceClosed = Signal()
@@ -55,6 +57,7 @@ class PetWorkspaceController(TabController):
         self._last_result = None
         self._requested = None
         self._committed_request = None
+        self._output_ready = False
         self._warning = ""
         self._error = ""
         self._syncing = False
@@ -215,6 +218,19 @@ class PetWorkspaceController(TabController):
     def ready(self):
         return self._last_result is not None
 
+    @Property(bool, notify=outputReadinessChanged)
+    def outputReady(self):
+        """All linked panes show the final result for the current request."""
+        return self._output_ready and not self._closed
+
+    def _set_output_ready(self, value):
+        if self._output_ready == value:
+            return
+        self._output_ready = value
+        for view in self._viewport_dict.values():
+            view.textAnnotationController.set_placement_enabled(value)
+        self.outputReadinessChanged.emit()
+
     @_TextProperty(str, notify=_i18n_warning, notify_name='_i18n_warning', source_notify='settingsChanged')
     def warning(self):
         return self._error or self._warning
@@ -316,6 +332,7 @@ class PetWorkspaceController(TabController):
             interaction_final=locator_final or finish_preview)
         if locator:
             self._requested = replace(self._requested, interaction_id=self._locator_interaction_id)
+        self._set_output_ready(False)
         self.renderRequested.emit(self._requested)
 
     def _slice_playback_busy(self, viewport):
@@ -355,12 +372,15 @@ class PetWorkspaceController(TabController):
                 self.snapshotCommitted.emit(result)
         finally:
             self._applying = False
+        if not intermediate and self._latest == request.request_id:
+            self._set_output_ready(True)
 
     def handleRenderFailure(self, failure):
         if failure.request_id != self._latest or self._closed:
             return
         self.pausePlayback()
         self.pet_display.fail()
+        self._latest = None
         self._registration_interaction_id = ""
         self._registration_dragging = False
         self._clear_locator_context()
@@ -370,6 +390,10 @@ class PetWorkspaceController(TabController):
                 v._registration_drag = None
         if self._committed_request is not None:
             request = self._committed_request
+            # A failed refinement restores the entire transaction. Otherwise
+            # playback still waits for a request that can never complete.
+            self._requested = request
+            self._presented_revision = request.revision
             self.matrix = np.asarray(request.transform).reshape(4, 4).copy()
             self._registration_changed = not np.allclose(self.matrix, np.eye(4))
             self._plane = request.plane
@@ -396,6 +420,7 @@ class PetWorkspaceController(TabController):
         else:
             for v in self._viewport_dict.values():
                 v._set_load_state("ready", self._error)
+            self._set_output_ready(True)
         self.settingsChanged.emit()
 
     def _sync_locator_positions(self):
@@ -424,6 +449,7 @@ class PetWorkspaceController(TabController):
         self._locator_submitted_at = 0.
         # A result from before the press cannot replace the new target.
         self._latest = None
+        self._set_output_ready(False)
 
     @Slot()
     def _submit_locator(self):
@@ -692,12 +718,24 @@ class PetWorkspaceController(TabController):
 
     @Slot()
     def saveRegistration(self):
+        if not self.isFusion or not self.outputReady:
+            return
+        request = self._committed_request
+        catalog = getattr(self.parent(), "_series_catalog", None)
+        unchanged = catalog.source_check([request.series_uid, request.ct_series_uid]) if catalog else None
         path, _ = QFileDialog.getSaveFileName(None, _msg('text.0564'), "petct-registration.json", "JSON (*.json)")
-        if path:
-            self.save_registration_to(path)
+        if not path or not isValid(self) or self._closed:
+            return
+        if self._committed_request is not request or (unchanged and not unchanged()):
+            self._error = _msg("pet.registrationChanged")
+            self.settingsChanged.emit()
+            return
+        self.save_registration_to(path)
 
     def save_registration_to(self, path):
         try:
+            if not self.outputReady:
+                raise ValueError(_msg("pet.registrationChanged"))
             catalog = getattr(self.parent(), "_series_catalog", None)
             if catalog is not None:
                 catalog.check_output_path(path)

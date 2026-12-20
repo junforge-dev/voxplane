@@ -73,7 +73,7 @@ jobs:
           tests/test_spatial_capture.py tests/test_cine_timing.py tests/test_ordinary_multiframe.py
           tests/test_image_facts.py tests/test_projection_display.py tests/test_ct_domains.py
           tests/test_windows_file_revision.py tests/test_large_color_reads.py tests/test_scalar_resampling.py
-          tests/test_source_integrity.py tests/test_scan_recovery.py
+          tests/test_source_integrity.py tests/test_pet_rwvm_decode.py tests/test_scan_recovery.py
           tests/test_pacs_completed_scan.py tests/test_pacs_pixel_transport.py
           --junitxml=../kernel-tests.xml
       - name: Run isolated import, image, recovery and CT/MR/PET controls
@@ -89,7 +89,7 @@ jobs:
           tests/test_dicom_results.py tests/test_scalar_display.py tests/test_failed_view_actions.py
           tests/test_four_d.py tests/test_workspace_integrity.py tests/test_workspace_results.py tests/test_series_export.py
           tests/test_mixed_study_recovery.py tests/test_incomplete_studies.py tests/test_workspace_import_gaps.py
-          tests/test_stack_refresh.py
+          tests/test_stack_refresh.py tests/test_stack_fingerprint.py tests/test_workspace_stack_order.py
           tests/test_dicom_tags.py tests/test_qml_tab_metatypes.py tests/test_display_completion.py
           tests/test_startup_loading.py tests/test_window_template_scroll.py
           tests/test_manual.py tests/test_manual_tasks.py --output build/controls

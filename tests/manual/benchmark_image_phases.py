@@ -69,7 +69,8 @@ def profile_sources(*, presentation=False):
         ]
         # Older reference kernels can perform an independent path read.
         for name, label in (("fstat", "fstat"), ("_same_open_file", "same_file"),
-                            ("_windows_file_id", "windows_id")):
+                            ("_windows_file_id", "windows_id"),
+                            ("_windows_path_stat", "attribute_stat")):
             if hasattr(source_identity, name):
                 hooks.append((source_identity, name, label))
         if presentation:

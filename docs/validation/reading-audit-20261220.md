@@ -23,6 +23,8 @@
 
 匿名测量、工作区和质控报告在生成、预览、保存失败时使用已知错误代码和系统生成的结果编号。回归检查原始异常、临时路径、权限、磁盘不足、旧文件保护及再次保存。匿名选项无法移除用户主动填写在报告中的身份信息。
 
+截图保存失败后保留预览。用三种语言检查 1280 × 720 窗口中的错误提示、重试按钮以及再次保存的字节。截图在编码后复核写入目标。整序列 PNG、DICOM 和当前页签 DICOM 在提交临时目录前复核源文件版本。对照覆盖先前已写出的原片被删除、被同路径替换以及最后一次检查期间取消。检查基于文件版本，不能排除检查结束后发生的并发修改。[截图预览](../../tests/test_screenshot_preview.py)和[源文件检查](../../tests/test_source_integrity.py)均已加入 Windows 验证。
+
 ## 量化结果
 
 测试机为 Apple M5、32 GB，VoxPlane 使用 Qt 6.11.3、VTK 9.5.2，Slicer 使用 VTK 9.6.2。空间比较统一转换到 LPS，按 [DICOM 图像平面定义](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.6.2.html) 检查像素中心。几何对照每轴容差 0.001 mm，分割贴合的体素容差另计。
@@ -84,6 +86,8 @@ PYTHONPATH=src:tests .venv/bin/python -m spatial_audit.anonymous "$work/anonymou
 VOXPLANE_SPATIAL_AUDIT="$work/anonymous" "$slicer" --no-main-window --no-splash --ignore-slicerrc --disable-settings --python-script "$PWD/tests/manual/collect_spatial_slicer.py"
 PYTHONPATH=src:tests .venv/bin/python -m spatial_audit.compare "$work/anonymous"
 CPR_VALIDATION_ROOT="$work/cpr" .venv/bin/python tests/manual/validate_cpr_slicer.py
+CPR_VALIDATION_STAGE=slicer CPR_VALIDATION_ROOT="$work/cpr" "$slicer" --no-main-window --no-splash --ignore-slicerrc --disable-settings --python-script "$PWD/tests/manual/validate_cpr_slicer.py"
+CPR_VALIDATION_STAGE=check CPR_VALIDATION_ROOT="$work/cpr" .venv/bin/python tests/manual/validate_cpr_slicer.py
 VOXPLANE_TEST_SCREEN=T27qs-20 CPR_VALIDATION_ROOT="$work/cpr" .venv/bin/python tests/manual/validate_volume_slicer.py
 VOLUME_VALIDATION_STAGE=slicer CPR_VALIDATION_ROOT="$work/cpr" "$slicer" --no-main-window --no-splash --ignore-slicerrc --disable-settings --python-script "$PWD/tests/manual/validate_volume_slicer.py"
 ```

@@ -90,6 +90,7 @@ jobs:
           tests/test_four_d.py tests/test_workspace_integrity.py tests/test_workspace_results.py tests/test_series_export.py
           tests/test_mixed_study_recovery.py tests/test_incomplete_studies.py tests/test_workspace_import_gaps.py
           tests/test_stack_refresh.py tests/test_stack_fingerprint.py tests/test_workspace_stack_order.py
+          tests/test_scan_source_rechecks.py
           tests/test_dicom_tags.py tests/test_qml_tab_metatypes.py tests/test_display_completion.py
           tests/test_startup_loading.py tests/test_window_template_scroll.py
           tests/test_manual.py tests/test_manual_tasks.py --output build/controls
@@ -107,6 +108,7 @@ jobs:
           tests/test_static_ultrasound.py tests/test_multiframe_review.py
           tests/test_cine_review.py tests/test_projection_cine.py tests/test_voi_lut_qml.py
           tests/test_modality_ui.py tests/test_view_capabilities.py
+          tests/test_screenshot_presets.py tests/test_export_qml.py tests/test_anonymous_view_export.py
           tests/test_retention_qa_qml.py tests/test_windows_volume_fallback.py
           tests/test_open_view_shortcuts.py tests/test_workspace_document_qml.py
           --output build/native

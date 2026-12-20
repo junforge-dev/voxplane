@@ -200,17 +200,26 @@ def test_pending_cine_does_not_replace_paused_pixels(scene, tmp_path, action, mo
     text.setAnnotationText("First")
     text.addAnnotation(10, 6, 96, 44)
     wait_until(lambda: center(window, view) == (36,) * 3)
-    enter, release, decoded = Event(), Event(), Event()
+    enter, release, decoded, cancelled = Event(), Event(), Event(), Event()
     from voxplane.core.dicom_loader import DicomLoader
     read = DicomLoader.read_frame
     def delayed(self, path, frame_index=None, **kwargs):
         if frame_index == 1:
             enter.set()
             assert release.wait(10)
-        result = read(self, path, frame_index, **kwargs)
-        decoded.set()
+        try:
+            result = read(self, path, frame_index, **kwargs)
+        except InterruptedError:
+            if frame_index == 1:
+                cancelled.set()
+            raise
+        if frame_index == 1:
+            decoded.set()
         return result
     monkeypatch.setattr(DicomLoader, "read_frame", delayed)
+    viewport_id = view.viewportId
+    delivered = []
+    app.render_service.rendered.connect(lambda result: delivered.append(result.viewport_id))
     try:
         tab.setPlaying(True)
         wait_until(enter.is_set)
@@ -237,10 +246,12 @@ def test_pending_cine_does_not_replace_paused_pixels(scene, tmp_path, action, mo
             assert not tab.playing
     finally:
         release.set()
-    wait_until(decoded.is_set)
+    # Closing cancels the worker. A cooperative decoder may stop before
+    # producing pixels, while an older one may finish the in-flight read.
+    wait_until(lambda: decoded.is_set() or (action == "close" and cancelled.is_set()))
     QTest.qWait(60)
     if action == "close":
-        assert not ws.tabs
+        assert not ws.tabs and viewport_id not in delivered
     else:
         if action == "tab":
             ws.activateTabId(original)

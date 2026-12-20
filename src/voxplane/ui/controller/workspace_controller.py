@@ -31,7 +31,7 @@ from voxplane.ui.controller.utility_tab_controller import UtilityTabController
 from voxplane.ui.controller.manual_tab_controller import ManualTabController
 
 from voxplane.core.workspace_state import dumps
-from voxplane.ui.workspace_snapshot import tab_snapshot
+from voxplane.ui.workspace_snapshot import tab_snapshot, view_key
 from voxplane.i18n.messages import error_message
 
 logger = logging.getLogger(__name__)
@@ -390,7 +390,7 @@ class WorkspaceController(QObject):
     def createTab(self,series_uid: str,
                         tab_label: str,
                         tab_type: TabType,
-                        *, phase_identifiers=None, new_session=False,
+                        *, phase_identifiers=None, new_session=False, restore_views=None,
                    ):
         try:
             tab_type = TabType(tab_type)
@@ -411,6 +411,17 @@ class WorkspaceController(QObject):
         if created and tab is not None:
             if tab.tagController is not None:
                 tab.tagController.start()
+            elif tab_type == TabType.TWO_D and restore_views:
+                # Bootstrap from the saved stack position. Its default image
+                # may be exactly the corrupt one the reader recovered from.
+                view = tab.activeViewport
+                saved = restore_views.get(view_key(view), {}).get("image")
+                index = getattr(saved, "slice_index", None)
+                if (type(index) is int and 0 <= index < view.viewport_config.series_meta.slice_count
+                        and index != view.sliceIndex):
+                    view.apply_slice_index(index)
+                else:
+                    tab.init_render()
             else:
                 tab.init_render()
 
@@ -543,7 +554,11 @@ class WorkspaceController(QObject):
                 view.enable_scalar_display()
         from voxplane.ui.controller.edit_history_controller import EditHistoryController
         tab._edit_history = EditHistoryController(tab)
-        state = TabLoadingController(tab)
+        state = TabLoadingController(tab, self)
+        panel = getattr(self.parent(), "panelController", None)
+        if panel is not None and tab.tab_config.tab_type == TabType.TWO_D:
+            panel.seriesItemsChanged.connect(state.recoveryChanged)
+            self.tabsChanged.connect(state.recoveryChanged)
         if hasattr(tab, "cprLoaded"):
             tab.cprLoaded.connect(state.finish)
         self._load_states[tab.tab_config.tab_id] = state
@@ -565,6 +580,15 @@ class WorkspaceController(QObject):
         tab.stackNavigationRequested.connect(
             self.openSeriesSlice
         )
+
+    def recovery_series(self, uid):
+        panel = getattr(self.parent(), "panelController", None)
+        if panel is None:
+            return []
+        failed = {meta.series_uid for key, state in self._load_states.items()
+                  if state.status == "error" and (tab := self._tab_dict.get(key)) is not None
+                  and tab.tab_config.tab_type == TabType.TWO_D for meta in tab.tab_config.series_metas}
+        return panel.same_study_alternatives(uid, failed)
 
     def _find_tab_by_viewport_id(
             self,

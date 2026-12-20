@@ -261,8 +261,10 @@ Rectangle {
             WorkspaceLoadingState {
                 anchors.fill: parent
                 activityKey: centerPanel.workspaceController.activeTabId
-                alternateClip: workspaceLoader.status === Loader.Ready ? (centerPanel.opening?.alternateClip ?? 0) : 0
-                onAlternateRequested: centerPanel.opening?.openAlternateClip()
+                recovery: allowClose && workspaceLoader.status === Loader.Ready
+                    && centerPanel.opening?.status === "error" ? centerPanel.opening.recovery : ({})
+                onAlternateRequested: target => centerPanel.opening?.openAlternateImage(target)
+                onSeriesRequested: uid => centerPanel.opening?.openAlternateSeries(uid)
                 allowClose: !(centerPanel.documentController?.restoring ?? false)
                 visible: centerPanel.hasTabs && (workspaceLoader.status !== Loader.Ready
                     || centerPanel.opening?.status === "loading" || centerPanel.opening?.status === "error")

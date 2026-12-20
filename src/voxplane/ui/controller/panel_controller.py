@@ -12,14 +12,31 @@ from voxplane.ui.dialogs.local_import_dialog import select_import_paths
 
 from voxplane.model import DicomFolderScanSnapshot, DicomSeriesRecord
 from voxplane.application.series_catalog import SeriesCatalog
+from voxplane.application.view_capabilities import can_attempt_2d
 from voxplane.ui.workers.dicom_scan_worker import (
     DicomScanWorker,
 )
 
-from voxplane.core.series_sidebar import build_sidebar_rows
+from voxplane.core.series_sidebar import build_sidebar_rows, series_sort_key
 from voxplane.ui.controller.series_sidebar_model import SeriesSidebarModel
 from voxplane.service.thumbnail_service import ThumbnailRequest, ThumbnailService
 from voxplane.core.clip_index import thumbnail_instance
+
+
+def _skipped_summary(snapshot):
+    if snapshot is None or not snapshot.skipped_file_count:
+        return ""
+    unreadable = getattr(snapshot, "unreadable_file_count", 0)
+    duplicates = snapshot.duplicate_file_count
+    other = snapshot.skipped_file_count - duplicates - unreadable
+    summary = ""
+    if unreadable:
+        summary += "\n" + _msg("import.unreadable", count=unreadable)
+    if duplicates:
+        summary += "\n" + _msg("import.duplicates", count=duplicates)
+    if other:
+        summary += "\n" + _msg("import.unrecognized", count=other)
+    return summary
 
 
 class PanelController(QObject):
@@ -65,6 +82,7 @@ class PanelController(QObject):
         self._scanning = False
         self._status_message = ""
         self._import_error = False
+        self._import_warning = False
         self._import_conflict = False
         self._import_task_open = False
         self._import_progress = -1.0
@@ -284,7 +302,7 @@ class PanelController(QObject):
         elif self._refresh_error:
             self._set_status(self._refresh_error, True, conflict=True)
         elif final is None or not final.dicom_file_count:
-            self._set_status(_msg('text.0475'), True)
+            self._set_status(_msg('text.0475') + _skipped_summary(final), True)
         else:
             recent_error = ''
             if self._scan_worker and self._scan_worker.recent_paths:
@@ -299,9 +317,10 @@ class PanelController(QObject):
                 if first_uid:
                     self.selectSeries(first_uid)
             self._set_status(_msg('text.0476', value1=len(final.series), value2=final.dicom_file_count)
-                             + (_msg('text.0477', value1=final.skipped_file_count) if final.skipped_file_count else "")
                              + (_msg('import.alreadyLoaded', count=final.existing_file_count) if final.existing_file_count else "")
-                             + (' · ' + recent_error if recent_error else ''))
+                             + _skipped_summary(final)
+                             + (' · ' + recent_error if recent_error else ''),
+                             warning=bool(getattr(final, "unreadable_file_count", 0)))
             if recent_error:
                 self._import_outcome = 'review'
             elif not final.skipped_file_count and not final.existing_file_count:
@@ -329,12 +348,16 @@ class PanelController(QObject):
     def importError(self): return self._import_error
 
     @Property(bool, notify=statusMessageChanged)
+    def importWarning(self): return self._import_warning
+
+    @Property(bool, notify=statusMessageChanged)
     def importConflict(self): return self._import_conflict
 
     @Slot(object)
-    def _set_status(self, message, error=False, *, conflict=False):
+    def _set_status(self, message, error=False, *, conflict=False, warning=False):
         if self._closing: return
         self._import_conflict = conflict
+        self._import_warning = warning
         self._status_message, self._import_error = message, error
         self.statusMessageChanged.emit()
 
@@ -792,18 +815,45 @@ class PanelController(QObject):
         self.sidebarItemsChanged.emit()
         first_uid = self._first_imported_series(requested)
         if first_uid:
-            self.selectSeries(first_uid)
+            if not self._selected_series_uids:
+                self.selectSeries(first_uid)
             self.openSeriesView(first_uid, "2d")
+
+    @classmethod
+    def _same_study(cls, first, other):
+        return (bool(first.study_instance_uid) and first.study_instance_uid == other.study_instance_uid
+                and cls._same_patient(first, other)
+                and (not first.patient_name or not other.patient_name or first.patient_name == other.patient_name))
 
     def _first_imported_series(self, requested):
         # The sidebar already sorts patients, studies and series. Folded groups
         # are still available on the compact rail; both models honor search.
         for model in (self._sidebar_model, self._compact_sidebar_model):
+            first = None
             for index in range(model.rowCount()):
                 uid = model.keyAt(index)
-                if uid in requested:
+                if uid not in requested:
+                    continue
+                series = self._scan_series_record[uid]
+                if first is None:
+                    first = series
+                    if len(requested) == 1 or can_attempt_2d(first):
+                        return uid
+                elif self._same_study(first, series) and can_attempt_2d(series):
                     return uid
+            if first is not None:
+                return first.series_instance_uid
         return ""
+
+    def same_study_alternatives(self, uid, excluded):
+        source = self._series_catalog.get_series(uid)
+        if source is None:
+            return []
+        candidates = (s for key, s in self._scan_series_record.items()
+                      if key != uid and key not in excluded and self._same_study(source, s)
+                      and can_attempt_2d(s))
+        return [dict(uid=s.series_instance_uid, modality=self.seriesModality(s.series_instance_uid),
+                     number=s.series_number) for s in sorted(candidates, key=series_sort_key)]
 
     @_TextProperty('QVariantList', notify=_i18n_seriesItems, notify_name='_i18n_seriesItems', source_notify='seriesItemsChanged')
     def seriesItems(self):

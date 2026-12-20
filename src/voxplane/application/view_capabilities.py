@@ -48,6 +48,18 @@ def view_capabilities(series: DicomSeriesRecord) -> ViewCapabilities:
                             mixed or bool(blocked))
 
 
+def can_attempt_2d(series: DicomSeriesRecord) -> bool:
+    """Exclude known failures without decoding pixels or granting new permissions."""
+    from voxplane.core.ct import ct_view_error
+    from voxplane.core.mr import mr_view_error
+    if not series.instances:
+        return False
+    caps = view_capabilities(series)
+    if caps.presentation_only:
+        return caps.permits("2d")
+    return not (series.pet_2d_support_error or ct_view_error(series, "2d") or mr_view_error(series, "2d"))
+
+
 def physical_spacing(item: DicomInstanceMeta) -> PixelSpacing | None:
     """Only a reliable patient-plane scale can authorize new physical measurements."""
     spacing = item.pixel_spacing

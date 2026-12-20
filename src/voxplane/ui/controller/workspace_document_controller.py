@@ -1010,7 +1010,8 @@ class WorkspaceDocumentController(QObject):
                 self.workspace.createFusionTab(*uids, isolated=fusion_volume, new_session=True)
             else:
                 self.workspace.createTab(uids[0], record["label"], kind,
-                                         phase_identifiers=record.get("phaseIdentifiers"), new_session=True)
+                                         phase_identifiers=record.get("phaseIdentifiers"), new_session=True,
+                                         restore_views=record.get("views"))
             tab = self.workspace.activeTab
             if tab is None or tab is previous:
                 raise ValueError(_msg('text.0430'))

@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [regression, performance]
+        task: [regression, performance, ct-study]
     env:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
@@ -73,7 +73,7 @@ jobs:
           tests/test_spatial_capture.py tests/test_cine_timing.py tests/test_ordinary_multiframe.py
           tests/test_image_facts.py tests/test_projection_display.py tests/test_ct_domains.py
           tests/test_large_display_frames.py tests/test_pet_timing.py tests/test_pet_rwvm_decode.py tests/test_local_import.py
-          tests/test_scalar_resampling.py tests/test_pet_grid.py tests/test_mpr_sampling.py
+          tests/test_scalar_resampling.py tests/test_pet_grid.py tests/test_mpr_sampling.py tests/test_mr_window.py
           tests/test_volume_render_data.py tests/test_segmentation_source.py tests/test_source_integrity.py
           tests/test_windows_file_revision.py --junitxml=../kernel-tests.xml
       - name: Run isolated import, image, recovery and CT/MR/PET controls
@@ -107,13 +107,13 @@ jobs:
         if: matrix.task == 'regression' && !cancelled()
         run: |
           ./scripts/prepare_windows_test_graphics.ps1
-      - name: Verify native CT and PET mask buffers and range caching
+      - name: Verify CT and PET mask buffers, MR presets and range caching
         if: matrix.task == 'regression' && !cancelled()
         env:
           QT_QPA_PLATFORM: offscreen
         run: >-
           .venv\Scripts\python.exe -m pytest -q --tb=short
-          tests/test_volume_texture.py tests/test_standalone_pet_volume.py
+          tests/test_volume_texture.py tests/test_standalone_pet_volume.py tests/test_volume_display.py
           --deselect tests/test_volume_texture.py::test_preview_mapping_survives_until_the_last_view_is_released
           --junitxml=build/texture-tests.xml
       - name: Verify native presentation and desktop actions
@@ -210,13 +210,13 @@ jobs:
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-es.jsonl --cases es --reference build/reference --repeats 6
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-cine.jsonl --cases us xa --repeats 3
       - name: Prepare Mesa for the calibrated CT study
-        if: matrix.task == 'performance'
+        if: matrix.task == 'ct-study'
         run: ./scripts/prepare_windows_test_graphics.ps1
       - name: Check CT folder and ZIP through first frame, MPR and software-rendered 3D
-        if: matrix.task == 'performance'
+        if: matrix.task == 'ct-study'
         run: >-
           .venv\Scripts\python.exe tests/manual/benchmark_study.py build/hu-study.json
-          --hu --slices 100 1000 3600 --routes 2d-mpr-3d mpr 3d --repeats 4
+          --hu --slices 3600 1000 100 --routes 2d-mpr-3d mpr 3d --repeats 4
       - name: Keep results only
         if: '!cancelled()'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

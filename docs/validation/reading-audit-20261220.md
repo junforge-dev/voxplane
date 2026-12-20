@@ -13,6 +13,7 @@
 | 2D 与电影播放 | 解码延迟会累积，旧画面的换帧通知可能提前确认下一帧 | 隐藏普通角标后仍保留必要提示。按时间轴播放，每张新图发布后等待场景同步及其后的画面交换 |
 | 长序列 MPR | 固定的 1,024 行采样可漏掉单层细节，放大后仍看不到 | 标准 MPR 和 2D 正交重建按轴长及总像素数分配网格，保留旧测量的采样位置，降采样时提示核对原片 |
 | 3D 与截图 | 0/255 掩膜再次乘 255 后溢出，复制有效性数组和重复绘制占用资源 | 统一掩膜值域，复用纹理范围，释放临时数组，避免额外绘制。保留预览分辨率提示 |
+| 3D 交互 | 大 MR 切换预设反复遍历体数据，CT 预览可能丢掉影响调窗的峰值 | 后台计算 MR 体数据窗与最大强度投影窗。CT 调窗使用原始强度范围。预览复用已验证的像素和有效区，裁剪仍可撤销 |
 | SEG、NRRD 与工作区 | 逐步误差很小，但远端掩膜可偏离原体素 | 验证所有边角的累计误差，每轴上限 0.001 个源体素。允许精确裁剪、轴交换和翻转 |
 | 导出结果 | 同路径同 SOP 的源影像被替换后，旧测量仍可能被写出 | 按实际文件检查扫描版本，在发布目录前再次核对。失败时清除旧链接，自动显示完整错误，保留已成功导出的目录 |
 | 匿名 DICOM | 设备写入的变换名称可能含身份信息，部分显式标定的单位也会丢失 | 按名称分配代号，保留常用技术单位和已知 PET 标定。若单位以 `ANON_UNIT_` 开头，回到源影像核对。[匿名范围](../export.md#匿名范围) |
@@ -72,6 +73,14 @@ VoxPlane 和 Slicer 5.12.4 的 GDCM、DCMTK 两条读取路径均与 2,764,800 �
 - **RIDER PET**。267 帧、6 个床位，原始平面离等距网格最远约 0.04002 mm。Slicer 用父变换保留原平面，VoxPlane 在规则中心重采样。核对 4,374,528 个原始点并独立插值，重采样最大绝对差 0.00156 Bq/mL。另用 Slicer 的 SUV 模块对 6 个区域的最小值、最大值、均值做 18 项比较，最大相对误差低于 0.000005。
 - **跨午夜 PET**。合成输入给药 23:50，次日 00:10 采集，实际间隔 1,200 秒。VoxPlane 的最大 SUVbw 为 0.771990，Slicer 此版本 CLI 返回 0.00008682，比例与差一天的衰变因子吻合。两组同日数据匹配。依据 [DICOM PET 模块](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.9.2.html) 和 [QIBA 换算说明](https://qibawiki.rsna.org/images/6/62/SUV_vendorneutral_pseudocode_happypathonly_20180626_DAC.pdf) 独立复算。要求明确到秒是产品自动换算的保守条件，[DICOM 时间格式](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_6.2.html) 允许降低精度。
 - **平面 SR**。dcmqi 核实数值与引用，已安装的 Slicer TID 1500 插件在缺少可选 Finding 时读取失败。遵循 [TID 1410](https://dicom.nema.org/medical/dicom/current/output/chtml/part16/chapter_A.html#sect_TID_1410)，不补造临床发现。若需在该版本查看，另导出 PDF 或 CSV。仅在导出了平面测量时提示这一限制。
+
+## 3D 交互的独立计时
+
+Windows 的软件 OpenGL 在 3,600 层 CT 上报告纹理最长边为 2,048，但拒绝分配 512 × 512 × 2,048 的单通道浮点纹理。现在按 [VTK 的体纹理检查](https://github.com/Kitware/VTK/blob/v9.5.2/Rendering/VolumeOpenGL2/vtkVolumeTexture.cxx)在当前视图查询实际尺寸。超限时查找通过检查的最大边长，分别处理 CT 和 PET 两层。预览标明原始和实际分辨率，测量、MPR 与导出原始影像继续读取完整网格。容量检查不能保证后续显存分配一定成功，绘制失败时仍报告错误。
+
+[控制器和纹理测试](../../tests/manual/benchmark_volume_interaction.py)按进程运行。用 `QT_QPA_PLATFORM=offscreen .venv/bin/python tests/manual/benchmark_volume_interaction.py mr` 检查 512 × 512 × 128 MR，再将末尾的 `mr` 换成 `mr-scaled` 和 `preview`。每次使用相同的合成像素，核对窗位、窗宽、插值和掩膜。
+
+MR 计时从收到已建好的体数据开始，分别记录控制器返回、准备好窗值、界面事件间隔和每次预设调用耗时。预览测试模拟首次绘制时获知显卡只容纳 512 层，记录 768 层带填充值的 CT 缩小前后进程峰值常驻内存。两项均不包含文件导入和 GPU 出图时间。
 
 ## 如何复验
 

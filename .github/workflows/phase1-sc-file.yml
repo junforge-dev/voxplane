@@ -1,0 +1,70 @@
+name: Synthetic SC file reads on Windows
+
+on:
+  push:
+    branches: ['codex/phase1-windows-sc']
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64 / SC reader comparison
+    runs-on: windows-2022
+    timeout-minutes: 50
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QUICK_BACKEND: software
+      QT_QPA_PLATFORM: windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: '0.11.26'
+          python-version: '3.13'
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Use the locked source and a desktop large enough for the viewer
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          uv sync --locked --python 3.13 --group dev --group build
+      - name: Check the installed kernel revisions
+        id: kernel
+        run: |
+          @'
+          from importlib.metadata import distribution
+          from pathlib import Path
+          import json, os, re, tomllib
+          config = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          revisions = set()
+          for part in ["isotome-core", "isotome-ai", "isotome-pacs"]:
+              source = json.loads(distribution(part).read_text("direct_url.json"))
+              revision = source["vcs_info"]["commit_id"]
+              assert source["url"] == "https://github.com/junforge-dev/isotome.git"
+              assert source["subdirectory"] == f"packages/{part}"
+              assert re.fullmatch(r"[0-9a-f]{40}", revision)
+              assert config["tool"]["uv"]["sources"][part]["rev"] == revision
+              revisions.add(revision)
+          revision, = revisions
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print("revision=" + revision, file=out)
+          '@ | .venv\Scripts\python.exe -I -
+      - name: Verify the reader lifetime and source checks
+        run: >-
+          .venv\Scripts\python.exe -m pytest -q --tb=short
+          tests/test_benchmark_windows_cleanup.py tests/test_benchmark_windows_reader.py
+          --junitxml=build/reader-tests.xml
+      - name: Compare four reader modes on sixteen independent synthetic files
+        run: .venv\Scripts\python.exe tests/manual/benchmark_windows_reader.py build/captures.jsonl
+      - name: Keep only observations and test results
+        if: '!cancelled()'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: basic-viewing-sc-file
+          path: |
+            build/captures.jsonl
+            build/reader-tests.xml
+          retention-days: 7

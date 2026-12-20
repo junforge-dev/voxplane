@@ -1019,7 +1019,7 @@ class WaterQaController(QObject):
             if not self._show_report_preview(frozen):
                 self._report_message, self._report_error = self._preview.error, True
         except Exception as exc:
-            self._report_message, self._report_error = report_error(exc, preview=True), True
+            self._report_message, self._report_error = report_error(exc), True
 
     def _report_sources(self, frozen):
         from voxplane.core.report_sources import ReportSources

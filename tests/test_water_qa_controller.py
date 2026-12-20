@@ -531,6 +531,8 @@ def test_qa_preview_without_image_retry_reveals_only_the_saved_file(qa_view, qt_
 
 
 def test_failed_qa_pdf_preview_can_be_generated_again(qa_view, qt_app, monkeypatch):
+    from voxplane.i18n import localize, message
+
     qa = qa_view[0].qaController
     qa.activate()
     wait_qa(qt_app, qa)
@@ -539,7 +541,8 @@ def test_failed_qa_pdf_preview_can_be_generated_again(qa_view, qt_app, monkeypat
     with monkeypatch.context() as m:
         m.setattr("voxplane.qt_export.water_qa_report.pdf_bytes", fail)
         qa.previewReport(None, {"includeImages": False}, {})
-        assert qa.reportError and "PDF generation failed" in qa.reportMessage
+        assert qa.reportError and qa.reportMessage == localize(message("report.createFailed"))
+        assert "PDF generation failed" not in qa.reportMessage
         assert not qa.previewController.ready and not qa.reportBusy and not qa.hasSavedReport
     qa.previewReport(None, {"includeImages": False}, {})
     assert not qa.reportError and qa.previewController.ready and not qa.reportMessage

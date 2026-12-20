@@ -73,6 +73,7 @@ class MprViewportController(Image2DViewportController):
     renderInvalidated = Signal(str)
     linkedWindowChangeRequested = Signal(object)
     mprSlabGuidesChanged = Signal()
+    exportReadinessChanged = Signal()
 
     def __init__(
             self,
@@ -85,6 +86,7 @@ class MprViewportController(Image2DViewportController):
                 "MprViewportController requires an MPR plane config"
             )
         super().__init__(viewport_config, tool_controller, parent)
+        self._reconstructing = False
         self.linked_window = False
         self._voi_controller = getattr(parent, "_voi_controller", None)
         self._voi_volume = None
@@ -111,6 +113,63 @@ class MprViewportController(Image2DViewportController):
     def shutdown(self):
         super().shutdown()
         self._voi_volume = None
+
+    def _complete_request(self):
+        if not self._reconstructing:
+            super()._complete_request()
+
+    def set_reconstructing(self, pending):
+        # A plane can finish before its peers, or a newer position may
+        # already be queued. Only the owner can release the whole round.
+        if pending == self._reconstructing:
+            return
+        self._reconstructing = pending
+        self.render_pending = pending
+        self.textAnnotationController.set_placement_enabled(not pending)
+        if pending:
+            super().cancelMeasurement()
+            if self._voi_controller is not None and self._voi_controller._draft:
+                if self._voi_controller._draft["viewport"] is self:
+                    self._voi_controller.cancel()
+                    self._voi_drag_active = False
+        self.exportReadinessChanged.emit()
+
+    @Property(bool, notify=exportReadinessChanged)
+    def reconstructionPending(self):
+        return self._reconstructing
+
+    @Property(bool, notify=exportReadinessChanged)
+    def exportReady(self):
+        return self._output_ready()
+
+    def _output_ready(self):
+        return not self.render_pending and self.loadState != "error"
+
+    def _measurement_context(self, *args, **kwargs):
+        if not self._output_ready():
+            return None
+        return super()._measurement_context(*args, **kwargs)
+
+    def _clipboard_ready(self):
+        return self._output_ready() and super()._clipboard_ready()
+
+    @Slot(object)
+    def handleRenderFailure(self, failure):
+        if (failure.viewport_id != self.viewportId or
+                (self._latest_request_id and failure.request_id != self._latest_request_id)):
+            return
+        self._plane_geometry = self._voi_volume = self._crosshair_image_position = None
+        self._voi_frame_id = ""
+        super().handleRenderFailure(failure)
+        self.voiChanged.emit()
+        self.voiMasksChanged.emit()
+        self.crosshairImagePositionChanged.emit()
+        self.mprSlabGuidesChanged.emit()
+
+    @Slot()
+    def retryReconstruction(self):
+        if self.loadState == "error" and not self._reconstructing:
+            self.request_render()
 
     def build_mpr_render_request(
             self,
@@ -230,8 +289,12 @@ class MprViewportController(Image2DViewportController):
         self.crosshairImagePositionChanged.emit()
         self.mprSlabGuidesChanged.emit()
         self._voi_volume = mpr_result.volume
-        from voxplane.core.mpr_sampling import reduced_sampling
+        from voxplane.core.mpr_sampling import limited_coverage, reduced_sampling
         self._sampling_reduced = reduced_sampling(geometry, self._voi_volume)
+        # The CT plane determines the linked field of view, even when the
+        # registered PET acquisition has a deliberately different extent.
+        self._coverage_limited = (self.viewportRole not in ("pet", "fusion")
+                                  and limited_coverage(geometry, self._voi_volume))
         if self._voi_controller is not None:
             self._voi_phase = self._voi_controller.phaseIndex
             self._voi_controller.set_source(mpr_result.volume)

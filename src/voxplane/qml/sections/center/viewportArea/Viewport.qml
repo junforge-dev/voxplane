@@ -714,7 +714,19 @@ Item {
         readonly property string sampling: !viewportRoot.viewportController?.samplingReduced ? ""
             : viewportRoot.viewportController.viewportRole === "mip"
             ? qsTrId("viewport.mipReduced") : qsTrId("viewport.mprReduced")
-        readonly property string message: [notice, sampling].filter(line => line).join("\n")
+        readonly property string coverage: viewportRoot.viewportController?.coverageLimited
+            ? qsTrId("viewport.mprPartial") : ""
+        readonly property bool pending: viewportRoot.viewportController?.reconstructionPending === true
+            && viewportRoot.viewportController.loadState === "ready"
+        property bool slow: false
+        onPendingChanged: if (!pending) slow = false
+        Timer {
+            interval: 250
+            running: quantificationWarning.pending && !quantificationWarning.slow
+            onTriggered: quantificationWarning.slow = true
+        }
+        readonly property string message: [slow ? qsTrId("viewport.mprWaiting") : "",
+                                           notice, coverage, sampling].filter(line => line).join("\n")
         readonly property string notice: !viewportRoot.viewportController ? ""
             : viewportRoot.viewportController.errorMessage !== ""
             ? I18n.format(qsTrId("viewport.error"), {detail: viewportRoot.viewportController.errorMessage})
@@ -766,7 +778,12 @@ Item {
 
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: qsTrId("text.0992")
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                text: viewportRoot.viewportController?.retryReconstruction !== undefined
+                    ? qsTrId("viewport.mprFailed") : qsTrId("text.0992")
+                textFormat: Text.PlainText
                 color: Theme.warningOnCanvas
                 font.pixelSize: 16
                 font.weight: Font.DemiBold
@@ -777,10 +794,19 @@ Item {
                 text: viewportRoot.viewportController
                     ? viewportRoot.viewportController.errorMessage
                     : ""
+                textFormat: Text.PlainText
                 color: Theme.overlayMuted
                 font.pixelSize: 12
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
+            }
+            Components.AppButton {
+                objectName: "retryFailedReconstruction"
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: viewportRoot.viewportController?.retryReconstruction !== undefined
+                enabled: !viewportRoot.viewportController?.reconstructionPending
+                text: qsTrId("text.0009")
+                onClicked: viewportRoot.viewportController.retryReconstruction()
             }
             Components.AppButton {
                 objectName: "returnToVerifiedSlice"

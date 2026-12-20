@@ -180,6 +180,8 @@ class TabController(QObject):
         if isinstance(request, MprRenderRequest):
             requests[request.request_id]["navigation"] = (getattr(view, "_independent_measurement_source", {}) or {}).get("navigation", self._target_mpr_state)
             view._latest_request_id = request.request_id
+            if isinstance(view, MprViewportController):
+                view.set_reconstructing(True)
         while len(requests) > 16:
             requests.pop(next(iter(requests)))
         view._measurement_requests = requests
@@ -1131,6 +1133,10 @@ class TabController(QObject):
                 self._dirty_mpr_viewport_ids.update(
                     self._mpr_viewport_ids()
                 )
+        elif isinstance(viewport, MprViewportController) and failure.viewport_id not in self._dirty_mpr_viewport_ids:
+            # Phase changes re-render the last complete volume. Ordinary
+            # failures have no such rollback and must retire the old plane.
+            viewport.handleRenderFailure(failure)
         self._continue_after_mpr_activity()
 
 
@@ -1235,6 +1241,8 @@ class TabController(QObject):
         # Start a new round only when the previous round is complete,
         # at least one viewport is dirty, and a shared frame is available.
         if self._active_mpr_requests:
+            for viewport_id in self._dirty_mpr_viewport_ids:
+                self._viewport_dict[viewport_id].set_reconstructing(True)
             return
         if not self._dirty_mpr_viewport_ids:
             return
@@ -1295,6 +1303,10 @@ class TabController(QObject):
             and self._target_mpr_state is not None
         ):
             self._start_phase_render(pending_phase_index)
+        if not self._active_mpr_requests and not self._dirty_mpr_viewport_ids:
+            for view in self._viewport_dict.values():
+                if isinstance(view, MprViewportController):
+                    view.set_reconstructing(False)
         self.playbackAvailabilityChanged.emit()
 
     def _set_target_mpr_state(self, state: MprState) -> None:

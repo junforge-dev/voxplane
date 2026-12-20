@@ -308,6 +308,83 @@ def test_four_d_buttons_and_context_actions_in_real_qml(temporal):
         delete(view)
 
 
+@pytest.mark.parametrize("kind", ["voi", "segmentation"])
+def test_volume_edits_wait_for_the_reconstructed_plane(temporal, kind):
+    tab, requests, (worker, workspace) = temporal
+    c = tab.voiController
+    tab.toolController.activateTool(kind)
+    view = tab.activeViewport
+    workspace.renderRequested.disconnect(worker.handleRenderRequest)
+    requests.clear()
+    center = tab._target_mpr_state.frame.center_patient
+    view.crosshairCenterChangeRequested.emit((*center[:2], center[2] + .5))
+    assert requests
+    c.begin(view, .5, .5, .1)
+    c.finish(view, 2.5, 1.5)
+    assert not c.records and not c._draft
+    while requests:
+        worker.handleRenderRequest(requests.pop(0))
+    draw(tab, kind)
+    assert len(c.records) == 1
+
+
+def test_partial_phase_cannot_be_measured_or_exported_before_rollback(temporal):
+    from voxplane.model import MeasurementKind
+    from voxplane.ui.controller.export_controller import ExportController
+
+    tab, requests, (worker, workspace) = temporal
+    view = tab.activeViewport
+    export = ExportController(workspace, workspace._series_catalog, image_provider=workspace._image_provider)
+    try:
+        assert export.canExportPng
+        workspace.renderRequested.disconnect(worker.handleRenderRequest)
+        requests.clear()
+        tab.setPhaseIndex(1)
+        first = next(r for r in requests if r.viewport_id == view.viewportId)
+        requests.remove(first)
+        worker.handleRenderRequest(first)
+        assert not export.canExportPng
+        assert view._measurement_context(2., 1., kind=MeasurementKind.LENGTH) is None
+        failed = requests.pop(0)
+        workspace.handleRenderFailure(RenderFailure(request_id=failed.request_id,
+            viewport_id=failed.viewport_id, error=OSError("phase unavailable")))
+        while requests:
+            assert not export.canExportPng
+            worker.handleRenderRequest(requests.pop(0))
+        assert export.canExportPng and tab.currentPhaseIndex == 0
+        assert (view._modality_pixel == 10).all()
+        assert view._measurement_context(2., 1., kind=MeasurementKind.LENGTH)
+    finally:
+        export.shutdown()
+
+
+def test_failed_phase_recovery_does_not_show_the_rejected_phase(temporal):
+    tab, requests, (worker, ws) = temporal
+    view = tab.activeViewport
+    ws.renderRequested.disconnect(worker.handleRenderRequest)
+    requests.clear()
+    tab.setPhaseIndex(1)
+    first = next(r for r in requests if r.viewport_id == view.viewportId)
+    requests.remove(first)
+    worker.handleRenderRequest(first)
+    second = requests.pop(0)
+    ws.handleRenderFailure(RenderFailure(request_id=second.request_id,
+        viewport_id=second.viewport_id, error=OSError("phase failed")))
+    while requests:
+        request = requests.pop(0)
+        if request.viewport_id == view.viewportId:
+            ws.handleRenderFailure(RenderFailure(request_id=request.request_id,
+                viewport_id=view.viewportId, error=OSError("rollback failed")))
+        else:
+            worker.handleRenderRequest(request)
+    assert tab.currentPhaseIndex == 0 and not tab.phasePlaybackAvailable
+    assert not view.imageSource and view.loadState == "error" and view._modality_pixel is None
+    view.retryReconstruction()
+    assert len(requests) == 1
+    worker.handleRenderRequest(requests.pop(0))
+    assert tab.phasePlaybackAvailable and (view._modality_pixel == 10).all()
+
+
 def test_failed_phase_restores_region_and_source_pixels(temporal):
     tab, requests, (worker, workspace) = temporal
     c = tab.voiController

@@ -33,3 +33,19 @@ def reduced_sampling(geometry, volume) -> bool:
     steps = geometry.image_index_to_voxel(volume.geometry)[:3, 1:3]
     return any(size >= 1024 and step > 1 + 1e-6
                for size, step in zip((geometry.rows, geometry.columns), np.linalg.norm(steps, axis=0)))
+
+
+def limited_coverage(geometry, volume) -> bool:
+    """An in-plane acquisition axis omits at least one full source layer."""
+    if geometry is None or volume is None:
+        return False
+    # The acquisition may be sagittal, reversed or tilted. Map the grid to
+    # source indices instead of assuming that image rows are patient Z.
+    navigation, row, column, origin = geometry.image_index_to_voxel(volume.geometry)[0]
+    if abs(navigation) > 1e-6:
+        return False
+    dr = row * (geometry.rows - 1)
+    dc = column * (geometry.columns - 1)
+    first = origin + min(0, dr) + min(0, dc)
+    last = origin + max(0, dr) + max(0, dc)
+    return bool(first >= 1 - 1e-6 or last <= volume.geometry.slice_count - 2 + 1e-6)

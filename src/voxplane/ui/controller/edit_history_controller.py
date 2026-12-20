@@ -110,20 +110,26 @@ class EditHistoryController(QObject):
         self.changed.emit()
         return True
 
-    def reindex_stack(self, change):
-        """Moving existing frames is not an undoable user edit."""
+    def reindex_stack(self, change) -> set[str]:
+        """Remap without adding an undo step and report views still referenced by marks."""
+        referenced = set()
         if not self.capture():
-            return
+            return referenced
 
         def remap(raw):
             record = loads(raw)
             change.edits(record)
+            # A deleted mark can still be restored. Its coordinates belong
+            # to the original sampling grid, even if the live view is empty.
+            referenced.update(key for key, view in record["views"].items()
+                              if view.get("measurements") or view.get("annotations"))
             return dumps(record)
 
         self._undo = [remap(raw) for raw in self._undo]
         self._redo = [remap(raw) for raw in self._redo]
         self._current = remap(self._current)
         self._signature = edit_signature(loads(self._current))
+        return referenced
 
     def _apply(self, source, destination):
         if not self.capture():

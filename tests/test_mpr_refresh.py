@@ -6,6 +6,8 @@ from PySide6.QtCore import QUrl
 
 from test_dicom_tags import qt_app, wait_until
 from test_pet_fusion import paired_series
+from test_pacs_qml import scene
+from test_tag_qml import descendants, find
 from test_source_integrity import scanned_ct
 from test_stack_refresh import prepend, partial_stack
 from test_workspace_integrity import finish
@@ -62,6 +64,7 @@ def test_unmarked_mpr_after_prepend_covers_new_slice_at_same_crosshair(partial_m
     assert expected != before.view_grids
     assert state.view_grids == expected
     for view in tab.viewports_by_id.values():
+        assert not view.coverageLimited
         if view.viewportType in ("coronal", "sagittal"):
             plane = view._plane_geometry
             assert plane.rows == expected.coronal.rows
@@ -90,6 +93,7 @@ def test_marks_pin_only_their_own_sampling_grid(partial_mpr, marked, retained):
     ready(tab)
     assert tab._target_mpr_state.frame.center_patient == center
     for view in tab.viewports_by_id.values():
+        assert view.coverageLimited == (view.viewportType == marked == "coronal")
         if view.viewportType == marked:
             measure = view.measurementController
             assert measure.frame_for(mid)[3:] == key[3:]
@@ -97,6 +101,95 @@ def test_marks_pin_only_their_own_sampling_grid(partial_mpr, marked, retained):
         elif view.viewportType != "axial":
             assert view._plane_geometry.rows == 3
             assert view._plane_geometry.image_origin_patient[2] == pytest.approx(4.)
+
+
+@pytest.mark.parametrize("restore", ["undo", "redo"])
+def test_supplement_preserves_coordinates_of_undoable_marks(partial_mpr, restore):
+    app, full = partial_mpr
+    tab = app.workspaceController.activeTab
+    view = next(v for v in tab.viewports_by_id.values() if v.viewportType == "coronal")
+    measure = view.measurementController
+    history = tab.historyController
+    mid = draw_length(view)
+    before = view._plane_geometry.image_origin_patient
+    history.capture()
+    if restore == "undo":
+        measure.clear_all()
+        history.capture()
+    else:
+        history.undo()
+    assert mid not in measure._measurements
+    prepend(app, full)
+    ready(tab)
+    getattr(history, restore)()
+    ready(tab)
+    assert mid in measure._measurements
+    assert measure._visible(measure._measurements[mid])
+    assert view._plane_geometry.image_origin_patient == pytest.approx(before)
+    assert view.coverageLimited
+
+
+def test_orthogonal_undo_after_supplement_keeps_only_the_referenced_cell(partial_stack):
+    app, full, _, _ = partial_stack
+    tab = app.workspaceController.activeTab
+    layout = tab.twoDLayout
+    layout.setMode(0, "coronal")
+    marked = tab.activeViewport
+    wait_until(lambda: marked.loadState == "ready" and not marked.render_pending)
+    mid = draw_length(marked)
+    history = tab.historyController
+    history.capture()
+    measure = marked.measurementController
+    measure.clear_all()
+    history.capture()
+    layout.setMode(0, "sagittal")
+    peer = tab.activeViewport
+    wait_until(lambda: peer.loadState == "ready" and not peer.render_pending)
+    prepend(app, full)
+    wait_until(lambda: not marked.render_pending and not peer.render_pending)
+    history.undo()
+    layout.setMode(0, "coronal")
+    wait_until(lambda: not marked.render_pending)
+    assert measure._visible(measure._measurements[mid])
+    assert marked.coverageLimited and marked.imageRows == 2
+    assert not peer.coverageLimited and peer.imageRows == 3
+
+
+def test_supplement_marks_only_the_retained_partial_plane_on_screen(scene, tmp_path):
+    from PySide6.QtQml import QQmlEngine
+
+    window, app, warnings = scene
+    app.languageController.attach_engine(QQmlEngine.contextForObject(window).engine())
+    full = scanned_ct(tmp_path)
+    ws, panel = app.workspaceController, app.panelController
+    assert panel.importUrls([QUrl.fromLocalFile(str(i.path)) for i in full.instances[1:]])
+    wait_until(lambda: not panel.scanning)
+    if panel.importTaskOpen:
+        panel.closeImportTask()
+    ws.createTab(full.series_instance_uid, "CT", "mpr")
+    tab = ws.activeTab
+    ready(tab)
+    view = next(v for v in tab.viewports_by_id.values() if v.viewportType == "coronal")
+    draw_length(view)
+    tab.historyController.capture()
+    canvas = find(window, "imageViewport-" + view.viewportId)
+
+    def notices():
+        return [i for i in descendants(window.contentItem())
+                if i.isVisible() and i.objectName() == "viewportQuantificationNotice"
+                and app.languageController.messages["viewport.mprPartial"] in i.property("text")]
+
+    assert not notices()
+    prepend(app, full)
+    ready(tab)
+    wait_until(lambda: len(notices()) == 1)
+    for language in ("zh-CN", "en-US", "pt-BR"):
+        assert app.languageController.selectLanguage(language)
+        wait_until(lambda: len(notices()) == 1)
+        notice, = notices()
+        assert notice in descendants(canvas) and not notice.property("truncated")
+        assert notice.width() <= canvas.width()
+    assert not warnings, warnings
 
 
 def check_plane(tab, expected, measurements):
@@ -565,6 +658,7 @@ def test_orthogonal_cell_supplement_restores_its_actual_measurement_plane(partia
     wait_until(lambda: view.loadState == "ready" and not view.render_pending)
     assert view._voi_volume.geometry.slice_count == 3
     assert view.viewport_config.series_meta.slice_count == 3
+    assert view.coverageLimited == (plane != "axial")
     measure = view._measure_controller
     assert measure.frame_key[3:] == original[3:]
     assert measure._visible(measure._measurements[marker])

@@ -160,6 +160,7 @@ class Image2DViewportController(PaletteViewportController):
         self.imageDimensionChanged.connect(self.scaleVisibilityChanged)
         self._square_viewport = False
         self._sampling_reduced = False
+        self._coverage_limited = False
         self._square_viewport_message = ""
         self._modality_pixel: np.ndarray | None = None
         self._scalar_frame = None
@@ -438,6 +439,9 @@ class Image2DViewportController(PaletteViewportController):
         if initial_pixel:
             self._initial_pixel_state = self._state
 
+    def _complete_request(self):
+        self.render_pending = False
+
     @Slot(object)
     def handleRenderResult(self, result: RenderResult) -> None:
         if (
@@ -447,7 +451,7 @@ class Image2DViewportController(PaletteViewportController):
             return
         if not self.accepts_result(result):
             return
-        self.render_pending = False
+        self._complete_request()
         self._validate_render_result(result)
         content_key = getattr(result, "content_key", None)
         if content_key is not None and content_key == self._content_key:
@@ -589,18 +593,20 @@ class Image2DViewportController(PaletteViewportController):
             return
         if self._latest_request_id and failure.request_id != self._latest_request_id:
             return
-        self.render_pending = False
+        self._complete_request()
         self._pet_display.fail()
         # A failed PET unit switch can roll back to the same verified frame.
         # A failed read of a different or changed source must retire old pixels.
-        rollback = (self.isPetViewport and self._has_image and self._frame_meta is not None
+        stack = self.viewport_config.viewport_type == TwoDViewType.STACK
+        rollback = (stack and self.isPetViewport and self._has_image and self._frame_meta is not None
                     and self._frame_meta.slice_index == self.sliceIndex
                     and not isinstance(failure.error, OSError)
                     and error_code(failure.error) not in ("results.changedSource", "viewer.sourceUnavailable"))
         if rollback:
             self.refresh_window_image()
-        elif self.viewport_config.viewport_type == TwoDViewType.STACK:
+        else:
             self._has_image = False
+            self._content_key = None
             self._modality_pixel = self._frame_meta = None
             self._refresh_scalar_display()
             self._measure_controller.hide_frame()
@@ -639,6 +645,10 @@ class Image2DViewportController(PaletteViewportController):
     @Property(bool, notify=overlayChanged)
     def samplingReduced(self) -> bool:
         return self._frame_meta is not None and self._sampling_reduced
+
+    @Property(bool, notify=overlayChanged)
+    def coverageLimited(self) -> bool:
+        return self._frame_meta is not None and self._coverage_limited
 
     @Property(bool, constant=True)
     def isPetViewport(self) -> bool:

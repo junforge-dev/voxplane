@@ -354,11 +354,15 @@ class TwoDTabController(TabController):
         view = self._viewport_dict.get(result.viewport_id)
         if view is not None:
             view.handleRenderResult(result)
+            if isinstance(view, PlaneViewportController) and view.accepts_result(result):
+                view.set_reconstructing(False)
 
     def handleRenderFailure(self, failure):
         view = self._viewport_dict.get(failure.viewport_id)
         if view is not None:
             view.handleRenderFailure(failure)
+            if isinstance(view, PlaneViewportController) and failure.request_id == view._latest_request_id:
+                view.set_reconstructing(False)
 
     def _handle_tool_command(self, command):
         if command == "viewport:reset" and isinstance(self.activeViewport, PlaneViewportController):

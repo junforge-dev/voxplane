@@ -169,6 +169,28 @@ def test_abandoned_capture_never_publishes_and_restores_layers(exporter, monkeyp
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("stage", ["capture", "guard"])
+def test_anonymous_png_hides_untrusted_failure_text_and_can_retry(exporter, monkeypatch, stage):
+    view, _, controller, _, target, warnings = exporter
+    target.write_bytes(b"prior image")
+    root = view.rootObject()
+
+    def fail(*args):
+        raise ValueError("PRIVATE SOURCE DETAIL")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(controller, "_prepare_capture" if stage == "capture" else "_check_output", fail)
+        controller.exportPng(root, 1., True)
+        wait_until(lambda: not controller.busy)
+        assert controller.isError and controller.message and "PRIVATE" not in controller.message
+        assert not controller.resultPath and target.read_bytes() == b"prior image"
+        assert not root.property("anonymousExport")
+    controller.exportPng(root, 1., True)
+    wait_until(lambda: not controller.busy)
+    assert not controller.isError and not QImage(str(target)).isNull()
+    assert not warnings, warnings
+
+
 def test_write_failure_restores_anonymous_capture_state(exporter, monkeypatch):
     view, controller, exporter, series, target, warnings = exporter
     monkeypatch.setattr('voxplane.ui.controller.export_controller.QFileDialog.getSaveFileName',

@@ -122,6 +122,69 @@ def test_mid_export_pixel_warning_blocks_entire_anonymous_png_batch(tmp_path, ca
     assert not list(target.iterdir())
 
 
+@pytest.mark.parametrize("surface", ["series-png", "series-dicom", "tab-dicom"])
+@pytest.mark.parametrize("operation", ["rewrite", "remove"])
+@pytest.mark.parametrize("anonymous", [True, False])
+def test_already_staged_source_must_still_match_at_publication(tmp_path, surface, operation, anonymous):
+    from voxplane.core.series_export import ExportError, ExportRequest, export_series, export_sources
+    from voxplane.ui.controller.export_controller import copy_dicom_series
+
+    series = scanned_ct(tmp_path)
+    first = series.instances[0].path
+    target = tmp_path / "exports"
+    target.mkdir()
+    previous = target / "previous"
+    previous.write_bytes(b"keep")
+    changed = []
+
+    def update(done, total=1):
+        if done == total and not changed:
+            if operation == "rewrite":
+                change_file(first, patient=False)
+            else:
+                first.unlink()
+            changed.append(first)
+
+    with pytest.raises(ExportError) as error:
+        if surface == "tab-dicom":
+            copy_dicom_series([series], target, progress=update, anonymous=anonymous)
+        else:
+            request = ExportRequest.from_sources(export_sources(series.instances), target,
+                                                 surface.split("-")[1], anonymous)
+            export_series(request, progress=update)
+    assert changed == [first]
+    assert error_code(error.value) == "export.sourceChanged" and str(first) not in str(error.value)
+    assert list(target.iterdir()) == [previous] and previous.read_bytes() == b"keep"
+
+
+def test_cancel_during_last_source_check_keeps_batch_private(tmp_path, monkeypatch):
+    from threading import Event
+    from voxplane.core import series_export
+
+    series = scanned_ct(tmp_path)
+    destination = tmp_path / "batch"
+    paths = tuple(i.path for i in series.instances)
+    request = series_export.ExportRequest(paths, destination, "dicom", True)
+    cancel = Event()
+    original = series_export.file_revision
+    verified = []
+
+    def final_revision(path):
+        result = original(path)
+        verified.append(path)
+        if path == paths[-1]:
+            cancel.set()
+        return result
+
+    def complete(done, total):
+        if done == total:
+            monkeypatch.setattr(series_export, "file_revision", final_revision)
+
+    with pytest.raises(series_export.ExportCancelled):
+        series_export.export_series(request, progress=complete, cancel=cancel)
+    assert verified == list(paths) and not list(destination.iterdir())
+
+
 @pytest.mark.parametrize('same', [True, False])
 def test_comparison_exports_use_the_right_number_of_anonymous_owners(tmp_path, same):
     from voxplane.ui.controller.export_controller import copy_dicom_series

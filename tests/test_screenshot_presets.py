@@ -30,6 +30,39 @@ def test_screenshot_encoding_size_and_metadata(qt_app, tmp_path):
 
 from test_dicom_tags import qt_app
 
+
+def test_direct_screenshot_rechecks_destination_after_encoding(qt_app, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from voxplane.ui.controller.export_controller import ExportController
+    from voxplane.i18n import localize, message
+
+    target = tmp_path / "PRIVATE.png"
+    controller = ExportController(SimpleNamespace(activeViewport=None), None)
+    original = QImage.save
+
+    def save_and_claim(self, *args):
+        encoded = original(self, *args)
+        # Another import now owns what used to be a free destination.
+        target.write_bytes(b"new source")
+        return encoded
+
+    def protect_source(path):
+        if path.exists():
+            raise ValueError(message("output.protectSource"))
+
+    try:
+        controller._check_output = protect_source
+        monkeypatch.setattr(QImage, "save", save_and_claim)
+        image = QImage(30, 20, QImage.Format_RGB32)
+        image.fill(0xff887766)
+        controller._save_png(image, target)
+        assert target.read_bytes() == b"new source"
+        assert controller.isError and not controller.resultPath
+        assert controller.message == localize(message("output.protectSource"))
+    finally:
+        controller.shutdown()
+
+
 def test_capture_tab_restores_layers_and_rejects_changed_source(sidebar_scene, monkeypatch, tmp_path):
     from PySide6.QtTest import QTest
     from test_dicom_tags import wait_until

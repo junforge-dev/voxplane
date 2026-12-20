@@ -3145,6 +3145,7 @@
         "manual.tutorial.ai-workflow.caption": "Synthetic phantom demo: error, retry, and successful import. Inference output is simulated; it does not demonstrate model accuracy or runtime.",
         "manual.tutorial.language-pack.caption": "After adding a language pack, reload it and select the language.",
         "workspace.invalidActiveTab": "The active tab index in the workspace is invalid.",
+        "workspace.relocateIncomplete": "This older workspace cannot identify the original series with missing images. Locate its source files before continuing. Skipping this series is unavailable.",
         "qa.fallbackNotice": "{reason}. Ordinary circular ROIs were created. Move, copy or delete them to choose sampling locations. Water-phantom five-point metrics are unavailable.",
         "qa.incompleteNotice": "The five baseline ROIs are incomplete. Only available metrics are shown; a retained center ROI still provides water CT number and noise.",
         "qa.fallbackTooSmall": "The image is too small for five circles at this diameter. Reduce the ROI diameter.",

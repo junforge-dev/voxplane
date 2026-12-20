@@ -2992,6 +2992,7 @@
         "manual.tutorial.ai-workflow.caption": "Demonstração com fantoma sintético, mostrando um erro, uma nova tentativa e a importação bem-sucedida. A saída da inferência é simulada e não permite avaliar a precisão nem o tempo de execução do modelo.",
         "manual.tutorial.language-pack.caption": "Após adicionar um pacote de idioma, recarregue os pacotes e selecione o novo idioma.",
         "workspace.invalidActiveTab": "O índice da aba ativa no espaço de trabalho é inválido.",
+        "workspace.relocateIncomplete": "Este espaço de trabalho antigo não identifica a série original com imagens ausentes. Localize os arquivos de origem para continuar. Não é possível ignorar esta série.",
         "qa.regenerate": "Regenerar grupo atual",
         "hint.annotate": "Adicione uma seta ou um texto à imagem.",
         "hint.export": "Escolha o formato e o escopo da exportação de imagens ou resultados.",

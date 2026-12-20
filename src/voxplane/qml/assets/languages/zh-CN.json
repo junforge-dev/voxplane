@@ -3145,6 +3145,7 @@
         "manual.tutorial.ai-workflow.caption": "合成模体演示：失败提示、重试、成功导入。推理输出为模拟数据，不表示模型精度或耗时。",
         "manual.tutorial.language-pack.caption": "添加语言包后，重新加载并选择新语言。",
         "workspace.invalidActiveTab": "工作区中的活动页签编号无效。",
+        "workspace.relocateIncomplete": "旧版工作区无法确认缺片所属的原始序列，暂时不能跳过。请重新定位源文件后继续。",
         "qa.fallbackNotice": "{reason}。已创建普通圆形 ROI，可拖动、复制或删除；请自行调整取样位置，结果不作为水模五点指标。",
         "qa.incompleteNotice": "初始五区不完整，仅显示可计算的指标；保留中心区域时仍可计算水 CT 值和噪声。",
         "qa.fallbackTooSmall": "图像范围不足以放置五个当前直径的圆形 ROI，请减小 ROI 直径。",

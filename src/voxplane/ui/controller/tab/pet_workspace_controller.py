@@ -292,6 +292,14 @@ class PetWorkspaceController(TabController):
             if view.viewport_config.series_uid == change.uid:
                 view.viewport_config = replace(view.viewport_config, series_meta=meta)
         if change.grid_changed:
+            # A registration refinement can roll back within one grid. Once
+            # either source has grown, the old volume and its geometry can no
+            # longer be used for output, even if the new render fails.
+            self._committed_request = None
+            self._last_result = None
+            self._initial_mpr_state = None
+            self._set_output_ready(False)
+            self.settingsChanged.emit()
             self.request_render()
 
     def retry_initial_load(self):

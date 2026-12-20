@@ -135,6 +135,46 @@ def test_capture_waits_for_the_registered_image_or_rollback(delayed_fusion, fail
     assert export.canExportPng and permission[-1]
 
 
+@pytest.mark.parametrize("modality", ["CT", "PT"])
+def test_failed_grid_refresh_cannot_save_previous_registration(delayed_fusion, tmp_path, modality):
+    import json
+    import pydicom
+    from pydicom.uid import generate_uid
+    from voxplane.core.dicom_scanner import _read_instance, _build_series_record
+
+    ws, tab, views, export, requests, deliver = delayed_fusion
+    old = tab.ct_series if modality == "CT" else tab.pet_series
+    key = "ctGeometry" if modality == "CT" else "petGeometry"
+    geometry = tab._document()[key]
+    ds = pydicom.dcmread(old.instances[-1].path)
+    ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = generate_uid()
+    ds.ImagePositionPatient = [0, 0, 6]
+    ds.InstanceNumber = 4
+    if modality == "PT":
+        ds.AcquisitionDateTime = "20240101133000"
+    path = tmp_path / f"{modality}-3.dcm"
+    ds.save_as(path, enforce_file_format=True)
+    new = _build_series_record([*old.instances, _read_instance(path)])
+    apply = ws.prepare_series_refresh([(old, new)])
+    before = len(requests)
+    ws._series_catalog.update(DicomFolderScanSnapshot(tmp_path, 4, 4, 0, [new]))
+    apply()
+    assert len(requests) == before + 1 and not tab.outputReady
+    ws.handleRenderFailure(RenderFailure(request_id=requests[-1].request_id,
+        viewport_id=requests[-1].viewport_id, error=ValueError("refresh failed")))
+    target = tmp_path / "previous.json"
+    target.write_bytes(b"existing")
+    tab.save_registration_to(target)
+    assert target.read_bytes() == b"existing"
+    assert not tab.outputReady and not export.canExportPng
+    assert not views["fusion"]._measurement_context(2., 1., kind=MeasurementKind.LENGTH)
+    tab.retry_initial_load()
+    deliver()
+    assert tab.outputReady and export.canExportPng
+    tab.save_registration_to(target)
+    assert json.loads(target.read_bytes())[key] != geometry
+
+
 def test_pending_fusion_plane_has_no_measurement_target(delayed_fusion):
     _, tab, views, _, _, deliver = delayed_fusion
     pane = views["fusion"]

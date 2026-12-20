@@ -90,3 +90,30 @@ def test_attribute_probe_preserves_synchronous_check_and_restores_os(monkeypatch
     for name in ["attribute_stat", "attribute_open", "attribute_adopt", "attribute_fstat", "attribute_close"]:
         assert calls[name]['calls'] == 2
     assert len(events) == 10
+
+
+def test_comparison_creates_output_and_balances_fresh_inputs(monkeypatch, tmp_path):
+    import json
+    import sys
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / 'manual'))
+    from benchmark_windows_cleanup import compare
+
+    def create(root, kind):
+        assert kind == 'sc-rgb'
+        return root / 'image.dcm', 1878, 1551924466
+
+    def sample(cmd, profile, kind, env):
+        assert profile.is_dir() and kind == 'sc-rgb'
+        assert cmd[2] == '--worker' and cmd[-2] == '1878'
+        return dict(deferred=bool(int(cmd[-1])), seeks_ms=[1.0] * 24, drain_ms=0.0)
+
+    monkeypatch.setitem(sys.modules, 'benchmark_basic_images', SimpleNamespace(create_input=create))
+    monkeypatch.setitem(sys.modules, 'benchmark_study', SimpleNamespace(sample_process=sample))
+    output = tmp_path / "build" / "windows" / "attribute-io.jsonl"
+    compare(output, 2)
+    rows = list(map(json.loads, output.read_text().splitlines()))
+    assert [(r['file'], r['position']) for r in rows] == [
+        (file, pos) for file in (1, 2) for pos in range(1, 5)]
+    assert [r['deferred'] for r in rows] == [False, True, True, False, True, False, False, True]
+    with pytest.raises(FileExistsError):
+        compare(output, 2)

@@ -89,6 +89,7 @@ def observe_capture(source, count, defer):
 def compare(output, files):
     from benchmark_basic_images import create_input
     from benchmark_study import sample_process
+    output.parent.mkdir(exist_ok=True, parents=True)
     with output.open('x', encoding='utf-8') as stream:
         for number in range(1, files + 1):
             with TemporaryDirectory(prefix='cleanup-input-') as work:

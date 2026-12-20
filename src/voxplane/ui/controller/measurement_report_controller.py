@@ -1,5 +1,5 @@
 """Capture immutable result rows on the UI thread, write reports in a worker."""
-from voxplane.i18n.messages import error_message
+from voxplane.ui.report_errors import report_error
 from voxplane.i18n import message as _msg
 from voxplane.i18n.messages import snapshot
 from voxplane.i18n.qt import translated_property as _TextProperty
@@ -389,7 +389,7 @@ class MeasurementReportController(QObject):
         view = self.workspace.activeViewport
         uid = view.viewport_config.series_uid if view is not None else None
         series = self.catalog.get_series(uid) if uid else None
-        if series is None: raise ValueError('No current study')
+        if series is None: raise ValueError(_msg("results.invalidSource"))
         owner = study_owner(series)
         return [r for r in rows if r['_study_owner'] == owner]
 
@@ -480,7 +480,7 @@ class MeasurementReportController(QObject):
                 verify_analyses=True)
             if current_study:
                 study_rows = self._current_study_rows(rows)
-                if not study_rows: raise ValueError("No results in the current study")
+                if not study_rows: raise ValueError(_msg("text.0393"))
                 study_ids = {r["id"] for r in study_rows}
             else:
                 study_ids = {r["id"] for r in rows}
@@ -503,7 +503,7 @@ class MeasurementReportController(QObject):
             if selected_ids or current_study:
                 selected = set(selected_ids) if selected_ids else study_ids
                 if selected - study_ids:
-                    raise ValueError('Selected results are no longer available')
+                    raise ValueError(_msg("inventory.changed"))
                 rows = [row for row in rows if row['id'] in selected]
                 for picture in pictures:
                     picture['rows'] = [r for r in picture['rows'] if r['id'] in selected]
@@ -513,8 +513,8 @@ class MeasurementReportController(QObject):
                 region_jobs = [j for j in region_jobs if j[0]['id'] in selected]
             if format == 'pdf' and len({row['_patient_key'] for row in rows}) > 1:
                 raise ValueError(_msg("inventory.patient"))
-        except ValueError as error:
-            self._finish(error_message(error), True)
+        except (ValueError, OSError) as error:
+            self._finish(report_error(error), True)
             return False
         return self._submit_report(path, rows, pictures, sources, region_jobs, format,
                                    anonymous, options, content)
@@ -585,7 +585,8 @@ class MeasurementReportController(QObject):
         def done(future):
             try: message, error = future.result(), False
             except InterruptedError: message, error = _msg("report.cancelled"), False
-            except Exception as exc: message, error = _msg('text.0400', value1=exc), True
+            except Exception as exc:
+                message, error = report_error(exc, saving=path is not None), True
             if not self._closed: self.completed.emit(message, error, str(Path(path).resolve()) if path is not None and not error and not self._cancel.is_set() else "")
         self._executor.submit(write).add_done_callback(done)
         return True

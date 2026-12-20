@@ -427,9 +427,16 @@ def _validate_tab(tab):
         if (not isinstance(pixels, dict) or any(not isinstance(v, str) or len(v) != 32
                 or not all(c in "0123456789abcdef" for c in v) for v in pixels.values())):
             raise ValueError(_msg('text.0225'))
-        from voxplane.ui.measurement_source import validate_cpr_source
+        from voxplane.ui.measurement_source import restore_request, validate_cpr_source
         for source in sources.values():
             metadata = validate_cpr_source(source)
+            if source.get("kind") == "mpr":
+                try:
+                    request = restore_request(source, "validate")
+                    if request.series_uid not in tab["series"]:
+                        raise ValueError
+                except (KeyError, TypeError, ValueError):
+                    raise ValueError(_msg('text.0225')) from None
             if metadata is not None and (
                     source["parameters"].get("series_uid") not in tab["series"]
                     or tab["type"] == "cpr" and metadata["fingerprint"] != session["source"]["fingerprint"]):

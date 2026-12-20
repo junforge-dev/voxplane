@@ -32,7 +32,8 @@ def stack_pixel_key(source):
 
 def validate_cpr_source(source):
     """CPR sources are real planes with bounded, data-only provenance."""
-    from voxplane.model.dicom_core import MprFrame, MprGridSpec
+    from voxplane.model.dicom_core import MprFrame
+    from voxplane.core.mpr_sampling import valid_plane_grid
     metadata = source.get("cpr")
     if metadata is None:
         return None
@@ -50,9 +51,8 @@ def validate_cpr_source(source):
     if not isinstance(parameters, dict):
         raise ValueError("Invalid CPR measurement parameters")
     grid = parameters.get("mpr_grid")
-    if (not isinstance(parameters.get("mpr_frame"), MprFrame) or not isinstance(grid, MprGridSpec)
-            or not 1 <= grid.rows <= 4097 or not 1 <= grid.columns <= 4097
-            or grid.rows*grid.columns > 4_194_304):
+    if (not isinstance(parameters.get("mpr_frame"), MprFrame)
+            or not valid_plane_grid(grid, allow_cpr=True)):
         raise ValueError("Invalid CPR measurement plane")
     if role == "cross":
         distance = metadata.get("distanceMm")
@@ -74,6 +74,9 @@ def capture_request(request):
 
 
 def restore_request(source, viewport_id, *, display=None, cancel_event=None):
+    if (not isinstance(source, dict) or not isinstance(source.get("parameters"), dict)
+            or not isinstance(source.get("kind"), str)):
+        raise ValueError("Invalid sampling parameters")
     cls = REQUESTS.get(source.get("kind"))
     if cls is None:
         raise ValueError("Reference sampling information is unavailable")
@@ -86,6 +89,12 @@ def restore_request(source, viewport_id, *, display=None, cancel_event=None):
             params["mpr_grid"] = grids.for_plane(params["plane"])
     if display:
         params.update(display)
+    if cls is MprRenderRequest:
+        from voxplane.core.mpr_sampling import valid_plane_grid
+        grid = params.get("mpr_grid")
+        allow_cpr = validate_cpr_source(source) is not None
+        if grid is not None and not valid_plane_grid(grid, allow_cpr=allow_cpr):
+            raise ValueError("Invalid saved sampling grid")
     return cls(request_id=str(uuid4()), viewport_id=viewport_id, cancel_event=cancel_event, **params)
 
 

@@ -148,13 +148,14 @@ jobs:
           tests/test_workspace_dialog_layout.py tests/test_annotation_export_reset_keys.py
           tests/test_import_dialog_chrome.py tests/test_tab_windows.py
           --output build/native
-      - name: Verify pinch zoom, sidebar tooltip placement and local installation feedback
+      - name: Verify profile recovery, pinch zoom, sidebar tooltip placement and local installation feedback
         if: matrix.task == 'regression' && !cancelled()
         env:
           VOXPLANE_NATIVE_QA: '1'
         run: >-
           .venv\Scripts\python.exe -m pytest -q --tb=short
           tests/test_pinch_zoom.py::test_native_rendered_reference_and_slice_pinch
+          tests/test_mtf_qml.py::test_failed_stack_return_clears_the_profile_overlay_and_recovers_it
           tests/test_sidebar_style_polish.py::test_sidebar_tooltip_is_on_right_from_first_exposure
           tests/test_local_segmentation_qml.py::test_dependency_wait_displays_elapsed_time_and_clears_on_cancel
           --junitxml=build/native-navigation.xml

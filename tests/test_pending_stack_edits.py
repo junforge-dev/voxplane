@@ -3,6 +3,8 @@ from dataclasses import replace
 
 import pytest
 
+from voxplane.model import RenderFailure
+
 from test_mtf_controller import capture_tasks, deliver_frame, draw, finish, mtf_viewport, qt_app
 
 
@@ -108,3 +110,35 @@ def test_return_to_pending_stack_cannot_edit_previous_roi_under_a_cached_result(
     assert updated.measurement_id == original.measurement_id and updated.points != original.points
     if profile is not None:
         assert len(jobs) == 2 and not profile.currentResult
+
+
+@pytest.mark.parametrize("tool", ["service:mtf", "service:fwhm"])
+def test_failed_stack_return_hides_profile_geometry_until_verified_pixels_arrive(
+        mtf_viewport, monkeypatch, tool):
+    view, first = mtf_viewport
+    view._tool_controller.selectService(tool)
+    profile = view.activeProfileController
+    roi = view.activeAnnotationController
+    jobs = capture_tasks(view, monkeypatch, profile)
+    start, end = ((25, 61), (102, 66)) if tool == "service:fwhm" else ((10, 20), (110, 110))
+    draw(view, start, end)
+    finish(view, jobs[0])
+    result, items = profile.currentResult, roi.measurementItems
+    original, = roi.committed_measurements
+    assert result and len(items) == 1
+
+    second = _request_second(view, first)
+    view.setSliceIndex(0)
+    view.handleRenderResult(second)
+    assert not roi.measurementItems and not profile.currentResult
+    view.handleRenderFailure(RenderFailure(request_id=view._latest_request_id,
+                                          viewport_id=first.viewport_id, error=OSError("unavailable")))
+    assert view.loadState == "error" and not view.imageSource and not profile.currentResult
+    assert not roi.measurementItems and not roi.visible_measurements
+    assert roi.committed_measurements == (original,)
+
+    view.setSliceIndex(1)
+    view.setSliceIndex(0)
+    deliver_frame(view, first)
+    assert roi.visible_measurements == (original,) and len(roi.measurementItems) == 1
+    assert profile.currentResult == result and len(jobs) == 1

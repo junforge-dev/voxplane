@@ -471,7 +471,9 @@ class MtfController(QObject):
     def set_current_slice(self, index):
         self._frame, self._pixels = None, None
         self._source_error = ""
-        self._roi.set_current_slice(index)
+        # A requested index can match an earlier frame after a reversal or a
+        # read failure. Only set_frame can verify its pixels and restore ROIs.
+        self._roi.hide_frame()
         self.stateChanged.emit()
 
     def _current_analysis(self):

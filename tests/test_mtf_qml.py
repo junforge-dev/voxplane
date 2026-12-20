@@ -263,6 +263,45 @@ def test_method_and_axis_selectors_apply_simple_rules(workspace):
 
 
 @pytest.mark.parametrize("service", ["mtf", "fwhm"])
+def test_failed_stack_return_clears_the_profile_overlay_and_recovers_it(workspace, service, tmp_path):
+    from test_dicom_tags import wait_until
+    from voxplane.model import RenderFailure
+
+    window, controller, _, warnings = workspace
+    controller._tool_controller.selectService("service:" + service)
+    analysis = controller.activeProfileController
+    assert analysis.applyRoi(63, 63, 3, 2)
+    wait_result(analysis)
+    label, result = analysis.roiMetricLabel, analysis.currentResult
+    original, = analysis.roiController.committed_measurements
+    assert label and result
+
+    def labels():
+        return [item.property("text") for item in _visual_children(window.rootObject())
+                if item.objectName() == "mtfRoiLabel" and item.isVisible()]
+
+    close = window.rootObject().findChild(QQuickItem, "closeFailedViewport")
+    assert close is not None
+    wait_until(lambda: labels() == [label] and not close.isVisible())
+    controller.setSliceIndex(1)
+    controller.setSliceIndex(0)
+    controller.handleRenderFailure(RenderFailure(request_id=controller._latest_request_id,
+        viewport_id=controller.viewport_config.viewport_id, error=OSError("unavailable")))
+    wait_until(lambda: close.isVisible() and not labels())
+    assert not analysis.roiController.measurementItems and not analysis.currentResult
+    assert window.grabWindow().save(str(tmp_path / f"{service}-failed.png"))
+
+    controller.setSliceIndex(1)
+    controller.setSliceIndex(0)
+    deliver_frame(controller, bead_render(controller))
+    wait_until(lambda: not close.isVisible() and labels() == [label])
+    assert analysis.roiController.visible_measurements == (original,)
+    assert analysis.currentResult == result
+    assert window.grabWindow().save(str(tmp_path / f"{service}-recovered.png"))
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("service", ["mtf", "fwhm"])
 def test_new_analysis_draft_keeps_previous_roi_label_unchanged(workspace, service, tmp_path):
     view, controller, pixels, warnings = workspace
     controller._tool_controller.selectService("service:" + service)

@@ -948,7 +948,7 @@
         "text.0561": "配准调整中",
         "text.0562": "已手动调整",
         "text.0563": "请先加载 CT/PET",
-        "pet.registrationChanged": "配准尚未完成或结果已变化。请核对最新的融合图像后重新保存。",
+        "pet.registrationChanged": "配准尚未完成或结果已变化。请核对最新的融合图像后重试。",
         "text.0564": "保存 PET/CT 配准",
         "text.0565": "加载 PET/CT 配准",
         "text.0566": "全部有效体素",

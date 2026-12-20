@@ -95,7 +95,25 @@ def edit_signature(state):
     return fingerprint(state)
 
 
+def _registration_matrix(record):
+    from voxplane.core.pet_fusion import rigid_matrix
+    try:
+        matrix = record["matrix"]
+        if not isinstance(matrix, np.ndarray) or matrix.shape != (4, 4) or matrix.dtype.kind not in "fiu":
+            raise ValueError
+        return rigid_matrix(matrix)
+    except (KeyError, ValueError, TypeError, OverflowError) as exc:
+        raise ValueError(_msg('text.0021')) from exc
+
+
 def apply_edits(tab, state, *, restore_qa=True, previous_signature=None):
+    matrix = None
+    if "registration" in state and hasattr(tab, "matrix"):
+        matrix = _registration_matrix(state["registration"])
+        pivot = state["registration"].get("pivot")
+        if (not isinstance(pivot, np.ndarray) or pivot.shape != (3,)
+                or pivot.dtype.kind not in "fiu" or not np.isfinite(pivot).all()):
+            raise ValueError(_msg("text.0267"))
     if "cpr" in state and hasattr(tab, "restore_session"):
         if previous_signature is not None:
             target = state["cpr"]
@@ -153,13 +171,9 @@ def apply_edits(tab, state, *, restore_qa=True, previous_signature=None):
         voi.reconcile_run_selection()
         voi.itemsChanged.emit()
         voi._schedule()
-    if "registration" in state and hasattr(tab, "matrix"):
-        record = state["registration"]
-        matrix, pivot = record["matrix"], record["pivot"]
-        if matrix.shape != (4, 4) or pivot.shape != (3,) or not np.isfinite(matrix).all():
-            raise ValueError(_msg('text.0021'))
+    if matrix is not None:
         changed = not np.array_equal(tab.matrix, matrix) or not np.array_equal(tab.pivot, pivot)
-        tab.matrix, tab.pivot = matrix.copy(), pivot.copy()
+        tab.matrix, tab.pivot = matrix, pivot.copy()
         tab._registration_changed = not np.allclose(matrix, np.eye(4))
         if changed:
             tab.settingsChanged.emit()
@@ -167,6 +181,8 @@ def apply_edits(tab, state, *, restore_qa=True, previous_signature=None):
 
 
 def tab_snapshot(tab):
+    if getattr(tab, "registration_pending", False):
+        raise ValueError(_msg("pet.registrationChanged"))
     config = tab.tab_config
     record = {"type": config.tab_type.value, "label": config.tab_label,
               "series": [m.series_uid for m in config.series_metas]}
@@ -445,11 +461,12 @@ def _apply_tab_snapshot(tab, record):
 
 def apply_fusion_source(tab, state):
     """Rebuild a detached 3D scene through the normal PET worker, without pixels in the file."""
+    matrix = _registration_matrix(state)
     tab._target_mpr_state, tab._plane = state["mpr"], state["plane"]
     tab._ct_window, tab._ct_inverted = state["ctWindow"], state["ctInverted"]
     tab._opacity = state["opacity"]
     tab.restore_palettes({"_pet_color": state["petColor"], "_fusion_color": state["fusionColor"]})
-    tab.matrix = state["matrix"].copy()
+    tab.matrix = matrix
     tab.pet_display.target = replace(tab.pet_display.target, meta=state["petMeta"],
         upper=state["petUpper"], control=max(tab.pet_display.target.control, state["petUpper"]))
     tab.request_render()

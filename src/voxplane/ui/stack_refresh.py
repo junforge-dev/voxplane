@@ -353,7 +353,7 @@ def prepare_refresh(workspace, replacements, *, recheck_sources=()):
                     tab.activeViewport.refresh_montage(meta)
                     continue
                 if hasattr(tab, "pet_display"):
-                    tab.refresh_pet_series(change, meta)
+                    tab.refresh_pet_series(change, meta, reconstruction)
                     continue
                 if kind in (TabType.MPR, TabType.COMPARE_MPR):
                     reconstruction.refresh(tab, meta)

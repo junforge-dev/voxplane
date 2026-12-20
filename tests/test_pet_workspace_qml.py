@@ -281,7 +281,9 @@ def test_real_pet_workspace(qt_app, paired_series, tmp_path, fusion):
             registration_items = list(_visual_children(view.rootObject()))
             assert any(x.objectName() == "petRegistrationPanel" and x.isVisible() for x in registration_items)
             save = next(x for x in registration_items if x.objectName() == "savePetRegistration")
-            wait_until(lambda: save.isVisible() and save.isEnabled() and tab.outputReady)
+            load = next(x for x in registration_items if x.objectName() == "loadPetRegistration")
+            wait_until(lambda: save.isVisible() and load.isVisible() and save.isEnabled()
+                       and load.isEnabled() and tab.outputReady)
             assert not any(x.objectName() == "petWorkspacePanel" and x.isVisible() for x in registration_items)
             assert view.grabWindow().save(str(tmp_path / "petct-registration.png"))
             before = tab.matrix.copy()
@@ -296,9 +298,10 @@ def test_real_pet_workspace(qt_app, paired_series, tmp_path, fusion):
             assert tab._registration_dragging
             assert provider._images[fusion_view.viewportId] != before_image
             assert "registrationPreview" in mip.overlayInfo
-            assert not save.isEnabled() and not tab.outputReady
+            assert not save.isEnabled() and not load.isEnabled() and not tab.outputReady
             QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, _scene(layers[2], 2., 1.))
-            wait_until(lambda: not mip._mip_result.preview and save.isEnabled() and tab.outputReady)
+            wait_until(lambda: not mip._mip_result.preview and save.isEnabled()
+                       and load.isEnabled() and tab.outputReady)
             assert not np.allclose(tab.matrix, before)
             assert tuple(tab.matrix.ravel()) == tab._committed_request.transform
             before = tab.matrix.copy()

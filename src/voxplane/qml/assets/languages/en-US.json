@@ -948,7 +948,7 @@
         "text.0561": "Adjusting registration",
         "text.0562": "Manually adjusted",
         "text.0563": "Load CT/PET first",
-        "pet.registrationChanged": "Registration is still in progress or the result has changed. Check the latest fusion image before saving again.",
+        "pet.registrationChanged": "Registration is still in progress or the result has changed. Check the latest fusion image and try again.",
         "text.0564": "Save PET/CT registration",
         "text.0565": "Load PET/CT registration",
         "text.0566": "All valid voxels",

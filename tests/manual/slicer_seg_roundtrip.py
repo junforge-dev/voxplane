@@ -1,6 +1,7 @@
 """Run in a separate Slicer process with ROUNDTRIP_ROOT, SOURCE_MANIFEST and ROUNDTRIP_STAGE.
 
 Uses the installed Segment Editor and DICOM plugins, with a temporary database.
+With --no-main-window the same effects and readers run without screenshots.
 Patient-linked screenshots/data remain in the caller's ignored output directory.
 """
 
@@ -22,6 +23,7 @@ root = Path(os.environ["ROUNDTRIP_ROOT"])
 root.mkdir(parents=True, exist_ok=True)
 manifest = json.loads(Path(os.environ["SOURCE_MANIFEST"]).read_text())
 stage = os.environ["ROUNDTRIP_STAGE"]
+with_gui = slicer.app.layoutManager() is not None and slicer.util.mainWindow() is not None
 assert stage in {"edit", "verify"}, "ROUNDTRIP_STAGE must be edit or verify"
 
 
@@ -30,6 +32,8 @@ def save_json(name, result):
 
 
 def screenshot(name):
+    if not with_gui:
+        return
     slicer.util.mainWindow().resize(1400, 900)
     slicer.util.mainWindow().show()
     slicer.app.processEvents()
@@ -68,11 +72,12 @@ try:
             for i in ids
             if slicer.mrmlScene.GetNodeByID(i).IsA("vtkMRMLScalarVolumeNode")
         )
-        slicer.util.setSliceViewerLayers(background=volume)
-        slicer.app.layoutManager().setLayout(
-            slicer.vtkMRMLLayoutNode.SlicerLayoutFourUpView
-        )
-        slicer.util.resetSliceViews()
+        if with_gui:
+            slicer.util.setSliceViewerLayers(background=volume)
+            slicer.app.layoutManager().setLayout(
+                slicer.vtkMRMLLayoutNode.SlicerLayoutFourUpView
+            )
+            slicer.util.resetSliceViews()
         if stage == "edit":
             original = Path(manifest["output"]) / "SEG-001.dcm"
             slicer.dicomDatabase.insert(str(original))
@@ -87,7 +92,8 @@ try:
             copy.SetName("Slicer baseline")
             copy.SetColor(0.25, 0.8, 0.45)
             second = segmentation.AddSegment(copy)
-            slicer.util.selectModule("SegmentEditor")
+            if with_gui:
+                slicer.util.selectModule("SegmentEditor")
             widget = slicer.modules.segmenteditor.widgetRepresentation().self().editor
             widget.setSegmentationNode(node)
             widget.setSourceVolumeNode(volume)
@@ -189,7 +195,8 @@ try:
                         }
                     )
             assert len(checked) == len(bridge["segments"])
-            slicer.util.selectModule("Segmentations")
+            if with_gui:
+                slicer.util.selectModule("Segmentations")
             screenshot("slicer-returned-seg.png")
             reports = {}
             for label, path in [
@@ -238,7 +245,7 @@ try:
                     }
                     for t in tables
                 ]
-                if tables:
+                if tables and with_gui:
                     plugin.showTable(tables[0])
                     slicer.util.selectModule("Tables")
                 screenshot("slicer-sr-" + label + ".png")
@@ -247,6 +254,7 @@ try:
                 {
                     "slicer_version": slicer.app.applicationVersion,
                     "segments": checked,
+                    "with_gui": with_gui,
                     "reports": reports,
                 },
             )

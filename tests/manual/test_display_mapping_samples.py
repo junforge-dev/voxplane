@@ -114,21 +114,82 @@ def test_real_pet_ct_stack_mpr_fusion_and_volume(scene,library,tmp_path):
     assert not warnings,warnings
 
 
-def test_real_unspecified_ct_phases_remain_browsable_in_2d(scene, library):
+def verify_phase_volume(app, series, index, count, unit, label):
+    import pydicom
+
+    phase = series.phases[index]
+    volume = app._volume_manager.get_volume(series.series_instance_uid, phase.phase_identifier)
+    assert volume is not None and volume.modality_pixels.shape == (count, 512, 512)
+    assert volume.pixel_value_meta.unit == unit
+    mapping = volume.geometry.voxel_to_patient
+    slices = set()
+    for instance in phase.instances:
+        ds = pydicom.dcmread(instance.path)
+        assert ds.SeriesDescription.lower().endswith(label)
+        if unit == 'a.u.':
+            assert ds.RescaleType == 'US' and ds.RescaleSlope == 1 and ds.RescaleIntercept == 0
+        pos = np.asarray(ds.ImagePositionPatient, float)
+        u, v = np.asarray(ds.ImageOrientationPatient, float).reshape(2, 3)
+        z = round(np.linalg.solve(mapping, [*pos, 1])[0])
+        assert 0 <= z < count and z not in slices
+        for y, x in [(0, 0), (511, 0), (0, 511), (511, 511)]:
+            expected = pos + u * x * ds.PixelSpacing[1] + v * y * ds.PixelSpacing[0]
+            np.testing.assert_allclose((mapping @ [z, y, x, 1])[:3], expected, atol=.001, rtol=0)
+        expected = ds.pixel_array.astype(float) * float(ds.RescaleSlope) + float(ds.RescaleIntercept)
+        assert np.array_equal(expected, volume.modality_pixels[z])
+        slices.add(z)
+    assert slices == set(range(count))
+    return volume
+
+
+def test_real_unspecified_ct_2d_and_four_d_preserve_source_units(scene, library):
+    """Known derived sequence, 10 explicitly labelled phases, no HU calibration."""
+    from test_tag_qml import descendants
+
     window, app, warnings = scene
     panel = app.panelController
     import_local(app, [library / 'P113_dicom/MP1'])
     records = list(panel._scan_series_record.values())
     assert len(records) == 10 and all(s.phase_count == 10 for s in records)
-    assert all(len(s.instances) == 99 and not s.supports_four_d for s in records)
-    series = records[0]
+    assert all(len(s.instances) == 99 and s.supports_four_d for s in records)
+    assert all(s.phase_source_keyword == 'SeriesDescriptionPhaseSuffix'
+               and s.phase_identifiers == tuple(range(10)) for s in records)
+    series = min(records, key=lambda s: s.initial_phase_identifier)
     panel.selectSeries(series.series_instance_uid)
-    assert not find(window, 'openView-4d').isEnabled()
-    assert panel.seriesViewError(series.series_instance_uid, '4d')
+    assert not panel.seriesViewError(series.series_instance_uid, '4d')
     ws = app.workspaceController
     ws.createTab(series.series_instance_uid, 'Derived CT', '2d')
     ready(ws)
     assert ws.activeViewport.displayMapping['unit'] == 'a.u.'
+    assert not ws.activeViewport.supportsCtWindow and not ws.activeViewport.qaController.available
+    panel.selectSeries(series.series_instance_uid)
+    click(window, find(window, 'openView-4d'))
+    wait_until(lambda: ws.activeTabType == '4d' and ws.activeLoadState.status == 'ready',
+               timeout=30000)
+    tab = ws.activeTab
+    axial = next(v for v in tab.viewports_by_id.values() if v.viewportType == 'axial')
+    click(window, find(window, 'primaryTool-play'))
+    previous = None
+    for index in range(len(series.phases)):
+        button = find(window, f'phaseButton-{index}')
+        if index:
+            click(window, button)
+        wait_until(lambda: tab.currentPhaseIndex == index and button.property('checked')
+                   and ws.activeLoadState.status == 'ready'
+                   and all(not v.render_pending for v in tab.viewports_by_id.values()),
+                   timeout=30000)
+        assert not tab.voiController.canDraw
+        for view in tab.viewports_by_id.values():
+            assert view.overlayInfo['phaseNumber'] == index + 1
+            assert view.displayMapping['unit'] == 'a.u.' and not view.supportsCtWindow
+        wait_until(lambda: any('单位未指定' in str(node.property('text'))
+                               for node in descendants(window.contentItem())
+                               if node.objectName() == 'cornerInformationLine' and node.isVisible()))
+        rendered = image_pixels(app._image_provider, axial.viewportId)
+        if previous is not None:
+            assert np.any(rendered != previous)
+        previous = rendered
+        verify_phase_volume(app, series, index, 99, 'a.u.', f'_ph{index}')
     assert not warnings, warnings
 
 
@@ -153,12 +214,29 @@ def test_real_ct_four_d_display_and_phase_switch(scene, library):
     axial = next(v for v in tab.viewports_by_id.values() if v.viewportType == 'axial')
     assert axial.displayMapping['kind'] == 'window' and axial.displayMapping['unit'] == 'HU'
     assert axial.overlayInfo['phaseNumber'] == 1
-    before = axial._modality_pixel.copy()
     axial.applyWindowPreset(45, 350)
     click(window, find(window, 'primaryTool-play'))
-    click(window, find(window, 'phaseButton-1'))
-    wait_until(lambda: axial.overlayInfo.get('phaseNumber') == 2
-               and ws.activeLoadState.status == 'ready' and not axial.render_pending, timeout=30000)
-    assert np.any(before != axial._modality_pixel)
-    assert all(v.current_window == WindowLevel(45, 350) for v in tab.viewports_by_id.values())
+    first = previous = None
+    for index in [*range(10), 0]:
+        button = find(window, f'phaseButton-{index}')
+        if previous is not None:
+            click(window, button)
+        wait_until(lambda: tab.currentPhaseIndex == index and button.property('checked')
+                   and ws.activeLoadState.status == 'ready'
+                   and all(not v.render_pending for v in tab.viewports_by_id.values()),
+                   timeout=30000)
+        for view in tab.viewports_by_id.values():
+            assert view.current_window == WindowLevel(45, 350)
+            assert view.displayMapping['unit'] == 'HU'
+            assert view.overlayInfo['phaseNumber'] == index + 1
+        volume = verify_phase_volume(app, series, index, 149, 'HU', f'gated, {index*10}.0%a')
+        assert np.array_equal(axial._modality_pixel, volume.modality_pixels[74])
+        rendered = image_pixels(app._image_provider, axial.viewportId)
+        if first is None:
+            first = rendered
+        elif index == 0:
+            np.testing.assert_array_equal(rendered, first)
+        else:
+            assert np.any(rendered != previous)
+        previous = rendered
     assert not warnings, warnings

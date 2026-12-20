@@ -8,22 +8,16 @@ import numpy as np
 from voxplane.core.dicom_scanner import DicomFolderScanner
 from voxplane.core.volume_manager import VolumeManager
 from voxplane.core.nrrd_exchange import read_segmentation
-from .verify import close
+from .slicer_evidence import compare_images
 
-
-def geometry(v):
-    return v['affine'] if 'affine' in v else v['plane_affine']
-
-def same_grid(v,s):
-    if v['source_pixels'].shape!=s['pixels'].shape:return False
-    if 'affine' in v:return np.allclose(v['affine'],s['affine'],atol=.001,rtol=0)
-    return 'plane_affine' in v and np.allclose(v['plane_affine'][:,1:],s['affine'][:,1:],atol=.001,rtol=0)
 
 def compare(root):
     root=Path(root);results=[]
     for manifest_path in sorted(root.glob('*/case.json')):
         case=manifest_path.parent;manifest=json.loads(manifest_path.read_text())
         required={g.name for g in case.glob('group-*') if (g/'segmentation.seg.nrrd').exists()}
+        if not manifest.get("real") and manifest.get("expected_volume", True):
+            required.update(f"group-{phase}" for phase in range(manifest["case"]["phases"]))
         result=dict(case=case.name,comparisons=[],exchange=[],image_status='blocked',
                     exchange_status='blocked' if required else 'not_requested')
         source=case/'slicer-result.json'
@@ -31,50 +25,28 @@ def compare(root):
             result.update(status='blocked',reason='Slicer result missing');results.append(result);continue
         slicer=json.loads(source.read_text());result['slicer_version']=slicer['slicer']
         if not manifest.get('expected_volume',True):
+            verified = case / "voxplane-result.json"
+            if not verified.exists() or json.loads(verified.read_text()).get("status") != "expected_unsupported":
+                result.update(status="blocked", reason="Product did not verify rejection of the invalid grid")
+                results.append(result)
+                continue
             result.update(status='explicitly_unsupported',reason='VoxPlane rejects irregular or incomplete geometry',
                 slicer_corrections=[dict(warning=x.get('warning'),transform=x.get('transform'),shape=x.get('shape')) for x in slicer['dicom']])
             results.append(result);continue
-        vox_files=sorted(case.glob('group-*/voxplane.npz'))
-        candidates=[(p,np.load(p)) for p in vox_files]
-        for n,loaded in enumerate(slicer['dicom']):
-            item=dict(slicer_volume=n)
-            if loaded['status']!='loaded':
-                item.update(status='blocked',reason=loaded.get('reason','Slicer load failed'))
-            elif loaded['transform']:
-                item.update(status='definition_difference',reason='Slicer added geometry transform; no direct grid comparison')
-            else:
-                s=np.load(case/f'slicer-dicom-{n}.npz')
-                matched=[(p,v) for p,v in candidates if same_grid(v,s)]
-                if len(matched)!=1:
-                    item.update(status='definition_difference',reason='Different frame grouping or physical grid',
-                                slicer_shape=list(s['pixels'].shape),voxplane_shapes=[list(v['pixels'].shape) for p,v in candidates])
-                    if len(candidates)==1 and 'affine' not in candidates[0][1] and 'plane_affine' not in candidates[0][1]:
-                        v=candidates[0][1]
-                        item.update(status='blocked',reason='Original DICOM has no patient plane geometry',
-                            stored_frame_values_equal=bool(np.array_equal(v['pixels'],s['pixels'])))
-                else:
-                    p,v=matched[0];expected=v['source_pixels'];actual=s['pixels'];valid=np.isfinite(expected)
-                    same=np.allclose(expected[valid],actual[valid],atol=1e-4,rtol=1e-6)
-                    item.update(status='pass' if same else 'definition_difference',group=p.parent.name,
-                        geometry_max_error_mm=float(np.max(abs((geometry(v)-s['affine'])[:,1:] if 'plane_affine' in v else geometry(v)-s['affine']))),
-                        geometry_scope='single_plane' if 'plane_affine' in v else 'volume',
-                        intensity_max_error=float(np.max(abs(expected[valid]-actual[valid]))),
-                        valid_voxels=int(valid.sum()),padding_voxels=int((~valid).sum()),
-                        padding_policy='Excluded explicitly: VoxPlane NaN; Slicer retains numeric padding')
-                    if not same:
-                        item['reason']='Slicer intensity differs from independently checked DICOM rescale values'
-                        if case.name=='mr-mono1':item['reason']='GDCM complements MONOCHROME1 stored pixels before rescale; VoxPlane only inverts display'
-                        if case.name=='enhanced-ct-rle':item['reason']='Slicer GDCM uses first-frame slope for all frames; VoxPlane applies per-frame slope'
-                    if case.name.startswith('pet-') or case.name=='petct-2':
-                        item['suv_slicer']='not_verified: scalar DICOM plugin provides source values only'
-            result['comparisons'].append(item)
-        recorded={x['group'] for x in slicer.get('exchange',[]) if x.get('status')=='pass'}
+        try:
+            result["comparisons"] = compare_images(case, manifest, slicer)
+        except (OSError, KeyError, ValueError, TypeError, IndexError) as error:
+            result["comparisons"] = [dict(status="blocked", reason=f"Incomplete audit evidence: {error}")]
+        recorded = {}
+        for record in slicer.get("exchange", []):
+            recorded.setdefault(record.get("group"), []).append(record.get("status"))
         # Slicer rewrites the segmentation. Reload through the product importer.
-        for group in sorted(case.glob('group-*')):
+        for name in sorted(required):
+            group=case/name
             path=group/'slicer-return.seg.nrrd'
-            if group.name not in required:continue
-            if not path.exists() or group.name not in recorded:
-                result['exchange'].append(dict(group=group.name,status='blocked',reason='Required Slicer return or success record missing'))
+            if (not path.is_file() or not (group/"segmentation.seg.nrrd").is_file()
+                    or recorded.get(name) != ["pass"]):
+                result['exchange'].append(dict(group=name,status='blocked',reason='Incomplete or ambiguous segmentation exchange'))
                 continue
             try:
                 paths=[case/f['path'] for f in manifest['files']]
@@ -97,9 +69,12 @@ def compare(root):
                 result['exchange'].append(dict(group=group.name,status='blocked',reason=f'Segmentation return validation failed: {error}'))
         if slicer.get('exchange_error'):result['exchange_error']=slicer['exchange_error']
         states={x['status'] for x in result['comparisons']}
-        result['image_status']='pass' if states=={'pass'} else 'definition_difference' if 'definition_difference' in states else 'blocked'
+        result["image_status"] = next(
+            (state for state in ("mismatch", "blocked", "definition_difference", "pass") if state in states),
+            "blocked",
+        )
         passed={x['group'] for x in result['exchange'] if x['status']=='pass'}
-        result['exchange_status']=('blocked' if slicer.get('exchange_error') or required != passed
+        result['exchange_status']=('blocked' if slicer.get('exchange_error') or required != passed or set(recorded) != required
                                    else 'pass' if required else 'not_requested')
         result['status']='blocked' if result['exchange_status']=='blocked' else result['image_status']
         results.append(result)
@@ -107,4 +82,7 @@ def compare(root):
     for result in results:print(result['case'],result['status'],len(result['exchange']))
     return results
 
-if __name__=='__main__':compare(sys.argv[1])
+if __name__ == "__main__":
+    checks = compare(sys.argv[1])
+    allowed = {"pass", "definition_difference", "explicitly_unsupported"}
+    sys.exit(0 if checks and all(check["status"] in allowed for check in checks) else 1)

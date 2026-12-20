@@ -134,6 +134,7 @@ assert returned["reports"]["single"]["loaded"], "Single-region SR plugin load fa
 assert returned["reports"]["volume"]["loaded"], "Multi-region SR plugin load failed"
 summary = {
     "slicer_version": returned["slicer_version"],
+    "slicer_main_window": returned.get("with_gui", True),
     "margin_mm": edited["margin_mm"],
     "voxel_counts": edited["counts"],
     "overlap_voxels": edited["overlap"],

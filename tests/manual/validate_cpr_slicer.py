@@ -26,7 +26,6 @@ def digest(a):
 
 def write_dicom(name, pixels, ijk_to_lps):
     """Synthetic/transcoded test sources, never original clinical DICOM identity."""
-    import pydicom
     from pydicom.dataset import FileDataset, FileMetaDataset
     from pydicom.uid import CTImageStorage, ExplicitVRLittleEndian, generate_uid
     folder = ROOT / name
@@ -63,12 +62,16 @@ def write_dicom(name, pixels, ijk_to_lps):
 
 def download_public():
     import slicer, vtk, SampleData
-    node = SampleData.downloadSample('CTACardio')
-    source = Path(node.GetStorageNode().GetFileName())
+    # SampleData removes the storage node after loading on Slicer 5.12.
+    # Verify the exact cache file first and then load those same bytes.
+    logic = SampleData.SampleDataLogic()
+    cached, = logic.downloadSourceIntoCache(logic.sourceForSampleName('CTACardio'))
+    source = Path(cached)
     source_info = dict(sample='CTACardio', filename=source.name,
                        sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
                        url='https://github.com/Slicer/SlicerTestingData/releases/download/SHA256/3b0d4eb1a7d8ebb0c5a89cc0504640f76a030b4e869e33ff34c564c3d3b88ad2')
     assert source_info['sha256'] == source_info['url'].rsplit('/',1)[1]
+    node = slicer.util.loadVolume(str(source))
     matrix = vtk.vtkMatrix4x4(); node.GetIJKToRASMatrix(matrix)
     affine = np.diag([-1,-1,1,1])@np.array([[matrix.GetElement(i,j) for j in range(4)] for i in range(4)])
     np.savez_compressed(ROOT/'public-cta.npz', pixels=slicer.util.arrayFromVolume(node), ijk_to_lps=affine)

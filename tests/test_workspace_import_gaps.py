@@ -46,6 +46,119 @@ def _document(manifest):
     return dict(format=FORMAT, version=VERSION, series=[manifest], tabs=[])
 
 
+@pytest.mark.parametrize("source,evidence", [
+    (None, []), ([["1", "2"]], []), ([["", "", "", ""]], []),
+    ([["", "2", "3", ""]], []), ([["x", "2", "", ""]], []),
+    ([["", "1" * 129, "", ""]], []), ([["", "2", "../a", "../a"]], []),
+    ([["", "2", "", ""]], None), ([["", "2", "", ""]], [["", "2", "", "", "abc"]]),
+    ([["", "2", "", ""]], [["1", "2", "", "", "f" * 64]]),
+    ([["", "2", "", ""], ["", "2", "", ""]], []),
+    ([["", "2", "", ""]], [[[], "2", "", "", "f" * 64]]),
+    ([], [["1", "2", "3", "3", "f" * 64]]),
+])
+def test_pending_source_schema_rejects_invalid_or_unbound_evidence(source, evidence):
+    with pytest.raises(ValueError):
+        validate_document(dict(format=FORMAT, version=VERSION, series=[], tabs=[],
+                               pendingSources=source, pendingEvidence=evidence))
+
+
+@pytest.mark.parametrize("study", ["", "2.25.25", "2.25.26"])
+def test_pending_relink_applies_only_to_matching_groups_and_keeps_collisions(tmp_path, study):
+    from isotome_core.series_import import SeriesImportIndex
+
+    series, = _scan([_source(tmp_path, z, "CT") for z in range(3)], tmp_path).series
+    store = LocalImportStore()
+    try:
+        path = tmp_path / "pending.voxworkspace"
+        source = [study, "2.25.30", "2.25.1", "2.25.1"]
+        document = _document(source_manifest(series, store, path))
+        document.update(pendingSources=[source], pendingEvidence=[[*source, c * 64] for c in "ab"])
+        snapshot, missing = load_referenced_series(validate_document(document), path, store)
+        assert not missing
+        index = SeriesImportIndex()
+        index.accept(snapshot)
+        current = index["2.25.30"]
+        if study == "2.25.26":
+            assert index.pending_sources == {tuple(source)}
+            assert len(index.pending_evidence) == 2
+            assert not current.unreadable_instances
+            VolumeManager.plan_reconstruction(current)
+        else:
+            assert not index.pending_sources and not index.pending_evidence
+            assert ("", "") in current.unreadable_instances
+            with pytest.raises(VolumeBuildError):
+                VolumeManager.plan_reconstruction(current)
+    finally:
+        store.cleanup()
+
+
+@pytest.mark.parametrize("with_sidebar,unknown_study", [(False, False), (True, False), (True, True)])
+def test_unmatched_failures_survive_workspace_until_first_good_sibling(
+        qt_app, tmp_path, with_sidebar, unknown_study):
+    from pydicom import dcmread
+    from voxplane.ui.app_controller import AppController
+    from voxplane.ui.dicom_image_provider import DicomImageProvider
+
+    files = [_source(tmp_path, z, "CT") for z in range(5)]
+    broken = files[1::2]
+    good = [p.read_bytes() for p in broken]
+    tag = b"\x20\x00\x0d\x00UI" if unknown_study else b"\x28\x00\x10\x00US"
+    for path, data in zip(broken, good):
+        path.write_bytes(data.replace(tag, tag[:4] + b"XX"))
+    selected = broken.copy()
+    if with_sidebar:
+        other = _source(tmp_path, 7, "CT")
+        ds = dcmread(other)
+        ds.SeriesInstanceUID = "2.25.52"
+        ds.save_as(other, enforce_file_format=True)
+        selected.append(other)
+    app = AppController(DicomImageProvider(), settings_path=False)
+    try:
+        doc = tmp_path / "pending.voxworkspace"
+        manager = app.workspaceDocumentController
+        app.panelController._handle_scan_process(_scan(selected, tmp_path), final=True)
+        before = app._series_catalog.snapshot()
+        assert len(before.pending_sources) == len(before.pending_evidence) == 2
+        assert manager.dirty
+        assert manager.save_to(doc)
+        wait_until(lambda: not manager.busy)
+        assert not manager.isError, manager.message
+        payload = doc.read_bytes()
+        assert all(path.name.encode() not in payload for path in broken)
+        assert manager.newWorkspace()
+        assert not app._series_catalog.snapshot().pending_sources
+        assert manager.restore_from(doc)
+        wait_until(lambda: not manager.busy)
+        assert not manager.isError, manager.message
+        restored = app._series_catalog.snapshot()
+        assert restored.pending_sources == before.pending_sources
+        assert restored.pending_evidence == before.pending_evidence
+        assert read_document(doc)["version"] == 3
+        app.panelController._handle_scan_process(merge_import_snapshot(_scan(files[::2], tmp_path), restored),
+                                                 final=True)
+        restored = app._series_catalog.snapshot()
+        assert not restored.pending_sources and not restored.pending_evidence
+        current = restored["2.25.30"]
+        assert len(current.unreadable_instances) == 2
+        with pytest.raises(VolumeBuildError):
+            VolumeManager.plan_reconstruction(current)
+        for path, data in zip(broken, good):
+            path.write_bytes(data)
+        app.panelController._handle_scan_process(merge_import_snapshot(_scan(broken, tmp_path), restored),
+                                                 final=True)
+        restored = app._series_catalog.snapshot()
+        assert not restored["2.25.30"].unreadable_instances
+        VolumeManager.plan_reconstruction(restored["2.25.30"])
+        assert manager.save_to(doc)
+        wait_until(lambda: not manager.busy)
+        assert not manager.isError, manager.message
+        repaired = read_document(doc)
+        assert repaired["version"] == 2
+        assert "pendingSources" not in repaired and "pendingEvidence" not in repaired
+    finally:
+        app.shutdown()
+
+
 @pytest.mark.parametrize("kind,packed", [("CT", False), ("CT", True), ("DX", False)])
 def test_reopen_restore_then_complete_known_gaps(tmp_path, kind, packed):
     originals = [_source(tmp_path, z, kind) for z in range(5)]

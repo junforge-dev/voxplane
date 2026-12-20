@@ -1,5 +1,6 @@
 """Workspace manifests reference original files/archives, never temporary extracts."""
 from voxplane.i18n import message as _msg
+import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import file_digest, sha256
@@ -192,6 +193,32 @@ def _unreadable_instances(record):
     return identities
 
 
+def _pending_gaps(document):
+    """Unmatched headers have no display row. Keep only scanner UIDs and evidence hashes."""
+    sources = document.get("pendingSources", [])
+    evidence = document.get("pendingEvidence", [])
+    if any(not isinstance(items, list) or len(items) > 100000 for items in (sources, evidence)):
+        raise ValueError(_msg("text.0215"))
+    known = set()
+    for item in sources:
+        # The study can be missing. The scanner uses a pair of empty SOP UIDs
+        # for an unknown object and for collisions requiring a fresh import.
+        if (not isinstance(item, list) or len(item) != 4 or not item[1]
+                or any(not isinstance(uid, str) or len(uid) > 128
+                       or (uid and not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", uid)) for uid in item)
+                or bool(item[2]) != bool(item[3]) or tuple(item) in known):
+            raise ValueError(_msg("text.0215"))
+        known.add(tuple(item))
+    observations = set()
+    for item in evidence:
+        if (not isinstance(item, list) or len(item) != 5 or not _valid_digest(item[4])
+                or not all(isinstance(uid, str) for uid in item[:4])
+                or tuple(item[:4]) not in known or tuple(item) in observations):
+            raise ValueError(_msg("text.0215"))
+        observations.add(tuple(item))
+    return frozenset(known), frozenset(observations)
+
+
 def _validate_phase_manifest(record):
     if "phases" not in record:
         return
@@ -247,7 +274,8 @@ def validate_document(document):
     if type(active) is not int or not 0 <= active < max(1, len(tabs)):
         raise ValueError(_msg('workspace.invalidActiveTab'))
     instances_by_uid = {}
-    count = 0
+    pending, _ = _pending_gaps(document)
+    count = len(pending)
     for record in series:
         if not isinstance(record, dict) or not isinstance(record.get("uid"), str) or record["uid"] in instances_by_uid:
             raise ValueError(_msg('text.0212'))
@@ -296,7 +324,7 @@ def validate_document(document):
     if (not isinstance(sidebar, dict) or type(sidebar.get("width")) not in (int, float)
             or not 200 <= sidebar["width"] <= 350 or type(sidebar.get("collapsed")) is not bool):
         raise ValueError(_msg('text.0220'))
-    if any(record.get("unreadableInstances") for record in series):
+    if pending or any(record.get("unreadableInstances") for record in series):
         return dict(document, version=INCOMPLETE_VERSION)
     if document["version"] == INCOMPLETE_VERSION:
         raise ValueError(_msg('text.0215'))
@@ -544,6 +572,7 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
                            progress=lambda text: None, digests=None):
     if digests is None:
         digests = SourceDigests(cancelled=cancelled)
+    pending, observations = _pending_gaps(document)
     paths = set(map(Path, extra_paths))
     for record in document["series"]:
         for source in record["sources"]:
@@ -552,7 +581,9 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             if candidate.is_file():
                 paths.add(candidate)
     if not paths:
-        return None, [record["uid"] for record in document["series"]]
+        empty = DicomFolderScanSnapshot(Path(path).parent, 0, 0, 0, [],
+            unreadable_sources=pending, unreadable_evidence=observations) if pending else None
+        return empty, [record["uid"] for record in document["series"]]
     files = store.prepare(sorted(paths), cancelled=cancelled, progress=progress)
     latest = None
     progress(_msg('text.0226'))
@@ -564,6 +595,12 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
     saved_order = {}
     unreadable = defaultdict(set)
     evidence = defaultdict(set)
+    # Apply observations before the catalog drops pending entries for a
+    # represented study/series, including relinked and split display groups.
+    for study, uid, sop, media in pending:
+        unreadable[study, uid].add((sop, media))
+    for study, uid, sop, media, observation in observations:
+        evidence[study, uid].add((sop, media, observation))
     # One saved tab can depend on several CT source series. Include scan
     # failures in every referenced phase, even if only one sidebar row was saved.
     if latest:
@@ -680,4 +717,5 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         series[index] = replace(record, instances=stack, phases=phases if phases is not None else record.phases)
     digests.verify_unchanged()
     file_count = len({path for path, _ in verified_frames})
-    return DicomFolderScanSnapshot(Path(path).parent, len(files), file_count, 0, series), missing
+    return DicomFolderScanSnapshot(Path(path).parent, len(files), file_count, 0, series,
+        unreadable_sources=pending, unreadable_evidence=observations), missing

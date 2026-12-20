@@ -409,8 +409,8 @@ class WorkspaceDocumentController(QObject):
         ids = set(sidebar)
         ids.update(uid for record in retained for uid in record["series"])
         ids.update(m.series_uid for tab in tabs for m in tab.tab_config.series_metas)
-        records = [self.app._series_catalog.get_series(uid) for uid in sorted(ids)]
-        records = [record for record in records if record is not None]
+        catalog = self.app._series_catalog.snapshot()
+        records = [catalog[uid] for uid in sorted(ids) if uid in catalog]
         if any(getattr(view, "editBusy", False) for tab in tabs for view in tab.viewports_by_id.values()):
             raise ValueError(_msg('text.0410'))
         document = {"format": FORMAT, "version": VERSION, "applicationVersion": __version__,
@@ -434,7 +434,7 @@ class WorkspaceDocumentController(QObject):
         # dataclasses are immutable, and source provenance gets its own index.
         resolver = LocalImportStore()
         resolver._archive_sources = dict(self.panel._import_store._archive_sources)
-        return document, records, resolver
+        return document, records, resolver, catalog.pending_sources, catalog.pending_evidence
 
     def _claim_recovery(self, *, allow_read_only=False):
         if self._recovery_owner.isLocked():
@@ -457,7 +457,7 @@ class WorkspaceDocumentController(QObject):
                 raise ValueError(_msg("workspace.recovery.reserved"))
             initial = None if recovery else _file_identity(target)
             expected_digest = self._document_digest if not recovery and _same_workspace(target, self._path) else None
-            document, records, resolver = self._capture(path)
+            document, records, resolver, pending, evidence = self._capture(path)
             if recovery:
                 self._claim_recovery()
         except (OSError, ValueError) as error:
@@ -487,6 +487,10 @@ class WorkspaceDocumentController(QObject):
 
         def save():
             check_output(target)
+            if pending:
+                document["pendingSources"] = [list(item) for item in sorted(pending)]
+            if evidence:
+                document["pendingEvidence"] = [list(item) for item in sorted(evidence)]
             document["series"] += [source_manifest(record, resolver, path, digests=digests) for record in records]
             data = dumps(validate_document(document))
             saved = {"kind": "save", "path": str(path), "recovery": recovery}

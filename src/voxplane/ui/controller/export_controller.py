@@ -138,6 +138,7 @@ class ExportController(QObject):
     def __init__(self, workspace, catalog, parent=None, *, image_provider=None):
         super().__init__(parent)
         self.workspace, self.catalog = workspace, catalog
+        self._closed = False
         self._busy, self._error, self._message, self._progress = False, False, "", 0.0
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(1)
@@ -305,20 +306,29 @@ class ExportController(QObject):
     @Slot()
     @Slot(bool)
     def exportDicom(self, anonymous=True):
-        if self._busy:
+        if self._busy or self._closed:
             return
+        tab = self.workspace.activeTab
+        generation = self.catalog.workspace_generation
         series = self.current_series()
         if not series:
             self._finish(_msg('text.0456'), True)
             return
         folder = QFileDialog.getExistingDirectory(None, _msg('text.0457'))
+        if not isValid(self) or self._closed or self._busy:
+            return
         if not folder:
             self._finish(_msg('text.0458'))
+            return
+        current = self.current_series()
+        if (tab is not self.workspace.activeTab or generation != self.catalog.workspace_generation
+                or len(current) != len(series) or any(a is not b for a, b in zip(current, series))):
+            self._finish(_msg("inventory.changed"), True)
             return
         self.export_dicom_to(series, folder, anonymous=anonymous)
 
     def export_dicom_to(self, series, folder, *, anonymous=True):
-        if self._busy:
+        if self._busy or self._closed:
             return
         self._cancel = Event()
         self._start(_msg('text.0459'))
@@ -383,7 +393,7 @@ class ExportController(QObject):
         if not preview:
             path, _ = QFileDialog.getSaveFileName(None, _msg('text.0461'), path,
                                                  'JPEG (*.jpg *.jpeg)' if extension == 'jpg' else _msg('text.0462'))
-            if not isValid(self) or self._busy or self._screenshot_options is not options:
+            if not isValid(self) or self._closed or self._busy or self._screenshot_options is not options:
                 return
         if not path:
             self._finish(_msg('text.0458'))
@@ -603,6 +613,7 @@ class ExportController(QObject):
             self._finish(_msg('text.0450'))
 
     def shutdown(self):
+        self._closed = True
         self._dicom_results.shutdown()
         self._measurement_report.shutdown()
         self.cancel()

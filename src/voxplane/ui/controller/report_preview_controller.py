@@ -1,7 +1,7 @@
 """Own one frozen PDF and its raster preview; saving never recaptures results."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from shiboken6 import delete
+from shiboken6 import delete, isValid
 from PySide6.QtCore import QObject, Property, Signal, Slot, QSize, QUrl
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtGui import QImage, QPainter, QColor
@@ -23,6 +23,7 @@ class ReportPreviewController(QObject):
         self._source_guard = None
         self._data = b''
         self._temporary = None
+        self._revision = 0
         self._pages = []
         self._error = ''
 
@@ -37,6 +38,7 @@ class ReportPreviewController(QObject):
 
     @Slot()
     def clear(self):
+        self._revision += 1
         self._suggested_path = ''
         self._guard = None
         self._source_guard = None
@@ -113,5 +115,9 @@ class ReportPreviewController(QObject):
     @Slot(result=bool)
     def save(self):
         if not self.ready: return False
+        revision = self._revision
         path, _ = QFileDialog.getSaveFileName(None, _msg('text.0395'), self._suggested_path, 'PDF (*.pdf)')
-        return bool(path) and self.save_to(path if path.lower().endswith('.pdf') else path+'.pdf')
+        # A second preview can be generated inside the native dialog's event loop.
+        if not path or not isValid(self) or self._revision != revision:
+            return False
+        return self.save_to(path if path.lower().endswith('.pdf') else path+'.pdf')

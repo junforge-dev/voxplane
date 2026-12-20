@@ -1,3 +1,4 @@
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,6 +15,23 @@ class SeriesCatalog:
     def __init__(self) -> None:
         self._series_by_uid: dict[str, DicomSeriesRecord] = {}
         self._archives = frozenset()
+        self._workspace_generation = 0
+
+    @property
+    def workspace_generation(self) -> int:
+        """A new or restored workspace invalidates open file dialogs, even with identical UIDs."""
+        return self._workspace_generation
+
+    def source_check(self, uids: Iterable[str]) -> Callable[[], bool]:
+        """Keep a dialog bound to the immutable series records it started with."""
+        generation = self._workspace_generation
+        records = {uid: self.get_series(uid) for uid in set(uids)}
+
+        def unchanged():
+            return generation == self._workspace_generation and all(
+                record is not None and self.get_series(uid) is record for uid, record in records.items())
+
+        return unchanged
 
     def update(self, process: DicomFolderScanSnapshot, *, archives=()) -> None:
         self._archives = self._archives.union(archives)
@@ -21,6 +39,7 @@ class SeriesCatalog:
             self._series_by_uid[series.series_instance_uid] = series
 
     def replace(self, process: DicomFolderScanSnapshot | None, *, archives=()) -> None:
+        self._workspace_generation += 1
         self._archives = frozenset(archives)
         self._series_by_uid = {
             series.series_instance_uid: series

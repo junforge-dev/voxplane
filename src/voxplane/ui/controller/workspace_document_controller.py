@@ -14,6 +14,7 @@ from uuid import uuid4
 from weakref import WeakSet
 
 from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer, QStandardPaths, QCoreApplication, QEvent, QLockFile
+from shiboken6 import isValid
 
 from isotome_core.source_identity import file_revision
 from voxplane import __version__
@@ -539,11 +540,17 @@ class WorkspaceDocumentController(QObject):
 
     @Slot()
     def saveAs(self):
-        if self._busy or self.panel.scanning:
+        if self._closed or self._busy or self.panel.scanning:
             return False
+        generation = self.app._series_catalog.workspace_generation
         path, _ = QFileDialog.getSaveFileName(None, _msg('text.0414'), self._path or _msg('text.0415'),
                                             _msg('text.0416'))
-        if not path:
+        if not path or not isValid(self) or self._closed:
+            return False
+        if self.app._series_catalog.workspace_generation != generation:
+            if not self._busy:
+                self._message, self._error = _msg("workspace.save.replaced"), True
+                self.changed.emit()
             return False
         if not path.lower().endswith(".voxworkspace"):
             path += ".voxworkspace"

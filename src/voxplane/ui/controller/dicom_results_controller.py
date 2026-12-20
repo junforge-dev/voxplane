@@ -6,6 +6,7 @@ from threading import Event
 import numpy as np
 
 from PySide6.QtCore import QObject, Property, QTimer, Signal, Slot
+from shiboken6 import isValid
 from voxplane.i18n import message as _msg
 from voxplane.i18n.messages import error_message
 from voxplane.i18n.qt import translated_property as _TextProperty
@@ -59,7 +60,7 @@ def _source_phase_identifier(tab, phase_index):
     return identifiers[phase_index]
 
 
-def export_segment_records(voi, *, include_voi=False, series_uid=None):
+def export_segment_records(voi, *, include_voi=False, series_uid=None, freeze=True):
     """Snapshot exportable records from the current phase and selected analysis run."""
     from voxplane.core.mpr_voi import VoiEvaluation
 
@@ -91,11 +92,32 @@ def export_segment_records(voi, *, include_voi=False, series_uid=None):
             raise ValueError(_msg("results.emptySegment", name=record["name"]))
         if include_voi and not {"volume", "mean", "sd", "minimum", "maximum", "count"} <= evaluation.metrics.keys():
             raise ValueError(invalid)
-        yield dict(record), replace(evaluation, mask=mask.copy(), offset=offset.copy(),
-                                    metrics=dict(evaluation.metrics))
+        if freeze:
+            evaluation = replace(evaluation, mask=mask.copy(), offset=offset.copy(),
+                                 metrics=dict(evaluation.metrics))
+        yield dict(record), evaluation
 
 
-def capture_dicom_results(workspace, catalog, *, report=True):
+def _segment_revision(record, evaluation):
+    """Track the exported data, including edits made in place during a dialog."""
+    from hashlib import sha256
+    from voxplane.core.workspace_state import fingerprint
+    # Records may reference the same mask as the evaluation. Hash it only once,
+    # without applying the size limit for storing a portable workspace.
+    metadata = {k: v for k, v in record.items() if k != "mask"}
+    mask = evaluation.mask
+    return (fingerprint((metadata, evaluation.offset, evaluation.metrics,
+                         evaluation.geometry.voxel_to_patient, evaluation.threshold,
+                         evaluation.value_range, mask.shape)), sha256(np.packbits(mask)).digest())
+
+
+def _dicom_revision(planar, segments):
+    from voxplane.core.workspace_state import fingerprint
+    return (tuple(fingerprint((r.measurement, r.frame, r.is_mpr)) for r in planar),
+            tuple(_segment_revision(r.record, r.evaluation) for r in segments))
+
+
+def capture_dicom_results(workspace, catalog, *, report=True, freeze=True):
     tab = workspace.activeTab
     if tab is None:
         raise ValueError(_msg("results.noResults"))
@@ -159,7 +181,7 @@ def capture_dicom_results(workspace, catalog, *, report=True):
                 )
     voi = getattr(tab, "_voi_controller", None)
     if voi is not None:
-        for record, frozen in export_segment_records(voi, include_voi=report):
+        for record, frozen in export_segment_records(voi, include_voi=report, freeze=freeze):
             segments.append(
                 SegmentResult(
                     dict(record),
@@ -247,15 +269,24 @@ class DicomResultsController(QObject):
         # Validate before showing a destination chooser.
         self._operation = "export"
         try:
-            capture_dicom_results(self.workspace, self.catalog, report=kind == "sr")
-        except ValueError as error:
+            tab = self.workspace.activeTab
+            planar, segments = capture_dicom_results(
+                self.workspace, self.catalog, report=kind == "sr", freeze=False)
+            unchanged = self.catalog.source_check(
+                {p.measurement.series_uid for p in planar} | {s.record["series"] for s in segments})
+            revision = _dicom_revision(planar, segments)
+        except (ValueError, MemoryError) as error:
             self._finish(error_message(error), True, "")
             return
         path = QFileDialog.getExistingDirectory(None, _msg("results.chooseDirectory"))
-        if path:
-            self.export_to(path, kind=kind)
+        if not path or not isValid(self) or self._closed or self._busy:
+            return
+        if tab is not self.workspace.activeTab or not unchanged():
+            self._finish(_msg("inventory.changed"), True, "")
+            return
+        self.export_to(path, kind=kind, revision=revision)
 
-    def export_to(self, path, *, kind="sr"):
+    def export_to(self, path, *, kind="sr", revision=None):
         if self._busy or self._closed:
             return False
         self._operation = "export"
@@ -265,7 +296,9 @@ class DicomResultsController(QObject):
             planar, segments = capture_dicom_results(
                 self.workspace, self.catalog, report=kind == "sr"
             )
-        except ValueError as error:
+            if revision is not None and _dicom_revision(planar, segments) != revision:
+                raise ValueError(_msg("inventory.changed"))
+        except (ValueError, MemoryError) as error:
             self._finish(error_message(error), True, "")
             return False
         self._cancel.clear()
@@ -505,19 +538,31 @@ class DicomResultsController(QObject):
             return False
         self._operation = "export"
         try:
-            _, voi, _, volume, _ = self._mask_target(exporting=True)
+            tab, voi, _, volume, _ = self._mask_target(exporting=True)
+            revision = None
+            if path is None:
+                unchanged = self.catalog.source_check([volume.series_uid])
+                phase = voi._phase
+                current_masks = export_segment_records(voi, series_uid=volume.series_uid, freeze=False)
+                revision = tuple(_segment_revision(*pair) for pair in current_masks)
+                path = QFileDialog.getExistingDirectory(None, _msg("results.chooseDirectory"))
+                if not path or not isValid(self) or self._closed or self._busy:
+                    return False
+                if not unchanged() or tab is not self.workspace.activeTab:
+                    raise ValueError(_msg("inventory.changed"))
+                _, current, _, source, _ = self._mask_target(exporting=True)
+                if current is not voi or current._phase != phase or source is not volume:
+                    raise ValueError(_msg("inventory.changed"))
             selected = list(export_segment_records(voi, series_uid=volume.series_uid))
+            if revision is not None and tuple(_segment_revision(*pair) for pair in selected) != revision:
+                raise ValueError(_msg("inventory.changed"))
             records = [record for record, _ in selected]
             evaluations = {record["id"]: result for record, result in selected}
             # Scalar pixels and evaluations are immutable during rendering;
             # keep the volume reference alive until the worker completes.
-        except (KeyError, ValueError) as error:
+        except (KeyError, ValueError, MemoryError) as error:
             self._finish(error_message(error), True, "")
             return False
-        if path is None:
-            path = QFileDialog.getExistingDirectory(None, _msg("results.chooseDirectory"))
-            if not path or self._closed or self._busy:
-                return False
         self._cancel.clear()
         self._busy, self._error, self._message, self._result_path = True, False, _msg("results.writing"), ""
         self.changed.emit()

@@ -335,6 +335,7 @@
         "viewer.returnToSlice": "Return to last displayed slice",
         "viewer.sourceUnavailable": "The source image could not be read. Check the file location and access permissions, then import it again.",
         "workspace.save.changed": "This workspace has been changed or removed. Your edits are still open. Use Save As to save a separate copy.",
+        "workspace.save.replaced": "Save As was canceled because you switched workspaces. Choose a location for the current workspace.",
         "workspace.save.locked": "Cannot lock this workspace for saving. Try again or use Save As in a writable folder.",
         "workspace.recovery.locked": "Another copy of VoxPlane may be using the recovery file, or its folder may be read-only. Use Save As to save your workspace elsewhere.",
         "seg.display": "Display",

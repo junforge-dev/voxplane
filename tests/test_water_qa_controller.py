@@ -604,6 +604,28 @@ def test_qa_pdf_save_cancel_and_slice_change_keep_frozen_source(qa_view, qt_app,
     doc.close()
 
 
+def test_closed_quality_review_cannot_save_after_the_dialog_returns(qa_view, qt_app, monkeypatch, tmp_path):
+    from test_water_qa_report import picture
+    from voxplane.i18n.widgets import QFileDialog
+
+    view, _ = qa_view
+    qa = view.qaController
+    qa.activate()
+    wait_qa(qt_app, qa)
+    frozen = qa._report_snapshot(picture())
+    previous = tmp_path / "saved.pdf"
+    previous.write_bytes(b"retained")
+
+    def choose(*args):
+        qa.shutdown()
+        return str(previous), "PDF (*.pdf)"
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", choose)
+    qa._save_report_snapshot(frozen)
+    assert previous.read_bytes() == b"retained"
+    assert not qa.hasSavedReport
+
+
 def test_air_report_filename_and_frozen_category(qa_view, qt_app, monkeypatch):
     from dataclasses import replace
     from test_water_qa_report import picture

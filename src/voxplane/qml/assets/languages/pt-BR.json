@@ -266,6 +266,7 @@
         "viewer.returnToSlice": "Voltar ao último corte exibido",
         "viewer.sourceUnavailable": "Não foi possível ler a imagem original. Verifique o local e as permissões do arquivo e importe-o novamente.",
         "workspace.save.changed": "Este espaço de trabalho foi alterado ou removido. Suas edições foram mantidas. Use Salvar como para criar uma cópia.",
+        "workspace.save.replaced": "A operação Salvar como foi cancelada porque você mudou de espaço de trabalho. Escolha um local para o espaço atual.",
         "workspace.save.locked": "Não foi possível bloquear o espaço de trabalho para salvar. Tente novamente ou use Salvar como em uma pasta com permissão de escrita.",
         "workspace.recovery.locked": "Outra instância do VoxPlane pode estar usando a cópia de recuperação ou a pasta pode ser somente leitura. Use Salvar como para salvar o espaço de trabalho em outro local.",
         "measurement.precision": "Precisão de medição",

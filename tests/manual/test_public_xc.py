@@ -50,6 +50,10 @@ def test_xc_photograph_thumbnail_view_and_png(scene, tmp_path, name):
     # Compare the same embedded JPEG, never the pre-compression photograph.
     with Image.open(BytesIO(get_frame(ds.PixelData, 0, number_of_frames=1))) as jpeg:
         rgb = np.asarray(jpeg.convert("RGB"))
+    verify_photo(scene, tmp_path, source, ds, rgb, "XC")
+
+
+def verify_photo(scene, tmp_path, source, ds, rgb, kind):
     rows, cols = ds.Rows, ds.Columns
     assert rgb.shape == (rows, cols, 3)
     window, app, warnings = scene
@@ -63,7 +67,7 @@ def test_xc_photograph_thumbnail_view_and_png(scene, tmp_path, name):
     wait_until(lambda: workspace.activeViewport is not None and committed(workspace.activeViewport, 0),
                timeout=15000)
     view = workspace.activeViewport
-    assert view.overlayInfo["presentationKind"] == "XC"
+    assert view.overlayInfo["presentationKind"] == kind
     assert not view.supportsCtWindow and view._modality_pixel is None
     assert view._frame_meta.instance_meta.sop_instance_uid == ds.SOPInstanceUID
     shown = _image(app, view.imageSource)

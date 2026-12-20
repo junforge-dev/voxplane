@@ -48,6 +48,18 @@ VOXPLANE_XC_SAMPLE_DIR=/path/to/test \
 
 样本是 ISIC 整理的 VL Photographic Image Storage，尺寸从 1,872 × 1,053 到 6,000 × 4,000，声明 YBR_FULL_422，使用 JPEG Baseline。以 Pillow 解码同一条内嵌 JPEG，逐像素核对 2D 显示缓冲和 PNG，检查窗口中心取色、缩略图及工具限制。对比只涵盖这些数据集对象，不推断有损编码前的颜色或其他相机的原生 DICOM 兼容性。
 
+### 公开内镜照片的 ES 封装复查
+
+从 [HyperKvasir](https://datasets.simula.no/hyper-kvasir/) 的标注照片中，找到 `labeled-images/lower-gi-tract/quality-of-mucosal-views/bbps-2-3`。来源和使用条件见 [Borgli 等，2020](https://doi.org/10.1038/s41597-020-00622-y)。只需[脚本列出的八张原始 JPEG](manual/test_public_es.py)，无需下载视频。
+
+```sh
+VOXPLANE_ES_JPEG_DIR=/path/to/bbps-2-3 \
+  QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software VOXPLANE_TEST_SCREEN=T27qs-20 \
+  uv run --locked --group dev python -m pytest tests/manual/test_public_es.py -q
+```
+
+脚本核对源文件摘要，保持 JPEG 码流，临时构造单帧 ES。逐像素核对显示缓冲及 PNG，另查可见中心、缩略图和工具限制。参考值用原始 YCbCr 样本独立计算。Pillow 和 DCMTK 的两处绿色分量在半整数舍入边界与参考值相差 1，测试分别限定坐标和差值。此检查覆盖照片内容和封装路径，设备直接导出的元数据与颜色配置仍需单独验证。
+
 ### 本地 CT 阅片速度
 
 `manual/benchmark_reader.py` 在 `wheel_timings` 中分开保存第一轮 16 次和预热后 48 次的输入到交帧时间。首个输入见 `wheel_first_ms`。P95、`wheel_max_ms` 和 `wheel_over_250`（超过 250 ms 的次数）均按后 48 次计算。

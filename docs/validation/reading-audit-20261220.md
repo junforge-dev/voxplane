@@ -1,0 +1,76 @@
+# 阅片准确性与交互回归
+
+2026-12-20 · VoxPlane 开发分支 · [基础阅片覆盖范围](basic-images-20261218.md) · [测试入口](../../tests/manual)
+
+本轮以 DICOM 原始像素、逐帧变换和患者坐标为准，分别检查 VoxPlane、Isotome 和 3D Slicer 5.12.4。以下为工程回归结果，覆盖指定样本和构建，不能替代临床评价。
+
+## 修改了什么
+
+| 工作流 | 原先的风险 | 现在的行为 |
+| --- | --- | --- |
+| CT、MR 与 4D | 小数舍入可能让规则薄层被拒绝，边缘层的窗位也会影响默认画面 | 按首末层确定步长，逐层检查间距和累计偏差，优先使用中部有效窗。未指定单位时保留 a.u. |
+| PET 与融合 | 注射时间精度不足、多次给药或无效剂量时可能误报 SUVbw，光标移出后可能残留读数 | 只有给药和计时信息无歧义才自动换算。保留源单位及独立标定，退出清空读数，移动时只刷新对应值 |
+| 2D 与电影播放 | 有风险的影像提示可能被隐藏或重复显示，解码耗时会累积到播放节拍 | 隐藏普通角标后仍保留必要提示。播放按时间轴控制，用实际交换帧检查进度 |
+| 3D 与截图 | 0/255 掩膜再次乘 255 后溢出，复制有效性数组和重复绘制占用资源 | 统一掩膜值域，复用纹理范围，释放临时数组，避免额外绘制。保留预览分辨率提示 |
+| SEG、NRRD 与工作区 | 逐步误差很小，但远端掩膜可偏离原体素 | 验证所有边角的累计误差，每轴上限 0.001 个源体素。允许精确裁剪、轴交换和翻转 |
+| 导出结果 | 同路径同 SOP 的源影像被替换后，旧测量仍可能被写出 | 按实际文件检查扫描版本，在发布目录前再次核对。失败时清除旧链接，自动显示完整错误，保留已成功导出的目录 |
+
+分割回归使用 8,192 列合成数据，分别制造约 0.737 和 0.074 个体素的边缘偏差。另设反向偏差互相抵消、极小舍入、同体素不同相位、写入中断和恢复修改时间等反例。测试见 [内核用例](https://github.com/junforge-dev/isotome/blob/ce69a83d6211eefcee62a4ab48e7e14b1cefe510/tests/test_segmentation_source.py)、[结果导出](../../tests/test_dicom_results.py) 和 [实际导出按钮](../../tests/test_dicom_results_controller.py)。历史调用方若没有保存扫描时的文件版本，只能复核留存的身份及几何，无法事后证明像素未变。
+
+## 量化结果
+
+测试机为 Apple M5、32 GB，VoxPlane 使用 Qt 6.11.3、VTK 9.5.2，Slicer 使用 VTK 9.6.2。空间比较统一转换到 LPS，按 [DICOM 图像平面定义](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.6.2.html) 检查像素中心。几何对照每轴容差 0.001 mm，分割贴合的体素容差另计。
+
+| 数据与操作 | 已验证结果 |
+| --- | --- |
+| 37 组合成输入 | 22 组可直接比较，80,339 个有效体素最大差 0。4 组存在可解释差异。11 组无效几何未被接受为规则体积 |
+| 公开 4D Lung | 10 期各 149 层，512 × 512，390,594,560 个体素与原始换算及 Slicer 逐点一致。实际从 7z 打开，逐期切换并返回首期，窗位 45、窗宽 350 及首期画面保持一致 |
+| NEMA CT、灌注 CT、三组 MR | 共 5 组，31,850,496 个有效体素直接一致 |
+| RIDER CT | 233 层，47,899,208 个有效体素直接一致，13,180,344 个填充值位置单独检查 |
+| 五组无损压缩数据 | 共 1,267,236 个有效体素，换算后最大绝对差 0.000122。以绝对误差 0.0001 加相对误差 0.000001 判定 |
+| MPR 与曲面重建 | Slicer 的 VTK 探针覆盖 162 个平面、6,714 个有效采样点，最大差 0.000061。17 组曲面重建最大强度差 0.0078 HU，中心线最大位置差 0.0000033 mm |
+| 3D CT | 标准体模、斜轴体模和公开 CTA 裁剪共 14 组。匹配相机和采样后，前景 RGB 每通道平均绝对误差最大 0.348/255，前景交并比最低 0.9865 |
+| 分割与统计 | 28 组 Slicer NRRD 回读。Slicer Segment Editor 扩张 3 mm 后，两个 SEG 的 22,105 与 8,032 个体素及 8,032 个重叠体素往返完全一致。单分割和多分割的体积 SR 表格数值、单位均核对 |
+
+### 需要单独解读的差异
+
+- **增强 MR**。Slicer 默认读取的 5 组中，4 组未直接匹配，1 组未能按预期组合。保留原始失败判定。另按文件和逐帧元数据检查 928 帧、29 个空间网格，共 12,077,056 个体素，含 1,548,831 个填充位置。多组数据中 Slicer 的读数符合套用首帧变换的结果，VoxPlane 的值与独立逐帧换算后的 float32 结果一致。
+- **合成 CT 和 MR**。差异来自经典多期 CT 的交错堆叠与父变换、增强 CT 的期相组织、逐帧斜率与截距，以及有符号 MONOCHROME1 的取反时机。对照脚本逐点验证替代解释，缺少坐标或像素证据仍判失败。
+- **RIDER PET**。267 帧、6 个床位，原始平面离等距网格最远约 0.04002 mm。Slicer 用父变换保留原平面，VoxPlane 在规则中心重采样。核对 4,374,528 个原始点并独立插值，重采样最大绝对差 0.00156 Bq/mL。另用 Slicer 的 SUV 模块对 6 个区域的最小值、最大值、均值做 18 项比较，最大相对误差低于 0.000005。
+- **跨午夜 PET**。合成输入给药 23:50，次日 00:10 采集，实际间隔 1,200 秒。VoxPlane 的最大 SUVbw 为 0.771990，Slicer 此版本 CLI 返回 0.00008682，比例与差一天的衰变因子吻合。两组同日数据匹配。依据 [DICOM PET 模块](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.9.2.html) 和 [QIBA 换算说明](https://qibawiki.rsna.org/images/6/62/SUV_vendorneutral_pseudocode_happypathonly_20180626_DAC.pdf) 独立复算。要求明确到秒是产品自动换算的保守条件，[DICOM 时间格式](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_6.2.html) 允许降低精度。
+- **平面 SR**。dcmqi 核实数值与引用，已安装的 Slicer TID 1500 插件在缺少可选 Finding 时读取失败。遵循 [TID 1410](https://dicom.nema.org/medical/dicom/current/output/chtml/part16/chapter_A.html#sect_TID_1410)，不补造临床发现。若需在该版本查看，另导出 PDF 或 CSV。仅在导出了平面测量时提示这一限制。
+
+## 如何复验
+
+下面的命令适用于 macOS 和已安装的 3D Slicer。使用新建的本地目录和独立进程，测试目录可能包含原始图像、工作区和数据库。请勿提交或公开上传。
+
+```sh
+uv sync --locked --group dev
+mkdir -p build
+work=$(mktemp -d "$PWD/build/reading-audit.XXXXXX")
+slicer=/Applications/Slicer.app/Contents/MacOS/Slicer
+PYTHONPATH=src:tests .venv/bin/python tests/manual/check_slicer_basic.py /Applications/Slicer.app/Contents/bin/PythonSlicer
+PYTHONPATH=src:tests .venv/bin/python -m spatial_audit --output "$work/phantoms"
+for script in collect_spatial_slicer validate_slicer_suv
+do
+  VOXPLANE_SPATIAL_AUDIT="$work/phantoms" "$slicer" --no-main-window --no-splash --ignore-slicerrc --disable-settings --python-script "$PWD/tests/manual/$script.py"
+done
+PYTHONPATH=src:tests .venv/bin/python -m spatial_audit.compare "$work/phantoms"
+CPR_VALIDATION_ROOT="$work/cpr" .venv/bin/python tests/manual/validate_cpr_slicer.py
+VOXPLANE_TEST_SCREEN=T27qs-20 CPR_VALIDATION_ROOT="$work/cpr" .venv/bin/python tests/manual/validate_volume_slicer.py
+VOLUME_VALIDATION_STAGE=slicer CPR_VALIDATION_ROOT="$work/cpr" "$slicer" --no-main-window --no-splash --ignore-slicerrc --disable-settings --python-script "$PWD/tests/manual/validate_volume_slicer.py"
+```
+
+1. [2D 多帧](../../tests/manual/check_slicer_basic.py) 检查 US、XA、RF、SC 等 16 组文件，乱序读取后与独立梯度真值及 Slicer 的 GDCM、DCMTK 分别比较。另有 [MTF 和 FWHM 操作回归](../../tests/manual/test_resolution_workflow.py)，核对数值输入、可见结果和翻片恢复。
+2. [空间对照](../../tests/spatial_audit/slicer_evidence.py) 的原始结果在 `phantoms/comparison.json`。真实样本可用 `python -m spatial_audit.real manifest.json OUTPUT` 准备，清单为包含 `name`、`paths` 的数组，各路径指向本地 DICOM。用同一个 OUTPUT 收集 Slicer 和比较结果。[增强 MR](../../tests/manual/validate_slicer_enhanced_mr.py) 是单独的解释性检查。
+3. [3D 渲染](../../tests/manual/validate_volume_slicer.py) 默认比较两组合成数据。按 [曲面重建验证步骤](cpr-slicer-20261030.md) 加入公开 CTA 可在同一组源数据上复现全部 14 例。Slicer 使用自身 GDCM、预设和离屏 VTK 渲染器，VoxPlane 走原生窗口。匹配平行投影、光照、采样距离，关闭方向标。前景取两图中任一 RGB 通道大于 25 的区域并集。结果写入 `cpr/render-comparison/report.json`。这项验证不覆盖其他显卡或不同的默认相机。
+4. [SEG 与 SR 往返](../../tests/manual/check_slicer_roundtrip.py) 的 `sr_gui_loaded` 逐类记录插件结果。即使脚本数值校验成功，也应检查此字段。
+
+## 数据来源
+
+- Hugo, G. D., Weiss, E., Sleeman, W. C., Balik, S., Keall, P. J., Lu, J., & Williamson, J. F. (2016). [Data from 4D Lung Imaging of NSCLC Patients (Version 2)](https://doi.org/10.7937/K9/TCIA.2016.ELN8YGLE). The Cancer Imaging Archive. [数据说明](https://www.cancerimagingarchive.net/collection/4d-lung/)
+- Muzi P, Wanner M, & Kinahan P. (2015). [Data From RIDER Lung PET-CT](https://doi.org/10.7937/k9/tcia.2015.ofip7tvm). The Cancer Imaging Archive. [数据说明](https://www.cancerimagingarchive.net/collection/rider-lung-pet-ct/)
+
+这两组数据采用 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)，通过 [IDC](https://learn.canceridc.dev/data/downloading-data) 获取选定序列。4D 测试将原文件无修改地重新打为 7z。本文只报告汇总数值。
+
+其余参考包括 [NEMA 多帧样本](https://www.pixelmed.com/nemamf.html)、[Enhanced MR](https://github.com/neurolabusc/dcm_qa_enh/tree/58953e7b0150c6b866b2cc2fc2b40366625672dc)、[不同体位 MR](https://github.com/neurolabusc/dcm_qa_decubitus/tree/92cd635dc0a8f971d0e1d4e4ce69efff70fdc04e)、[MPRAGE](https://github.com/neurolabusc/dcm_qa_mprage/tree/733b489fdea90371452014f4c1bbc19a9f5af463)、[Slicer CTACardio](https://github.com/Slicer/Slicer/blob/main/Modules/Scripted/SampleData/SampleData.py) 与 [PyRadiomics v3.1.0](https://github.com/AIM-Harvard/pyradiomics/tree/6a761c4eb01905cfcb1139b0b158547c55edd4df/data)。

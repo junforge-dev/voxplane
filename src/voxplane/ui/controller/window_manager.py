@@ -229,6 +229,14 @@ class WindowManager(QObject):
     def exporting(self):
         return any(self._exporting(session) for session in (*self.sessions.values(), *self._retired))
 
+    def discard_screenshot_previews(self):
+        # A frozen preview may still be waiting inside a native file dialog.
+        # Invalidate its save token before the old catalog stops protecting inputs.
+        for session in (*self.sessions.values(), *self._retired):
+            export = session._export
+            if export is not None and export.screenshotPreview.ready:
+                export.screenshotPreview.clear()
+
     def _collect_retired(self):
         for session in list(self._retired):
             if self._exporting(session):

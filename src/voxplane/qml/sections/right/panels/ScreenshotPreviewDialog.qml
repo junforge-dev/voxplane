@@ -19,9 +19,14 @@ Components.AppDialog {
     escapeButton: cancelButton
     Connections {
         target: root.preview ?? null
-        function onChanged() { if (root.preview.ready && !root.visible) root.open() }
+        function onChanged() {
+            if (root.preview.ready && !root.visible)
+                root.open()
+            else if (!root.preview.ready && root.visible)
+                root.close()
+        }
     }
-    onClosed: preview?.clear()
+    onClosed: if (preview?.ready) preview.clear()
     contentItem: ColumnLayout {
         Image {
             id: previewImage

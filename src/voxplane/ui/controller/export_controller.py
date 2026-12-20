@@ -369,28 +369,37 @@ class ExportController(QObject):
         if not self._png_ready_to_capture():
             self._finish(_msg('export.waitForImage'), True)
             return
+        # The save dialog runs a nested event loop. Bind the destination to
+        # the visible frames before it opens, including every pane of a tab.
+        revision = self._capture_revision(viewport)
+        revisions = []
+        if isinstance(item, QQuickItem):
+            for child in self._capture_items(item):
+                controller = child.property('viewportController')
+                if isinstance(controller, QObject):
+                    revisions.append((controller, self._capture_revision(controller)))
         extension = 'jpg' if options['format'] == 'jpeg' else 'png'
         path = self.screenshot_path(options)
         if not preview:
             path, _ = QFileDialog.getSaveFileName(None, _msg('text.0461'), path,
                                                  'JPEG (*.jpg *.jpeg)' if extension == 'jpg' else _msg('text.0462'))
+            if not isValid(self) or self._busy or self._screenshot_options is not options:
+                return
         if not path:
             self._finish(_msg('text.0458'))
             return
         if not Path(path).suffix:
             path += "." + extension
-        self._start(_msg('text.0463'))
         self._cancel = Event()
         self._png_anonymous = anonymous
         self._png_context = (viewport, item, pixel_ratio, path)
-        self._png_revision = self._capture_revision(viewport)
-        self._capture_revisions = []
+        self._png_revision = revision
+        self._capture_revisions = revisions
         self._native_captures = []
-        if isinstance(item, QQuickItem):
-            for child in self._capture_items(item):
-                controller = child.property('viewportController')
-                if controller is not None and isinstance(controller, QObject):
-                    self._capture_revisions.append((controller, self._capture_revision(controller)))
+        if not preview and not self._capture_current():
+            self._finish(_msg('text.0464'), True)
+            return
+        self._start(_msg('text.0463'))
         if anonymous:
             self._job = _PixelCheckJob(tuple(self.current_series()), self._cancel)
             self._job.signals.finished.connect(self._pixel_check_finished)

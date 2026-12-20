@@ -360,6 +360,102 @@ def test_unreadable_append_rechecks_the_displayed_file_if_it_is_a_failed_source(
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("selection", ["replaced", "hardlink", "independent", "mixed", "duplicate", "archive"])
+def test_new_patient_import_never_reuses_a_displayed_source_or_its_measurements(scene, tmp_path, selection):
+    from voxplane.i18n import message
+
+    window, app, warnings = scene
+    panel, ws = app.panelController, app.workspaceController
+    folder = tmp_path / "first"
+    folder.mkdir()
+    original = phantom_series(folder, 1, "A", "1.2.3.1", "20260101")
+    path = original.first_file
+    other = tmp_path / path.name
+    if selection == "hardlink":
+        try:
+            other.hardlink_to(path)
+        except OSError:
+            pytest.skip("Test volume does not support hard links")
+    assert panel._start_import([folder])
+    wait_until(lambda: not panel.scanning)
+    panel.openSeriesView(original.series_instance_uid, "2d")
+    wait_until(lambda: ws.activeViewport and committed(ws.activeViewport, 0))
+    view = ws.activeViewport
+    mid = draw_length(view)
+    view.textAnnotationController.setAnnotationText("first")
+    view.textAnnotationController.addAnnotation(10, 11, 25, 26)
+    assert view.textAnnotationController.annotationItems
+    old = view._frame_meta
+    renders = []
+    view.renderRequested.connect(renders.append)
+
+    ds = dcmread(path)
+    ds.PatientName, ds.PatientID = "B", "B"
+    ds.StudyInstanceUID, ds.SeriesInstanceUID = "1.2.3.2", "1.2.3.2.71"
+    ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = uid.generate_uid()
+    ds.PixelData = (1200).to_bytes(2, "little") * (ds.Rows * ds.Columns)
+    target = path if selection == "replaced" else other
+    target.write_bytes(encoded(ds))
+    files = [target]
+    if selection == "mixed":
+        files.append(path)  # Read the unchanged original as well.
+    if selection == "duplicate":
+        path.write_bytes(target.read_bytes())
+        files.append(path)  # The scanner keeps only the first copy.
+    if selection == "archive":
+        from zipfile import ZipFile
+        # Local imports recognize a ZIP archive even without a .zip extension.
+        with ZipFile(path, "w") as archive:
+            archive.writestr("new.dcm", target.read_bytes())
+        files = [path]
+    assert panel._start_import(files)
+    wait_until(lambda: not panel.scanning and not view.render_pending)
+    assert not panel.importError and ws.activeViewport is view
+    assert view.viewport_config.series_meta.patient_id == "A"
+    assert mid in view._measure_controller._measurements
+    if selection in ("independent", "mixed"):
+        assert not renders and committed(view, 0) and view._frame_meta is old
+        assert view._measure_controller.visible_measurements and view.textAnnotationController.annotationItems
+    else:
+        assert len(renders) == 1 and view.loadState == "error"
+        assert view.errorMessage == message("results.changedSource")
+        assert not view.imageSource and not view.scalarDisplay and view._frame_meta is None
+        assert not view._measure_controller.visible_measurements and not view.textAnnotationController.annotationItems
+        assert not app.exportController.canExportPng and find(window, "closeFailedViewport").isVisible()
+        view.setSliceIndex(1)
+        wait_until(lambda: committed(view, 1))
+        assert view.viewport_config.series_meta.patient_id == "A"
+
+    panel.openSeriesView(ds.SeriesInstanceUID, "2d")
+    wait_until(lambda: ws.activeViewport is not view and committed(ws.activeViewport, 0))
+    current = ws.activeViewport
+    assert current.viewport_config.series_meta.patient_id == "B"
+    assert current._modality_pixel[0, 0] == 176
+    assert not current._measure_controller.visible_measurements and not current.textAnnotationController.annotationItems
+    assert not warnings, warnings
+
+
+def test_recheck_index_only_probes_sources_without_scanned_revisions(tmp_path, monkeypatch):
+    from voxplane.ui.workers.dicom_scan_worker import _RecheckSources
+
+    series = phantom_series(tmp_path, 1, "A", "1.2.3.1", "20260101")
+    paths = [i.path for i in series.instances]
+    paths[-1].write_bytes(corrupt_header(paths[-1].read_bytes()))
+    result = next(DicomFolderScanner().scan_files(paths, folder=tmp_path, can_publish=lambda: False))
+    seen = []
+    original_stat = type(paths[0]).stat
+
+    def observed_stat(path, *args, **kwargs):
+        seen.append(path)
+        return original_stat(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(paths[0]), "stat", observed_stat)
+        recheck = _RecheckSources.scanned(paths, result, lambda: False)
+        assert all(i not in recheck for i in result.series[0].instances)
+    assert seen == [paths[-1]]
+
+
 @pytest.mark.parametrize("kind", ["mpr", "montage", "compare2d", "plane"])
 def test_append_does_not_substitute_incomplete_grid_into_an_open_view(scene, tmp_path, kind):
     window, app, warnings = scene

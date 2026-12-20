@@ -283,7 +283,8 @@ def test_montage_anonymous_png_hides_details_without_changing_expanded_state(sid
     wait_until(lambda: not app.exportController.busy)
     assert not app.exportController.isError, app.exportController.message
     wait_until(lambda: app.exportController.screenshotPreview.ready)
-    click(window, find(window, 'saveScreenshotPreview'))
+    save = find(window, 'saveScreenshotPreview')
+    click(window, save, ready=save.isEnabled)
     assert pixels(QImage(str(target))) == pixels(expected)
     assert controller.detailsExpanded and details.property('opacity') == 1
     assert not warnings, warnings

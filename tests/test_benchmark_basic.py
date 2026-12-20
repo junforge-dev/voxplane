@@ -207,3 +207,63 @@ def test_profile_keeps_window_static_and_observes_software_resampling(bench):
         groups = snapshot()
         assert groups["window"]["calls"] >= 1 and groups["resample"]["calls"] == 1
     assert loader.apply_window is original
+
+
+def test_profile_splits_independent_attribute_handle_and_restores_hooks(bench, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from benchmark_image_phases import profile_sources
+    from isotome_core import source_identity
+
+    native = SimpleNamespace(CreateFile=lambda *a: 14, CloseHandle=lambda h: None, OPEN_EXISTING=3, NULL=0)
+    runtime = SimpleNamespace(open_osfhandle=lambda h, flags: 30)
+    handles = SimpleNamespace(name="nt", fstat=lambda fd: 37, close=lambda fd: None, O_RDONLY=0)
+    monkeypatch.setitem(sys.modules, "_winapi", native)
+    monkeypatch.setitem(sys.modules, "msvcrt", runtime)
+    monkeypatch.setattr(source_identity, "os", handles)
+    original = (native.CreateFile, runtime.open_osfhandle, handles.fstat, handles.close)
+    events = []
+    with profile_sources(timeline=events) as snapshot:
+        handles.fstat(17)  # Unrelated work must not be attributed to the image.
+        assert snapshot() == {}
+        assert source_identity._windows_path_stat(tmp_path / "sensitive.dcm") == 37
+        groups = snapshot()
+    assert original == (native.CreateFile, runtime.open_osfhandle, handles.fstat, handles.close)
+    expected = ["attribute_open", "attribute_adopt", "attribute_fstat", "attribute_close", "attribute_stat"]
+    assert list(groups) == expected and all(group["calls"] == 1 for group in groups.values())
+    assert [e["phase"] for e in events] == expected
+    assert all(set(e) == {"phase", "thread", "start_ms", "wall_ms", "cpu_ms"} for e in events)
+    assert all(e["thread"] == 0 and min(e["wall_ms"], e["cpu_ms"], e["start_ms"]) >= 0 for e in events)
+    assert "sensitive" not in str(events)
+
+
+def test_profile_keeps_inner_read_timing_and_thread_order_across_snapshots(bench, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from benchmark_image_phases import profile_sources
+    from isotome_core.dicom_loader import DicomLoader
+
+    source, _, _ = bench.create_input(tmp_path, "sc-rgb", small=True)
+    events = []
+    with ThreadPoolExecutor(max_workers=1) as pool, profile_sources(timeline=events) as snapshot:
+        loader = DicomLoader()
+        for index in (1, 2):
+            pool.submit(loader.read_frame, source, index).result()
+            groups = snapshot()
+            assert groups["load"]["calls"] == groups["read_frame"]["calls"] == 1
+            assert groups["load"]["ms"] >= groups["read_frame"]["ms"]
+    assert [e["thread"] for e in events if e["phase"] == "load"] == [1, 1]
+    assert str(source) not in str(events)
+
+
+def test_second_capture_can_start_with_the_candidate(bench, tmp_path, monkeypatch):
+    calls = []
+    ref = tmp_path / "ref"
+
+    def run(source, count, kind, reference):
+        calls.append(reference)
+        return {"outcome": "shown"}
+
+    monkeypatch.setattr(bench, "sample", run)
+    monkeypatch.setattr(sys, "argv", ["benchmark", str(tmp_path / "data.jsonl"), "--cases", "sc-rgb",
+                                    "--small", "--reference", str(ref), "--repeats", "2", "--candidate-first"])
+    bench.main()
+    assert calls == [None, ref.resolve(), ref.resolve(), None]

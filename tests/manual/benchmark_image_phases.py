@@ -7,17 +7,21 @@ timings or compare the profiled runs with normal benchmark results.
 from contextlib import contextmanager, ExitStack
 from functools import wraps
 from pathlib import Path
-from time import perf_counter_ns
+from threading import get_ident, local
+from time import perf_counter_ns, thread_time_ns
 from unittest.mock import patch
 
 
 @contextmanager
-def profile_sources(*, presentation=False):
+def profile_sources(*, presentation=False, timeline=None):
     from isotome_core import dicom_loader, dicom_scanner, pixel_codecs, source_identity
     import pydicom
 
     completed = []
     cursor = 0
+    origin = perf_counter_ns()
+    roles = {get_ident(): 0}
+    context = local()
 
     def snapshot():
         nonlocal cursor
@@ -34,15 +38,30 @@ def profile_sources(*, presentation=False):
                 group[key] = round(group[key] / 1e6, 3)
         return summary
 
-    def timer(fn, label):
+    def timer(fn, label, *, attribute_only=False):
         @wraps(fn)
         def timed(*args, **kwargs):
             # Skip configuration, imports and other non-image file operations.
             if label in ("stat", "open") and args[0].suffix != ".dcm":
                 return fn(*args, **kwargs)
+            if attribute_only and not getattr(context, "attribute", False):
+                return fn(*args, **kwargs)
             start = perf_counter_ns()
-            value = fn(*args, **kwargs)
+            if timeline is not None:
+                cpu = thread_time_ns()
+            if label == "attribute_stat":
+                context.attribute = True
+                try:
+                    value = fn(*args, **kwargs)
+                finally:
+                    context.attribute = False
+            else:
+                value = fn(*args, **kwargs)
             elapsed = perf_counter_ns() - start
+            if timeline is not None:
+                timeline.append(dict(phase=label, thread=roles.setdefault(get_ident(), len(roles)),
+                                     start_ms=round((start-origin) / 1e6, 3), wall_ms=round(elapsed / 1e6, 3),
+                                     cpu_ms=round((thread_time_ns()-cpu) / 1e6, 3)))
             completed.append((label, elapsed))
             if label == "revision" and isinstance(value.change, str):
                 completed.append(("digest", elapsed))
@@ -73,6 +92,20 @@ def profile_sources(*, presentation=False):
                             ("_windows_path_stat", "attribute_stat")):
             if hasattr(source_identity, name):
                 hooks.append((source_identity, name, label))
+        if hasattr(dicom_loader.DicomLoader, "_read_frame"):
+            hooks.append((dicom_loader.DicomLoader, "_read_frame", "read_frame"))
+        if source_identity.os.name == "nt" and hasattr(source_identity, "_windows_path_stat"):
+            import _winapi
+            import msvcrt
+            # Hooks are process-wide. Count only work performed by the thread
+            # currently checking the path independently of its frame reader.
+            for module, name, label in (
+                    (_winapi, "CreateFile", "attribute_open"),
+                    (msvcrt, "open_osfhandle", "attribute_adopt"),
+                    (source_identity.os, "fstat", "attribute_fstat"),
+                    (source_identity.os, "close", "attribute_close")):
+                wrapped = timer(getattr(module, name), label, attribute_only=True)
+                stack.enter_context(patch.object(module, name, wrapped))
         if presentation:
             from voxplane.ui.controller.viewport.image_2d.image_2d_viewport_controller import Image2DViewportController
             from voxplane.ui.dicom_image_provider import DicomImageProvider

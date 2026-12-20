@@ -162,11 +162,13 @@ if __name__ == "__main__":
             trace = nullcontext()
             if kind in ("es", "sc-rgb", "xa") and os.environ.get("VOXPLANE_BENCHMARK_PHASES") == "1":
                 from benchmark_image_phases import profile_sources
-                trace = profile_sources(presentation=kind == "xa")
+                timeline = []
+                trace = profile_sources(presentation=kind == "xa", timeline=timeline)
             with trace as snapshot:
                 data = run(Path(profile), Path(source), count, kind, None,
                            measure=partial(observe, kind, count, bool(reference), snapshot=snapshot))
                 if snapshot and data["outcome"] == "shown":
                     assert data["import_work"]["scan"]["calls"] >= 1
                     assert len(data["seek_work"]) == len(data["seeks_ms"]) > 0
+                    data["phase_events"] = timeline
         print(json.dumps(data), flush=True)

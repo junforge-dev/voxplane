@@ -5,7 +5,7 @@ from hashlib import sha1
 
 from voxplane.model import DicomSeriesRecord
 from voxplane.core.clip_index import clip_index
-from voxplane.application.view_capabilities import presentation_label
+from voxplane.application.view_capabilities import incomplete_series, presentation_label
 
 
 def patient_key(series: DicomSeriesRecord) -> str:
@@ -102,7 +102,7 @@ def build_sidebar_rows(records, query: str, collapsed: set[str], thumbnails: dic
                     dicomFileCount=files, frameCount=frames, clipCount=len(clips),
                     countLabel=label or _msg("series.frameFileCount", frames=frames, files=files),
                     shortCountLabel=label or _msg("series.shortFrameFileCount", frames=frames, files=files),
-                    supports4D=series.supports_four_d,
+                    supports4D=series.supports_four_d and not incomplete_series(series),
                 )
                 rows.append(item)
     return rows

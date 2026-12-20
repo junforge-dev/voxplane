@@ -1,0 +1,161 @@
+"""A missing header must not turn a regular-looking subset into a volume."""
+from dataclasses import dataclass, fields, replace
+
+import pytest
+from pydicom import dcmread, uid
+
+from basic_images import image, scan
+from test_bulk_import import dismiss_import_result
+from test_dicom_tags import qt_app, wait_until
+from test_mixed_study_recovery import corrupt_header, encoded
+from test_multiframe_review import committed
+from test_pacs_qml import scene
+from test_series_sidebar import phantom_series
+from test_tag_qml import click, find
+from test_workspace_persistence import draw_length
+from voxplane.application.view_capabilities import view_capabilities
+from voxplane.core.compare import supports_compare, supports_mpr_compare
+from voxplane.model import DicomFolderScanSnapshot, DicomSeriesRecord
+
+
+def missing_header(record):
+    missing = (("1.2.3.44", "1.2.3.44"),)
+    if hasattr(record, "unreadable_instances"):
+        return replace(record, unreadable_instances=missing)
+    # Exercise the same desktop policy with older pinned scanner builds.
+    @dataclass(frozen=True)
+    class WithMissingHeader(DicomSeriesRecord):
+        unreadable_instances: tuple = missing
+    return WithMissingHeader(**{field.name: getattr(record, field.name) for field in fields(record)})
+
+
+def publish(panel, series, folder):
+    count = len(series.instances)
+    snapshot = DicomFolderScanSnapshot(folder, count, count, 0, [series])
+    assert panel.update_series_session(snapshot)
+    panel._update_series_record(snapshot)
+
+
+def test_series_policy_keeps_actual_modality_and_original_restriction(tmp_path):
+    record = phantom_series(tmp_path, 1, "A", "1.2.3.1", "20260101")
+    for modality in ("CT", "MR", "PT"):
+        series = missing_header(replace(record, modality=modality))
+        caps = view_capabilities(series)
+        assert caps.modality == modality and not caps.presentation_only
+        assert caps.permits("tag") and caps.permits("2d")
+        for kind in ("montage", "mpr", "cpr", "3d", "4d", "compare2d", "comparempr", "fusion"):
+            assert not caps.permits_tab(kind) and caps.error(kind) == "import.incompleteSeries"
+        assert not supports_compare(series) and not supports_mpr_compare(series)
+    restricted, = scan(tmp_path / "limited", image(uid.DigitalXRayImageStorageForProcessing)).series
+    caps = view_capabilities(missing_header(restricted))
+    assert caps.modality == "DX" and caps.presentation_only
+    assert caps.permits("tag") and not caps.permits_tab("2d")
+    assert caps.error("2d") == "basic.processing"
+
+
+def test_incomplete_stack_only_offers_original_and_tags_until_repaired(scene, tmp_path):
+    window, app, warnings = scene
+    full = phantom_series(tmp_path, 1, "A", "1.2.3.1", "20260101")
+    key = full.series_instance_uid
+    panel, ws = app.panelController, app.workspaceController
+    publish(panel, full, tmp_path)
+    panel.selectSeries(key)
+    panel.openSeriesView(key, "2d")
+    wait_until(lambda: committed(ws.activeViewport, 0))
+    view = ws.activeViewport
+    mid = draw_length(view)
+    assert find(window, "twoDPlane-0").isVisible()
+    # Identical retained frames, different completeness. A grid-only
+    # comparison must not leave the orthogonal reconstruction enabled.
+    publish(panel, missing_header(full), tmp_path)
+    wait_until(lambda: committed(view, 0))
+    assert panel.activeSeriesModality == "CT" and panel.activeViewTypes == ["2d", "tag"]
+    assert view._measure_controller.visible_measurements[0].measurement_id == mid
+    assert not panel.seriesViewError(key, "2d")
+    layout = ws.activeTab.twoDLayout
+    assert not layout.cells[0]["allowPlanes"]
+    layout.setMode(0, "coronal")
+    assert layout.cells[0]["mode"] == "stack"
+    assert not find(window, "openView-mpr").isEnabled()
+    for locale, term in (("en-US", "reconstruct"), ("pt-BR", "reconstru"), ("zh-CN", "补齐")):
+        app.languageController.selectLanguage(locale)
+        assert term in panel.seriesViewError(key, "mpr")
+        assert panel.seriesViewError(key, "mpr") == find(window, "viewportWarningText").property("text")
+    for kind in ("mpr", "3d", "cpr", "montage", "4d"):
+        ws.createTab(key, "Blocked", kind)
+        assert len(ws.tabs) == 1
+    publish(panel, full, tmp_path)
+    wait_until(lambda: committed(view, 0))
+    assert not view.incompleteSeries
+    assert layout.cells[0]["allowPlanes"] and find(window, "twoDPlane-0").isVisible()
+    assert find(window, "openView-mpr").isEnabled()
+    assert view._measure_controller.visible_measurements[0].measurement_id == mid
+    assert not warnings, warnings
+
+
+@pytest.mark.skipif(not hasattr(DicomSeriesRecord, "unreadable_instances"),
+                    reason="Requires Isotome to identify the affected series")
+def test_import_and_repair_alternating_ct_headers(scene, tmp_path):
+    window, app, warnings = scene
+    panel, ws = app.panelController, app.workspaceController
+    folder = tmp_path / "input"
+    folder.mkdir()
+    original = phantom_series(folder, 1, "A", "1.2.3.1", "20260101")
+    # The intact files at z = 0, 2, 4 alone look like a regular grid.
+    repairs = {}
+    for z in (1, 3):
+        ds = dcmread(original.first_file)
+        ds.InstanceNumber = 50 + z
+        ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = uid.generate_uid()
+        ds.ImagePositionPatient = [0, 0, z]
+        path = folder / f"unreadable-{z}.dcm"
+        repairs[path] = encoded(ds)
+        path.write_bytes(corrupt_header(repairs[path]))
+    assert panel._start_import([folder])
+    wait_until(lambda: not panel.scanning)
+    assert panel.importWarning and "补齐" in panel.statusMessage
+    assert panel.activeViewTypes == ["2d", "tag"]
+    dismiss_import_result(window, panel)
+    click(window, find(window, "homeOpenSelected"))
+    wait_until(lambda: ws.activeViewport and committed(ws.activeViewport, 0))
+    view = ws.activeViewport
+    view.setSliceIndex(1)
+    wait_until(lambda: committed(view, 1))
+    mid = draw_length(view)
+    assert "补齐" in find(window, "viewportWarningText").property("text")
+    for n, (path, data) in enumerate(repairs.items()):
+        path.write_bytes(data)
+        assert panel._start_import([path])
+        wait_until(lambda: not panel.scanning and not view.render_pending)
+        assert not panel.importError and committed(view, 2)
+        assert view._frame_meta.instance_meta.sop_instance_uid == original.instances[1].sop_instance_uid
+        assert view._measure_controller.visible_measurements[0].measurement_id == mid
+        assert view.incompleteSeries == (n == 0)
+        assert find(window, "openView-mpr").isEnabled() == (n == 1)
+    click(window, find(window, "openView-mpr"))
+    wait_until(lambda: ws.activeTabType == "mpr" and ws.activeLoadState.status == "ready")
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("kind", ["mpr", "montage", "compare2d", "plane"])
+def test_append_does_not_substitute_incomplete_grid_into_an_open_view(scene, tmp_path, kind):
+    window, app, warnings = scene
+    full = phantom_series(tmp_path, 1, "A", "1.2.3.1", "20260101")
+    other = phantom_series(tmp_path, 2, "A", "1.2.3.2", "20260102")
+    key = full.series_instance_uid
+    panel, ws = app.panelController, app.workspaceController
+    publish(panel, full, tmp_path)
+    publish(panel, other, tmp_path)
+    if kind == "compare2d":
+        ws.createCompareTab(key, other.series_instance_uid)
+    else:
+        ws.createTab(key, "Open", "2d" if kind == "plane" else kind)
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    if kind == "plane":
+        ws.activeTab.twoDLayout.setMode(0, "coronal")
+        wait_until(lambda: ws.activeViewport.loadState == "ready")
+    tab = ws.activeTab
+    assert not panel.update_series_session(DicomFolderScanSnapshot(tmp_path, 4, 3, 1, [missing_header(full)]))
+    assert app._series_catalog.get_series(key) is full
+    assert ws.activeTab is tab and ws.activeLoadState.status == "ready"
+    assert not warnings, warnings

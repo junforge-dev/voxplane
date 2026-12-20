@@ -694,11 +694,12 @@ class WorkspaceController(QObject):
 
     @Slot(str, str)
     def createFusionTab(self, ct_uid, pet_uid, *, isolated=False, new_session=False):
+        from voxplane.application.view_capabilities import incomplete_series
         ct = self._series_catalog.get_series(ct_uid)
         pet = self._series_catalog.get_series(pet_uid)
         from voxplane.core.ct import ct_hu_tools_supported
         if (ct is None or pet is None or ct.modality.upper() != "CT" or pet.modality.upper() != "PT"
-                or not ct_hu_tools_supported(ct)):
+                or incomplete_series(ct) or incomplete_series(pet) or not ct_hu_tools_supported(ct)):
             return
         tab_id = ("restore-source:" + uuid4().hex if isolated else
                   self._view_id(f"petct:{ct_uid}:{pet_uid}", new_session=new_session,

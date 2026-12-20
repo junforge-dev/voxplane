@@ -703,16 +703,18 @@ Item {
 
     Rectangle {
         id: quantificationWarning
-        readonly property string message: !viewportRoot.viewportController ? ""
+        readonly property string detail: !viewportRoot.viewportController ? ""
             : viewportRoot.viewportController.errorMessage !== ""
             ? I18n.format(qsTrId("viewport.error"), {detail: viewportRoot.viewportController.errorMessage})
             : viewportRoot.viewportController.quantificationWarning !== ""
             ? I18n.format(qsTrId("viewport.warning"), {detail: viewportRoot.viewportController.quantificationWarning})
             : viewportRoot.viewportController.reconstructionController
             ? viewportRoot.viewportController.reconstructionController.warning : ""
+        readonly property string message: viewportRoot.viewportController?.incompleteSeries
+            ? qsTrId("import.incompleteSeries") + (detail ? "\n" + detail : "") : detail
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
-        anchors.topMargin: 18
+        anchors.topMargin: viewportRoot.viewportController?.incompleteSeries ? 26 : 18
         z: 29
         visible: viewportRoot.viewportController
             && viewportRoot.viewportController.loadState === "ready"
@@ -725,6 +727,7 @@ Item {
 
         Text {
             id: warningText
+            objectName: "viewportWarningText"
             anchors.centerIn: parent
             width: Math.min(implicitWidth, quantificationWarning.width - 28)
             text: quantificationWarning.message

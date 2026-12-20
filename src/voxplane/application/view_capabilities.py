@@ -5,14 +5,21 @@ from math import isfinite
 from voxplane.model import DicomInstanceMeta, DicomSeriesRecord, PixelSpacing
 
 
+def incomplete_series(series) -> bool:
+    return bool(getattr(series, "unreadable_instances", ()))
+
+
 @dataclass(frozen=True, slots=True)
 class ViewCapabilities:
     modality: str
     presentation_only: bool = False
     reason: str = ""
     partial: bool = False
+    incomplete: bool = False
 
     def permits(self, view: str) -> bool:
+        if self.incomplete and view not in ("2d", "tag"):
+            return False
         if not self.presentation_only or view == "tag":
             return True
         return not self.reason and (view == "2d" or (view in ("montage", "compare2d") and not self.partial))
@@ -25,6 +32,8 @@ class ViewCapabilities:
     def error(self, view: str) -> str:
         if self.permits(view):
             return ""
+        if self.incomplete and view != "2d":
+            return "import.incompleteSeries"
         return self.reason or ("basic.partial" if self.partial else "basic.twoDOnly")
 
 
@@ -39,13 +48,13 @@ def view_capabilities(series: DicomSeriesRecord) -> ViewCapabilities:
     """Keep an inspectable failed object without losing other images in its series."""
     facts = [item.image_facts for item in series.instances if item.image_facts]
     if not facts:
-        return ViewCapabilities(series.modality)
+        return ViewCapabilities(series.modality, incomplete=incomplete_series(series))
     kinds = {presentation_label(f) for f in facts}
     mixed = len(facts) != len(series.instances) or len(kinds) != 1
     blocked = [f.reason for f in facts if f.reason]
     return ViewCapabilities("OT" if mixed else presentation_label(facts[0]), True,
                             blocked[0] if len(blocked) == len(series.instances) else "",
-                            mixed or bool(blocked))
+                            mixed or bool(blocked), incomplete=incomplete_series(series))
 
 
 def can_attempt_2d(series: DicomSeriesRecord) -> bool:

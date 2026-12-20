@@ -8,6 +8,7 @@ from uuid import uuid4
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
 from voxplane.model import DicomSeriesRecord
+from voxplane.application.view_capabilities import incomplete_series
 from voxplane.model.dicom_tags import TagReadRequest, TagReadResult
 from voxplane.service.tag_read_service import TagReadService
 from voxplane.ui.controller.tab.tag_tree_model import TagTreeModel
@@ -61,7 +62,9 @@ class TagController(QObject):
     @_TextProperty(str, notify=_i18n_sourceNotice, notify_name='_i18n_sourceNotice', source_notify='stateChanged')
     def sourceNotice(self):
         facts = self._series.instances[self._page - 1].image_facts if self._page else None
-        return _msg(facts.reason) if facts and facts.reason else ""
+        if facts and facts.reason:
+            return _msg(facts.reason)
+        return _msg("import.incompleteSeries") if incomplete_series(self._series) else ""
 
     @Property(str, notify=stateChanged)
     def sopInstanceUid(self):

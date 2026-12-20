@@ -12,7 +12,7 @@ from voxplane.ui.dialogs.local_import_dialog import select_import_paths
 
 from voxplane.model import DicomFolderScanSnapshot, DicomSeriesRecord
 from voxplane.application.series_catalog import SeriesCatalog
-from voxplane.application.view_capabilities import can_attempt_2d
+from voxplane.application.view_capabilities import can_attempt_2d, incomplete_series
 from voxplane.ui.workers.dicom_scan_worker import (
     DicomScanWorker,
 )
@@ -32,6 +32,8 @@ def _skipped_summary(snapshot):
     summary = ""
     if unreadable:
         summary += "\n" + _msg("import.unreadable", count=unreadable)
+        if any(incomplete_series(s) for s in getattr(snapshot, "series", ())):
+            summary += "\n" + _msg("import.incompleteSeries")
     if duplicates:
         summary += "\n" + _msg("import.duplicates", count=duplicates)
     if other:
@@ -483,7 +485,7 @@ class PanelController(QObject):
     @Slot(str, result=bool)
     def seriesSupportsFourD(self, series_uid: str) -> bool:
         series = self._scan_series_record.get(series_uid)
-        return bool(series is not None and series.supports_four_d)
+        return bool(series is not None and series.supports_four_d and not incomplete_series(series))
     @Property(str, notify=viewSupportChanged)
     def activeSeriesModality(self) -> str:
         return self.seriesModality(self._active_series_uid)
@@ -508,7 +510,7 @@ class PanelController(QObject):
         if series is not None:
             from voxplane.application.view_capabilities import view_capabilities
             caps = view_capabilities(series)
-            if caps.presentation_only:
+            if caps.presentation_only or not caps.permits(view):
                 reason = caps.error(view)
                 return str(localize(_msg(reason))) if reason else ""
         error = ct_view_error(series, view) or mr_view_error(series, view)
@@ -862,7 +864,7 @@ class PanelController(QObject):
             "seriesInstanceUid": summary.series_instance_uid,
             "dicomFileCount": len({i.path for i in summary.instances}),
             "modality": summary.modality,
-            "supports4D": summary.supports_four_d,
+            "supports4D": summary.supports_four_d and not incomplete_series(summary),
         } for series_id,summary  in self._scan_series_record.items()]
 
     @Property(bool, notify=scanningChanged)

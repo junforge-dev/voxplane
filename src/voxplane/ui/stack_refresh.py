@@ -1,6 +1,7 @@
 """Keep existing 2D work on its original frames when an import adds slices."""
 from dataclasses import replace
 
+from voxplane.application.view_capabilities import incomplete_series
 from voxplane.core.workspace_state import dumps, loads
 from voxplane.i18n import message
 from voxplane.model import TabType
@@ -10,6 +11,7 @@ class StackRefresh:
     def __init__(self, previous, current):
         self.uid = current.series_instance_uid
         self.current = current
+        self.completeness_changed = incomplete_series(previous) != incomplete_series(current)
         self.old = previous.instances
         self._pages = None
         self.orthogonal = None
@@ -230,7 +232,8 @@ def prepare_refresh(workspace, replacements):
                 saved[key] = record
         if previous.phases != current.phases:
             _validate_phases(previous, current, tabs, saved.values())
-        if previous.instances == current.instances:
+        if (previous.instances == current.instances
+                and incomplete_series(previous) == incomplete_series(current)):
             continue
         change = StackRefresh(previous, current)
         for tab in tabs:
@@ -244,6 +247,10 @@ def prepare_refresh(workspace, replacements):
                          for tab in tabs for view in tab.viewports_by_id.values()) or any(
             key.startswith(uid + "|") and "sliceFrame" in view
             for record in saved.values() for key, view in record.get("views", {}).items())
+        # An unreadable header can leave the retained positions unchanged.
+        # Reject the entire replacement before it can reach a derived view.
+        if incomplete_series(current) and (has_planes or kinds - {TabType.TWO_D, TabType.TAG}):
+            raise ValueError(message("import.incompleteSeries") + "\n" + message("import.keepReconstruction"))
         if has_planes or kinds & {TabType.MPR, TabType.COMPARE_MPR, TabType.PETCT_FUSION, TabType.THREE_D, TabType.CPR}:
             try:
                 reconstruction = ReconstructionRefresh(previous, current, change.positions)
@@ -303,6 +310,8 @@ def prepare_refresh(workspace, replacements):
                     tab.historyController.reindex_stack(change)
                 for view in views:
                     view.refresh_stack(meta, change)
+                if change.completeness_changed and hasattr(tab, "twoDLayout"):
+                    tab.twoDLayout.cellsChanged.emit()
                 for view in planes:
                     reconstruction.refresh_plane(view, meta)
     return apply

@@ -156,11 +156,13 @@ def test_benchmark_long_mpr_preserves_full_physical_length(monkeypatch):
     from benchmark_study_worker import check_mpr_grid
 
     for kind in ("coronal", "sagittal"):
-        check_mpr_grid(kind, 2000, (1024, 512), 1999 * .75 / 1023, .75)
+        check_mpr_grid(kind, 2000, (2000, 512), .75, .75)
+        check_mpr_grid(kind, 3600, (3600, 512), .75, .75)
+        check_mpr_grid(kind, 2000, (1024, 512), 1999 * .75 / 1023, .75, limit=1024)
         with pytest.raises(AssertionError):
             check_mpr_grid(kind, 2000, (1024, 512), .75, .75)
         with pytest.raises(AssertionError):
-            check_mpr_grid(kind, 2000, (2000, 512), .75, .75)
+            check_mpr_grid(kind, 2000, (1024, 512), 1999 * .75 / 1023, .75)
     check_mpr_grid("axial", 2000, (512, 512), .75, .75)
     check_mpr_grid("coronal", 1000, (1000, 512), .75, .75)
 

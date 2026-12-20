@@ -14,6 +14,31 @@ def view_key(view):
     return f"{config.series_uid}|{config.viewport_type.value}|{config.role}"
 
 
+def _saved_cell_grid(view, state, edits):
+    """Recover the grid behind annotations on pre-existing, independent 2D planes."""
+    if (grid := state.get("sliceGrid")) is not None:
+        return grid
+    config = view.viewport_config
+    # Older files stored the first sampling choice in the measurement
+    # navigation state only. Never infer it from rounded display spacing.
+    for field in ("sources", "annotationPlanes"):
+        for source in edits.get(field, {}).values():
+            params = source.get("parameters", {})
+            if (source.get("kind") != "mpr" or params.get("series_uid") != config.series_uid
+                    or params.get("plane") != config.viewport_type):
+                continue
+            grid = params.get("mpr_grid")
+            navigation = source.get("navigation")
+            if grid is None and getattr(navigation, "view_grids", None) is not None:
+                grid = navigation.view_grids.for_plane(config.viewport_type)
+            if grid is not None:
+                from voxplane.core.mpr_sampling import valid_plane_grid
+                if not valid_plane_grid(grid):
+                    raise ValueError(_msg('text.0222'))
+                return grid
+    return None
+
+
 def editable_state(tab, *, include_qa=True):
     result = {"views": {}}
     for view in tab.viewports_by_id.values():
@@ -187,6 +212,12 @@ def tab_snapshot(tab):
             state["sliceFrame"] = view.slice_frame
             if view.slice_grid is not None:
                 state["sliceGrid"] = view.slice_grid
+            elif (geometry := view._plane_geometry) is not None:
+                edits = record["edits"]["views"][view_key(view)]
+                if edits.get("measurements") or edits.get("annotations"):
+                    from voxplane.model.dicom_core import MprGridSpec
+                    state["sliceGrid"] = MprGridSpec(geometry.rows, geometry.columns,
+                                                     geometry.row_spacing, geometry.column_spacing)
         if hasattr(view, "_state"):
             state["image"] = view._state
             if hasattr(view, "colorMapFollowsDefault"):
@@ -314,7 +345,7 @@ def _apply_tab_snapshot(tab, record):
                 controller.restore_state(analysis)
         if hasattr(view, "slice_frame"):
             view.slice_frame = state.get("sliceFrame")
-            view.slice_grid = state.get("sliceGrid")
+            view.slice_grid = _saved_cell_grid(view, state, record["edits"]["views"].get(view_key(view), {}))
         if "image" in state:
             saved = state["image"]
             if hasattr(view, "prefer_voi_lut"):

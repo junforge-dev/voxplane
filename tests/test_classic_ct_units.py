@@ -350,6 +350,63 @@ def test_ct_unit_notice_is_visible_once_even_without_corner_annotations(scene, t
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("columns, reduced", [(3600, False), (4097, True)])
+def test_long_axis_in_2d_reconstruction_shows_detail_or_warns(scene, tmp_path, columns, reduced):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtTest import QTest
+
+    window, app, warnings = scene
+    source = Path(__file__).parent / 'fixtures/upgrades/v2.5.0/images'
+    paths = []
+    for path in sorted(source.glob('*.dcm')):
+        ds = pydicom.dcmread(path)
+        ds.ImageType = ['ORIGINAL', 'PRIMARY', 'AXIAL']
+        ds.Rows, ds.Columns = 96, columns
+        ds.PixelSpacing = [.75, .75]
+        ds.RescaleSlope, ds.RescaleIntercept, ds.RescaleType = 1, 0, "HU"
+        ds.WindowCenter, ds.WindowWidth = 500, 1000
+        pixels = np.zeros((ds.Rows, columns), '<u2')
+        pixels[:, columns // 2] = 1000
+        ds.PixelData = pixels.tobytes()
+        paths.append(tmp_path / path.name)
+        ds.save_as(paths[-1], enforce_file_format=True)
+    snapshot = list(DicomFolderScanner().scan_files(paths, folder=tmp_path))[-1]
+    app.panelController.acceptPacsImport(snapshot)
+    ws = app.workspaceController
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    ws.activeTab.twoDLayout.setMode(0, "axial")
+    view = ws.activeViewport
+    wait_until(lambda: view.viewportType == "axial" and view.loadState == "ready")
+    assert view.imageColumns == min(columns, 4096)
+    assert view.samplingReduced is reduced
+    canvas = find(window, "imageViewport-" + view.viewportId)
+    banner, = [item for item in descendants(canvas) if item.objectName() == "viewportQuantificationNotice"]
+    assert banner.isVisible() is reduced
+    if reduced:
+        assert "降采样" in banner.property("text")
+        view.setViewportSetting("window-annotations", False)
+        for lang, message in [("en-US", "Downsampled"), ("pt-BR", "resolução reduzida")]:
+            app.languageController.selectLanguage(lang)
+            wait_until(lambda: banner.isVisible() and message in banner.property("text"))
+    else:
+        np.testing.assert_array_equal(view._modality_pixel, pixels)
+        view.setZoom(18)
+        QTest.qWait(80)
+        layer, = [item for item in descendants(canvas) if item.objectName() == "dicomPixelLayer" and item.isVisible()]
+        image = window.grabWindow()
+        assert not image.isNull()
+        def level(column):
+            point = layer.mapToScene(QPointF(column + .5, view.imageRows / 2))
+            pos = (point * image.devicePixelRatio()).toPoint()
+            assert image.rect().contains(pos)
+            return image.pixelColor(pos).green()
+        # Probe both the bright marker and its black surroundings after zoom.
+        center = columns // 2
+        assert level(center) > 140
+        assert max(level(center-3), level(center+3)) < 10
+    assert not warnings, warnings
+
+
 def test_small_mpr_keeps_unit_notices_off_the_anatomy_and_direction_labels(scene, tmp_path):
     from PySide6.QtCore import QPointF, QRectF
     from PySide6.QtTest import QTest

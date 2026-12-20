@@ -168,6 +168,12 @@ def decode(value, depth=0, *, budget=None):
         if any(not _matches(v, hints[k]) for k, v in decoded.items()):
             raise ValueError(_msg('text.0118'))
         result = cls(**decoded)
+        if cls.__name__ == "MprGridSpec":
+            # Grids also occur inside navigation, annotations and saved
+            # measurement requests. Bound them before any render can allocate.
+            from voxplane.core.mpr_sampling import valid_plane_grid
+            if not valid_plane_grid(result, allow_cpr=True):
+                raise ValueError(_msg('text.0222'))
         if cls.__name__ in ('MtfSensitivitySample', 'MtfAxisResult', 'MtfSampling', 'BeadMtfResult'):
             from voxplane.core.analysis_records import validate_mtf_diagnostics
             validate_mtf_diagnostics(result)

@@ -139,12 +139,11 @@ def check_plane(image, canvas):
     return levels
 
 
-def check_mpr_grid(plane, count, shape, row_mm, column_mm):
+def check_mpr_grid(plane, count, shape, row_mm, column_mm, *, limit=4096):
     from math import isclose
-    # The standard reslicer limits each output dimension to 1024. Its
-    # sampling interval grows so both ends of a long series remain in view.
+    # Require the build's declared sampling limit as well as both physical ends.
     native_rows = 512 if plane == "axial" else count
-    assert shape == (min(native_rows, 1024), 512), (plane, count, shape)
+    assert shape == (min(native_rows, limit), 512), (plane, count, shape)
     rows, columns = shape
     assert isclose((rows - 1) * row_mm, (native_rows - 1) * .75, abs_tol=1e-5), (shape, row_mm)
     assert isclose((columns - 1) * column_mm, 511 * .75, abs_tol=1e-5), (shape, column_mm)
@@ -373,8 +372,11 @@ def run(root, source, count, route, shots, *, measure=None):
                         assert canvas is not None
                         height, width = v._modality_pixel.shape
                         spacing = v._frame_meta.geometry.pixel_spacing
+                        from importlib.util import find_spec
+                        # Earlier releases used the kernel's 1024 default.
+                        limit = 4096 if find_spec("voxplane.core.mpr_sampling") else 1024
                         step["grid"][v.viewportType] = check_mpr_grid(
-                            v.viewportType, count, (height, width), spacing.row, spacing.column
+                            v.viewportType, count, (height, width), spacing.row, spacing.column, limit=limit
                         )
                         assert v._modality_pixel[height//2, width//2] == 112
                         step["pixels"][v.viewportType] = check_plane(image, canvas)

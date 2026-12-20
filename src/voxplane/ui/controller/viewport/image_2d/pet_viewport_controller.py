@@ -11,6 +11,7 @@ from voxplane.model.interaction import WindowLevelContext
 from voxplane.ui.controller.viewport.operation.window_level_operation import WindowLevelOperation, WindowLevelInteractionConfig
 from voxplane.model.render_models import PetMipRenderResult
 from voxplane.core.mpr_rotation import axis_angle_rotation_matrix
+from voxplane.core.mpr_sampling import reduced_sampling
 from voxplane.core.color_maps import COLOR_MAPS
 from .image_2d_viewport_controller import (Image2DViewportController, PET_SUV_WINDOW_LEVEL_CONFIG,
                                          PET_NATIVE_WINDOW_LEVEL_CONFIG)
@@ -86,6 +87,14 @@ class LinkedPetViewport(MprViewportController):
         # overlay property and the derived one via the existing signal bridge.
         owner.settingsChanged.connect(self.overlayChanged.emit)
         owner.settingsChanged.connect(self.preferencesChanged.emit)
+
+    def _apply_specific_render_result(self, result):
+        super()._apply_specific_render_result(result)
+        # The linked plane is sampled on the CT grid. A coarser PET source
+        # alone cannot tell us whether the CT layer lost detail.
+        if self.viewportRole == "fusion" and self.owner._last_result is not None:
+            ct = self.owner._last_result.ct_volume
+            self._sampling_reduced |= reduced_sampling(result.plane_geometry, ct)
 
     def request_render(self):
         self.owner.request_render()
@@ -348,6 +357,7 @@ class PetMipViewport(Image2DViewportController):
 
     def _apply_specific_render_result(self, result):
         self._mip_result = result
+        self._sampling_reduced = not result.preview and reduced_sampling(result.plane_geometry, result.volume)
         self.crosshairImagePositionChanged.emit()
 
     def apply_slice_index(self, index):

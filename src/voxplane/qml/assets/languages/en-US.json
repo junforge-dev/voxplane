@@ -1995,6 +1995,7 @@
         "tags.count": "{count} / {total} tags",
         "tags.readError": "Read failed{detail}",
         "viewport.error": "Display update failed; keeping previous frame: {detail}",
+        "viewport.mipReduced": "Downsampled MIP. Check source slices.",
         "viewport.mprReduced": "Downsampled MPR. Check source slices.",
         "viewport.warning": "PET notice: {detail}",
         "fusion.seriesCount": "{date}  ·  {count} images",

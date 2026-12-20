@@ -1891,6 +1891,7 @@
         "tags.count": "{count} / {total} tags",
         "tags.readError": "A leitura falhou{detail}",
         "viewport.error": "Falha na atualização da exibição; mantendo o quadro anterior: {detail}",
+        "viewport.mipReduced": "MIP com resolução reduzida. Confira os cortes originais.",
         "viewport.mprReduced": "MPR com resolução reduzida. Confira os cortes originais.",
         "viewport.warning": "Aviso do PET: {detail}",
         "fusion.seriesCount": "{date}  ·  {count} imagens",

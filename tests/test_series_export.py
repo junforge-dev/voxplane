@@ -253,6 +253,52 @@ def test_burned_in_late_instance_blocks_anonymous_export(tmp_path, format):
     assert not root.exists()
 
 
+def test_untrusted_error_text_never_becomes_anonymous_export_feedback(tmp_path, monkeypatch):
+    from voxplane.i18n import message
+
+    path = tmp_path / "source.dcm"
+    make_dicom(path)
+
+    def bad_header(*args, **kwargs):
+        raise ValueError(str(message("text.0141")) + " PRIVATE SOURCE")
+
+    monkeypatch.setattr(pydicom, "dcmread", bad_header)
+    with pytest.raises(ExportError) as error:
+        export_series(ExportRequest((path,), tmp_path / "out"))
+    assert "PRIVATE SOURCE" not in str(error.value)
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("entry", ["dicom", "png", "tab"])
+@pytest.mark.parametrize("implicit", [False, True])
+def test_late_embedded_overlay_without_allocated_bits_blocks_entire_export(tmp_path, entry, implicit):
+    from pydicom.uid import ImplicitVRLittleEndian
+    from voxplane.core.dicom_scanner import DicomFolderScanner
+    from voxplane.ui.controller.export_controller import copy_dicom_series
+
+    series = make_series(tmp_path, 2)
+    paths = tuple(i.path for i in series.instances)
+    ds = pydicom.dcmread(paths[-1])
+    if implicit:
+        ds.file_meta.TransferSyntaxUID = ImplicitVRLittleEndian
+    ds.add_new((0x601E, 0x0102), "US", 15)
+    raw = np.frombuffer(ds.PixelData, dtype="<u2").copy()
+    raw[:64] |= np.unpackbits(np.frombuffer(b"TESTONLY", dtype=np.uint8)).astype("<u2") << 15
+    ds.PixelData = raw.tobytes()
+    ds.save_as(paths[-1], enforce_file_format=True)
+    sources = [p.read_bytes() for p in paths]
+    root = tmp_path / "out"
+    root.mkdir()
+    series, = next(DicomFolderScanner().scan_files(paths, folder=tmp_path, can_publish=lambda: False)).series
+    with pytest.raises(ValueError, match="叠加层"):
+        if entry == "tab":
+            copy_dicom_series([series], root, anonymous=True)
+        else:
+            export_series(ExportRequest(paths, root, entry))
+    assert not list(root.iterdir())
+    assert sources == [p.read_bytes() for p in paths]
+
+
 def test_cancel_and_decode_failure_remove_partial_outputs(tmp_path, monkeypatch):
     series = make_series(tmp_path, 2)
     request = ExportRequest(tuple(i.path for i in series.instances), tmp_path / "out", "png")
@@ -322,6 +368,7 @@ def test_background_export_locks_anonymous_and_snapshots_selected_series(qt_app,
         wait_until(lambda: not controller.busy)
         assert controller.anonymousLocked
         output = Path(controller.outputDirectory)
+        assert not controller.isError
         assert len(list(output.glob("*.dcm"))) == 2
         assert all(pydicom.dcmread(p).PatientIdentityRemoved == "YES" for p in output.iterdir())
         controller.closeDialog()
@@ -346,7 +393,11 @@ def test_changed_source_is_refused_after_dialog_confirmation(qt_app, tmp_path):
         controller.startExport("dicom", False)
         wait_until(lambda: not controller.busy)
         assert "重新导入" in controller.message and "DIFFERENT" not in controller.message
+        assert controller.isError
         assert not controller.outputDirectory and not destination.exists()
+        controller.closeDialog()
+        controller.openSeries(series.series_instance_uid, False)
+        assert not controller.isError and not controller.message
     finally:
         controller.shutdown()
 

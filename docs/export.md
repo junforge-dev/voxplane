@@ -74,6 +74,8 @@ DICOM 导出不需要解压像素。
 像素清理在 DICOM 中属于独立的 [Clean Pixel Data Option](https://dicom.nema.org/medical/dicom/current/output/chtml/part15/sect_E.3.html)。
 本功能不声明实现该选项。若任一实例声明 `BurnedInAnnotation=YES`、
 `RecognizableVisualFeatures=YES` 或含嵌入像素的旧式叠加层，匿名导出整次拒绝，要求先处理像素。
+对于[叠加层](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.9.2.html)，即便位数标记缺失，也会单独检查位位置。
+位位置非零、位数不是 1、这些标记损坏，或声明了叠加层的行列、类型、原点或位布局却缺少同组的独立数据时，都会停止匿名导出。正常的独立叠加层会随标签一起移除。
 这些标签缺失或值为 NO 并不能证明像素无身份信息，用户应核对影像内容。
 
 ## 验证

@@ -108,6 +108,7 @@ class SeriesExportController(QObject):
             workspace.activeTabChanged.connect(self.sourceChanged)
         self._done = self._total = 0
         self._message = self._output = ""
+        self._error = False
         self._progress.connect(self._on_progress)
         self._completed.connect(self._on_completed)
 
@@ -155,6 +156,7 @@ class SeriesExportController(QObject):
         self._scope = scope
         self._sources = self._selections[scope]
         self._output = self._message = ""
+        self._error = False
         self._done = self._total = 0
         self.selectionChanged.emit()
         self.changed.emit()
@@ -286,6 +288,10 @@ class SeriesExportController(QObject):
     def busy(self):
         return self._busy
 
+    @Property(bool, notify=changed)
+    def isError(self):
+        return self._error
+
     @_TextProperty(str, notify=_i18n_message, notify_name='_i18n_message', source_notify='changed')
     def message(self):
         return self._message
@@ -339,6 +345,7 @@ class SeriesExportController(QObject):
         self._sources = self._selections.get(self._scope, ())
         self._locked = anonymous_locked
         self._message = "" if self._selections["series"] else _msg('text.0140')
+        self._error = not self._selections["series"]
         self._output = ""
         self._done = self._total = 0
         self._open = True
@@ -362,12 +369,15 @@ class SeriesExportController(QObject):
         if (file_format not in ("png", "dicom") or not self._sources
                 or (self._scope == "frame" and "clip" in self._selections and file_format != "png")):
             self._message = _msg('text.0443')
+            self._error = True
+            self._output = ""
             self.changed.emit()
             return
         request = ExportRequest.from_sources(self._sources, Path(self._settings.exportDirectory), file_format,
                                              self._locked or anonymous)
         self._cancel = Event()
         self._busy = True
+        self._error = False
         self._output = ""
         self._message = _msg('text.0444')
         self._done = self._total = 0
@@ -396,6 +406,7 @@ class SeriesExportController(QObject):
         if self._closing:
             return
         self._output = str(result.directory) if result else ""
+        self._error = result is None and getattr(error, "key", "") != "text.0441"
         self._message = (_msg("export.written", format=result.format.upper(), files=result.file_count,
                               frames=result.frame_count) if result else error)
         self.changed.emit()
@@ -404,6 +415,7 @@ class SeriesExportController(QObject):
     def openOutputDirectory(self):
         if self._output and not reveal_path(self._output):
             self._message = _msg('text.0448')
+            self._error = True
             self.changed.emit()
 
     def shutdown(self):

@@ -527,7 +527,7 @@
         "text.0154": "PET SUV type is inconsistent within the volume",
         "text.0155": "Anonymous export stopped: the images declare burned-in text. Remove identity information from the pixels first",
         "text.0156": "Anonymous export stopped: the images declare recognizable features. Address identifying pixel content first",
-        "text.0157": "Anonymous export stopped: the images contain embedded overlays. Remove them first",
+        "text.0157": "Anonymous export stopped. Check for and remove any overlays embedded in the image pixels first.",
         "text.0158": "Anonymous export currently supports standard DICOM images only, not private objects, structured reports, or encapsulated documents",
         "text.0159": "Patient",
         "text.0160": "Series",

@@ -16,6 +16,52 @@ from voxplane.ui.volume_texture import resize_grid, texture_shape
 from voxplane.ui.pet_volume_render_backend import PetVolumeRenderBackend
 
 
+@pytest.mark.parametrize("padding", ["ct", "pet"])
+def test_standalone_reuses_kernel_padding_mask_without_an_extra_volume_scan(volume, monkeypatch, padding):
+    import isotome_core.volume_render_data as data
+    from voxplane.ui.volume_render_backend import _prepare_texture
+
+    arrays = []
+    original = data._finite_mask
+
+    def record(pixels):
+        arrays.append(original(pixels))
+        return arrays[-1]
+
+    monkeypatch.setattr(data, "_finite_mask", record)
+    source = volume.modality_pixels.astype(np.float32, copy=True)
+    source[1, 0, 0] = np.nan
+    target = replace(volume, modality_pixels=source)
+    result = _prepare_texture(target, padding, None)
+    assert len(arrays) == 1 and result.validity is arrays[0]
+    assert result.mask_pixels[1, 0, 0] == 0 and result.mask_pixels[0, 0, 0] == 255
+    assert np.isnan(source[1, 0, 0])
+    for bad in (np.inf, -np.inf):
+        source[1, 0, 0] = bad
+        with pytest.raises(ValueError):
+            _prepare_texture(target, padding, None)
+
+
+def test_finite_native_texture_folds_validity_into_range_without_bypassing_geometry(volume, monkeypatch):
+    import isotome_core.volume_render_data as data
+    from voxplane.ui.volume_render_backend import _prepare_texture
+
+    def unexpected(source):
+        pytest.fail("A native finite texture does not need a separate validity pass")
+
+    monkeypatch.setattr(data, "_finite_mask", unexpected)
+    pixels = volume.modality_pixels.astype(np.float32, copy=True)
+    pixels.flat[-1] = 4217
+    target = replace(volume, modality_pixels=pixels)
+    texture = _prepare_texture(target, "ct", limit=2048)
+    assert texture.pixels is pixels and texture.finite_range == (float(pixels.min()), 4217.)
+    assert texture.validity is None and texture.mask_pixels is None
+    with pytest.raises(ValueError):
+        _prepare_texture(replace(target, modality_pixels=pixels[:-1]), "ct", limit=None)
+    with pytest.raises(ValueError):
+        _prepare_texture(replace(target, geometry=replace(target.geometry, row_spacing=0.)), "ct", limit=None)
+
+
 def new_backend(controller=None):
     window = vtkGenericOpenGLRenderWindow()
     interactor = vtkGenericRenderWindowInteractor()
@@ -111,6 +157,37 @@ def test_physical_corners_crop_mask_and_transition_back_to_original(volume):
         b.set_volume(volume)
         assert b._image.GetDimensions() == (5, 4, 3) and b._pixels is volume.modality_pixels
         assert b.preparation_key(volume) == native
+    finally:
+        b.dispose()
+
+
+@pytest.mark.parametrize("padded", [True, False])
+def test_vtk_keeps_one_source_mask_and_crops_noncontiguous_255_values(volume, padded):
+    import weakref
+    from voxplane.ui.volume_render_backend import _prepare_texture
+
+    pixels = volume.modality_pixels.copy()
+    if padded:
+        pixels[:, 0, 0] = np.nan
+    source = replace(volume, modality_pixels=pixels)
+    prepared = _prepare_texture(source, 'ct', None)
+    transient = weakref.ref(prepared.validity) if padded else None
+    b = new_backend()
+    try:
+        b.set_volume(source, prepared)
+        del prepared
+        crop = np.full_like(pixels, 255, dtype=np.uint8)[:, :, ::-1]
+        crop[:, 1, 1] = 0
+        b.apply_mask(crop)
+        values = vtk_to_numpy(b.mapper.GetMaskInput().GetPointData().GetScalars())
+        np.testing.assert_array_equal(values, ((crop != 0) & np.isfinite(pixels)).ravel() * 255)
+        assert crop[0, 0, 0] == 255
+        b.apply_mask(None)
+        if padded:
+            np.testing.assert_array_equal(b._mask_pixels, np.isfinite(pixels) * 255)
+            assert transient() is None
+        else:
+            assert b.mapper.GetMaskInput() is None
     finally:
         b.dispose()
 

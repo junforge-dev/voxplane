@@ -113,6 +113,8 @@ def profile_sources(*, presentation=False, timeline=None):
             hooks.extend([
                 (dicom_render_worker.DicomRenderWorker, "_handle_stack_request", "render_stack"),
                 (dicom_render_worker, "pixel_fingerprint", "fingerprint"),
+                (dicom_loader.DicomLoader, "rescale_pixels", "rescale"),
+                (dicom_render_worker, "map_display", "map"),
                 (Image2DViewportController, "_refresh_scalar_display", "refresh_scalar"),
                 (DicomImageProvider, "set_scalar", "set_scalar"),
                 (DicomImageProvider, "set_array", "set_array"),

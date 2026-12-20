@@ -2,10 +2,10 @@
 import argparse
 import json
 import platform
-import subprocess
 import traceback
 from pathlib import Path
 from .cases import CASES, generate
+from .provenance import revision
 from .verify import verify_case
 
 
@@ -23,7 +23,7 @@ def main():
             (root/'voxplane-result.json').write_text(json.dumps(result,indent=2))
         results.append(result);print(case.name,result['status'],flush=True)
     report=dict(schema=1,python=platform.python_version(),
-        commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),cases=results)
+        commit=revision(),cases=results)
     (args.output/'voxplane-summary.json').write_text(json.dumps(report,indent=2))
     return int(any(r['status']=='failure' for r in results))
 

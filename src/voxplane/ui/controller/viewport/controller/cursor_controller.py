@@ -100,18 +100,21 @@ class CursorController(QObject):
             else "Value"
         )
 
-    @Slot(float, float)
+    @Slot(float, float, float)
     def updatePosition(
         self,
         column: float,
         row: float,
         value: float,
     ) -> None:
-        self._pointer_meta = PointerDisplayMeta(
+        sample = PointerDisplayMeta(
             pointer_x=column,
             pointer_y=row,
             pointer_value=value
         )
+        if sample == self._pointer_meta:
+            return
+        self._pointer_meta = sample
         self.cursorInfoChanged.emit()
 
     @Slot()

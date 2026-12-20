@@ -14,8 +14,9 @@ from voxplane.core.dicom_scanner import DicomFolderScanner
 from voxplane.core.dicom_loader import DicomLoader
 from voxplane.core.volume_manager import VolumeManager
 from voxplane.core.pixel_codecs import decode_pixels
+from .grid import corners
 from .verify import close
-from .pet_reference import suvbw_factor
+from .pet_reference import series_suvbw_factor, uniform_pet_reference
 
 
 def element(ds,frame,sequence,keyword,default=None):
@@ -37,6 +38,28 @@ def reference(ds,frame,raw):
     ori=element(ds,frame,'PlaneOrientationSequence','ImageOrientationPatient')
     spacing=element(ds,frame,'PixelMeasuresSequence','PixelSpacing')
     return values,pos,ori,spacing
+
+
+def frame_planes(instances, references):
+    """Reader row, column and origin in LPS for each displayed source frame."""
+    planes = []
+    for instance, (pos, ori, spacing) in zip(instances, references, strict=True):
+        step = instance.pixel_spacing
+        origin = instance.image_position_patient
+        direction = instance.image_orientation_patient
+        if any(v is None for v in (step, origin, direction, pos, ori, spacing)):
+            return {}
+        u, v = np.asarray(direction, float).reshape(2, 3)
+        plane = np.column_stack([v * step.row, u * step.column, origin])
+        a, b = np.asarray(ori, float).reshape(2, 3)
+        expected = np.column_stack([b * float(spacing[0]), a * float(spacing[1]), pos])
+        if not np.isfinite(plane).all() or min(step.row, step.column) <= 0:
+            return {}
+        close(plane, expected, atol=.001, rtol=0)
+        points = corners((instance.rows, instance.columns))
+        close(plane @ points, expected @ points, atol=.001, rtol=0)
+        planes.append(plane)
+    return dict(frame_planes=np.stack(planes))
 
 
 def verify(config,root):
@@ -76,6 +99,8 @@ def verify(config,root):
     loader=DicomLoader();cache={};seen=set()
     for n,series in enumerate(scanned.series):
         data=[];positions=[];maximum=0.;gerror=0.;stored_checked=0;unit=None
+        decoded = []
+        native_suv = []
         for instance in series.instances:
             key=(str(instance.path),instance.frame_index)
             assert key not in seen;seen.add(key)
@@ -87,8 +112,12 @@ def verify(config,root):
             expected,pos,ori,spacing=reference(ds,f,raw)
             meta,pixels=loader.read_frame(instance.path,f)
             maximum=max(maximum,close(pixels,expected))
-            display=loader.load_dataset(meta,None,False,modality_pixels=pixels)
+            decoded.append(pixels)
+            display=loader.load_dataset(meta,None,False,modality_pixels=pixels,
+                                        pet_series_start=series.pet_series_start)
             unit=display.pixel_value_meta.unit
+            if series.modality == 'PT' and unit == 'SUVbw':
+                native_suv.append(display.modality_pixel)
             data.append(expected);positions.append((pos,ori,spacing))
         entry=dict(index=n,frames=len(data),stored_voxels_checked=stored_checked,
             intensity_max_error=maximum,unit=unit)
@@ -97,32 +126,43 @@ def verify(config,root):
             entry.update(volume='unsupported',reason=str(error))
             # Keep decoded frames for Slicer comparison even without a regular volume.
             dest=root/f'group-{n}';dest.mkdir(exist_ok=True)
-            extra={}
-            if len(data)==1 and all(x is not None for x in positions[0]):
-                pos,ori,spacing=positions[0];u,v=np.array(ori,float).reshape(2,3)
-                matrix=np.eye(4);matrix[:3,:3]=np.column_stack([np.cross(u,v),v*float(spacing[0]),u*float(spacing[1])]);matrix[:3,3]=pos
-                extra=dict(plane_affine=matrix)
-            np.savez_compressed(dest/'voxplane.npz',pixels=np.stack(data),source_pixels=np.stack(data),**extra)
+            extra = frame_planes(series.instances, positions)
+            frames = np.stack(decoded)
+            np.savez_compressed(dest/'voxplane.npz',pixels=frames,source_pixels=frames,**extra)
         else:
             expected=np.stack(data)
+            extra = {}
+            if series.modality == "PT":
+                planes = frame_planes(series.instances, positions)["frame_planes"]
+                expected, origins, order, deviation = uniform_pet_reference(expected, planes)
+                positions = [(pos, *positions[i][1:]) for pos, i in zip(origins, order, strict=True)]
+                entry["source_grid_deviation_mm"] = deviation
+                if deviation > 1e-8:
+                    entry["source_grid_interpolation"] = "linear"
+                    extra.update(frame_planes=planes[order], frame_pixels=np.stack(decoded)[order])
             # PET display may be SUVbw; compare original BQML through source_pixels.
             source=volume.source_pixels if volume.source_pixels is not None else volume.modality_pixels
-            close(source,expected)
+            entry['volume_source_max_error']=close(source,expected)
             if series.modality=='PT' and volume.pixel_value_meta.unit=='SUVbw':
-                factor=suvbw_factor(cache[series.instances[0].path][0])
+                factor=series_suvbw_factor(cache[i.path][0] for i in series.instances)
+                assert len(native_suv) == len(data), "Missing native SUVbw plane"
+                entry['native_suvbw_max_error'] = max(
+                    close(shown, source_frame * factor)
+                    for shown, source_frame in zip(native_suv, data, strict=True))
                 entry['suvbw_factor']=factor
                 entry['suvbw_max_error']=close(volume.modality_pixels,expected*factor)
                 entry['suvbw_slicer']='not_verified: scalar DICOM importer retains source activity'
             for z,(pos,ori,spacing) in enumerate(positions):
                 u,v=np.asarray(ori,float).reshape(2,3);p=np.asarray(pos,float)
-                for y,x in [(0,0),(expected.shape[1]-1,expected.shape[2]-1),(expected.shape[1]//3,expected.shape[2]//3)]:
+                for y,x in [(0,0),(0,expected.shape[2]-1),(expected.shape[1]-1,0),
+                            (expected.shape[1]-1,expected.shape[2]-1),(expected.shape[1]//3,expected.shape[2]//3)]:
                     actual=(volume.geometry.voxel_to_patient@[z,y,x,1])[:3]
                     truth=p+u*x*float(spacing[1])+v*y*float(spacing[0])
                     gerror=max(gerror,close(actual,truth,atol=.001,rtol=0))
             entry.update(volume='pass',geometry_max_error_mm=gerror)
             dest=root/f'group-{n}';dest.mkdir(exist_ok=True)
-            np.savez_compressed(dest/'voxplane.npz',pixels=volume.modality_pixels,source_pixels=expected,
-                affine=volume.geometry.voxel_to_patient)
+            np.savez_compressed(dest/'voxplane.npz',pixels=volume.modality_pixels,source_pixels=source,
+                affine=volume.geometry.voxel_to_patient,**extra)
         (dest/'sources.json').write_text(json.dumps([dict(path=str(i.path),frame=i.frame_index) for i in series.instances]))
         result['groups'].append(entry)
     (root/'voxplane-result.json').write_text(json.dumps(result,indent=2))

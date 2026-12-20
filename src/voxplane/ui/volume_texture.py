@@ -86,7 +86,8 @@ def _fit_grid(prepared, limit, fusion_source):
     pixels = resize_grid(prepared.pixels, shape)
     if prepared.validity is not None:
         valid = resize_grid(prepared.validity, shape)
-        return replace(prepared, pixels=pixels, validity=valid, mask_pixels=valid.astype(np.uint8)*255)
+        mask = np.multiply(valid, np.uint8(255), dtype=np.uint8, order="C")
+        return replace(prepared, pixels=pixels, validity=valid, mask_pixels=mask)
     if fusion_source is not None and prepared.pixels is not fusion_source:
         # The fusion mapper uses the layer's padding value instead of a mask.
         # Do not interpolate that sentinel into an otherwise valid intensity.

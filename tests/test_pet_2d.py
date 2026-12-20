@@ -949,3 +949,34 @@ def test_pet_qml_uses_pet_specific_corner_information(qt_app, tmp_path) -> None:
     finally:
         view.hide()
         delete(view)
+
+
+@pytest.mark.parametrize("issue", ["multiple_injections", "partial_time", "out_of_range_offset"])
+def test_pet_activity_mapping_does_not_bypass_uncertain_dose(issue):
+    ds = _pet_dataset()
+    item = ds.RadiopharmaceuticalInformationSequence[0]
+    if issue == "multiple_injections":
+        ds.RadiopharmaceuticalInformationSequence.append(Dataset())
+    elif issue == "partial_time":
+        item.RadiopharmaceuticalStartDateTime = "20240101"
+    elif issue == "out_of_range_offset":
+        ds.TimezoneOffsetFromUTC = "+1430"
+    unit, mapping = Dataset(), Dataset()
+    unit.CodeValue, unit.CodingSchemeDesignator = "Bq/ml", "UCUM"
+    mapping.RealWorldValueSlope, mapping.RealWorldValueIntercept = 1., 0.
+    mapping.RealWorldValueFirstValueMapped, mapping.RealWorldValueLastValueMapped = 0, 65535
+    mapping.MeasurementUnitsCodeSequence = [unit]
+    ds.RealWorldValueMappingSequence = [mapping]
+    result = DicomLoader().load_dataset(ds, None, False, preferred_unit="suvbw")
+    meta = result.pixel_value_meta
+    assert not any(o.available and o.unit_id == "suvbw" for o in meta.unit_options)
+    assert meta.unit == "Bq/ml"
+    assert meta.warning
+    np.testing.assert_array_equal(result.modality_pixel, [[0, 1000], [2000, 3000]])
+
+    # An explicit SUVbw is still meaningful independent of dose inference.
+    unit.CodeValue = "g/ml{SUVbw}"
+    mapping.RealWorldValueSlope = .001
+    mapped = DicomLoader().load_dataset(ds, None, False, preferred_unit="suvbw")
+    assert mapped.pixel_value_meta.unit == "SUVbw"
+    np.testing.assert_allclose(mapped.modality_pixel, [[0, 1], [2, 3]])

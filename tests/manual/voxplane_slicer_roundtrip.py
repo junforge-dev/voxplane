@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
-from PySide6.QtCore import QPointF, QUrl
+from PySide6.QtCore import QPointF, Qt, QUrl
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -25,6 +25,7 @@ from voxplane.core.dicom_scanner import DicomFolderScanner
 from voxplane.ui.app_controller import AppController
 from voxplane.ui.dicom_image_provider import DicomImageProvider
 from voxplane.ui.svg_icon_provider import SvgIconProvider
+from voxplane.ui.window_geometry import requested_test_screen
 
 manifest_path, root = map(Path, sys.argv[1:3])
 manifest = json.loads(manifest_path.read_text())
@@ -32,6 +33,8 @@ external = json.loads((root / "slicer-edit.json").read_text())
 paths = list(map(Path, manifest["source_paths"]))
 snapshot = list(DicomFolderScanner().scan_files(paths, folder=paths[0].parent))[-1]
 series = max(snapshot.series, key=lambda s: len(s.instances))
+if sys.platform == "darwin":
+    QApplication.setAttribute(Qt.AA_PluginApplication)
 qt = QApplication.instance() or QApplication([])
 install_default_language(qt)
 provider = DicomImageProvider()
@@ -47,6 +50,12 @@ engine.addImageProvider("dicom", provider)
 engine.rootContext().setContextProperty("appController", app)
 warnings = []
 engine.warnings.connect(lambda errors: warnings.extend(e.toString() for e in errors))
+target = requested_test_screen() or qt.primaryScreen()
+area = target.availableGeometry()
+w, h = min(1400, area.width()), min(900, area.height() - 40)
+engine.setInitialProperties(
+    dict(x=area.center().x() - w // 2, y=area.center().y() - h // 2, width=w, height=h)
+)
 engine.load(QUrl.fromLocalFile(str(ROOT / "src/voxplane/qml/Main.qml")))
 window = engine.rootObjects()[0]
 
@@ -87,13 +96,11 @@ try:
         ),
         timeout=120000,
     )
-    window.resize(1400, 900)
+    window.resize(w, h)
     window.show()
-    window.requestActivate()
     QTest.qWait(600)
-    window.raise_()
-    window.requestActivate()
-    QTest.qWaitForWindowActive(window, 3000)
+    assert qt.screenAt(window.frameGeometry().center()) == target
+    print("TEST-SCREEN", target.name(), area, window.frameGeometry(), flush=True)
     # Direct QTest events still target this native window when another desktop
     # application holds focus; choose_tool verifies the actual resulting panel.
     choose_tool("import")

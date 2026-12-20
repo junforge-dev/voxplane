@@ -61,8 +61,89 @@ def exchange(root):
     return results
 
 
+def probe_planes(root, node):
+    """Sample the scalar reader output at the LPS locations of the rendered MPR pixels."""
+    matrix = vtk.vtkMatrix4x4()
+    node.GetRASToIJKMatrix(matrix)
+    image = node.GetImageData()
+    upper = np.asarray(image.GetDimensions()) - 1
+    # Preserve fractional coordinates and intensities independently of the source
+    # scalar type. vtkImageInterpolator rounds fractional IJK on sharp edges.
+    cast = vtk.vtkImageCast()
+    cast.SetInputData(image)
+    cast.SetOutputScalarTypeToDouble()
+    probe = vtk.vtkProbeFilter()
+    probe.SetSourceConnection(cast.GetOutputPort())
+    samples = {}
+    for path in sorted(root.glob("group-*/plane-samples.npz")):
+        with np.load(path) as planes:
+            for key in planes:
+                if not key.endswith("_points"):
+                    continue
+                points = planes[key]
+                values = np.full(len(points), np.nan)
+                indices = []
+                locations = vtk.vtkPoints()
+                locations.SetDataTypeToDouble()
+                for i, (left, posterior, superior) in enumerate(points):
+                    ijk = np.array(matrix.MultiplyPoint((-left, -posterior, superior, 1.))[:3])
+                    # Test voxel-centre support before VTK's border clamping.
+                    if np.all(ijk >= -1e-6) and np.all(ijk <= upper + 1e-6):
+                        xyz = [0., 0., 0.]
+                        image.TransformContinuousIndexToPhysicalPoint(np.clip(ijk, 0, upper), xyz)
+                        locations.InsertNextPoint(xyz)
+                        indices.append(i)
+                sample_key = f"{path.parent.name}_{key.removesuffix('_points')}_values"
+                samples[sample_key] = values
+                if not indices:
+                    # A reader that combines phases can return a disjoint grid.
+                    # Leave the samples missing; a matching volume must cover them.
+                    continue
+                data = vtk.vtkPolyData()
+                data.SetPoints(locations)
+                probe.SetInputData(data)
+                probe.Update()
+                output = probe.GetOutput().GetPointData()
+                assert output.GetArray("vtkValidPointMask").GetRange()[0] == 1
+                for n, i in enumerate(indices):
+                    values[i] = output.GetScalars().GetTuple1(n)
+    return samples
+
+
+def world_geometry(transform, matrix, shape):
+    """Apply the actual MRML transform to every center, keeping compact plane evidence."""
+    from vtk.util.numpy_support import numpy_to_vtk, vtk_to_numpy
+
+    to_world = vtk.vtkGeneralTransform()
+    slicer.vtkMRMLTransformNode.GetTransformBetweenNodes(transform, None, to_world)
+    nz, ny, nx = shape
+    if min(ny, nx) < 2:
+        return {}
+    y, x = np.mgrid[:ny, :nx]
+    offsets = y[..., None] * matrix[:3, 1] + x[..., None] * matrix[:3, 2]
+    flip = np.array([-1., -1., 1.])
+    planes, residual = [], 0.
+    for z in range(nz):
+        ras = (matrix[:3, 3] + z * matrix[:3, 0] + offsets) * flip
+        source, target = vtk.vtkPoints(), vtk.vtkPoints()
+        source.SetData(numpy_to_vtk(np.ascontiguousarray(ras.reshape(-1, 3)), deep=True))
+        target.SetDataTypeToDouble()
+        to_world.TransformPoints(source, target)
+        centers = vtk_to_numpy(target.GetData()).reshape(ny, nx, 3) * flip
+        assert np.isfinite(centers).all()
+        origin = centers[0, 0]
+        dy = (centers[-1, 0] - origin) / (ny - 1)
+        dx = (centers[0, -1] - origin) / (nx - 1)
+        fit = origin + y[..., None] * dy + x[..., None] * dx
+        residual = max(residual, float(np.max(np.abs(centers - fit))))
+        planes.append(np.column_stack([dy, dx, origin]))
+    return dict(world_planes=np.stack(planes), world_residual_mm=residual,
+                world_samples=nz * ny * nx)
+
+
 def collect(root):
-    result=dict(case=root.name,slicer=slicer.app.applicationVersion,dicom=[],exchange=[])
+    result=dict(case=root.name,slicer=slicer.app.applicationVersion,dicom=[],exchange=[],
+                probe_mpr="vtkProbeFilter" if any(root.glob("group-*/plane-samples.npz")) else None)
     manifest=json.loads((root/'case.json').read_text())
     # Case directory contains original DICOM only; outputs have non-DICOM suffixes.
     with DICOMUtils.TemporaryDICOMDatabase(str(root/'slicer-db')):
@@ -94,7 +175,10 @@ def collect(root):
                         transform=transform.GetClassName() if transform else None,
                         affine_lps=matrix.tolist(),range=[float(np.nanmin(values)),float(np.nanmax(values))])
                     number=len(result['dicom'])
-                    np.savez_compressed(root/f'slicer-dicom-{number}.npz',pixels=values,affine=matrix)
+                    probes = probe_planes(root, node) if result["probe_mpr"] and not transform else {}
+                    if transform and values.ndim == 3 and manifest.get("expected_volume", True):
+                        probes.update(world_geometry(transform, matrix, values.shape))
+                    np.savez_compressed(root/f'slicer-dicom-{number}.npz',pixels=values,affine=matrix,**probes)
                     if transform: slicer.util.saveNode(transform,str(root/f'slicer-transform-{number}.h5'))
                     # Independent physical length using Slicer Markups logic.
                     line=slicer.mrmlScene.AddNewNodeByClass('vtkMRMLMarkupsLineNode')

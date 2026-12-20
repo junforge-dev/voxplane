@@ -61,7 +61,9 @@ def test_corner_menu_switches_real_planes_without_losing_stack_edits(sidebar_sce
         position = find(window, 'twoDModePosition').property('text')
         assert position == view.overlayInfo['viewPosition'].split(', ', 1)[1].replace('mm', ' mm')
         corner = find(window, 'overlay-topLeft').property('text')
-        assert 'Slice:' in corner and view.overlayInfo['manufacturer'] in corner
+        assert 'Slice:' in corner and view.overlayInfo['seriesDescription'] in corner
+        assert view.overlayInfo['manufacturer'] == '--'
+        assert '--' not in corner
     choose(window, 0, 'stack')
     assert tab.activeViewport is stack and stack.sliceIndex == 1 and stack.zoom == 1.5
     assert mid in stack._measure_controller._measurements

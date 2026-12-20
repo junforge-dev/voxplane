@@ -2,22 +2,28 @@
 import argparse
 from collections import Counter
 from datetime import datetime, timezone
-import hashlib
 from importlib.metadata import version
 import json
 from pathlib import Path
 from voxplane import __version__
-import subprocess
+
+if __package__:
+    from .provenance import revision, working_tree_hashes
+else:  # Also support invoking this report directly from the project root.
+    from provenance import revision, working_tree_hashes
 
 
 def report(root):
     cases=[]
+    versions = set()
     for category in ('synthetic','real','codecs'):
         folder=root/category
         comparison=folder/'comparison.json'
         comparisons={r['case']:r for r in json.loads(comparison.read_text())} if comparison.exists() else {}
         for p in sorted(folder.glob('*/voxplane-result.json')):
             r=json.loads(p.read_text());c=comparisons.get(p.parent.name,{})
+            if c.get("slicer_version"):
+                versions.add(c["slicer_version"])
             groups=r.get('volumes',r.get('groups',[]))
             groups=groups if isinstance(groups,list) else []
             item=dict(category=category,case=p.parent.name,product_status=r['status'],
@@ -28,20 +34,30 @@ def report(root):
                       slicer_image_status=c.get('image_status','blocked'),
                       slicer_exchange_status=c.get('exchange_status','not_verified'),
                       slicer_roundtrip_groups=sum(x.get('status')=='pass' for x in c.get('exchange',[])))
-            if 'reason' in r:item['reason']=r['reason']
-            item['volume_limits']=[dict(group=g['index'],reason=g['reason']) for g in groups if g.get('volume')=='unsupported']
+            if 'reason' in r:
+                item['reason'] = ('Incomplete or irregular geometry' if r['status'] == 'expected_unsupported'
+                                  else 'See the local product audit for details')
+            item['volume_limits']=[dict(group=g['index'],reason='Unsupported volume')
+                                   for g in groups if g.get('volume')=='unsupported']
             if category=='synthetic':
                 item['planes_checked']=sum(len(g['planes']) for g in groups)
                 item['mpr_max_error']=max((plane['max_error'] for g in groups for plane in g['planes']),default=0.)
-                item['source_frames_checked']=r['source_frames_checked']
+                item['source_frames_checked']=r.get('source_frames_checked', 0)
             else:
                 item['source_frames_checked']=sum(g['frames'] for g in groups)
                 item['stored_voxels_checked']=sum(g['stored_voxels_checked'] for g in groups)
-            item['slicer_details']=[{k:v for k,v in d.items() if k in ('status','reason','geometry_scope','geometry_max_error_mm','intensity_max_error','stored_frame_values_equal','suv_slicer')} for d in c.get('comparisons',[])]
-            # Never copy Slicer traceback paths or source metadata into repository reports.
-            for detail in item['slicer_details']:
-                if detail['status']=='blocked' and ('Traceback' in detail.get('reason','') or len(detail.get('reason',''))>300):
-                    detail['reason']='Slicer DICOM plugin could not load this object; details retained locally'
+                for key in ('source_grid_deviation_mm', 'native_suvbw_max_error',
+                            'suvbw_max_error', 'volume_source_max_error'):
+                    observed = [g[key] for g in groups if key in g]
+                    if observed:
+                        item[key] = max(observed)
+            # Even a short exception message can contain a source path.
+            fields = {'status', 'geometry_scope', 'geometry_max_error_mm', 'intensity_max_error',
+                      'stored_frame_values_equal', 'suv_slicer', 'valid_voxels', 'padding_voxels',
+                      'verified_voxels', 'verified_phases', 'mpr_status', 'mpr_planes', 'mpr_valid',
+                      'mpr_max_error', 'source_grid_deviation_mm', 'resampled_max_error'}
+            item['slicer_details']=[{k:v for k,v in d.items() if k in fields}
+                                    for d in c.get('comparisons',[])]
             cases.append(item)
     tests=json.loads((root/'acceptance/results.json').read_text())
     full_path=root/'full-regression/results.json'
@@ -64,28 +80,24 @@ def report(root):
     native_path=root/'native/acceptance-summary.json'
     native=json.loads(native_path.read_text()) if native_path.exists() else dict(
         status='blocked',reason='No native UI acceptance record available')
-    changed=subprocess.check_output(['git','ls-files','-m','-o','--exclude-standard'],text=True).splitlines()
-    hashes={p:hashlib.sha256(Path(p).read_bytes()).hexdigest()
-            for p in sorted(changed) if p.startswith(('src/','tests/')) and Path(p).is_file()}
+    baseline = revision()
     return dict(schema=1,created=datetime.now(timezone.utc).isoformat(),
-        baseline=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),
-        working_tree_sha256=hashes,
-        software=dict(VoxPlane=__version__,**{p:version(p) for p in ['numpy','pydicom','PySide6','vtk']}),slicer='5.12.4',
+        baseline=baseline, working_tree_sha256=working_tree_hashes(baseline),
+        software=dict(VoxPlane=__version__,**{p:version(p) for p in ['numpy','pydicom','PySide6','vtk']}),
+        slicer=next(iter(versions)) if len(versions) == 1 else None,
+        slicer_versions=sorted(versions),
         tolerances=dict(geometry_mm=.001,intensity_atol=1e-4,intensity_rtol=1e-6,
-                        interpolation_atol=1e-4,interpolation_rtol=5e-6,statistics_rtol=1e-5),
+                        interpolation_atol=1e-4,interpolation_rtol=5e-6,
+                        slicer_probe_atol=1e-4,slicer_probe_rtol=2e-7,statistics_rtol=1e-5),
         cases=cases,counts=dict(product=dict(Counter(r['product_status'] for r in cases)),
                                slicer=dict(Counter(r['slicer_status'] for r in cases))),
         regression=tests['totals'],
         full_regression=full,
-        fixed_findings=[dict(id='uncalibrated-measurement',status='fixed',
-            reason='Missing or invalid grayscale PixelSpacing allowed the display fallback grid to become physical measurement calibration',
-            tests='tests/test_spatial_missing_calibration.py',before='3 failed',after='4 passed')],
         native_ui=native,
-        exclusions=['No claim of clinical validation','No Slicer SUV calculation comparison',
-                    'No direct Slicer arbitrary-plane/slab pixel comparison',
-                    'Native paired GUI coverage incomplete; coordinate interactions blocked by computer-use window lookup',
-                    'Same-series classic CT interleaved phases are not split; 3D is rejected',
-                    'No new format support, resampling, MTF/FWHM formula change, workspace schema change, or release'])
+        exclusions=['No claim of clinical validation',
+                    'Scalar reader comparisons do not establish SUV agreement',
+                    'MPR probes cover only the groups and points recorded in slicer_details',
+                    'Slab projections use independent analytical references'])
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('root',type=Path)

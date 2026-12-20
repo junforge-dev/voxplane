@@ -27,7 +27,7 @@ ColumnLayout {
     property point startPoint
     property point pointer
     property string error: ""
-    readonly property var samples: ({studyDate: "2026/10/29", viewPosition: "Axial · S: 12.0 mm", manufacturer: "Example", seriesDescription: "Chest", studyDescription: "CT Chest", modality: "CT", slice: "12 / 120", patientName: "Example", patientId: "DEMO-001", exposure: "120 kV · 100 mAs", sliceThickness: "1.0 mm", window: "WW: 400 · WL: 40", cursor: "X: 128 · Y: 128 · 35 HU", zoom: "100%", transform: "Rot: 0° · Flip: —", instanceNumber: "12", matrix: "512 × 512", spacing: "0.7 × 0.7 mm", seriesUid: "1.2.840…"})
+    readonly property var samples: ({studyDate: "2026/10/29", viewPosition: "Axial · S: 12.0 mm", manufacturer: "Example", seriesDescription: "Chest", studyDescription: "CT Chest", modality: "CT", slice: "12 / 120", patientName: "Example", patientId: "DEMO-001", exposure: "120 kV · 100 mAs", sliceThickness: "1.0 mm", window: "WW: 400 · WL: 40", cursor: "X: 128 · Y: 128 · 35 HU", zoom: "100%", transform: "Rot: 0° · Flip: —", instanceNumber: "12", matrix: "512 × 512", spacing: "Row × col: 0.625 × 0.875 mm", seriesUid: "1.2.840…"})
     function label(key) { return fields.find(item => item.key === key)?.label ?? key }
     function cancel() { dragging = false; sourceCorner = ""; sourceField = ""; targetCorner = ""; targetSlot = -1 }
     function updateTarget() {

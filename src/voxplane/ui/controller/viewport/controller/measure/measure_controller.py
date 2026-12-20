@@ -8,6 +8,7 @@ from dataclasses import asdict, replace
 
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
+from voxplane.application.measurement_values import format_length_mm
 from voxplane.core.geometry_2d import point_distance
 from voxplane.core.measurement_format import format_measurement
 from voxplane.ui.controller.settings_controller import resolve_settings
@@ -355,7 +356,7 @@ class MeasurementController(QObject):
             item["metricsReady"] = math.isfinite(measurement.length_mm) and measurement.length_mm > 1e-9
             item.update(type=measurement.kind.value, startColumn=measurement.points[0].column,
                         startRow=measurement.points[0].row, endColumn=measurement.points[-1].column,
-                        endRow=measurement.points[-1].row, label="" if measurement.kind == MeasurementKind.ARROW else f"{format_measurement(measurement.length_mm, self._decimal_places)} mm")
+                        endRow=measurement.points[-1].row, label="" if measurement.kind == MeasurementKind.ARROW else f"{format_length_mm(measurement.length_mm, self._decimal_places)} mm")
             if measurement.kind == MeasurementKind.CURVE:
                 from voxplane.core.curve_geometry import sample_curve
                 item["renderPoints"] = [{"column": p.column, "row": p.row} for p in sample_curve(measurement.points)]

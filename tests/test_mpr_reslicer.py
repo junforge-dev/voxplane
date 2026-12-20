@@ -715,3 +715,55 @@ def test_render_worker_returns_patient_space_mpr_result(
     assert result.mpr_view_grids is not None
     assert result.mpr_view_grids.coronal.rows == result.image.shape[0]
     assert result.mpr_view_grids.coronal.columns == result.image.shape[1]
+
+
+@pytest.mark.parametrize("plane, width", [(MprPlane.CORONAL, 11), (MprPlane.SAGITTAL, 9)])
+def test_worker_preserves_thin_planes_and_saved_grids(monkeypatch, plane, width):
+    from types import SimpleNamespace
+    from voxplane.core.workspace_state import decode, encode
+
+    volume = _volume(np.zeros((3600, 9, 11)), slice_spacing=.75)
+    volume.modality_pixels[1800, :, :] = 1000
+    catalog = SeriesCatalog()
+    manager = VolumeManager()
+    monkeypatch.setattr(catalog, "get_series", lambda uid: SimpleNamespace(modality="CT"))
+    monkeypatch.setattr(manager, "get_or_build", lambda series: volume)
+    worker = DicomRenderWorker(catalog, manager)
+    results = []
+    worker.render_finished.connect(results.append)
+
+    def render(grid=None):
+        worker.handleRenderRequest(MprRenderRequest(
+            request_id="long", viewport_id="test", series_uid=volume.series_uid, plane=plane,
+            window=None, inverted=False, mpr_frame=None, mpr_grid=grid))
+        return results.pop()
+
+    native = render()
+    assert native.image.shape == (3600, width)
+    assert native.plane_geometry.row_spacing == .75
+    np.testing.assert_array_equal(native.modality_pixel[:, 0], volume.modality_pixels[::-1, 0, 0])
+    from voxplane.core.mpr_sampling import reduced_sampling
+    assert not reduced_sampling(native.plane_geometry, volume)
+    grids = decode(encode(native.mpr_view_grids))
+    np.testing.assert_array_equal(render(grids.for_plane(plane)).modality_pixel, native.modality_pixel)
+    legacy = MprReslicer()
+    previous = legacy.reslice(volume, plane)
+    saved = render(decode(encode(legacy.create_view_grids(volume))).for_plane(plane))
+    assert saved.plane_geometry == previous.geometry
+    np.testing.assert_array_equal(saved.modality_pixel, previous.modality_pixels)
+    assert reduced_sampling(saved.plane_geometry, volume)
+
+
+def test_workspace_limits_cover_nested_grids_and_allow_cpr_cross_sections():
+    from voxplane.core.workspace_state import decode, encode
+    from voxplane.model.dicom_core import MprGridSpec, MprViewGrids
+
+    def snapshot(rows, columns):
+        grid = MprGridSpec(rows, columns, .75, .5)
+        return encode(MprViewGrids(grid, grid, grid))
+
+    assert decode(snapshot(4096, 512)).coronal.rows == 4096
+    assert decode(snapshot(4097, 512)).axial.rows == 4097
+    for size in ((4098, 10), (4096, 1025)):
+        with pytest.raises(ValueError):
+            decode(snapshot(*size))

@@ -121,7 +121,7 @@ def test_preview_cannot_turn_into_a_volume_before_last_header(scene, tmp_path, m
         panel.openSeriesView(key, "2d")
         wait_until(lambda: ws.activeViewport and committed(ws.activeViewport, 0))
         assert not ws.activeTab.twoDLayout.cells[0]["allowPlanes"]
-        assert "扫描" in find(window, "viewportWarningText").property("text")
+        assert "扫描" in find(window, "viewportQuantificationNotice").property("text")
         if outcome == "cancelled":
             panel.cancelImport()
     finally:
@@ -137,7 +137,7 @@ def test_preview_cannot_turn_into_a_volume_before_last_header(scene, tmp_path, m
         record = app._series_catalog.get_series(key)
         assert ("", "") in record.unreadable_instances and not record.phases
         assert panel.activeViewTypes == ["2d", "tag"] and committed(ws.activeViewport, 0)
-        assert "新工作区" in find(window, "viewportWarningText").property("text")
+        assert "新工作区" in find(window, "viewportQuantificationNotice").property("text")
         assert "新工作区" in panel.statusMessage
         assert panel.canOpenSeriesView(prior.series_instance_uid, "mpr")
         dismiss_import_result(window, panel)
@@ -177,9 +177,54 @@ def test_uncalibrated_ct_notice_does_not_identify_the_source_as_pet(scene, tmp_p
     assert ws.activeViewport.quantificationWarning
     for locale in ("zh-CN", "en-US", "pt-BR"):
         app.languageController.selectLanguage(locale)
-        notice = find(window, "viewportWarningText")
+        notice = find(window, "viewportQuantificationNotice")
         assert notice.isVisible() and notice.property("text")
         assert "PET" not in notice.property("text")
+    assert not warnings, warnings
+
+
+def test_incomplete_ct_and_uncertain_units_remain_independent_after_repair(scene, tmp_path):
+    from test_classic_ct_units import ct_stack
+    from test_tag_qml import descendants
+
+    window, app, warnings = scene
+    full, = ct_stack(tmp_path, None, None).series
+    key = full.series_instance_uid
+    panel, ws = app.panelController, app.workspaceController
+    publish(panel, missing_header(full), tmp_path)
+    panel.selectSeries(key)
+    panel.openSeriesView(key, "2d")
+    wait_until(lambda: ws.activeViewport and committed(ws.activeViewport, 0))
+    view = ws.activeViewport
+    banner = find(window, "viewportQuantificationNotice")
+
+    def visible(text):
+        return [item for item in descendants(window.contentItem()) if item.isVisible()
+                and item.inherits("QQuickText") and text in item.property("text")]
+
+    assert view.quantificationWarning and view.seriesNoticeKey
+    gap = panel.seriesViewError(key, "mpr")
+    assert gap
+    wait_until(lambda: banner.isVisible() and banner.property("text") == gap)
+    assert len(visible(view.quantificationWarning)) == 1
+    view.setViewportSetting("window-annotations", False)
+    for locale in ("en-US", "pt-BR", "zh-CN"):
+        app.languageController.selectLanguage(locale)
+        wait_until(lambda: banner.property("text").splitlines() == [
+            panel.seriesViewError(key, "mpr"), view.quantificationWarning])
+        assert visible(view.quantificationWarning) == [banner]
+        assert "PET" not in banner.property("text")
+        assert not banner.property("truncated")
+        assert not panel.canOpenSeriesView(key, "mpr")
+
+    publish(panel, full, tmp_path)
+    wait_until(lambda: committed(view, 0) and not view.seriesNoticeKey)
+    assert view.quantificationWarning
+    assert panel.canOpenSeriesView(key, "mpr")
+    # Repair rebuilds the layout delegate. Check the newly exposed label.
+    banner = find(window, "viewportQuantificationNotice")
+    assert banner.property("text") == view.quantificationWarning
+    assert visible(view.quantificationWarning) == [banner]
     assert not warnings, warnings
 
 
@@ -210,7 +255,7 @@ def test_incomplete_stack_only_offers_original_and_tags_until_repaired(scene, tm
     for locale, term in (("en-US", "reconstruct"), ("pt-BR", "reconstru"), ("zh-CN", "补齐")):
         app.languageController.selectLanguage(locale)
         assert term in panel.seriesViewError(key, "mpr")
-        assert panel.seriesViewError(key, "mpr") == find(window, "viewportWarningText").property("text")
+        assert panel.seriesViewError(key, "mpr") == find(window, "viewportQuantificationNotice").property("text")
     for kind in ("mpr", "3d", "cpr", "montage", "4d"):
         ws.createTab(key, "Blocked", kind)
         assert len(ws.tabs) == 1
@@ -271,7 +316,7 @@ def test_import_and_repair_alternating_ct_headers(scene, tmp_path, separate_batc
         assert not panel._last_import_snapshot.incoming_series_uids
         dismiss_import_result(window, panel)
     assert panel.activeViewTypes == ["2d", "tag"]
-    assert "补齐" in find(window, "viewportWarningText").property("text")
+    assert "补齐" in find(window, "viewportQuantificationNotice").property("text")
     for n, (path, data) in enumerate(repairs.items()):
         path.write_bytes(data)
         assert panel._start_import([path])

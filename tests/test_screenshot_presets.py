@@ -185,8 +185,16 @@ def test_native_3d_whole_tab_composes_frame_and_restores_flags(scene, paired_ser
     container = find(window, 'volumeWindowContainer')
     frame = find(window, 'volumeViewportFrame')
     QTest.qWait(100)
-    original = view.snapshot_image()
-    assert not original.isNull()
+    draws = []
+    native = view._host.backend.window
+    observer = native.AddObserver("StartEvent", lambda *_: draws.append(True))
+    try:
+        original = view.snapshot_image()
+        assert not original.isNull()
+        # The explicit render already applied any pending camera/display changes.
+        assert len(draws) == 1
+    finally:
+        native.RemoveObserver(observer)
     origin = container.mapToItem(item, QPointF())
     before = (frame.property('capturingPng'), frame.opacity())
     path = tmp_path/'native-whole-tab.png'

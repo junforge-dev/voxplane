@@ -19,7 +19,8 @@ from test_pacs_qml import scene
 from test_tag_qml import descendants, find
 
 
-def ct_stack(root, image_type, rescale_type, multi_energy=None, storage=CTImageStorage, *, slope=2):
+def ct_stack(root, image_type, rescale_type, multi_energy=None, storage=CTImageStorage, *,
+             slope=2, manufacturer=None):
     source = Path(__file__).parent / 'fixtures/upgrades/v2.5.0/images'
     paths = []
     for path in sorted(source.glob('*.dcm')):
@@ -31,6 +32,8 @@ def ct_stack(root, image_type, rescale_type, multi_energy=None, storage=CTImageS
             ds.RescaleType = rescale_type
         if multi_energy:
             ds.MultienergyCTAcquisition = multi_energy
+        if manufacturer is not None:
+            ds.Manufacturer = manufacturer
         ds.RescaleSlope, ds.RescaleIntercept = slope, -3
         paths.append(root / path.name)
         ds.save_as(paths[-1], enforce_file_format=True)
@@ -312,6 +315,143 @@ def test_research_result_keeps_ct_unit(unit):
     assert exported["unit"] == unit and float(exported["mean"]) == 3.5
 
 
+@pytest.mark.parametrize("manufacturer", ["", "Example CT"])
+def test_ct_unit_notice_is_visible_once_even_without_corner_annotations(scene, tmp_path, manufacturer):
+    window, app, warnings = scene
+    app.panelController.acceptPacsImport(ct_stack(tmp_path, None, None, manufacturer=manufacturer))
+    ws = app.workspaceController
+    wait_until(lambda: ws.activeLoadState.status == "ready" and ws.activeViewport is not None)
+    view = ws.activeViewport
+
+    def visible_lines():
+        return [node.property("text") for node in descendants(window.contentItem())
+                if node.isVisible() and node.inherits("QQuickText")
+                and node.property("text")]
+
+    def notices():
+        return [text for text in visible_lines() if view.quantificationWarning in text]
+
+    assert view.quantificationWarning == "CT 强度单位未指定"
+    wait_until(lambda: bool(notices()))
+    assert notices() == [view.quantificationWarning]
+    assert ("Example CT" in visible_lines()) == bool(manufacturer)
+    assert not any(text == "--" or "kV: --" in text or "Study date: --" in text
+                   for text in visible_lines())
+    view.setViewportSetting("window-annotations", False)
+    banner = find(window, "viewportQuantificationNotice")
+    wait_until(lambda: banner.isVisible())
+    assert notices() == [view.quantificationWarning]
+    assert banner.property("text") == view.quantificationWarning
+    app.languageController.selectLanguage("en-US")
+    wait_until(lambda: banner.property("text") == "CT intensity unit unspecified")
+    view.setViewportSetting("window-annotations", True)
+    wait_until(lambda: not banner.isVisible())
+    assert notices() == ["CT intensity unit unspecified"]
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("columns, reduced", [(3600, False), (4097, True)])
+def test_long_axis_in_2d_reconstruction_shows_detail_or_warns(scene, tmp_path, columns, reduced):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtTest import QTest
+
+    window, app, warnings = scene
+    source = Path(__file__).parent / 'fixtures/upgrades/v2.5.0/images'
+    paths = []
+    for path in sorted(source.glob('*.dcm')):
+        ds = pydicom.dcmread(path)
+        ds.ImageType = ['ORIGINAL', 'PRIMARY', 'AXIAL']
+        ds.Rows, ds.Columns = 96, columns
+        ds.PixelSpacing = [.75, .75]
+        ds.RescaleSlope, ds.RescaleIntercept, ds.RescaleType = 1, 0, "HU"
+        ds.WindowCenter, ds.WindowWidth = 500, 1000
+        pixels = np.zeros((ds.Rows, columns), '<u2')
+        pixels[:, columns // 2] = 1000
+        ds.PixelData = pixels.tobytes()
+        paths.append(tmp_path / path.name)
+        ds.save_as(paths[-1], enforce_file_format=True)
+    snapshot = list(DicomFolderScanner().scan_files(paths, folder=tmp_path))[-1]
+    app.panelController.acceptPacsImport(snapshot)
+    ws = app.workspaceController
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    ws.activeTab.twoDLayout.setMode(0, "axial")
+    view = ws.activeViewport
+    wait_until(lambda: view.viewportType == "axial" and view.loadState == "ready")
+    assert view.imageColumns == min(columns, 4096)
+    assert view.samplingReduced is reduced
+    canvas = find(window, "imageViewport-" + view.viewportId)
+    banner, = [item for item in descendants(canvas) if item.objectName() == "viewportQuantificationNotice"]
+    assert banner.isVisible() is reduced
+    if reduced:
+        assert "降采样" in banner.property("text")
+        view.setViewportSetting("window-annotations", False)
+        for lang, message in [("en-US", "Downsampled"), ("pt-BR", "resolução reduzida")]:
+            app.languageController.selectLanguage(lang)
+            wait_until(lambda: banner.isVisible() and message in banner.property("text"))
+    else:
+        np.testing.assert_array_equal(view._modality_pixel, pixels)
+        view.setZoom(18)
+        QTest.qWait(80)
+        layer, = [item for item in descendants(canvas) if item.objectName() == "dicomPixelLayer" and item.isVisible()]
+        image = window.grabWindow()
+        assert not image.isNull()
+        def level(column):
+            point = layer.mapToScene(QPointF(column + .5, view.imageRows / 2))
+            pos = (point * image.devicePixelRatio()).toPoint()
+            assert image.rect().contains(pos)
+            return image.pixelColor(pos).green()
+        # Probe both the bright marker and its black surroundings after zoom.
+        center = columns // 2
+        assert level(center) > 140
+        assert max(level(center-3), level(center+3)) < 10
+    assert not warnings, warnings
+
+
+def test_small_mpr_keeps_unit_notices_off_the_anatomy_and_direction_labels(scene, tmp_path):
+    from PySide6.QtCore import QPointF, QRectF
+    from PySide6.QtTest import QTest
+
+    window, app, warnings = scene
+    app.languageController.selectLanguage("pt-BR")
+    window.setProperty("availableWindowWidth", 940)
+    window.setProperty("availableWindowHeight", 672)
+    window.resize(940, 672)
+    snapshot = ct_stack(tmp_path, None, None)
+    app.panelController.acceptPacsImport(snapshot)
+    ws = app.workspaceController
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    ws.createTab(snapshot.series[0].series_instance_uid, "CT", "mpr")
+    wait_until(lambda: ws.activeTabType == "mpr" and ws.activeLoadState.status == "ready")
+    warning = ws.activeViewport.quantificationWarning
+    assert warning
+
+    def texts():
+        return [i for i in descendants(window.contentItem())
+                if i.isVisible() and i.inherits("QQuickText") and i.property("text")]
+
+    def messages():
+        return [i for i in texts() if i.property("text") == warning]
+
+    wait_until(lambda: len(messages()) == 3)
+    assert all(i.objectName() == "cornerInformationLine" and not i.property("truncated")
+               for i in messages())
+    app.settingsController.setValue("corners", "bottomLeft", ["sliceThickness"])
+    wait_until(lambda: len(messages()) == 3 and
+               all(i.objectName() == "viewportQuantificationNotice" for i in messages()))
+    QTest.qWait(50)
+
+    def rect(item):
+        return QRectF(item.mapToScene(QPointF()), item.boundingRect().size())
+
+    labels = [rect(i) for i in texts() if i.property("text") in set("HFLRAP")
+              or i.objectName() == "cornerInformationLine"]
+    assert labels
+    for message in messages():
+        assert not message.property("truncated")
+        assert not any(rect(message.parentItem()).intersects(label) for label in labels)
+    assert not warnings, warnings
+
+
 def test_mixed_ct_keeps_each_visible_slice_unit_and_warning(scene, tmp_path):
     window, app, warnings = scene
     original = ct_stack(tmp_path, r"DERIVED\SECONDARY\AXIAL", "HU").series[0]
@@ -390,3 +530,50 @@ def test_material_ct_uses_mapped_samples_for_cursor_but_rescaled_pixels_for_voi(
                            for item in descendants(window.contentItem())
                            if item.objectName() == "cornerInformationLine" and item.isVisible()))
     assert not warnings
+
+
+def test_mpr_does_not_apply_narrow_edge_voi_to_the_entire_ct(scene, tmp_path):
+    from test_live_windowing import assert_image
+    from voxplane.model import WindowLevel
+
+    window, app, warnings = scene
+    original = ct_stack(tmp_path, r"ORIGINAL\PRIMARY\AXIAL", "HU", slope=1)
+    paths = [i.path for i in original.series[0].instances]
+    y, x = np.indices((128, 128))
+    for path in paths:
+        d = pydicom.dcmread(path)
+        middle = d.ImagePositionPatient[2] == 2
+        d.WindowCenter, d.WindowWidth = (125, 256) if middle else (-990, 1)
+        d.PixelData = (x + y).astype("<i2").tobytes()
+        d.save_as(path, enforce_file_format=True)
+    snapshot = list(DicomFolderScanner().scan_files(paths, folder=tmp_path))[-1]
+    app.panelController.acceptPacsImport(snapshot)
+    ws = app.workspaceController
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    original_window = ws.activeViewport
+    assert (original_window.windowCenter, original_window.windowWidth) == (-990, 1)
+    ws.createTab(snapshot.series[0].series_instance_uid, "CT", "mpr")
+    wait_until(lambda: ws.activeTabType == "mpr" and ws.activeLoadState.status == "ready")
+    planes = list(ws.activeTab.viewports_by_id.values())
+    assert len(planes) == 3
+
+    def check_window(center, width):
+        wait_until(lambda: all(not v.render_pending and v._frame_meta is not None for v in planes))
+        assert [(v.windowCenter, v.windowWidth) for v in planes] == [(center, width)] * 3
+        for viewport in planes:
+            assert viewport._frame_meta.pixel_value_meta.unit == "HU"
+            expected = DicomLoader.apply_window(
+                viewport._modality_pixel, WindowLevel(center, width), False, voi_lut_function="LINEAR"
+            )
+            assert np.unique(expected).size > 8
+            assert_image(app._image_provider, viewport.viewportId, expected)
+        texts = [node.property("text") for node in descendants(window.contentItem())
+                 if node.objectName() == "cornerInformationLine" and node.isVisible()]
+        assert sum(f"WW: {width}" in text for text in texts) == 3, texts
+        assert sum(f"WL: {center}" in text for text in texts) == 3, texts
+
+    check_window(125, 256)
+    ws.activeViewport.applyWindowPreset(40, 400)
+    check_window(40, 400)
+    assert (original_window.windowCenter, original_window.windowWidth) == (-990, 1)
+    assert not warnings, warnings

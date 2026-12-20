@@ -18,6 +18,16 @@ def report_worker_pid():
             print(os.getpid(), file=stream)
 
 
+def preload_test_graphics():
+    """Use the same explicit Windows CI OpenGL runtime as the Qt regression tests."""
+    if sys.platform != "win32" or not (folder := os.environ.get("VOXPLANE_TEST_OPENGL_DIR")):
+        return None
+    import ctypes
+
+    directory = Path(folder).resolve(strict=True)
+    return os.add_dll_directory(str(directory)), ctypes.WinDLL(str(directory / "opengl32.dll"))
+
+
 @contextmanager
 def observe_preparation(store):
     """Time path expansion and archive extraction in the worker that performs them."""
@@ -129,12 +139,11 @@ def check_plane(image, canvas):
     return levels
 
 
-def check_mpr_grid(plane, count, shape, row_mm, column_mm):
+def check_mpr_grid(plane, count, shape, row_mm, column_mm, *, limit=4096):
     from math import isclose
-    # The standard reslicer limits each output dimension to 1024. Its
-    # sampling interval grows so both ends of a long series remain in view.
+    # Require the build's declared sampling limit as well as both physical ends.
     native_rows = 512 if plane == "axial" else count
-    assert shape == (min(native_rows, 1024), 512), (plane, count, shape)
+    assert shape == (min(native_rows, limit), 512), (plane, count, shape)
     rows, columns = shape
     assert isclose((rows - 1) * row_mm, (native_rows - 1) * .75, abs_tol=1e-5), (shape, row_mm)
     assert isclose((columns - 1) * column_mm, 511 * .75, abs_tol=1e-5), (shape, column_mm)
@@ -189,6 +198,7 @@ def vtk_pixels(view, count):
 
 def run(root, source, count, route, shots, *, measure=None):
     report_worker_pid()
+    _test_graphics = preload_test_graphics()  # retain both handles for the entire run
     from importlib.resources import files
     from PySide6 import __version__ as qt_version
     from PySide6.QtCore import QUrl, QTimer, Qt
@@ -270,6 +280,7 @@ def run(root, source, count, route, shots, *, measure=None):
         assert app.screenAt(window.geometry().center()) == screen, (window.frameGeometry(), area)
         assert not workspace.tabs and manager.cache_bytes == 0
         result = dict(platform=app.platformName(), qt=qt_version, size=[window.width(), window.height()],
+                      graphics_api=window.rendererInterface().graphicsApi().name,
                       dpr=window.devicePixelRatio(), route=route, slices=count,
                       source=source_kind(source))
         listed = []
@@ -361,8 +372,11 @@ def run(root, source, count, route, shots, *, measure=None):
                         assert canvas is not None
                         height, width = v._modality_pixel.shape
                         spacing = v._frame_meta.geometry.pixel_spacing
+                        from importlib.util import find_spec
+                        # Earlier releases used the kernel's 1024 default.
+                        limit = 4096 if find_spec("voxplane.core.mpr_sampling") else 1024
                         step["grid"][v.viewportType] = check_mpr_grid(
-                            v.viewportType, count, (height, width), spacing.row, spacing.column
+                            v.viewportType, count, (height, width), spacing.row, spacing.column, limit=limit
                         )
                         assert v._modality_pixel[height//2, width//2] == 112
                         step["pixels"][v.viewportType] = check_plane(image, canvas)
@@ -370,8 +384,11 @@ def run(root, source, count, route, shots, *, measure=None):
                 current = manager.get_volume(uid)
                 assert current is not None and (volume is None or volume is current)
                 assert current.modality_pixels.shape == (count, 512, 512)
+                step["unit"] = current.pixel_value_meta.unit
                 step["reused_volume"] = volume is current
                 volume = current
+            else:
+                step["unit"] = view._frame_meta.pixel_value_meta.unit
             assert window.isExposed() and app.screenAt(window.geometry().center()) == screen
             step["image_px"] = [image.width(), image.height()]
             if shots:

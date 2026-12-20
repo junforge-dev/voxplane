@@ -2,7 +2,7 @@ name: Basic DICOM viewing on Windows
 
 on:
   push:
-    branches: ['codex/basic-dicom-viewing', 'codex/phase1-voxplane']
+    branches: ['codex/basic-dicom-viewing', 'codex/phase1-voxplane', 'codex/phase1-voxplane-integrated']
 
 permissions:
   contents: read
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [regression, performance, attribute-io]
+        task: [regression, performance, ct-study, attribute-io]
     env:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
@@ -76,6 +76,8 @@ jobs:
           tests/test_source_integrity.py tests/test_pet_rwvm_decode.py tests/test_pet_grid.py tests/test_scan_recovery.py
           tests/test_large_display_frames.py
           tests/test_pacs_completed_scan.py tests/test_pacs_pixel_transport.py
+          tests/test_pet_timing.py tests/test_local_import.py tests/test_mpr_sampling.py
+          tests/test_volume_render_data.py tests/test_segmentation_source.py
           --junitxml=../kernel-tests.xml
       - name: Run isolated import, image, recovery and CT/MR/PET controls
         if: matrix.task == 'regression'
@@ -87,18 +89,40 @@ jobs:
           tests/test_static_ultrasound.py tests/test_benchmark_basic.py tests/test_benchmark_windows_cleanup.py
           tests/test_color_dicom.py tests/test_dicom_scanner.py tests/test_slice_playback.py
           tests/test_classic_ct_units.py tests/test_enhanced_ct.py tests/test_enhanced_mr.py tests/test_pet_fusion.py
-          tests/test_dicom_results.py tests/test_scalar_display.py tests/test_failed_view_actions.py
+          tests/test_pet_2d.py tests/test_benchmark_sources.py tests/test_spatial_audit_acceptance.py
+          tests/test_pet_locator_performance.py tests/test_pet_workspace_qml.py
+          tests/test_measurement_qml.py tests/test_two_d_selector.py tests/manual/test_resolution_workflow.py
+          tests/test_mpr_reslicer.py tests/test_two_d_layout.py
+          tests/test_dicom_results.py tests/test_dicom_results_controller.py
+          tests/test_scalar_display.py tests/test_failed_view_actions.py
+          tests/test_stack_fingerprint.py tests/test_dicom_overlay.py
+          tests/test_measurement_controller.py tests/test_measurement_precision.py
+          tests/test_report_failure_privacy.py tests/test_source_integrity.py
           tests/test_four_d.py tests/test_workspace_integrity.py tests/test_workspace_results.py tests/test_series_export.py
           tests/test_mixed_study_recovery.py tests/test_incomplete_studies.py tests/test_workspace_import_gaps.py
-          tests/test_stack_refresh.py tests/test_stack_fingerprint.py tests/test_workspace_stack_order.py
-          tests/test_scan_source_rechecks.py tests/test_report_failure_privacy.py tests/test_source_integrity.py
+          tests/test_stack_refresh.py tests/test_workspace_stack_order.py
+          tests/test_scan_source_rechecks.py
           tests/test_dicom_tags.py tests/test_qml_tab_metatypes.py tests/test_display_completion.py
           tests/test_startup_loading.py tests/test_window_template_scroll.py
           tests/test_manual.py tests/test_manual_tasks.py --output build/controls
+      - name: Verify Windows replacement and rollback in disposable test directories
+        if: matrix.task == 'regression'
+        run: >-
+          .venv\Scripts\python.exe -m pytest -q --tb=short
+          tests/test_update_installer.py -k windows --junitxml=build/windows-updates.xml
       - name: Prepare Mesa for native graphics tests
         if: matrix.task == 'regression' && !cancelled()
         run: |
           ./scripts/prepare_windows_test_graphics.ps1
+      - name: Verify native CT and PET mask buffers and range caching
+        if: matrix.task == 'regression' && !cancelled()
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: >-
+          .venv\Scripts\python.exe -m pytest -q --tb=short
+          tests/test_volume_texture.py tests/test_standalone_pet_volume.py
+          --deselect tests/test_volume_texture.py::test_preview_mapping_survives_until_the_last_view_is_released
+          --junitxml=build/texture-tests.xml
       # Water QA checks both report languages and needs the native Windows CJK font database.
       - name: Verify native presentation and desktop actions
         if: matrix.task == 'regression' && !cancelled()
@@ -115,7 +139,21 @@ jobs:
           tests/test_retention_qa_qml.py tests/test_windows_volume_fallback.py
           tests/test_open_view_shortcuts.py tests/test_workspace_document_qml.py
           tests/test_water_qa_controller.py tests/test_measurement_report_pdf.py
+          tests/test_window_chrome.py
+          tests/test_reading_menu_shortcuts.py tests/test_resizable_view_layout.py
+          tests/test_workspace_dialog_layout.py tests/test_annotation_export_reset_keys.py
+          tests/test_import_dialog_chrome.py tests/test_tab_windows.py
           --output build/native
+      - name: Verify pinch zoom, sidebar tooltip placement and local installation feedback
+        if: matrix.task == 'regression' && !cancelled()
+        env:
+          VOXPLANE_NATIVE_QA: '1'
+        run: >-
+          .venv\Scripts\python.exe -m pytest -q --tb=short
+          tests/test_pinch_zoom.py::test_native_rendered_reference_and_slice_pinch
+          tests/test_sidebar_style_polish.py::test_sidebar_tooltip_is_on_right_from_first_exposure
+          tests/test_local_segmentation_qml.py::test_dependency_wait_displays_elapsed_time_and_clears_on_cancel
+          --junitxml=build/native-navigation.xml
       - name: Read VoxPlane 2.14.0 for same-run comparisons
         if: matrix.task == 'performance'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -165,14 +203,56 @@ jobs:
         run: >-
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/repeat-spatial.jsonl
           --cases sc-rgb --reference build/prior --repeats 6 --candidate-first
+      - name: Read the pre-optimization viewer with full US and XA support
+        if: matrix.task == 'performance'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 18f23ac79e23aaeaf704fc6d2d352d1c80eb64dd
+          sparse-checkout: src
+          path: build/cine-reference
+      - name: Read its matching scalar renderer
+        if: matrix.task == 'performance'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          repository: junforge-dev/isotome
+          ref: af8b44799a74ef6295a04e22afd400e34fc17259
+          sparse-checkout: packages
+          path: build/cine-isotome
+      - name: Alternate full-size cine inputs between both builds on the same Windows desktop
+        if: matrix.task == 'performance'
+        run: |
+          Move-Item build/cine-isotome/packages build/cine-reference/packages
+          .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/cine-pairs.jsonl --cases us xa --reference build/cine-reference --repeats 6
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $samples = Get-Content build/cine-pairs.jsonl | ForEach-Object { ConvertFrom-Json $_ }
+          if ($samples.Count -ne 24) { throw "Incomplete paired cine observations" }
+          foreach ($sample in $samples) {
+            if ($sample.graphics_api -ne 'Software' -or $sample.intervals -ne 50) {
+              throw "Unexpected rendering backend or missing frame swaps"
+            }
+          }
       - name: Diagnose file checks and software display apart from the uninstrumented measurements
         if: matrix.task == 'performance'
         env:
           VOXPLANE_BENCHMARK_PHASES: '1'
         run: |
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-spatial.jsonl --cases sc-rgb --reference build/prior --repeats 6
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-xa.jsonl --cases xa --reference build/prior --repeats 3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-es.jsonl --cases es --reference build/reference --repeats 6
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-cine.jsonl --cases us xa --repeats 3
+      - name: Prepare Mesa for the calibrated CT study
+        if: matrix.task == 'ct-study'
+        run: ./scripts/prepare_windows_test_graphics.ps1
+      - name: Check CT folder and ZIP through first frame, MPR and software-rendered 3D
+        if: matrix.task == 'ct-study'
+        run: >-
+          .venv\Scripts\python.exe tests/manual/benchmark_study.py build/hu-study.json
+          --hu --slices 100 1000 3600 --routes 2d-mpr-3d mpr 3d --repeats 4
       - name: Separate metadata cleanup from read and display delays on six fresh SC files
         if: matrix.task == 'attribute-io'
         run: |
@@ -188,6 +268,10 @@ jobs:
             build/controls/results.json
             build/native/results.json
             build/kernel-tests.xml
+            build/windows-updates.xml
+            build/texture-tests.xml
+            build/native-navigation.xml
+            build/hu-study.json
             build/performance.jsonl
             build/spatial.jsonl
             build/repeat-spatial.jsonl
@@ -195,3 +279,5 @@ jobs:
             build/trace-xa.jsonl
             build/trace-es.jsonl
             build/attribute-io.jsonl
+            build/trace-cine.jsonl
+            build/cine-pairs.jsonl

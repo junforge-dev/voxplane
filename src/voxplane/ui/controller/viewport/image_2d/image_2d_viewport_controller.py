@@ -159,6 +159,7 @@ class Image2DViewportController(PaletteViewportController):
         self.viewportSettingsChanged.connect(self.scaleVisibilityChanged)
         self.imageDimensionChanged.connect(self.scaleVisibilityChanged)
         self._square_viewport = False
+        self._sampling_reduced = False
         self._square_viewport_message = ""
         self._modality_pixel: np.ndarray | None = None
         self._scalar_frame = None
@@ -635,6 +636,10 @@ class Image2DViewportController(PaletteViewportController):
     @Property(str, notify=overlayChanged)
     def seriesNoticeKey(self):
         return getattr(self.viewport_config.series_meta, "original_only_reason", "")
+
+    @Property(bool, notify=overlayChanged)
+    def samplingReduced(self) -> bool:
+        return self._frame_meta is not None and self._sampling_reduced
 
     @Property(bool, constant=True)
     def isPetViewport(self) -> bool:

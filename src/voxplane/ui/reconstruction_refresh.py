@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from voxplane.core.mpr_reslicer import MprReslicer
+from voxplane.core.mpr_sampling import desktop_reslicer
 from voxplane.core.volume_manager import VolumeManager
 from voxplane.model import MprPlane, TabType
 from voxplane.model.dicom_core import MprFrame, MprGridSpec
@@ -27,7 +27,7 @@ class ReconstructionRefresh:
         self.uid = current.series_instance_uid
         self.original = VolumeManager.plan_reconstruction(previous)
         self.extended = VolumeManager.plan_reconstruction(current)
-        self.reslicer = MprReslicer()
+        self.reslicer = desktop_reslicer()
         self._positions = {}
         # The import merger can replace an old path with a verified copy.
         # Reuse the stack's identity map, including Enhanced frame numbers,

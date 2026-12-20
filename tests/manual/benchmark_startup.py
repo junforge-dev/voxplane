@@ -86,6 +86,7 @@ def worker(qml_import_root=None):
             timeout.stop()
             if not sample or warnings:
                 raise RuntimeError({"sample": sample, "warnings": warnings})
+            sample["graphics_api"] = window.rendererInterface().graphicsApi().name
             if target:
                 assert app.screenAt(window.geometry().center()) == screen
             window.hide()

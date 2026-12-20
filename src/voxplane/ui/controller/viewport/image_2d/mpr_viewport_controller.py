@@ -230,6 +230,8 @@ class MprViewportController(Image2DViewportController):
         self.crosshairImagePositionChanged.emit()
         self.mprSlabGuidesChanged.emit()
         self._voi_volume = mpr_result.volume
+        from voxplane.core.mpr_sampling import reduced_sampling
+        self._sampling_reduced = reduced_sampling(geometry, self._voi_volume)
         if self._voi_controller is not None:
             self._voi_phase = self._voi_controller.phaseIndex
             self._voi_controller.set_source(mpr_result.volume)

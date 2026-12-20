@@ -559,7 +559,8 @@ def test_corner_labels_stay_english_and_old_orientation_pack_cannot_override(sid
         overlays = visible_overlays()
         texts = tuple(tuple(o.findChild(QObject, 'overlay-' + corner).property('text')
                             for corner in ('topLeft', 'topRight', 'bottomLeft', 'bottomRight')) for o in overlays)
-        assert all('Slice: ' in text[0] and 'Patient: ' in text[1] and 'Thickness: ' in text[2]
+        thickness = 'Source thickness: ' if kind == 'mpr' else 'Thickness: '
+        assert all('Slice: ' in text[0] and 'Patient: ' in text[1] and thickness in text[2]
                    for text in texts)
         assert records[0].patient_name in texts[0][1]
         if expected is None: expected = texts

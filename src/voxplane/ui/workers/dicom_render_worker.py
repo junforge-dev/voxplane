@@ -18,7 +18,7 @@ from voxplane.core.volume_manager import VolumeManager
 from voxplane.core.dicom_scanner import stack_phase_key
 from voxplane.core.dicom_loader import DicomLoader
 from voxplane.core.mr import validate_mr_series, automatic_mr_window
-from voxplane.core.mpr_reslicer import MprReslicer
+from voxplane.core.mpr_sampling import desktop_reslicer
 from voxplane.core.pet import validate_pet_2d_series
 from voxplane.model import (
     FrameDisplayMeta,
@@ -138,7 +138,7 @@ class DicomRenderWorker(QObject):
         self._reset_decoders()
 
     def _reset_decoders(self):
-        self._mpr_reslicer = MprReslicer()
+        self._mpr_reslicer = desktop_reslicer()
         self._montage_cache = _MontageFrameCache()
         self._stack_loader = DicomLoader()
         self._pet_reconstructor = PetReconstructor(self.series_catalog, self._volume_manager)

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
+from time import monotonic
 import weakref
 
 from PySide6.QtCore import QObject, Property, Signal, Slot
@@ -170,6 +171,18 @@ class CtAnalysisController(QObject):
     @Property(str, notify=changed)
     def preparingPackage(self):
         return self._preparing_package
+
+    @Slot(result=str)
+    def preparationElapsed(self):
+        """Let the visible installer poll time without refreshing unrelated UI."""
+        if not self._preparing_package:
+            return ''
+        elapsed = int(monotonic() - self._preparation_start)
+        if elapsed < 5:
+            return ''
+        hours, rest = divmod(elapsed, 3600)
+        minutes, seconds = divmod(rest, 60)
+        return (f'{hours}:' if hours else '') + f'{minutes:02d}:{seconds:02d}'
 
     @Property(int, notify=changed)
     def downloadPercent(self):
@@ -412,6 +425,7 @@ class CtAnalysisController(QObject):
             self._footer_label = None
             self._source_title = ''
         package = next((t['tool'] for t in self.taskCatalog if t['id'] == tool), tool)
+        self._preparation_start = monotonic()
         self._preparing_package = package
         self._download_percent = -1
         if self._batch:

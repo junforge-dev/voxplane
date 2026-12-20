@@ -427,9 +427,8 @@ def _validate_tab(tab):
             except (KeyError, TypeError, ValueError):
                 raise ValueError(_msg('text.0222')) from None
         if (grid := state.get("sliceGrid")) is not None:
-            from voxplane.model.dicom_core import MprGridSpec
-            if (not isinstance(grid, MprGridSpec) or type(grid.rows) is not int or type(grid.columns) is not int
-                    or max(grid.rows, grid.columns) > 1024):
+            from voxplane.core.mpr_sampling import valid_plane_grid
+            if not valid_plane_grid(grid):
                 raise ValueError(_msg('text.0222'))
         if state.get("sliceFrame") is not None and not isinstance(state["sliceFrame"], MprFrame):
             raise ValueError(_msg('text.0222'))

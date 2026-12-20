@@ -103,6 +103,53 @@ def test_multiseries_scene_workspace_roundtrip(comparison, tmp_path):
     assert restored.activeViewport.viewportType == 'stack'
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_edited_plane_restores_measured_grid_when_default_resolution_changes(comparison, tmp_path, legacy):
+    from voxplane.core.workspace_state import dumps
+    from voxplane.core.mpr_reslicer import MprReslicer
+    from voxplane.ui.measurement_source import restore_request
+    from voxplane.ui.workspace_snapshot import view_key
+
+    app, records = comparison
+    tab, layout = open_scene(app, records)
+    worker = app.render_service._worker
+    current = worker._mpr_reslicer
+    worker._mpr_reslicer = MprReslicer(32)
+    layout.setMode(0, "coronal")
+    view = tab.activeViewport
+    wait_until(lambda: view.loadState == "ready")
+    assert view._plane_geometry.columns == 32
+    measurement = draw_length(view)
+    view.setZoom(2)
+    original_frame = view._measure_controller.frame_key
+    original_pixels = view._modality_pixel.copy()
+    doc, path = app.workspaceDocumentController, tmp_path / "plane.voxworkspace"
+    assert doc.save_to(path)
+    wait_until(lambda: not doc.busy)
+    assert not doc.isError, doc.message
+    saved = read_document(path)
+    record = saved["tabs"][0]
+    state = record["views"][view_key(view)]
+    sampled = state["sliceGrid"]
+    source = record["edits"]["views"][view_key(view)]["sources"][measurement]
+    assert restore_request(source, "preview").mpr_grid == sampled
+    if legacy:
+        # Earlier 2D snapshots only included the original grid in navigation.
+        state.pop("sliceGrid")
+        path.write_bytes(dumps(saved))
+    worker._mpr_reslicer = current
+    assert doc.restore_from(path)
+    wait_until(lambda: not doc.busy, timeout=20000)
+    assert not doc.isError, doc.message
+    restored = app.workspaceController.activeViewport
+    wait_until(lambda: restored.loadState == "ready")
+    assert restored.zoom == 2 and restored.slice_grid == sampled
+    assert restored._measure_controller.frame_key == original_frame
+    assert (restored._modality_pixel == original_pixels).all()
+    line, = restored._measure_controller.visible_measurements
+    assert line.measurement_id == measurement
+
+
 def test_replacing_cell_rejects_late_frame_and_preserves_other_views(comparison):
     app, records = comparison
     tab, layout = open_scene(app, records)

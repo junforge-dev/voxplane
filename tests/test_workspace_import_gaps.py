@@ -220,7 +220,7 @@ def test_saved_incomplete_stack_restores_visible_warning_slice_and_measurement(s
     assert restored._measure_controller.visible_measurements[0].measurement_id == key
     assert panel.activeViewTypes == ["2d", "tag"]
     assert not find(window, "openView-mpr").isEnabled()
-    notice = find(window, "viewportWarningText")
+    notice = find(window, "viewportQuantificationNotice")
     assert notice.isVisible() and "补齐" in notice.property("text")
     assert window.grabWindow().save(str(tmp_path / "restored-warning.png"))
     assert not warnings, warnings

@@ -78,6 +78,12 @@ def restore_request(source, viewport_id, *, display=None, cancel_event=None):
     if cls is None:
         raise ValueError("Reference sampling information is unavailable")
     params = dict(source["parameters"])
+    # Initial requests can precede grid creation. Navigation records the
+    # actual sampling used by the displayed image, including legacy planes.
+    if source.get("kind") == "mpr" and params.get("mpr_grid") is None:
+        grids = getattr(source.get("navigation"), "view_grids", None)
+        if grids is not None:
+            params["mpr_grid"] = grids.for_plane(params["plane"])
     if display:
         params.update(display)
     return cls(request_id=str(uuid4()), viewport_id=viewport_id, cancel_event=cancel_event, **params)

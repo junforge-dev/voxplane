@@ -32,11 +32,16 @@ class Case:
     phases: int = 1
     pet_units: str = 'BQML'
     pet_missing: str = ''
+    rounded_positions: bool = False
     midnight: bool = False
+    pet_delay_seconds: int = 3600
 
 
 CASES = [Case('ct-'+o, o) for o in ('axial','coronal','sagittal','flipped','oblique')]
-CASES += [Case('ct-isotropic', spacing=(1.,1.,1.)),
+CASES += [Case('ct-rounded', spacing=(1/3,.7,.5), rounded_positions=True),
+          Case('mr-rounded', 'sagittal', modality='MR', spacing=(1/3,.7,.5),
+               slope=1, intercept=0, rounded_positions=True),
+          Case('ct-isotropic', spacing=(1.,1.,1.)),
           Case('ct-thick-gap', spacing=(5.,.6,.9)), Case('ct-unsigned', signed=False),
           Case('ct-rle', rle=True), Case('ct-padding', padding=True),
           Case('ct-per-slice-scale', per_frame_scale=True),
@@ -51,7 +56,8 @@ CASES += [Case('invalid-'+d, defect=d) for d in
            'zero-spacing','missing-position','frame-of-reference','uniform-shear','nan-spacing','nonorthogonal')]
 CASES += [Case('duplicate-file', defect='duplicate-file')]
 CASES += [Case('pet-'+n, modality='PT', slope=2, intercept=0, signed=False, **kw)
-          for n,kw in [('bqml',{}), ('midnight',{'midnight':True}),
+          for n,kw in [('bqml',{}), ('twenty-min',{'pet_delay_seconds':1200}),
+                       ('midnight',{'midnight':True, 'pet_delay_seconds':1200}),
                        ('gml',{'pet_units':'GML'}), ('no-weight',{'pet_missing':'PatientWeight'}),
                        ('no-dose',{'pet_missing':'RadionuclideTotalDose'})]]
 
@@ -80,7 +86,8 @@ def item(**kwargs):
 
 def generate(root, case):
     root=Path(root); root.mkdir(parents=True, exist_ok=True)
-    shape=(9,17,23); zz,yy,xx=np.indices(shape)
+    # Twelve 1/3 mm intervals preserve both endpoints after DS rounding.
+    shape=(13 if case.rounded_positions else 9,17,23); zz,yy,xx=np.indices(shape)
     # Deliberately asymmetric, exactly trilinear away from the marker/padding.
     raw=(41*zz+7*yy+3*xx-(120 if case.signed else 0)).astype('<i2' if case.signed else '<u2')
     raw[1,3,5]=1701
@@ -111,12 +118,17 @@ def generate(root, case):
             ds.ScanningSequence='GR'; ds.SequenceVariant='SK'; ds.MRAcquisitionType='3D'
             ds.RepetitionTime=10; ds.EchoTime=2; ds.FlipAngle=15
         if case.modality=='PT':
+            from datetime import datetime, timedelta
             ds.SeriesType=['STATIC','IMAGE']; ds.Units=case.pet_units; ds.SUVType='BW'
             ds.PatientWeight=70; ds.CorrectedImage=['ATTN','DECY']; ds.DecayCorrection='START'
             ds.AcquisitionDateTime='20260102001000' if case.midnight else '20260101130000'
             ds.SeriesDate=ds.AcquisitionDateTime[:8]; ds.SeriesTime=ds.AcquisitionDateTime[8:]
+            ds.AcquisitionDate, ds.AcquisitionTime = ds.SeriesDate, ds.SeriesTime
+            start = (datetime.strptime(ds.AcquisitionDateTime, "%Y%m%d%H%M%S")
+                     - timedelta(seconds=case.pet_delay_seconds))
             ds.RadiopharmaceuticalInformationSequence=[item(Radiopharmaceutical='F-18 FDG',
-                RadiopharmaceuticalStartDateTime='20260101235000' if case.midnight else '20260101120000',
+                RadiopharmaceuticalStartDateTime=start.strftime("%Y%m%d%H%M%S"),
+                RadiopharmaceuticalStartTime=start.strftime("%H%M%S"),
                 RadionuclideTotalDose=350000000.,RadionuclideHalfLife=6586.2)]
             if case.pet_missing=='PatientWeight': del ds.PatientWeight
             if case.pet_missing=='RadionuclideTotalDose': del ds.RadiopharmaceuticalInformationSequence[0].RadionuclideTotalDose
@@ -132,6 +144,7 @@ def generate(root, case):
             if case.padding: values[raw[z]==-2048]=np.nan
             truth.setdefault(phase,[]).append((z,values))
             pos=origin+affine[:3,0]*z
+            if case.rounded_positions: pos=pos.round(3)
             if case.defect=='uniform-shear': pos=pos+rotation[:,0]*.2*z
             if z==4:
                 if case.defect=='duplicate-position': pos=origin+affine[:3,0]*3
@@ -183,7 +196,7 @@ def generate(root, case):
     if case.modality=='PT':
         factor=1.
         if case.pet_units=='BQML' and not case.pet_missing:
-            elapsed=1200 if case.midnight else 3600
+            elapsed=case.pet_delay_seconds
             factor=70000/(350000000*2**(-elapsed/6586.2))
         arrays['display0']=arrays['pixels0']*factor
     np.savez_compressed(root/'truth.npz',**arrays)

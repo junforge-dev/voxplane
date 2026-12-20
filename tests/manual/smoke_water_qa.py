@@ -16,12 +16,14 @@ import traceback
 import numpy as np
 from pydicom.dataset import FileDataset, FileMetaDataset
 from pydicom.uid import CTImageStorage, ExplicitVRLittleEndian, generate_uid
-from PySide6.QtCore import QPointF, QTimer, Qt
+from PySide6.QtCore import QEvent, QPointF, QTimer, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from voxplane.app import bind_controller
 from voxplane.ui.app_controller import AppController
+from voxplane.ui.window_geometry import requested_test_screen
 from voxplane.core.dicom_scanner import _read_instance, _build_series_record
 from voxplane.model import DicomFolderScanSnapshot, TabType
 
@@ -66,6 +68,8 @@ def make_water_series(folder):
 
 
 def main():
+    if sys.platform == "darwin":
+        QApplication.setAttribute(Qt.AA_PluginApplication)
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     temp = TemporaryDirectory(prefix="water-qa-")
@@ -78,6 +82,13 @@ def main():
     app_controller._series_catalog.update(DicomFolderScanSnapshot(Path(temp.name), 3, 3, 0, [series]))
     warnings, errors = [], []
     engine.warnings.connect(lambda entries: warnings.extend(e.toString() for e in entries))
+    target = requested_test_screen() or app.primaryScreen()
+    area = target.availableGeometry()
+    width, height = min(1440, area.width()), min(900, area.height())
+    engine.setInitialProperties(dict(
+        x=area.center().x()-width//2, y=area.center().y()-height//2, width=width, height=height,
+        availableWindowWidth=area.width(), availableWindowHeight=area.height(),
+    ))
     engine.load(files("voxplane").joinpath("qml/Main.qml"))
     assert engine.rootObjects()
     root = engine.rootObjects()[0]
@@ -103,23 +114,59 @@ def main():
         for child in item.childItems():
             yield from children(child)
 
+    def locate(name):
+        for window in app.allWindows():
+            if not window.isVisible() or not hasattr(window, "contentItem"):
+                continue
+            for item in children(window.contentItem()):
+                if item.objectName() == name and item.isVisible() and item.width() and item.height():
+                    assert app.screenAt(window.frameGeometry().center()) == target
+                    return window, item
+        return None
+
     def find(name):
-        return next(item for item in children(root.contentItem()) if item.objectName() == name and item.isVisible())
+        result = locate(name)
+        assert result, name
+        return result[1]
 
     def click(name):
-        item = find(name)
+        wait_for(lambda: locate(name))
+        window, item = locate(name)
         assert item.isEnabled(), name
+        parent = item.parentItem()
+        while parent:
+            if parent.property("contentY") is not None:
+                y = item.mapToItem(parent, QPointF()).y()
+                if y < 0 or y + item.height() > parent.height():
+                    parent.setProperty("contentY", max(0, min(parent.property("contentY") + y - 8,
+                                                              parent.property("contentHeight") - parent.height())))
+                    pump()
+            parent = parent.parentItem()
         center = item.mapToScene(QPointF(item.width()/2, item.height()/2)).toPoint()
-        QTest.mouseClick(root, Qt.LeftButton, pos=center)
+        assert 0 <= center.x() < window.width() and 0 <= center.y() < window.height(), name
+        QTest.mouseClick(window, Qt.LeftButton, pos=center)
         pump()
+
+    def move(pos, buttons=Qt.LeftButton):
+        # Keep synthetic moves inside the test window, even with a physical mouse attached.
+        event = QMouseEvent(QEvent.MouseMove, QPointF(pos), QPointF(root.mapToGlobal(pos)),
+                            Qt.NoButton, buttons, Qt.NoModifier)
+        app.sendEvent(root, event)
+        pump(20)
 
     def exercise():
         try:
             wait_for(lambda: bool(view.imageSource))
             np.testing.assert_array_equal(view._modality_pixel, expected[0])
-            if not any(i.objectName() == "primaryTool-service" and i.isVisible() for i in children(root.contentItem())):
-                click("primaryToolsMore")
-            click("primaryTool-service")
+            assert app.screenAt(root.frameGeometry().center()) == target
+            compact = root.property("compactToolsRequired")
+            print("TEST-SCREEN", target.name(), area, root.frameGeometry(), "compact", compact, flush=True)
+            if compact:
+                click("compactTool-service")
+            else:
+                if not locate("primaryTool-service"):
+                    click("primaryToolsMore")
+                click("primaryTool-service")
             click("serviceEntry-qa")
             qa = view.qaController
             wait_for(lambda: qa.status == "ready")
@@ -128,6 +175,8 @@ def main():
             assert 5 < qa.currentResult["noise_hu"] < 7
             for key in ("center", "left", "right", "top", "bottom"):
                 assert find("waterQaVoi-"+key).isVisible()
+            if compact:
+                click("compactVolumePanelClose")
             pixels = find("dicomPixelLayer")
             for index in range(5):
                 before = qa.currentResult["rois"]
@@ -135,9 +184,9 @@ def main():
                 start = pixels.mapToScene(QPointF(roi["column"]+.5, roi["row"]+.5)).toPoint()
                 end = pixels.mapToScene(QPointF(roi["column"]+8.5, roi["row"]+5.5)).toPoint()
                 QTest.mousePress(root, Qt.LeftButton, pos=start)
-                QTest.mouseMove(root, (start+end)/2, 20)
+                move((start+end)/2)
                 assert qa.dragging
-                QTest.mouseMove(root, end, 20)
+                move(end)
                 QTest.mouseRelease(root, Qt.LeftButton, pos=end)
                 pump()
                 adjusted = qa.currentResult["rois"][index]
@@ -153,18 +202,20 @@ def main():
                 y, x = np.indices(expected[0].shape)
                 mask = ((x-adjusted["column"])*.6)**2+((y-adjusted["row"])*.8)**2 <= adjusted["radius_mm"]**2
                 assert abs(adjusted["mean_hu"]-expected[0][mask].mean()) < 1e-6
-            QTest.mouseMove(root, QPointF(30, 30).toPoint())
+            move(QPointF(30, 30).toPoint(), Qt.NoButton)
             pump()
             if len(sys.argv) > 1:
                 assert root.grabWindow().save(sys.argv[1])
             tab_id = workspace.activeTabId
+            if compact:
+                click("compactTool-service")
             click("waterQaManualButton")
             wait_for(lambda: workspace.activeTabType == "manual" and workspace.manualController.chapterId == "water-qa")
             if len(sys.argv) > 1:
                 path = Path(sys.argv[1])
                 assert root.grabWindow().save(str(path.with_stem(path.stem+"-info")))
             workspace.activateTabId(tab_id)
-            wait_for(lambda: workspace.activeViewport is view and find("waterQaManualButton").isVisible())
+            wait_for(lambda: workspace.activeViewport is view and qa.status == "ready")
             saved, token = qa.currentResult, qa._token
             view.applyWindowPreset(200, 800)
             wait_for(lambda: view.current_window.center == 200)
@@ -180,10 +231,16 @@ def main():
             view.apply_zoom(1.2)
             pump()
             assert qa.currentResult == saved
+            # The compact rail's reset applies to the view. The QA reset
+            # belongs to the service panel footer in both layouts.
+            if compact:
+                click("compactTool-service")
             find("activeToolReset").forceActiveFocus(Qt.TabFocusReason)
             pump()
             click("activeToolReset")
             assert not qa.enabled and qa.roiItems == []
+            if compact and not locate("serviceEntry-qa"):
+                click("compactTool-service")
             click("serviceEntry-qa")
             wait_for(lambda: qa.status == "ready")
             assert len(qa.roiItems) == 5

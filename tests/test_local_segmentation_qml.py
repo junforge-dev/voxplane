@@ -160,7 +160,15 @@ def test_one_click_totalseg_from_settings(scene, tmp_path, monkeypatch):
             assert window.grabWindow().save(str(tmp_path / "settings-progress.png"))
     finally:
         done.set()
-    wait_until(lambda: not analysis.activeTool and not segmentation.busy, timeout=900000 if real else 5000)
+    def completed():
+        return not analysis.activeTool and not segmentation.busy
+
+    if real:
+        # A fresh install includes uv and the locked CPU runtime. uv can remain
+        # silent throughout dependency downloads, unlike the model downloader.
+        _wait_for_model(completed, analysis, fresh=True)
+    else:
+        wait_until(completed, timeout=5000)
     assert install_button.property("text") == "已安装" and not install_button.isEnabled(), analysis.statusMessage
     assert not any(i.isVisible() and i.objectName() == "installProgress_totalseg" for i in descendants(window.contentItem()))
     services = app.settingsController.section("services")
@@ -183,7 +191,7 @@ def _pump_install():
     time.sleep(.025)  # Allow Python workers to receive bytes and emit progress.
 
 
-def _wait_for_model(predicate, analysis, *, clock=time.monotonic, pump=_pump_install, started=None):
+def _wait_for_model(predicate, analysis, *, clock=time.monotonic, pump=_pump_install, started=None, fresh=False):
     """Bound real downloads by both progress and total time, independently of offline tests."""
     last_progress = clock()
     start = last_progress if started is None else started
@@ -193,7 +201,8 @@ def _wait_for_model(predicate, analysis, *, clock=time.monotonic, pump=_pump_ins
         now = clock()
         if state != previous:
             previous, last_progress = state, now
-        if now - last_progress >= 120 or now - start >= 900:
+        idle_limit = 1800 if fresh and state[1] < 0 else 120
+        if now - last_progress >= idle_limit or now - start >= (2700 if fresh else 900):
             raise AssertionError(f"Model installation timed out after {now-start:.0f}s, "
                                  f"unchanged for {now-last_progress:.0f}s, tool={state[0]}, "
                                  f"progress={state[1]}%, last status={state[2]}")
@@ -253,6 +262,86 @@ def test_one_click_reuses_existing_environment(scene, tmp_path, monkeypatch, mis
     assert find(window, "installStatus_totalseg").property("text") == "已使用本机已有的 TotalSegmentator。"
     assert window.grabWindow().save(str(tmp_path / "settings-reused.png"))
     assert not warnings, warnings
+
+
+@pytest.mark.parametrize("language, elapsed_label, retry", [
+    ("zh-CN", "已用", "一键安装"),
+    ("en-US", "Elapsed", "Install"),
+    ("pt-BR", "Tempo decorrido", "Instalar"),
+])
+def test_dependency_wait_displays_elapsed_time_and_clears_on_cancel(scene, monkeypatch, language, elapsed_label, retry):
+    from threading import Event
+    from test_dicom_tags import wait_until
+    from voxplane.infrastructure import managed_ai
+    from voxplane.ui.controller import ct_analysis_controller
+
+    window, app, warnings = scene
+    elapsed = 0
+    stop, download = Event(), Event()
+
+    def install(tool, cancel, report, **options):
+        report("Installing locked dependencies")
+        while not cancel.wait(.05) and not stop.is_set():
+            if download.is_set():
+                report("Downloading CT fast model 297")
+                report(managed_ai.DownloadProgress(2**20, 4 * 2**20))
+                download.clear()
+        raise InterruptedError()
+
+    monkeypatch.setattr(managed_ai, "install", install)
+    monkeypatch.setattr(managed_ai, "status", lambda *a, **kw: "available")
+    monkeypatch.setattr(ct_analysis_controller, "monotonic", lambda: elapsed)
+    window.resize(1280, 720)
+    app.languageController.selectLanguage(language)
+    app.workspaceController.openSettings()
+    select_category(window, "ai")
+    click(window, find(window, "setting-services-aiEnabled"))
+    button = find(window, "ctAiInstall_totalseg")
+    analysis = app.ctAnalysisController
+    try:
+        click(window, button)
+        label = find(window, "installStatus_totalseg")
+        wait_until(lambda: analysis.activeTool and label.isVisible())
+        assert elapsed_label not in label.property("text")
+        elapsed = 754
+        wait_until(lambda: elapsed_label + " 12:34" in label.property("text"))
+        assert label.isVisible() and label.property("contentWidth") <= label.width() + 1
+        assert find(window, "installProgress_totalseg").property("indeterminate")
+        assert analysis.downloadPercent == -1 and button.isEnabled()
+        elapsed = 4354
+        assert analysis.preparationElapsed() == "1:12:34"
+        download.set()
+        wait_until(lambda: analysis.downloadPercent == 25 and "25%" in label.property("text"))
+        assert elapsed_label not in label.property("text")
+        click(window, button)
+        wait_until(lambda: not analysis.activeTool)
+        assert elapsed_label not in label.property("text")
+        assert not analysis.preparationElapsed()
+        assert button.property("text") == retry and button.isEnabled()
+        assert not warnings, warnings
+    finally:
+        stop.set()
+
+
+def test_fresh_install_allows_silent_dependencies_but_still_detects_stalls():
+    from types import SimpleNamespace
+    state = SimpleNamespace(activeTool="totalseg", downloadPercent=-1, statusMessage="installing")
+    seconds = 0
+
+    def advance():
+        nonlocal seconds
+        seconds += 60
+
+    def wait():
+        _wait_for_model(lambda: False, state, clock=lambda: seconds, pump=advance, fresh=True)
+
+    with pytest.raises(AssertionError, match="installing"):
+        wait()
+    assert seconds == 1800
+    state.downloadPercent = 65
+    with pytest.raises(AssertionError, match="65%"):
+        wait()
+    assert seconds == 1920
 
 
 @pytest.mark.parametrize("mode", ["progressing", "stalled", "endless"])

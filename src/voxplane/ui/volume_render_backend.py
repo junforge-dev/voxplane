@@ -27,7 +27,7 @@ import vtkmodules.vtkRenderingFreeType  # noqa: F401
 import vtkmodules.vtkInteractionStyle  # noqa: F401
 
 from voxplane.core.volume_view import camera_parameters
-from voxplane.core.volume_render_data import prepare_volume_data, volume_data_key
+from voxplane.core.volume_render_data import prepare_volume_data, validate_render_grid, volume_data_key
 from voxplane.model.volume_models import VOLUME_DIRECTIONS, VolumeBlendMode, VolumeDisplayState
 from voxplane.volume_presets import VOLUME_PRESET_BY_ID
 from .volume_texture import (
@@ -120,24 +120,18 @@ def volume_to_vtk(volume, prepared=None, *, scalar_name=None):
 
 
 def _prepare_texture(volume, padding, limit):
-    return fit_texture(_prepare_standalone_volume_data(volume, padding), limit)
-
-
-def _prepare_standalone_volume_data(volume, padding):
+    pixels = volume.modality_pixels
+    # Native float textures need both extrema anyway. NumPy min/max propagate
+    # NaN and infinities. A padded corner can go straight to mask preparation.
+    if (pixels.dtype == np.float32 and pixels.flags.c_contiguous and pixels.size
+            and np.isfinite(pixels.flat[0]) and texture_shape(pixels.shape, limit) == pixels.shape):
+        validate_render_grid(volume.geometry, pixels.shape)
+        texture = DisplayTexture(pixels)
+        if texture.finite_range is not None:
+            return texture
     if volume.representative_instance_meta.mr_parameters is not None:
-        return prepare_volume_data(volume)
-    source = volume.modality_pixels
-    prepared = prepare_volume_data(volume, padding)
-    if prepared.pixels is source:
-        return prepared
-    if np.isinf(source).any():
-        raise ValueError(_msg('text.0017'))
-    validity = np.isfinite(source)
-    if validity.all():
-        return prepared
-    # VTK's scalar buffer must be finite. The binary mask keeps stored padding
-    # separate from real voxels even when they share the same physical intensity.
-    return replace(prepared, validity=validity, mask_pixels=validity.astype(np.uint8) * 255)
+        padding = "mr"
+    return fit_texture(prepare_volume_data(volume, padding, masked=True), limit)
 
 
 class VolumeRenderBackend:
@@ -286,7 +280,8 @@ class VolumeRenderBackend:
         native = volume.modality_pixels.shape
         self._preview_grids = (("", native, pixels.shape),) if pixels.shape != native else ()
         self._applied_display = None
-        self._source_validity_mask = prepared.validity
+        # The VTK mask already encodes validity as 0/255. Release the separate
+        # boolean grid after texture preparation, even while this tab stays open.
         self._source_validity_pixels = prepared.mask_pixels
         self._mask_source = object()  # Force first application, including None.
         self._mask_image = self._mask_pixels = None
@@ -301,15 +296,17 @@ class VolumeRenderBackend:
                 raise ValueError(_msg('text.0018'))
             if mask.shape != self._pixels.shape:
                 mask = resize_grid(np.asarray(mask, dtype=bool), self._pixels.shape)
-        validity = getattr(self, "_source_validity_mask", None)
-        if validity is not None:
-            mask = validity if mask is None else (np.asarray(mask, dtype=bool) & validity)
-        if mask is None:
+        pixels = getattr(self, "_source_validity_pixels", None)
+        if mask is not None:
+            # Normalize 0/1 and 0/255 masks before intersecting them with padding.
+            # Request C order so VTK can borrow the result even for a flipped crop.
+            pixels = np.multiply(np.asarray(mask, dtype=bool),
+                                 pixels if pixels is not None else np.uint8(255),
+                                 dtype=np.uint8, order="C")
+        if pixels is None:
             self.mapper.SetMaskInput(None)
             self._mask_image = self._mask_pixels = None
         else:
-            pixels = (self._source_validity_pixels if mask is validity
-                      else np.ascontiguousarray(mask, dtype=np.uint8) * 255)
             image = vtkImageData()
             image.CopyStructure(self._image)
             image.GetPointData().SetScalars(numpy_to_vtk(pixels.ravel(), deep=False))
@@ -508,4 +505,4 @@ class VolumeRenderBackend:
         self.volume = self._image = self._pixels = self._sample_distance = None
         self._applied_display = None
         self._mask_source = self._mask_image = self._mask_pixels = None
-        self._source_validity_mask = self._source_validity_pixels = None
+        self._source_validity_pixels = None

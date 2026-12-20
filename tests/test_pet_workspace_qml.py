@@ -65,6 +65,22 @@ def test_real_pet_workspace(qt_app, paired_series, tmp_path, fusion):
             # Hit the visible arm, even while another tool is selected. The
             # real PointerHandler must latch the decision before DragHandler.
             locator_view = next(v for v in tab.viewports_by_id.values() if v.viewportRole == "fusion")
+            # A pointer update should refresh both sampled values without
+            # rebuilding the study metadata of the four linked views.
+            cursor = locator_view.cursorController
+
+            def fusion_line():
+                return next(x.property("text") for x in _visual_children(view.rootObject())
+                            if x.objectName() == "overlay-bottomRight" and "SUVbw" in x.property("text")
+                            and "CT:" in x.property("text"))
+
+            for x, hu in [(2, 2000), (1, 0), (2, 2000)]:
+                cursor.updatePosition(x, 1, float(locator_view._modality_pixel[1, x]))
+                assert f"CT: {hu:.1f} HU" in fusion_line()
+                assert f"Col: {x}" in fusion_line()
+            cursor.clearPosition()
+            assert not any("CT: 2000.0 HU" in x.property("text") for x in _visual_children(view.rootObject())
+                           if x.objectName() == "overlay-bottomRight")
             original_center = tab._target_mpr_state.frame.center_patient
             original_matrix = tab.matrix.copy()
             for tool in ("window", "measure:rect", "annotate:text", "registration"):

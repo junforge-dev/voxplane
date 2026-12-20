@@ -18,6 +18,7 @@ from voxplane.core.nrrd_exchange import write_nrrd, read_nrrd, write_segmentatio
 from voxplane.core import workspace_state
 from voxplane.model import ImagePoint, MeasurementKind, MprPlane, MprProjectionMode, WindowLevel
 from .cases import sample_reference, directions
+from .grid import corners
 from voxplane.model.dicom_core import MprFrame
 
 
@@ -192,7 +193,7 @@ def verify_case(root):
         close(volume.modality_pixels,pixels)
         close(volume.geometry.voxel_to_patient,truth['affine'],atol=.001,rtol=0)
         affine=truth['affine']
-        landmarks=np.array([[0,0,0,1],[8,16,22,1],[1,3,5,1],[4,8,11,1]],float).T
+        landmarks = corners(pixels.shape)
         geometry_error=close(volume.geometry.voxel_to_patient@landmarks,affine@landmarks,atol=.001,rtol=0)
         planes=check_planes(volume,pixels,affine,dest)
         measurements=check_measurements(pixels[len(pixels)//2],spec['spacing'][1:])

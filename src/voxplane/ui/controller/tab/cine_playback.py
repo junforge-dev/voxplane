@@ -13,6 +13,22 @@ from voxplane.core.clip_index import EMPTY
 from voxplane.model import RenderFailure
 
 
+class _PublishedFrame(QObject):
+    """Only a scene synchronized after this publication may present the frame."""
+
+    def __init__(self, window):
+        super().__init__()
+        self.synchronized = False
+        # The sync and swap notifications are queued in render order. A new
+        # receiver per publication excludes already queued sync notifications,
+        # even when playback is stopped and restarted on the same window.
+        window.afterSynchronizing.connect(self._synchronized, Qt.QueuedConnection)
+
+    @Slot()
+    def _synchronized(self):
+        self.synchronized = True
+
+
 class CinePlayback(QObject):
     changed = Signal()
     _checked = Signal(str, object)
@@ -31,6 +47,7 @@ class CinePlayback(QObject):
         self.view = None
         self._pending = self.staged = self._window = None
         self._waiting_swap = False
+        self._published_frame = None
         self._samples = deque(maxlen=31)
         self._last_clip = None
         self._failed = 0
@@ -140,6 +157,7 @@ class CinePlayback(QObject):
         self.view = self._window = self._pending = self.staged = None
         self._checking = False
         self._waiting_swap = False
+        self._published_frame = None
         self.changed.emit()
 
     def _request(self):
@@ -233,27 +251,35 @@ class CinePlayback(QObject):
         if self.tab.activeViewport is not self.view or not self.view.accepts_result(result):
             self.tab.pausePlayback()
             return
-        self._waiting_swap = True
         publish(result)
         if not self.active:
             return
+        self._waiting_swap = True
         if self._window is None:
             # A headless controller has no surface. A committed image is its last stage.
             self._swapped()
         elif not isValid(self._window) or not self._window.isVisible():
             self.tab.pausePlayback()
         else:
+            self._published_frame = _PublishedFrame(self._window)
             self._window.update()
 
     @Slot()
     def _swapped(self):
         if not self.active or not self._waiting_swap:
             return
+        if self._published_frame is not None and not self._published_frame.synchronized:
+            return
         self._waiting_swap = False
+        self._published_frame = None
         now = self.clock()
         self._samples.append(now)
-        # Compensate for timer rounding without skipping frames after a stall.
-        self._started = max(self._deadline, now - .010)
+        # A normal swap can take a full display refresh. Keep the source
+        # timeline through that latency instead of adding it to every frame.
+        # After a stall, restart the clock here to avoid a burst of catch-up
+        # frames. The next decode still waits for this swap.
+        period = self._deadline - self._started
+        self._started = now if now - self._deadline >= 2 * period else self._deadline
         self._restart = False
         self.changed.emit()
         self._request()

@@ -139,6 +139,10 @@ def test_fusion_reconstructs_linked_planes_and_mip(paired_series):
     assert result.frames[2].image.shape[-1] == 3
     assert result.frames[1].frame_meta.pixel_value_meta.unit == "SUVbw"
     assert result.frames[0].plane_geometry == result.frames[1].plane_geometry
+    for displayed in result.frames:
+        meta = displayed.frame_meta.instance_meta
+        assert meta.instance_number is meta.sop_instance_uid is meta.frame_index is meta.slice_location is None
+        assert meta.pixel_spacing == (displayed.plane_geometry.row_spacing, displayed.plane_geometry.column_spacing)
     assert np.nanmax(result.frames[3].modality_pixel) == pytest.approx(6)
     assert np.nanmax(result.frames[3].peak_positions[..., 2]) == pytest.approx(4)
 

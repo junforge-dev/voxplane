@@ -61,6 +61,9 @@ DICOM 导出不需要解压像素。
 标准 SOP Class UID、传输语法、代码系统等语义标识保留。
 同一导出中 Study、Series、Frame of Reference 及 SOP Instance UID 的映射一致，
 保留的 Referenced Image / Source Image 引用也使用相同映射。
+匿名导出会替换 `StackID`，并为未识别的 `ConvolutionKernel`、`LUTLabel`、`RescaleType` 及 `ModalityLUTType` 分配代号。相同的源名称在同一次导出内保持一致，不同的自定义标定仍然分开。遇到 `ANON_UNIT_` 开头的代号，请用原始数据核对单位，勿按 HU 或其他物理单位解释。
+常用[灰阶变换单位](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.11.html)与程序识别的 [SUV 单位代码](https://dicom.nema.org/medical/dicom/current/output/chtml/part16/sect_CID_85.html)会保留。程序根据受控词表重建可识别的单位描述，设备附加的自由文本不会随描述写出。
+
 匿名 DICOM 写入 `PatientIdentityRemoved=YES`，并在 `DeidentificationMethod` 明确说明像素未清理。
 没有声明实现所有 IOD 的合规验证；替换描述、患者体重、日期和私有字段后，某些后处理（例如 PET SUV 重算）可能不可用。
 

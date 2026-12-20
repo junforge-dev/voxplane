@@ -106,6 +106,26 @@ from test_pacs_qml import scene
 from test_pet_fusion import paired_series
 
 
+def _rgb_pixels(image):
+    import numpy as np
+    # constBits() does not retain its QImage. Copy while the converted
+    # image is alive, before the caller can release the temporary buffer.
+    rgb = image.convertToFormat(QImage.Format_RGB888)
+    rows = np.frombuffer(rgb.constBits(), dtype=np.uint8).reshape(rgb.height(), rgb.bytesPerLine())
+    return rows[:, :rgb.width()*3].reshape(rgb.height(), rgb.width(), 3).astype(float)
+
+
+def test_capture_rgb_comparison_owns_odd_stride_pixels():
+    from PySide6.QtGui import QColor
+    image = QImage(17, 23, QImage.Format_RGB888)
+    image.fill(QColor(56, 107, 251))
+    assert image.bytesPerLine() > image.width() * 3
+    pixels = _rgb_pixels(image)
+    assert pixels.flags.owndata
+    assert pixels.shape == (23, 17, 3)
+    assert pixels[22, 16].tolist() == [56, 107, 251]
+
+
 @pytest.mark.skipif(os.environ.get('VOXPLANE_NATIVE_QA') != '1', reason='Requires a native desktop OpenGL window')
 def test_native_3d_whole_tab_composes_frame_and_restores_flags(scene, paired_series, tmp_path, monkeypatch):
     import numpy as np
@@ -148,17 +168,16 @@ def test_native_3d_whole_tab_composes_frame_and_restores_flags(scene, paired_ser
     assert exported.height() == pytest.approx(item.height()*dpr, abs=1)
     bounds = (round(origin.x()*dpr), round(origin.y()*dpr),
               round(container.width()*dpr), round(container.height()*dpr))
-    actual = exported.copy(*bounds).convertToFormat(QImage.Format_RGB888)
-    expected = original.scaled(actual.size(), Qt.IgnoreAspectRatio, Qt.FastTransformation).convertToFormat(QImage.Format_RGB888)
-    def rgb(image):
-        return np.frombuffer(image.constBits(), dtype=np.uint8).reshape(image.height(),image.bytesPerLine())[:, :image.width()*3].reshape(image.height(),image.width(),3)
-    expected_pixels = rgb(expected)[2:-2,2:-2].astype(float)
+    actual = exported.copy(*bounds)
+    expected = original.scaled(actual.size(), Qt.IgnoreAspectRatio, Qt.FastTransformation)
+    expected_pixels = _rgb_pixels(expected)[2:-2,2:-2]
     assert expected_pixels.std() > 5, 'Native fixture must contain visible rendered content'
-    assert np.abs(rgb(actual)[2:-2,2:-2].astype(float)-expected_pixels).mean() < 2
+    assert np.abs(_rgb_pixels(actual)[2:-2,2:-2]-expected_pixels).mean() < 2
     assert (frame.property('capturingPng'), frame.opacity()) == before
     assert view.snapshot_image() == original
     assert not exported.textKeys()
     assert not warnings, warnings
+    source_pixels = _rgb_pixels(original)
     for scope in ('viewport', 'tab'):
         hidden_path = tmp_path / ('native-no-directions-' + scope + '.png')
         monkeypatch.setattr('voxplane.ui.controller.export_controller.QFileDialog.getSaveFileName',
@@ -169,8 +188,7 @@ def test_native_3d_whole_tab_composes_frame_and_restores_flags(scene, paired_ser
         assert not app.exportController.isError, app.exportController.message
         hidden = QImage(str(hidden_path))
         hidden_native = hidden.copy(*bounds) if scope == 'tab' else hidden
-        hidden_pixels = rgb(hidden_native.convertToFormat(QImage.Format_RGB888)).astype(float)
-        source_pixels = rgb(original.convertToFormat(QImage.Format_RGB888)).astype(float)
+        hidden_pixels = _rgb_pixels(hidden_native)
         assert hidden_pixels.shape == source_pixels.shape
         height, width = hidden_pixels.shape[:2]
         assert np.abs(hidden_pixels[:height//3, 2*width//3:] - source_pixels[:height//3, 2*width//3:]).mean() > 1

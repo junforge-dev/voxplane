@@ -13,7 +13,7 @@ from uuid import uuid4
 from PySide6.QtCore import QObject, Property, Signal, Slot, QRunnable, QThreadPool, QSaveFile, QIODevice, QTimer, Qt, QPointF, QRectF
 from PySide6.QtGui import QImage, QPainter
 from shiboken6 import isValid
-from voxplane.core.series_export import ExportError, ExportSource, checked_source, write_dicom
+from voxplane.core.series_export import ExportError, ExportSource, checked_source, verify_staged_sources, write_dicom
 from PySide6.QtQuick import QQuickItem
 from voxplane.ui.file_location import reveal_path
 from voxplane.settings.screenshot_presets import DEFAULTS, validate_options
@@ -39,20 +39,24 @@ def copy_dicom_series(series, destination, cancelled=None, progress=lambda value
                 counts[group] = counts.get(group, 0) + 1
                 files.append((instance, group, counts[group]))
     anonymizer = Anonymizer() if anonymous else None
+    revisions = []
+
+    def check_cancelled():
+        if cancelled and cancelled.is_set():
+            raise InterruptedError(_msg('text.0450'))
+
     staging = Path(tempfile.mkdtemp(prefix=".dicom-export-", dir=destination))
     try:
         if not files:
             raise ValueError(_msg('text.0449'))
         for index, (instance, series_number, number) in enumerate(files):
-            if cancelled and cancelled.is_set():
-                raise InterruptedError(_msg('text.0450'))
+            check_cancelled()
             folder = staging / f"series-{series_number:02d}"
             folder.mkdir(exist_ok=True)
             target = folder / f"{number:06d}.dcm"
-            write_dicom(instance.path, target, ExportSource(instance, None), anonymizer)
+            revisions.append(write_dicom(instance.path, target, ExportSource(instance, None), anonymizer))
             progress((index + 1) / len(files))
-        if cancelled and cancelled.is_set():
-            raise InterruptedError(_msg('text.0450'))
+        verify_staged_sources(revisions, check_cancelled)
         if output.exists():
             raise FileExistsError(_msg('text.0451'))
         staging.rename(output)

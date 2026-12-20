@@ -95,15 +95,29 @@ def checked_source(path, source, *, anonymous=False, full=False, revision=None):
 
 
 def write_dicom(path, output, source, anonymizer, *, revision=None):
-    """Shared by full-series and current-tab export. The caller stages the batch."""
+    """Stage one file and return the revision actually read, even without a catalog."""
     with checked_source(path, source, anonymous=anonymizer is not None,
-                        full=anonymizer is not None, revision=revision) as (dataset, stream, _):
+                        full=anonymizer is not None, revision=revision) as (dataset, stream, observed):
         if anonymizer is not None:
             anonymizer.apply(dataset)
             dataset.save_as(output, enforce_file_format=True)
         else:
             with output.open("xb") as destination:
                 shutil.copyfileobj(stream, destination, length=1024 * 1024)
+    return observed
+
+
+def verify_staged_sources(revisions, check_cancelled):
+    """Earlier files may change while later images are encoded. Check once per physical input."""
+    for revision in revisions:
+        check_cancelled()
+        try:
+            current = file_revision(Path(revision.path))
+        except OSError as exc:
+            raise ExportError(_msg("export.sourceChanged")) from exc
+        if current != revision:
+            raise ExportError(_msg("export.sourceChanged"))
+    check_cancelled()
 
 
 def export_sources(instances):
@@ -231,9 +245,9 @@ def export_series(request: ExportRequest, *, cancel=None, progress=None):
                 raise
             except Exception as exc:
                 raise ExportError(_msg('text.0145', value1=index)) from exc
-        check_cancelled()
         name = "series-" + datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:12]
         destination = root / name
+        verify_staged_sources(revisions, check_cancelled)
         stage.rename(destination)
         stage = None
         return ExportResult(destination, completed, sum(frame_counts), request.format)

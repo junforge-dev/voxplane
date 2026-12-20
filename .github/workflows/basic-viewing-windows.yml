@@ -93,7 +93,7 @@ jobs:
           tests/test_scalar_display.py tests/test_failed_view_actions.py
           tests/test_stack_fingerprint.py tests/test_dicom_overlay.py
           tests/test_measurement_controller.py tests/test_measurement_precision.py
-          tests/test_report_failure_privacy.py
+          tests/test_report_failure_privacy.py tests/test_source_integrity.py
           tests/test_four_d.py tests/test_workspace_integrity.py tests/test_workspace_results.py tests/test_series_export.py
           tests/test_startup_loading.py tests/test_window_template_scroll.py
           tests/test_manual.py tests/test_manual_tasks.py --output build/controls

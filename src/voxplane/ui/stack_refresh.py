@@ -1,17 +1,19 @@
 """Keep existing 2D work on its original frames when an import adds slices."""
 from dataclasses import replace
 
-from voxplane.application.view_capabilities import incomplete_series
+from voxplane.application.view_capabilities import original_only_reason
 from voxplane.core.workspace_state import dumps, loads
 from voxplane.i18n import message
 from voxplane.model import TabType
 
 
 class StackRefresh:
-    def __init__(self, previous, current):
+    def __init__(self, previous, current, *, status_only=False):
         self.uid = current.series_instance_uid
         self.current = current
-        self.completeness_changed = incomplete_series(previous) != incomplete_series(current)
+        self.status_only = status_only
+        self.completeness_changed = original_only_reason(previous) != original_only_reason(current)
+        self.unreadable = frozenset(getattr(current, "unreadable_instances", ()))
         self.old = previous.instances
         self._pages = None
         self.orthogonal = None
@@ -41,6 +43,11 @@ class StackRefresh:
                 self.positions[index] = new_index
         self.moved = any(i != j for i, j in self.positions.items())
         self.grid_changed = self.moved or len(self.positions) != len(self.old) or len(self.old) != self.count
+
+    def can_keep_source(self, item):
+        # A bad sibling does not change the displayed frame. A failed import
+        # of that frame itself must run the normal source revision check.
+        return self.status_only and item.file_identity[:2] not in self.unreadable
 
     def tag_page(self, page):
         # Tag pages enumerate physical objects, not Enhanced frames.
@@ -230,27 +237,31 @@ def prepare_refresh(workspace, replacements):
             record = loads(closed.get(key, data))
             if uid in record["series"]:
                 saved[key] = record
-        if previous.phases != current.phases:
-            _validate_phases(previous, current, tabs, saved.values())
-        if (previous.instances == current.instances
-                and incomplete_series(previous) == incomplete_series(current)):
+        if not tabs and not saved:
             continue
-        change = StackRefresh(previous, current)
-        for tab in tabs:
-            if tab.tab_config.tab_type == TabType.TAG:
-                change.tag_page(tab.tagController.currentPage)
+        restriction = original_only_reason(current)
         kinds = {t.tab_config.tab_type for t in tabs} | {r["type"] for r in saved.values()}
-        reconstruction = None
-        if change.grid_changed:
-            _validate_volume_edits(workspace, tabs, saved)
         has_planes = any(hasattr(view, "slice_frame") and view.viewport_config.series_uid == uid
                          for tab in tabs for view in tab.viewports_by_id.values()) or any(
             key.startswith(uid + "|") and "sliceFrame" in view
             for record in saved.values() for key, view in record.get("views", {}).items())
-        # An unreadable header can leave the retained positions unchanged.
-        # Reject the entire replacement before it can reach a derived view.
-        if incomplete_series(current) and (has_planes or kinds - {TabType.TWO_D, TabType.TAG}):
-            raise ValueError(message("import.incompleteSeries") + "\n" + message("import.keepReconstruction"))
+        # A failed header can leave the grid unchanged. Reject a replacement
+        # before it reaches any derived view, including cached 2D planes.
+        if restriction and (has_planes or kinds - {TabType.TWO_D, TabType.TAG}):
+            raise ValueError(message(restriction) + "\n" + message("import.keepReconstruction"))
+        if previous.phases != current.phases:
+            _validate_phases(previous, current, tabs, saved.values())
+        same_instances = previous.instances == current.instances
+        if (same_instances and original_only_reason(previous) == restriction
+                and getattr(previous, "unreadable_instances", ()) == getattr(current, "unreadable_instances", ())):
+            continue
+        change = StackRefresh(previous, current, status_only=same_instances)
+        for tab in tabs:
+            if tab.tab_config.tab_type == TabType.TAG:
+                change.tag_page(tab.tagController.currentPage)
+        reconstruction = None
+        if change.grid_changed:
+            _validate_volume_edits(workspace, tabs, saved)
         if has_planes or kinds & {TabType.MPR, TabType.COMPARE_MPR, TabType.PETCT_FUSION, TabType.THREE_D, TabType.CPR}:
             try:
                 reconstruction = ReconstructionRefresh(previous, current, change.positions)

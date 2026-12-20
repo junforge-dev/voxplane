@@ -1,5 +1,6 @@
 """A missing header must not turn a regular-looking subset into a volume."""
 from dataclasses import dataclass, fields, replace
+from threading import Event
 
 import pytest
 from pydicom import dcmread, uid
@@ -15,6 +16,7 @@ from test_tag_qml import click, find
 from test_workspace_persistence import draw_length
 from voxplane.application.view_capabilities import view_capabilities
 from voxplane.core.compare import supports_compare, supports_mpr_compare
+from voxplane.core.dicom_scanner import DicomFolderScanner
 from voxplane.model import DicomFolderScanSnapshot, DicomSeriesRecord
 
 
@@ -53,6 +55,78 @@ def test_series_policy_keeps_actual_modality_and_original_restriction(tmp_path):
     assert caps.error("2d") == "basic.processing"
 
 
+def test_no_new_images_can_still_update_an_existing_series(scene, tmp_path):
+    window, app, warnings = scene
+    panel = app.panelController
+    existing = phantom_series(tmp_path, 1, "A", "1.2.3.1", "20260101")
+    publish(panel, existing, tmp_path)
+    panel.selectSeries(existing.series_instance_uid)
+    snapshot = DicomFolderScanSnapshot(tmp_path, 1, 0, 1, [missing_header(existing)],
+                                       incoming_series_uids=frozenset())
+    if hasattr(snapshot, "unreadable_file_count"):
+        snapshot = replace(snapshot, unreadable_file_count=1)
+    panel._handle_scan_finished(snapshot)
+    assert panel.importError and not panel.importConflict
+    assert panel.selectedSeriesUids == [existing.series_instance_uid]
+    assert panel.activeViewTypes == ["2d", "tag"]
+    for locale, text in (("en-US", "existing series"), ("pt-BR", "série existente"), ("zh-CN", "已有序列")):
+        app.languageController.selectLanguage(locale)
+        assert text in panel.statusMessage
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_preview_cannot_turn_into_a_volume_before_last_header(scene, tmp_path, monkeypatch, damaged):
+    if damaged and not hasattr(DicomSeriesRecord, "unreadable_instances"):
+        pytest.skip("Requires Isotome to identify the affected series")
+    window, app, warnings = scene
+    panel, ws = app.panelController, app.workspaceController
+    prior = phantom_series(tmp_path, 2, "A", "1.2.3.2", "20260102")
+    publish(panel, prior, tmp_path)
+    folder = tmp_path / "input"
+    folder.mkdir()
+    candidate = phantom_series(folder, 1, "A", "1.2.3.1", "20260101")
+    ds = dcmread(candidate.first_file)
+    ds.InstanceNumber = 55
+    ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = uid.generate_uid()
+    ds.ImagePositionPatient = [0, 0, 6]
+    (folder / "last.dcm").write_bytes(corrupt_header(encoded(ds)) if damaged else encoded(ds))
+    release = Event()
+    scan_files = DicomFolderScanner.scan_files
+
+    def pause_before_last(scanner, files, **kwargs):
+        yield from scan_files(scanner, [i.path for i in candidate.instances], **kwargs)
+        assert release.wait(10)
+        yield from scan_files(scanner, files, **kwargs)
+
+    monkeypatch.setattr(DicomFolderScanner, "scan_files", pause_before_last)
+    key = candidate.series_instance_uid
+    try:
+        assert panel._start_import([folder])
+        wait_until(lambda: app._series_catalog.get_series(key) is not None)
+        panel.selectSeries(key)
+        assert panel.canOpenSeriesView(prior.series_instance_uid, "mpr")
+        assert panel.activeViewTypes == ["2d", "tag"]
+        assert "扫描" in panel.seriesViewError(key, "mpr")
+        assert not panel.compareController.supportsSeries(key)
+        assert not find(window, "openView-mpr").isEnabled()
+        ws.createTab(key, "Blocked", "mpr")
+        assert not ws.tabs
+        panel.openSeriesView(key, "2d")
+        wait_until(lambda: ws.activeViewport and committed(ws.activeViewport, 0))
+        assert not ws.activeTab.twoDLayout.cells[0]["allowPlanes"]
+        assert "扫描" in find(window, "viewportWarningText").property("text")
+    finally:
+        release.set()
+        wait_until(lambda: not panel.scanning)
+    assert not panel.importConflict and panel.importWarning == damaged
+    assert find(window, "openView-mpr").isEnabled() != damaged
+    assert ws.activeTab.twoDLayout.cells[0]["allowPlanes"] != damaged
+    assert panel.compareController.supportsSeries(key) != damaged
+    assert ("补齐" in panel.seriesViewError(key, "mpr")) == damaged
+    assert not warnings, warnings
+
+
 def test_incomplete_stack_only_offers_original_and_tags_until_repaired(scene, tmp_path):
     window, app, warnings = scene
     full = phantom_series(tmp_path, 1, "A", "1.2.3.1", "20260101")
@@ -86,7 +160,7 @@ def test_incomplete_stack_only_offers_original_and_tags_until_repaired(scene, tm
         assert len(ws.tabs) == 1
     publish(panel, full, tmp_path)
     wait_until(lambda: committed(view, 0))
-    assert not view.incompleteSeries
+    assert not view.seriesNoticeKey
     assert layout.cells[0]["allowPlanes"] and find(window, "twoDPlane-0").isVisible()
     assert find(window, "openView-mpr").isEnabled()
     assert view._measure_controller.visible_measurements[0].measurement_id == mid
@@ -95,7 +169,10 @@ def test_incomplete_stack_only_offers_original_and_tags_until_repaired(scene, tm
 
 @pytest.mark.skipif(not hasattr(DicomSeriesRecord, "unreadable_instances"),
                     reason="Requires Isotome to identify the affected series")
-def test_import_and_repair_alternating_ct_headers(scene, tmp_path):
+@pytest.mark.parametrize("separate_batches", [False, True])
+def test_import_and_repair_alternating_ct_headers(scene, tmp_path, separate_batches):
+    if separate_batches and not hasattr(DicomFolderScanSnapshot, "unreadable_sources"):
+        pytest.skip("Requires Isotome to propagate gaps across batches")
     window, app, warnings = scene
     panel, ws = app.panelController, app.workspaceController
     folder = tmp_path / "input"
@@ -111,10 +188,12 @@ def test_import_and_repair_alternating_ct_headers(scene, tmp_path):
         path = folder / f"unreadable-{z}.dcm"
         repairs[path] = encoded(ds)
         path.write_bytes(corrupt_header(repairs[path]))
-    assert panel._start_import([folder])
+    assert panel._start_import([i.path for i in original.instances] if separate_batches else [folder])
     wait_until(lambda: not panel.scanning)
-    assert panel.importWarning and "补齐" in panel.statusMessage
-    assert panel.activeViewTypes == ["2d", "tag"]
+    if separate_batches:
+        assert "mpr" in panel.activeViewTypes
+    else:
+        assert panel.importWarning and "补齐" in panel.statusMessage
     dismiss_import_result(window, panel)
     click(window, find(window, "homeOpenSelected"))
     wait_until(lambda: ws.activeViewport and committed(ws.activeViewport, 0))
@@ -122,6 +201,20 @@ def test_import_and_repair_alternating_ct_headers(scene, tmp_path):
     view.setSliceIndex(1)
     wait_until(lambda: committed(view, 1))
     mid = draw_length(view)
+    if separate_batches:
+        rendered = []
+        source, frame = view.imageSource, view._frame_meta
+        view.renderRequested.connect(rendered.append)
+        assert panel._start_import(list(repairs))
+        wait_until(lambda: not panel.scanning)
+        assert panel.importError and not panel.importConflict
+        assert "已有序列" in panel.statusMessage and "跳过 2 个" in panel.statusMessage
+        assert not rendered and view.imageSource == source and view._frame_meta is frame
+        assert committed(view, 1) and view._measure_controller.visible_measurements[0].measurement_id == mid
+        assert panel.selectedSeriesUids == [original.series_instance_uid]
+        assert not panel._last_import_snapshot.incoming_series_uids
+        dismiss_import_result(window, panel)
+    assert panel.activeViewTypes == ["2d", "tag"]
     assert "补齐" in find(window, "viewportWarningText").property("text")
     for n, (path, data) in enumerate(repairs.items()):
         path.write_bytes(data)
@@ -130,10 +223,34 @@ def test_import_and_repair_alternating_ct_headers(scene, tmp_path):
         assert not panel.importError and committed(view, 2)
         assert view._frame_meta.instance_meta.sop_instance_uid == original.instances[1].sop_instance_uid
         assert view._measure_controller.visible_measurements[0].measurement_id == mid
-        assert view.incompleteSeries == (n == 0)
+        assert bool(view.seriesNoticeKey) == (n == 0)
         assert find(window, "openView-mpr").isEnabled() == (n == 1)
     click(window, find(window, "openView-mpr"))
     wait_until(lambda: ws.activeTabType == "mpr" and ws.activeLoadState.status == "ready")
+    assert not warnings, warnings
+
+
+@pytest.mark.skipif(not hasattr(DicomFolderScanSnapshot, "unreadable_sources"),
+                    reason="Requires Isotome to propagate gaps across batches")
+def test_unreadable_append_rechecks_the_displayed_file_if_it_is_a_failed_source(scene, tmp_path):
+    window, app, warnings = scene
+    panel, ws = app.panelController, app.workspaceController
+    folder = tmp_path / "input"
+    folder.mkdir()
+    series = phantom_series(folder, 1, "A", "1.2.3.1", "20260101")
+    assert panel._start_import([folder])
+    wait_until(lambda: not panel.scanning)
+    panel.openSeriesView(series.series_instance_uid, "2d")
+    wait_until(lambda: ws.activeViewport and committed(ws.activeViewport, 0))
+    view = ws.activeViewport
+    draw_length(view)
+    path = series.first_file
+    path.write_bytes(corrupt_header(path.read_bytes()))
+    assert panel._start_import([path])
+    wait_until(lambda: not panel.scanning and not view.render_pending)
+    assert panel.importError and "已有序列" in panel.statusMessage
+    assert view.loadState == "error" and not view.imageSource
+    assert not view._measure_controller.visible_measurements and not app.exportController.canExportPng
     assert not warnings, warnings
 
 

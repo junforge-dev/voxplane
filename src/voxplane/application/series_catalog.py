@@ -8,7 +8,7 @@ from voxplane.model import DicomFolderScanSnapshot, DicomSeriesRecord, SeriesDis
 @dataclass(frozen=True, slots=True)
 class DisplaySeries(SeriesDisplayMeta):
     clip_index: ClipIndex = EMPTY
-    incomplete: bool = False
+    original_only_reason: str = ""
 
 
 class SeriesCatalog:
@@ -84,7 +84,7 @@ class SeriesCatalog:
         calibrated = all(physical_spacing(i) for i in series.instances)
         return DisplaySeries(
             clip_index=clips,
-            incomplete=caps.incomplete,
+            original_only_reason=caps.original_only_reason,
             presentation_only=caps.presentation_only,
             presentation_calibrated=caps.presentation_only and calibrated,
             pixel_aspect=first_instance.image_facts.pixel_aspect if first_instance and first_instance.image_facts else 1.,

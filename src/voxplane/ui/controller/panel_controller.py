@@ -12,7 +12,9 @@ from voxplane.ui.dialogs.local_import_dialog import select_import_paths
 
 from voxplane.model import DicomFolderScanSnapshot, DicomSeriesRecord
 from voxplane.application.series_catalog import SeriesCatalog
-from voxplane.application.view_capabilities import can_attempt_2d, incomplete_series
+from voxplane.application.view_capabilities import (
+    ScanPreview, can_attempt_2d, incomplete_series, original_only_reason,
+)
 from voxplane.ui.workers.dicom_scan_worker import (
     DicomScanWorker,
 )
@@ -39,6 +41,12 @@ def _skipped_summary(snapshot):
     if other:
         summary += "\n" + _msg("import.unrecognized", count=other)
     return summary
+
+
+def _fusion_series_error(record):
+    from voxplane.core.pet_fusion import fusion_series_error
+    reason = original_only_reason(record)
+    return _msg(reason) if reason else fusion_series_error(record)
 
 
 class PanelController(QObject):
@@ -212,8 +220,12 @@ class PanelController(QObject):
         worker.progress.connect(self._handle_import_progress)
 
     @Slot(object)
-    def _handle_scan_process(self, result:DicomFolderScanSnapshot) -> None:
+    def _handle_scan_process(self, result:DicomFolderScanSnapshot, *, final=False) -> None:
         if self._closing or result is None: return
+        # A late bad header can invalidate an apparently regular prefix. Only
+        # new studies are previewed. Keep other studies fully interactive.
+        if self._scan_worker and not final and self._import_progress < 1:
+            result = replace(result, series=[ScanPreview.from_record(s) for s in result.series])
         self._last_import_snapshot = result
         try:
             # A partial scan may not yet form a regular grid. Do not
@@ -294,7 +306,7 @@ class PanelController(QObject):
     def _handle_scan_finished(self, result: DicomFolderScanSnapshot | None) -> None:
         if self._closing: return
         if result is not None and result is not self._last_import_snapshot:
-            self._handle_scan_process(result)
+            self._handle_scan_process(result, final=True)
         final = self._last_import_snapshot
         self._progress_delay.stop()
         if self._scan_thread and self._scan_thread.isInterruptionRequested():
@@ -304,7 +316,9 @@ class PanelController(QObject):
         elif self._refresh_error:
             self._set_status(self._refresh_error, True, conflict=True)
         elif final is None or not final.dicom_file_count:
-            self._set_status(_msg('text.0475') + _skipped_summary(final), True)
+            affected = final is not None and any(incomplete_series(s) for s in final.series)
+            self._set_status(_msg("import.existingGaps" if affected else "text.0475")
+                             + _skipped_summary(final), True)
         else:
             recent_error = ''
             if self._scan_worker and self._scan_worker.recent_paths:
@@ -485,7 +499,7 @@ class PanelController(QObject):
     @Slot(str, result=bool)
     def seriesSupportsFourD(self, series_uid: str) -> bool:
         series = self._scan_series_record.get(series_uid)
-        return bool(series is not None and series.supports_four_d and not incomplete_series(series))
+        return bool(series is not None and series.supports_four_d and not original_only_reason(series))
     @Property(str, notify=viewSupportChanged)
     def activeSeriesModality(self) -> str:
         return self.seriesModality(self._active_series_uid)
@@ -596,22 +610,20 @@ class PanelController(QObject):
         self.fusionDialogChanged.emit()
 
     def _fusion_record_item(self, record):
-        from voxplane.core.pet_fusion import fusion_series_error
         return dict(seriesUid=record.series_instance_uid, patientName=record.patient_name,
                     patientId=record.patient_id, studyDate=record.study_date,
                     description=record.series_description or record.modality,
                     modality="PET" if record.modality.upper() == "PT" else record.modality,
                     count=record.dicom_file_count,
                     thumbnailUrl=self._thumbnails.get(record.series_instance_uid, ""),
-                    error=fusion_series_error(record))
+                    error=_fusion_series_error(record))
 
     @Property(bool, notify=fusionDialogChanged)
     def fusionCanConfirm(self):
-        from voxplane.core.pet_fusion import fusion_series_error
         a = self._scan_series_record.get(self._fusion_anchor_uid)
         b = self._scan_series_record.get(self._fusion_partner_uid)
         return bool(a and b and {a.modality.upper(), b.modality.upper()} == {"CT", "PT"}
-                    and not fusion_series_error(a) and not fusion_series_error(b))
+                    and not _fusion_series_error(a) and not _fusion_series_error(b))
 
     @_TextProperty(str, notify=_i18n_fusionIdentityWarning, notify_name='_i18n_fusionIdentityWarning', source_notify='fusionDialogChanged')
     def fusionIdentityWarning(self):
@@ -678,8 +690,7 @@ class PanelController(QObject):
             self._fusion_error = _msg('text.0488')
             self._fusion_anchor_uid = ""
         else:
-            from voxplane.core.pet_fusion import fusion_series_error
-            self._fusion_error = fusion_series_error(self._scan_series_record[selected[0]])
+            self._fusion_error = _fusion_series_error(self._scan_series_record[selected[0]])
             self._fusion_partner_uid = next((item["seriesUid"] for item in self.fusionCandidates
                                              if not item["error"]), "")
         self.fusionDialogChanged.emit()
@@ -697,14 +708,13 @@ class PanelController(QObject):
 
     @Slot(bool)
     def confirmFusion(self, identity_confirmed):
-        from voxplane.core.pet_fusion import fusion_series_error
         records = [self._scan_series_record.get(uid) for uid in (self._fusion_anchor_uid, self._fusion_partner_uid)]
         if any(r is None for r in records):
             self._fusion_error = _msg('text.0490')
         elif {r.modality.upper() for r in records} != {"CT", "PT"}:
             self._fusion_error = _msg('text.0491')
         else:
-            self._fusion_error = next((error for r in records if (error := fusion_series_error(r))), "")
+            self._fusion_error = next((error for r in records if (error := _fusion_series_error(r))), "")
             if not self._fusion_error and (not self.fusionIdentityWarning or identity_confirmed):
                 ct = next(r for r in records if r.modality.upper() == "CT")
                 pet = next(r for r in records if r.modality.upper() == "PT")
@@ -864,7 +874,7 @@ class PanelController(QObject):
             "seriesInstanceUid": summary.series_instance_uid,
             "dicomFileCount": len({i.path for i in summary.instances}),
             "modality": summary.modality,
-            "supports4D": summary.supports_four_d and not incomplete_series(summary),
+            "supports4D": summary.supports_four_d and not original_only_reason(summary),
         } for series_id,summary  in self._scan_series_record.items()]
 
     @Property(bool, notify=scanningChanged)

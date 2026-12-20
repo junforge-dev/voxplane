@@ -632,9 +632,9 @@ class Image2DViewportController(PaletteViewportController):
             return ""
         return self._frame_meta.pixel_value_meta.warning or ""
 
-    @Property(bool, notify=overlayChanged)
-    def incompleteSeries(self):
-        return getattr(self.viewport_config.series_meta, "incomplete", False)
+    @Property(str, notify=overlayChanged)
+    def seriesNoticeKey(self):
+        return getattr(self.viewport_config.series_meta, "original_only_reason", "")
 
     @Property(bool, constant=True)
     def isPetViewport(self) -> bool:

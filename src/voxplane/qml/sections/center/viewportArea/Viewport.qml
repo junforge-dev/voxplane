@@ -710,11 +710,12 @@ Item {
             ? I18n.format(qsTrId("viewport.warning"), {detail: viewportRoot.viewportController.quantificationWarning})
             : viewportRoot.viewportController.reconstructionController
             ? viewportRoot.viewportController.reconstructionController.warning : ""
-        readonly property string message: viewportRoot.viewportController?.incompleteSeries
-            ? qsTrId("import.incompleteSeries") + (detail ? "\n" + detail : "") : detail
+        readonly property string seriesNotice: viewportRoot.viewportController?.seriesNoticeKey ?? ""
+        readonly property string message: seriesNotice
+            ? qsTrId(seriesNotice) + (detail ? "\n" + detail : "") : detail
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
-        anchors.topMargin: viewportRoot.viewportController?.incompleteSeries ? 26 : 18
+        anchors.topMargin: seriesNotice ? 26 : 18
         z: 29
         visible: viewportRoot.viewportController
             && viewportRoot.viewportController.loadState === "ready"

@@ -1,5 +1,5 @@
 """Desktop view policy. Keep source metadata separate from display privileges."""
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from math import isfinite
 
 from voxplane.model import DicomInstanceMeta, DicomSeriesRecord, PixelSpacing
@@ -9,16 +9,31 @@ def incomplete_series(series) -> bool:
     return bool(getattr(series, "unreadable_instances", ()))
 
 
+class ScanPreview(DicomSeriesRecord):
+    """A provisional record shares all source frames but cannot define a grid."""
+    __slots__ = ()
+
+    @classmethod
+    def from_record(cls, record):
+        return cls(**{f.name: getattr(record, f.name) for f in fields(DicomSeriesRecord)})
+
+
+def original_only_reason(series) -> str:
+    if incomplete_series(series):
+        return "import.incompleteSeries"
+    return "import.scanPreview" if isinstance(series, ScanPreview) else ""
+
+
 @dataclass(frozen=True, slots=True)
 class ViewCapabilities:
     modality: str
     presentation_only: bool = False
     reason: str = ""
     partial: bool = False
-    incomplete: bool = False
+    original_only_reason: str = ""
 
     def permits(self, view: str) -> bool:
-        if self.incomplete and view not in ("2d", "tag"):
+        if self.original_only_reason and view not in ("2d", "tag"):
             return False
         if not self.presentation_only or view == "tag":
             return True
@@ -32,8 +47,8 @@ class ViewCapabilities:
     def error(self, view: str) -> str:
         if self.permits(view):
             return ""
-        if self.incomplete and view != "2d":
-            return "import.incompleteSeries"
+        if self.original_only_reason and view != "2d":
+            return self.original_only_reason
         return self.reason or ("basic.partial" if self.partial else "basic.twoDOnly")
 
 
@@ -48,13 +63,13 @@ def view_capabilities(series: DicomSeriesRecord) -> ViewCapabilities:
     """Keep an inspectable failed object without losing other images in its series."""
     facts = [item.image_facts for item in series.instances if item.image_facts]
     if not facts:
-        return ViewCapabilities(series.modality, incomplete=incomplete_series(series))
+        return ViewCapabilities(series.modality, original_only_reason=original_only_reason(series))
     kinds = {presentation_label(f) for f in facts}
     mixed = len(facts) != len(series.instances) or len(kinds) != 1
     blocked = [f.reason for f in facts if f.reason]
     return ViewCapabilities("OT" if mixed else presentation_label(facts[0]), True,
                             blocked[0] if len(blocked) == len(series.instances) else "",
-                            mixed or bool(blocked), incomplete=incomplete_series(series))
+                            mixed or bool(blocked), original_only_reason=original_only_reason(series))
 
 
 def can_attempt_2d(series: DicomSeriesRecord) -> bool:

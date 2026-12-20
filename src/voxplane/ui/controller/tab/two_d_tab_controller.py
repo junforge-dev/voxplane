@@ -14,7 +14,7 @@ from voxplane.core.scene_layout import PRESETS, MODES, placements
 
 
 def _allows_planes(meta):
-    return not meta.presentation_only and not getattr(meta, "incomplete", False)
+    return not meta.presentation_only and not getattr(meta, "original_only_reason", "")
 
 
 class PlaneViewportController(MprViewportController):

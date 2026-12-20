@@ -109,10 +109,14 @@ class StackViewportController(Image2DViewportController):
 
     def refresh_stack(self, meta, change):
         """Refresh geometry, results and the visible slice as one catalog update."""
+        index = self._state.slice_index
+        if index is not None and 0 <= index < len(change.old) and change.can_keep_source(change.old[index]):
+            self.viewport_config = replace(self.viewport_config, series_meta=meta)
+            self.overlayChanged.emit()
+            return
         self._pause_cine()
         self.viewport_config = replace(self.viewport_config, series_meta=meta)
         self._last_good_slice = change.positions.get(self._last_good_slice)
-        index = self._state.slice_index
         if index is None:
             self.request_first_loader()
             return

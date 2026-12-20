@@ -33,9 +33,9 @@ dev = [
 build = { requires-python = ">=3.13,<3.14" }
 
 [tool.uv.sources]
-isotome-core = { git = "https://github.com/junforge-dev/isotome.git", subdirectory = "packages/isotome-core", rev = "62bccf4afe8072f2f9f391501008cf09a77f7dbc" }
-isotome-pacs = { git = "https://github.com/junforge-dev/isotome.git", subdirectory = "packages/isotome-pacs", rev = "62bccf4afe8072f2f9f391501008cf09a77f7dbc" }
-isotome-ai = { git = "https://github.com/junforge-dev/isotome.git", subdirectory = "packages/isotome-ai", rev = "62bccf4afe8072f2f9f391501008cf09a77f7dbc" }
+isotome-core = { git = "https://github.com/junforge-dev/isotome.git", subdirectory = "packages/isotome-core", rev = "75a3822ad4eba4e611283ea9f1e1cc45d9e34714" }
+isotome-pacs = { git = "https://github.com/junforge-dev/isotome.git", subdirectory = "packages/isotome-pacs", rev = "75a3822ad4eba4e611283ea9f1e1cc45d9e34714" }
+isotome-ai = { git = "https://github.com/junforge-dev/isotome.git", subdirectory = "packages/isotome-ai", rev = "75a3822ad4eba4e611283ea9f1e1cc45d9e34714" }
 
 [build-system]
 requires = ["uv_build>=0.11.26,<0.12.0"]

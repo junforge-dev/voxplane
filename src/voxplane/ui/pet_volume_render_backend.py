@@ -77,6 +77,7 @@ class PetVolumeRenderBackend(VolumeRenderBackend):
         self.renderer.AddVolume(self.actor)
         self._sources = [None, None]
         self._buffers = [None, None]
+        self._ct_padding = None
 
     def preparation_key(self, volume):
         scene = self.controller.scene
@@ -108,6 +109,13 @@ class PetVolumeRenderBackend(VolumeRenderBackend):
                 image, pixels = padding_safe_vtk(volume, bool(port), data)
                 self.mapper.SetInputDataObject(port, image)
                 self._sources[port], self._buffers[port] = key, (image, pixels)
+                if port == 0:
+                    self._ct_padding = None
+                    if data.valid_range is not None:
+                        bounds = getattr(data, "finite_range", None)
+                        lowest = bounds[0] if bounds else float(data.pixels.min())
+                        if lowest < data.valid_range[0]:
+                            self._ct_padding = lowest, data.valid_range[0]
             source, display = volume.modality_pixels.shape, self._buffers[port][1].shape
             if source != display:
                 previews.append(("PET" if port else "CT", source, display))
@@ -130,6 +138,18 @@ class PetVolumeRenderBackend(VolumeRenderBackend):
         colors, opacity = create_transfer_functions(preset,
             state.window or preset.default_window or scene.ct_window,
             c.ctOpacity if c.volumeMode != "pet" else 0)
+        if self._ct_padding is not None:
+            fill, low = self._ct_padding
+            # A wide window can expose the CT fill. Preserve the transfer
+            # curve above the true minimum, including a legitimate -4096.
+            if opacity.GetValue(fill) > 0:
+                if low >= opacity.GetRange()[1]:
+                    alpha = opacity.GetValue(low)
+                    opacity.RemoveAllPoints()
+                    opacity.AddPoint(low, alpha)
+                else:
+                    opacity.AdjustRange((low, opacity.GetRange()[1]))
+                opacity.AddPoint(fill, 0., .5, 1.)
         ct_prop = self.layers[0].GetProperty()
         ct_prop.SetColor(colors)
         ct_prop.SetScalarOpacity(opacity)

@@ -3,13 +3,15 @@ from voxplane.i18n import message as _msg
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import file_digest, sha256
-from itertools import groupby
+from itertools import groupby, zip_longest
 from isotome_core.source_identity import check_source_revision, file_revision
 from pathlib import Path
 from sys import float_info
 from dataclasses import replace
 
-from voxplane.core.dicom_scanner import DicomFolderScanner, _build_series_from_map, _build_series_record, series_gaps
+from voxplane.core.dicom_scanner import (
+    DicomFolderScanner, _build_series_from_map, _build_series_record, _instance_sort_key, series_gaps,
+)
 from voxplane.core.workspace_state import loads, MAX_DOCUMENT_BYTES
 from voxplane.model import DicomFolderScanSnapshot, DicomPhaseRecord
 
@@ -135,7 +137,13 @@ def _resolve_signature(signature, candidates, digests):
 def source_manifest(series, store, document_path, *, digests=None):
     if digests is None:
         digests = SourceDigests()
-    instances = {i.frame_identity: i for group in (series, *series.phases) for i in group.instances}
+
+    # Match the scanner's temporal grouping. Separate acquisition series
+    # can reuse both SOP UIDs, even at the same position in every phase.
+    def frame_key(item):
+        return item.series_instance_uid, item.frame_identity
+
+    instances = {frame_key(i): i for group in (series, *series.phases) for i in group.instances}
     paths = {store.source_for(i.path) for i in instances.values()}
     sources = []
     for source in sorted(paths):
@@ -158,7 +166,7 @@ def source_manifest(series, store, document_path, *, digests=None):
     if series.phases:
         indexes = {identity: index for index, identity in enumerate(instances)}
         result["phases"] = [{"identifier": phase.phase_identifier,
-                             "instances": [indexes[i.frame_identity] for i in phase.instances]}
+                             "instances": [indexes[frame_key(i)] for i in phase.instances]}
                             for phase in series.phases]
     return result
 
@@ -504,6 +512,28 @@ def _validate_presentation_order(resolved):
             raise ValueError(_msg('results.changedSource'))
 
 
+def _scanned_frame(item):
+    # Only within this scan. Different source series can reuse both SOP UIDs.
+    return item.path, item.frame_index
+
+
+def _stack_groups(instances):
+    # The scanner's final sort component is the file name. Relocation may
+    # permute whole files within a tie, never the frames inside each file.
+    for rank, frames in groupby(instances, key=lambda i: _instance_sort_key(i)[:-1]):
+        yield rank, frozenset((path, tuple(i.frame_index for i in group))
+                              for path, group in groupby(frames, key=lambda i: i.path))
+
+
+def _check_stack_order(current, saved):
+    if len(current) != len(saved):
+        raise ValueError(_msg("results.changedSource"))
+    if all(a is b for a, b in zip(current, saved)):
+        return
+    if any(a != b for a, b in zip_longest(_stack_groups(current), _stack_groups(saved))):
+        raise ValueError(_msg("results.changedSource"))
+
+
 def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=lambda: False,
                            progress=lambda text: None, digests=None):
     if digests is None:
@@ -524,8 +554,8 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
                                                 cancelled=cancelled, can_publish=lambda: False):
         pass
     available = {s.series_instance_uid: s for s in latest.series} if latest else {}
-    missing, selected, all_instances, legacy_groups, saved_phases = [], [], {}, {}, {}
-    saved_presentations = {}
+    missing, verified_frames, legacy_groups, saved_phases = [], set(), {}, {}
+    saved_order = {}
     unreadable = defaultdict(set)
     evidence = defaultdict(set)
     # One saved tab can depend on several CT source series. Include scan
@@ -553,7 +583,7 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             if legacy:
                 series = _build_series_record(legacy)
                 legacy_groups[record["uid"]] = record["instances"]
-        current = {i.frame_identity: i for group in (series, *series.phases)
+        current = {_scanned_frame(i): i for group in (series, *series.phases)
                    for i in group.instances} if series else {}
         if (series and series.modality.upper() == "CT" and record.get("phases")
                 and all(_valid_digest(sig.get("content_digest")) for sig in record["instances"])):
@@ -562,7 +592,7 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
                 for peer in available.values():
                     if (peer.modality.upper() == "CT" and peer.study_instance_uid == series.study_instance_uid
                             and peer.frame_of_reference_uid == series.frame_of_reference_uid):
-                        current.update((i.frame_identity, i) for i in peer.instances)
+                        current.update((_scanned_frame(i), i) for i in peer.instances)
         candidates = defaultdict(list)
         for instance in current.values():
             candidates[instance.sop_instance_uid, instance.frame_index].append(instance)
@@ -578,41 +608,47 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         if gaps := _unreadable_instances(record):
             unreadable[group].update(gaps)
             evidence[group].update(tuple(item) for item in record.get("unreadableEvidence", ()))
-        for instance in resolved:
-            all_instances[instance.frame_identity] = instance
+        verified = {_scanned_frame(i) for i in resolved}
+        if len(verified) != len(resolved):
+            raise ValueError(_msg("results.changedSource"))
+        verified_frames.update(verified)
+        saved_order[record["uid"]] = tuple(resolved)
         if record["uid"] in legacy_groups:
             legacy_groups[record["uid"]] = resolved
         if any(item.image_facts for item in resolved):
             _validate_presentation_order(resolved)
-            saved_presentations[record["uid"]] = resolved
         _validate_phase_manifest(record)
         if "phases" in record:
             saved_phases[record["uid"]] = tuple(DicomPhaseRecord(
                 phase["identifier"], tuple(resolved[index] for index in phase["instances"]))
                 for phase in record["phases"])
-        selected.append(record["uid"])
-    # Exclude newly added files in a referenced folder from the saved workspace.
+    # Preserve the scanner's frame order within each Enhanced object. Seeding
+    # a stable sort from the manifest would make it validate its own order.
     groups = {}
-    for instance in all_instances.values():
-        groups.setdefault((instance.study_instance_uid, instance.series_instance_uid), []).append(instance)
+    for source in available.values():
+        for instance in source.instances:
+            if _scanned_frame(instance) in verified_frames:
+                groups.setdefault((instance.study_instance_uid, instance.series_instance_uid), []).append(instance)
     previous = (saved_phases[uid] for uid in saved_ct if uid in saved_phases)
     series = [s for s in _build_series_from_map(groups, saved_ct_phases=previous, unreadable=unreadable, evidence=evidence)
-              if s.series_instance_uid in selected]
+              if s.series_instance_uid in saved_order]
     for uid, instances in legacy_groups.items():
-        if uid in selected:
+        if uid in saved_order:
             legacy = _build_series_record(instances)
             gaps, stamps = gaps_for(instances[0])
             if gaps:
                 legacy = replace(legacy, unreadable_instances=gaps, unreadable_evidence=stamps)
             series.append(legacy)
+    if len(series) != len(saved_order) or {s.series_instance_uid for s in series} != saved_order.keys():
+        raise ValueError(_msg("results.changedSource"))
     for index, record in enumerate(series):
-        order = saved_presentations.get(record.series_instance_uid)
-        if order is not None:
+        order = saved_order[record.series_instance_uid]
+        if any(i.image_facts for i in order):
             # The scanner's path tie-breaker may reverse equal-number clips
             # after relocation. Saved viewport and annotation indices refer
             # to the manifest order, not to the new file names.
             if (record.phases or record.series_instance_uid in saved_phases
-                    or {i.frame_identity for i in order} != {i.frame_identity for i in record.instances}):
+                    or {_scanned_frame(i) for i in order} != {_scanned_frame(i) for i in record.instances}):
                 raise ValueError(_msg('results.changedSource'))
             series[index] = _build_series_record(order, preserve_order=True)
             if gaps := record.unreadable_instances:
@@ -620,15 +656,22 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
                                         unreadable_evidence=record.unreadable_evidence)
             continue
         phases = saved_phases.get(record.series_instance_uid)
+        # The manifest lists the original 2D stack first, then any additional
+        # temporal peers. Saved slice, reset and measurement indexes all use
+        # this verified order, even when the new paths sort differently.
+        stack = order if phases is None else order[:len(record.instances)]
+        _check_stack_order(record.instances, stack)
         if phases is not None:
             if any(gaps_for(p.instances[0])[0] for p in phases):
                 raise ValueError(_msg("import.incompleteSeries"))
             # Restore saved identifiers only when each complete source group
             # still matches the scanner's geometry and temporal grouping.
-            identities = lambda groups: {frozenset(i.frame_identity for i in p.instances) for p in groups}
-            if identities(phases) != identities(record.phases):
+            if len(phases) != len(record.phases):
                 raise ValueError(_msg('results.changedSource'))
-            series[index] = replace(record, phases=phases)
+            membership = {_scanned_frame(i): p.instances for p in record.phases for i in p.instances}
+            for phase in phases:
+                _check_stack_order(membership.get(_scanned_frame(phase.instances[0]), ()), phase.instances)
+        series[index] = replace(record, instances=stack, phases=phases if phases is not None else record.phases)
     digests.verify_unchanged()
-    file_count = len({i.path for i in all_instances.values()})
+    file_count = len({path for path, _ in verified_frames})
     return DicomFolderScanSnapshot(Path(path).parent, len(files), file_count, 0, series), missing

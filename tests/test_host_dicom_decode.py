@@ -100,13 +100,24 @@ def test_standalone_pet_3d_preserves_missing_voxels_and_per_slice_calibration(pa
     assert np.isnan(activity.modality_pixels[:, 0, 0]).all()
     assert np.all(suv.modality_pixels[:, 0, 1] == 0)
 
-    backend = object.__new__(StandalonePetVolumeBackend)
-    prepare, args = backend.preparation_request(suv)
-    prepared = prepare(*args)
-    np.testing.assert_array_equal(prepared.validity, np.isfinite(suv.modality_pixels))
-    assert np.all(prepared.pixels[:, 0, 0] == 0)
-    assert np.all(prepared.mask_pixels[:, 0, 0] == 0)
-    assert np.all(prepared.mask_pixels[:, 0, 1] == 255)
+    window = vtkGenericOpenGLRenderWindow()
+    interactor = vtkGenericRenderWindowInteractor()
+    interactor.SetRenderWindow(window)
+    backend = StandalonePetVolumeBackend(Mock(GetRenderWindow=lambda: window), Mock())
+    try:
+        prepare, args = backend.preparation_request(suv)
+        prepared = prepare(*args)
+        np.testing.assert_array_equal(prepared.validity, np.isfinite(suv.modality_pixels))
+        assert np.all(prepared.pixels[:, 0, 0] == 0)
+        assert np.all(prepared.mask_pixels[:, 0, 0] == 0)
+        assert np.all(prepared.mask_pixels[:, 0, 1] == 255)
+        backend.set_volume(suv, prepared)
+        mask = backend.mapper.GetMaskInput().GetPointData().GetScalars()
+        scalars = backend.mapper.GetInput().GetPointData().GetScalars()
+        np.testing.assert_array_equal(vtk_to_numpy(mask), np.isfinite(suv.modality_pixels).ravel() * 255)
+        np.testing.assert_array_equal(vtk_to_numpy(scalars), np.nan_to_num(suv.modality_pixels).ravel())
+    finally:
+        backend.dispose()
 
 
 def test_pet_montage_uses_current_series_decay_reference(paired_series):

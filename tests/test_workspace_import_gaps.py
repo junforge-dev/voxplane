@@ -224,3 +224,61 @@ def test_saved_incomplete_stack_restores_visible_warning_slice_and_measurement(s
     assert notice.isVisible() and "补齐" in notice.property("text")
     assert window.grabWindow().save(str(tmp_path / "restored-warning.png"))
     assert not warnings, warnings
+
+
+@pytest.mark.parametrize("repeat", [False, True])
+@pytest.mark.parametrize("on_open", [False, True])
+def test_restored_gap_distinguishes_same_file_from_reused_uid(tmp_path, repeat, on_open):
+    from pydicom import dcmread
+
+    files = [_source(tmp_path, z, "CT") for z in range(5)]
+    for file in files[3:]:
+        ds = dcmread(file)
+        ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = "2.25.506"
+        ds.save_as(file, enforce_file_format=True)
+    original = files[3].read_bytes()
+    for file in files[3:]:
+        file.write_bytes(file.read_bytes().replace(b"\x28\x00\x10\x00US", b"\x28\x00\x10\x00XX"))
+    store = LocalImportStore()
+    try:
+        doc = tmp_path / "incomplete.voxworkspace"
+        series, = _scan(files[:4], tmp_path).series
+        manifest = source_manifest(series, store, doc)
+        doc.write_bytes(dumps(validate_document(_document(manifest))))
+        extra = [files[3 if repeat else 4]]
+        restored, missing = load_referenced_series(read_document(doc), doc, store,
+                                                   extra_paths=extra if on_open else ())
+        assert not missing
+        current, = restored.series
+        if not on_open:
+            updated = merge_import_snapshot(_scan(extra, tmp_path), {current.series_instance_uid: current})
+            if updated.series:
+                current, = updated.series
+        files[3].write_bytes(original)
+        repaired, = merge_import_snapshot(_scan([files[3]], tmp_path), {current.series_instance_uid: current}).series
+        if repeat:
+            assert not repaired.unreadable_instances
+            assert not repaired.unreadable_evidence
+            VolumeManager.plan_reconstruction(repaired)
+        else:
+            assert repaired.unreadable_instances
+            with pytest.raises(VolumeBuildError):
+                VolumeManager.plan_reconstruction(repaired)
+    finally:
+        store.cleanup()
+
+
+@pytest.mark.parametrize("payload", [
+    None, [1], [["1", "2", "x" * 64]], [["2", "3", "a" * 64]], [[[], "2", "a" * 64]],
+])
+def test_invalid_or_unrelated_failure_evidence_is_rejected(tmp_path, payload):
+    series, = _scan([_source(tmp_path, 0, "CT")], tmp_path).series
+    store = LocalImportStore()
+    try:
+        manifest = source_manifest(series, store, tmp_path / "gaps.voxworkspace")
+        manifest["unreadableInstances"] = [["1", "2"]]
+        manifest["unreadableEvidence"] = payload
+        with pytest.raises(ValueError):
+            validate_document(_document(manifest))
+    finally:
+        store.cleanup()

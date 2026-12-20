@@ -9,7 +9,7 @@ from pathlib import Path
 from sys import float_info
 from dataclasses import replace
 
-from voxplane.core.dicom_scanner import DicomFolderScanner, _build_series_from_map, _build_series_record
+from voxplane.core.dicom_scanner import DicomFolderScanner, _build_series_from_map, _build_series_record, series_gaps
 from voxplane.core.workspace_state import loads, MAX_DOCUMENT_BYTES
 from voxplane.model import DicomFolderScanSnapshot, DicomPhaseRecord
 
@@ -153,6 +153,8 @@ def source_manifest(series, store, document_path, *, digests=None):
         # Broken siblings are not loadable sources. Retain their identities so
         # reopening just the good files cannot silently authorize reconstruction.
         result["unreadableInstances"] = [list(pair) for pair in gaps]
+        if series.unreadable_evidence:
+            result["unreadableEvidence"] = [list(item) for item in series.unreadable_evidence]
     if series.phases:
         indexes = {identity: index for index, identity in enumerate(instances)}
         result["phases"] = [{"identifier": phase.phase_identifier,
@@ -170,7 +172,16 @@ def _unreadable_instances(record):
         raise ValueError(_msg("text.0215"))
     if pairs and record.get("phases"):
         raise ValueError(_msg("import.incompleteSeries"))
-    return tuple(tuple(pair) for pair in pairs)
+    identities = tuple(tuple(pair) for pair in pairs)
+    observations = record.get("unreadableEvidence", [])
+    if not isinstance(observations, list) or len(observations) > 100000:
+        raise ValueError(_msg("text.0215"))
+    known = set(identities)
+    for item in observations:
+        if (not isinstance(item, list) or len(item) != 3 or not _valid_digest(item[2])
+                or not all(isinstance(uid, str) for uid in item[:2]) or tuple(item[:2]) not in known):
+            raise ValueError(_msg("text.0215"))
+    return identities
 
 
 def _validate_phase_manifest(record):
@@ -516,16 +527,17 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
     missing, selected, all_instances, legacy_groups, saved_phases = [], [], {}, {}, {}
     saved_presentations = {}
     unreadable = defaultdict(set)
+    evidence = defaultdict(set)
     # One saved tab can depend on several CT source series. Include scan
     # failures in every referenced phase, even if only one sidebar row was saved.
     if latest:
         for study, uid, sop, media in latest.unreadable_sources:
             unreadable[study, uid].add((sop, media))
+        for study, uid, sop, media, observation in latest.unreadable_evidence:
+            evidence[study, uid].add((sop, media, observation))
 
     def gaps_for(instance):
-        uid = instance.series_instance_uid
-        return (unreadable.get((instance.study_instance_uid, uid), set())
-                | unreadable.get(("", uid), set()))
+        return series_gaps((instance.study_instance_uid, instance.series_instance_uid), unreadable, evidence)
     # Older workspaces could link CT series by timestamps alone. Look up
     # peers within this study only for an explicitly saved, digest-bound
     # partition. Actual grouping is rechecked after all signatures resolve.
@@ -565,6 +577,7 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         group = source.study_instance_uid, source.series_instance_uid
         if gaps := _unreadable_instances(record):
             unreadable[group].update(gaps)
+            evidence[group].update(tuple(item) for item in record.get("unreadableEvidence", ()))
         for instance in resolved:
             all_instances[instance.frame_identity] = instance
         if record["uid"] in legacy_groups:
@@ -583,13 +596,14 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
     for instance in all_instances.values():
         groups.setdefault((instance.study_instance_uid, instance.series_instance_uid), []).append(instance)
     previous = (saved_phases[uid] for uid in saved_ct if uid in saved_phases)
-    series = [s for s in _build_series_from_map(groups, saved_ct_phases=previous, unreadable=unreadable)
+    series = [s for s in _build_series_from_map(groups, saved_ct_phases=previous, unreadable=unreadable, evidence=evidence)
               if s.series_instance_uid in selected]
     for uid, instances in legacy_groups.items():
         if uid in selected:
             legacy = _build_series_record(instances)
-            if gaps := gaps_for(instances[0]):
-                legacy = replace(legacy, unreadable_instances=tuple(sorted(gaps)))
+            gaps, stamps = gaps_for(instances[0])
+            if gaps:
+                legacy = replace(legacy, unreadable_instances=gaps, unreadable_evidence=stamps)
             series.append(legacy)
     for index, record in enumerate(series):
         order = saved_presentations.get(record.series_instance_uid)
@@ -602,11 +616,12 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
                 raise ValueError(_msg('results.changedSource'))
             series[index] = _build_series_record(order, preserve_order=True)
             if gaps := record.unreadable_instances:
-                series[index] = replace(series[index], unreadable_instances=gaps)
+                series[index] = replace(series[index], unreadable_instances=gaps,
+                                        unreadable_evidence=record.unreadable_evidence)
             continue
         phases = saved_phases.get(record.series_instance_uid)
         if phases is not None:
-            if any(gaps_for(p.instances[0]) for p in phases):
+            if any(gaps_for(p.instances[0])[0] for p in phases):
                 raise ValueError(_msg("import.incompleteSeries"))
             # Restore saved identifiers only when each complete source group
             # still matches the scanner's geometry and temporal grouping.

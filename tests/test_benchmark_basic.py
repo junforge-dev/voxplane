@@ -156,3 +156,46 @@ def test_gray_reader_control_has_known_frames_and_no_spatial_assumptions(bench, 
         check.verify(path, ds.pixel_array)
         with pytest.raises(AssertionError):
             check.verify(path, ds.pixel_array[::-1])
+
+
+def test_profile_splits_file_identity_cost_and_only_logs_durations(bench, tmp_path):
+    from benchmark_image_phases import profile_sources
+    from isotome_core import source_identity
+    import os
+
+    sample = tmp_path / "private-frame.dcm"
+    sample.write_bytes(b"123")
+    original = (Path.open, Path.stat, source_identity.fstat, source_identity._windows_change)
+    with profile_sources() as snapshot:
+        with sample.open("rb") as stream:
+            revision = source_identity.file_revision(sample, stream=stream)
+        groups = snapshot()
+        assert groups["open"]["calls"] == 1 and groups["stat"]["calls"] >= 1
+        assert groups.get("same_file", groups.get("fstat", {}))["calls"] == 1
+        assert groups["revision"]["calls"] == 1
+        if os.name == "nt":
+            assert groups["windows_change"]["calls"] == 1
+        assert all(set(values) == {"calls", "ms", "max_ms"} for values in groups.values())
+        assert revision.path not in str(groups)
+        assert snapshot() == {}
+    assert original == (Path.open, Path.stat, source_identity.fstat, source_identity._windows_change)
+
+
+def test_profile_keeps_window_static_and_observes_software_resampling(bench):
+    import numpy as np
+    from benchmark_image_phases import profile_sources
+    from isotome_core import dicom_loader, scalar_display
+    from voxplane.model import WindowLevel
+
+    pixels = np.arange(16, dtype="float32").reshape(4, 4)
+    loader = dicom_loader.DicomLoader()
+    window = WindowLevel(8, 16)
+    frame = scalar_display.ScalarDisplayFrame(pixels, window)
+    reference = loader.apply_window(pixels, window, False)
+    original = loader.apply_window
+    with profile_sources() as snapshot:
+        np.testing.assert_array_equal(loader.apply_window(pixels, window, False), reference)
+        scalar_display.resample_display(frame, 8, 8)
+        groups = snapshot()
+        assert groups["window"]["calls"] >= 1 and groups["resample"]["calls"] == 1
+    assert loader.apply_window is original

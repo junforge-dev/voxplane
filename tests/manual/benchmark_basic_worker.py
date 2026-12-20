@@ -160,9 +160,9 @@ if __name__ == "__main__":
             data.update(outcome="shown", route=kind, first_ms=data["steps"][0]["from_drop_ms"])
         else:
             trace = nullcontext()
-            if kind in ("es", "sc-rgb") and os.environ.get("VOXPLANE_BENCHMARK_PHASES") == "1":
+            if kind in ("es", "sc-rgb", "xa") and os.environ.get("VOXPLANE_BENCHMARK_PHASES") == "1":
                 from benchmark_image_phases import profile_sources
-                trace = profile_sources()
+                trace = profile_sources(presentation=kind == "xa")
             with trace as snapshot:
                 data = run(Path(profile), Path(source), count, kind, None,
                            measure=partial(observe, kind, count, bool(reference), snapshot=snapshot))

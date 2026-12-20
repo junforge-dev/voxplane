@@ -6,12 +6,13 @@ timings or compare the profiled runs with normal benchmark results.
 """
 from contextlib import contextmanager, ExitStack
 from functools import wraps
+from pathlib import Path
 from time import perf_counter_ns
 from unittest.mock import patch
 
 
 @contextmanager
-def profile_sources():
+def profile_sources(*, presentation=False):
     from isotome_core import dicom_loader, dicom_scanner, pixel_codecs, source_identity
     import pydicom
 
@@ -36,6 +37,9 @@ def profile_sources():
     def timer(fn, label):
         @wraps(fn)
         def timed(*args, **kwargs):
+            # Skip configuration, imports and other non-image file operations.
+            if label in ("stat", "open") and args[0].suffix != ".dcm":
+                return fn(*args, **kwargs)
             start = perf_counter_ns()
             value = fn(*args, **kwargs)
             elapsed = perf_counter_ns() - start
@@ -46,7 +50,15 @@ def profile_sources():
         return timed
 
     with ExitStack() as stack:
-        for module, name, label in (
+        from isotome_core import scalar_display
+        hooks = [
+            (Path, "stat", "stat"),
+            (Path, "open", "open"),
+            (source_identity, "_windows_change", "windows_change"),
+            (scalar_display, "pack_scalar", "pack"),
+            (scalar_display, "resample_display", "resample"),
+            (dicom_loader.DicomLoader, "load_dataset", "prepare_display"),
+            (dicom_loader.DicomLoader, "apply_window", "window"),
             (dicom_scanner, "_read_frames", "scan"),
             (dicom_scanner, "_read_instance", "metadata"),
             (dicom_scanner, "file_revision", "revision"),
@@ -54,6 +66,27 @@ def profile_sources():
             (pydicom, "dcmread", "header"),
             (dicom_loader.DicomLoader, "read_frame", "load"),
             (pixel_codecs, "decode_pixels", "decode"),
-        ):
-            stack.enter_context(patch.object(module, name, timer(getattr(module, name), label)))
+        ]
+        # Older reference kernels can perform an independent path read.
+        for name, label in (("fstat", "fstat"), ("_same_open_file", "same_file"),
+                            ("_windows_file_id", "windows_id")):
+            if hasattr(source_identity, name):
+                hooks.append((source_identity, name, label))
+        if presentation:
+            from voxplane.ui.controller.viewport.image_2d.image_2d_viewport_controller import Image2DViewportController
+            from voxplane.ui.dicom_image_provider import DicomImageProvider
+            from voxplane.ui.workers import dicom_render_worker
+            hooks.extend([
+                (dicom_render_worker.DicomRenderWorker, "_handle_stack_request", "render_stack"),
+                (dicom_render_worker, "pixel_fingerprint", "fingerprint"),
+                (Image2DViewportController, "_refresh_scalar_display", "refresh_scalar"),
+                (DicomImageProvider, "set_scalar", "set_scalar"),
+                (DicomImageProvider, "set_array", "set_array"),
+                (DicomImageProvider, "requestImage", "request_image"),
+            ])
+        for module, name, label in hooks:
+            wrapped = timer(getattr(module, name), label)
+            if isinstance(vars(module).get(name), staticmethod):
+                wrapped = staticmethod(wrapped)
+            stack.enter_context(patch.object(module, name, wrapped))
         yield snapshot

@@ -172,12 +172,12 @@ class StackViewportController(Image2DViewportController):
             self._state = replace(self._state, window=None, inverted=False)
         self.request_render()
 
-    def request_render(self):
+    def request_render(self, *, window_only: bool = False) -> None:
         if self.loadState == "error":
             # A second source check can fail with the very same message.
             # Retire the previous action immediately, even in that case.
             self._set_load_state("loading")
-        super().request_render()
+        super().request_render(window_only=window_only)
 
     def navigate_to_slice(
         self,

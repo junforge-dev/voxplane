@@ -271,7 +271,9 @@ def test_real_mouse_roi_and_current_view_export(scene,sample_root,tmp_path,monke
     wait_until(lambda:not app.exportController.busy)
     assert not app.exportController.isError,app.exportController.message
     wait_until(lambda:app.exportController.screenshotPreview.ready)
-    click(window,find(window,'saveScreenshotPreview'))
+    save = find(window, 'saveScreenshotPreview')
+    click(window, save, ready=save.isEnabled)
+    assert app.exportController.resultPath == str(destination.resolve())
     exported = QImage(str(destination))
     item = find(window, 'rightPanel').property('exportItem')
     assert not exported.isNull()

@@ -121,8 +121,9 @@ def test_actual_preview_directory_save_and_escape(sidebar_scene,monkeypatch,tmp_
     QTest.qWait(120)
     assert window.grabWindow().save(str(tmp_path/'actual-preview.png'))
     original=base64.b64decode(preview.source.split(',',1)[1])
-    click(window,find(window,'saveScreenshotPreview'))
-    assert Path(chosen[0]).parent==folder
+    save = find(window, 'saveScreenshotPreview')
+    click(window, save, ready=save.isEnabled)
+    assert len(chosen) == 1 and Path(chosen[0]).parent == folder
     assert target.read_bytes()==original
     assert not preview.ready
     click(window,find(window,'exportPng'));wait_until(lambda:preview.ready)

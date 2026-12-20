@@ -74,6 +74,7 @@ jobs:
           tests/test_image_facts.py tests/test_projection_display.py tests/test_ct_domains.py
           tests/test_large_display_frames.py tests/test_pet_timing.py tests/test_pet_rwvm_decode.py tests/test_local_import.py
           tests/test_scalar_resampling.py tests/test_pet_grid.py tests/test_mpr_sampling.py tests/test_mr_window.py
+          tests/test_pet_mip.py tests/test_planar_sampling.py
           tests/test_volume_render_data.py tests/test_segmentation_source.py tests/test_source_integrity.py
           tests/test_windows_file_revision.py --junitxml=../kernel-tests.xml
       - name: Run isolated import, image, recovery and CT/MR/PET controls
@@ -94,7 +95,7 @@ jobs:
           tests/test_dicom_results.py tests/test_dicom_results_controller.py
           tests/test_scalar_display.py tests/test_failed_view_actions.py
           tests/test_stack_fingerprint.py tests/test_dicom_overlay.py
-          tests/test_measurement_controller.py tests/test_measurement_precision.py
+          tests/test_measurement_controller.py tests/test_measurement_precision.py tests/test_pending_stack_edits.py
           tests/test_report_failure_privacy.py tests/test_source_integrity.py
           tests/test_four_d.py tests/test_workspace_integrity.py tests/test_workspace_results.py tests/test_series_export.py
           tests/test_startup_loading.py tests/test_window_template_scroll.py
@@ -115,6 +116,7 @@ jobs:
         run: >-
           .venv\Scripts\python.exe -m pytest -q --tb=short
           tests/test_volume_texture.py tests/test_standalone_pet_volume.py tests/test_volume_display.py
+          tests/test_pet_projection.py tests/test_pet_volume.py
           --deselect tests/test_volume_texture.py::test_preview_mapping_survives_until_the_last_view_is_released
           --junitxml=build/texture-tests.xml
       - name: Verify native presentation and desktop actions

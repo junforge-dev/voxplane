@@ -50,7 +50,17 @@
 
 VoxPlane 和 Slicer 5.12.4 的 GDCM、DCMTK 两条读取路径均与 2,764,800 个源体素的解析值一致。按患者坐标用 Slicer 内的 vtkImageReslice 重建三张中心平面，GDCM 与 VoxPlane 的 202,368 个采样值全部一致。DCMTK 在本例中将横纵间距从 0.875 / 0.625 mm 读为 0.625 / 0.875 mm，按患者坐标比较有 202,366 个采样值不同。改用相同体素索引单独检查插值时，三张平面均一致。两项结果分别写入 `long-mpr.json`，保留患者坐标上的差异。
 
-桌面新网格每条边最多 4,096 个采样点，单平面最多 2,097,152 个像素。旧工作区沿用原网格，保留测量和标注的位置。出现降采样提示时请回看原片，或新开 MPR 核对。窗口缩放仍会影响屏幕上能分辨的细节。独立的 PET 融合、曲面和 3D 预览有各自的采样策略。
+桌面新建的 MPR、PET 融合平面与 PET 最大强度投影（MIP）每条边最多 4,096 个采样点，单平面最多 2,097,152 个像素。旧工作区沿用原平面网格，保留测量和标注的位置。融合窗分别检查 CT 和 PET 的采样密度。出现降采样提示时请回看原片，或新开 MPR 核对。窗口缩放仍会影响屏幕上能分辨的细节。配准拖动时的快速预览、曲面和 3D 预览有各自的采样策略。
+
+### PET 投影与融合
+
+在[两组合成 DICOM](../../tests/manual/check_slicer_pet_mip.py)中分别沿对角线放置 128 个热点、在 3,600 层中的第 1,801 层放置单个热点。旧投影把 4.06 mm 行距的 127 个间隔向上取整为 128 个，导致 126 个峰值偏低，最大偏差 49.22%。旧的融合网格还漏掉了长序列的单层标记。现在使用已确定的深度和间距。网格与原片对齐时直接按体素取最大值，斜面仍按患者坐标插值。
+
+Slicer 5.12.4 的 GDCM 和 DCMTK 各读取 503,120 个体素，与体模逐点一致。VoxPlane 的 47,440 个投影像素与原始体素逐列最大值、Slicer 内关闭优化的 VTK 厚层投影均一致。129 个热点的最大定位偏差为 0.000015 mm。桌面另在 3,600 层的融合窗点选热点，验证十字线返回预期的患者坐标。
+
+**保留的差异**。本例中 VTK 9.6.2 的默认线性厚层投影在 128 行体模上有 127 个峰值减半，与提前半个体素开始采样的结果逐点相同。沿采样方向补偿半步，差异消失。9 行体模无需补偿。见 [VTK 优化路径](https://github.com/Kitware/VTK/blob/v9.6.2/Imaging/Core/vtkImageReslice.cxx#L2562-L2564)和[通用路径](https://github.com/Kitware/VTK/blob/v9.6.2/Imaging/Core/vtkImageReslice.cxx#L1989)。这一观察限于脚本调用的滤镜及参数。复测会把默认路径及对照结果一起写入 `pet-mip.json`。
+
+在 3D 融合中，窗位 −3,000、窗宽 12,000 时，CT 的填充值原本会显示为灰块。现在只将低于真实最小值的专用填充值设为透明。原生渲染复核了空白带与关闭 CT 层时的背景一致，真实值为 −4,096 的对照带仍可见。
 
 ### DX 标定、短线和行列顺序
 
@@ -86,6 +96,8 @@ MR 计时从收到已建好的体数据开始，分别记录控制器返回、�
 
 ## 截图与本地模型
 
+打开“另存为”后切换工作区，旧截图会失效，避免旧检查的 DICOM 在移出目录保护后被覆盖。直接截图期间换层也会中止保存。快速从 A 翻至 B 再返回 A 时，会等本次帧请求完成才允许粘贴文字或修改测量，防止旧 MTF、FWHM 结果错误沿用。相关回归只在临时合成检查上验证覆盖保护。
+
 截图预览把清除继承文本、缩放、编码及重新解码移到后台。QML 用独立的影像编号读取已解码像素，保存使用相同的编码字节。取消、切换视图和窗口关闭均须丢弃未完成的预览。打开保存对话框期间若有新预览，先前选择的文件不会被覆盖。匿名设置不能清除原片像素内已有的文字。
 
 [截图测试](../../tests/test_screenshot_preview.py)核对预览与保存、JPEG 质量、失败重试和失效的后台结果。用 `QT_QPA_PLATFORM=offscreen .venv/bin/python tests/manual/benchmark_screenshot_preview.py png 4096` 测量固定输入，另测 `jpeg 4096` 与 `png 8192`。每次独立启动进程，检查同版本 Qt 的输出哈希。计时从取得栅格到 QML 图像就绪，记录 5 ms 定时器最大事件间隔，不含窗口抓图、GPU 呈现或写盘。
@@ -106,6 +118,8 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software PYTHONPATH=src:tests .venv/b
 VOXPLANE_SPATIAL_AUDIT="$work/dx" "$slicer" --no-main-window --no-splash --ignore-slicerrc --disable-settings --python-script "$PWD/tests/manual/check_slicer_measurements.py"
 PYTHONPATH=src:tests .venv/bin/python tests/manual/check_slicer_long_mpr.py "$work/long-ct"
 VOXPLANE_SPATIAL_AUDIT="$work/long-ct" "$slicer" --no-main-window --no-splash --ignore-slicerrc --disable-settings --python-script "$PWD/tests/manual/check_slicer_long_mpr.py"
+PYTHONPATH=src:tests .venv/bin/python tests/manual/check_slicer_pet_mip.py "$work/pet-mip"
+VOXPLANE_SPATIAL_AUDIT="$work/pet-mip" "$slicer" --no-main-window --no-splash --ignore-slicerrc --disable-settings --python-script "$PWD/tests/manual/check_slicer_pet_mip.py"
 PYTHONPATH=src:tests .venv/bin/python -m spatial_audit --output "$work/phantoms"
 for script in collect_spatial_slicer validate_slicer_suv
 do

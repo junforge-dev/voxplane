@@ -12,6 +12,7 @@ from voxplane.ui.measurement_source import display_parameters, capture_request
 
 from PySide6.QtCore import QObject, Property, Signal, Slot, QPointF, QRectF, Qt
 from PySide6.QtGui import QImage, QPainter, QPen, QColor, QPolygonF, QFont, QPainterPath
+from shiboken6 import isValid
 
 from voxplane.qt_export.measurement_report import csv_bytes, pdf_bytes
 from voxplane.core.mtf_quality import actual_method_text
@@ -28,7 +29,7 @@ KINDS = {"curve": _msg("measurement.curve"), "freehand": _msg("measurement.freeh
 
 
 def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, include_images=False,
-                    region_jobs=None, verify_analyses=False):
+                    region_jobs=None, verify_analyses=False, metadata_only=False):
     """Freeze report inputs. Only the export worker opens the referenced images."""
     tabs = ((workspace.all_tabs() if hasattr(workspace, "all_tabs") else list(workspace._tab_dict.values()))
             if all_tabs else [workspace.activeTab])
@@ -211,7 +212,7 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                     # Own mutable masks and metadata before edits, deletion,
                     # phase changes or tab closure can affect this report.
                     region_jobs.append((row, deepcopy(item), phase_identifier))
-                else:
+                elif not metadata_only:
                     raise ValueError(_msg('text.0391'))
                 rows.append(row)
     if not rows: raise ValueError(_msg('text.0393'))
@@ -393,13 +394,17 @@ class MeasurementReportController(QObject):
         owner = study_owner(series)
         return [r for r in rows if r['_study_owner'] == owner]
 
+    def _selection_snapshot(self, all_tabs, current_study, anonymous=True):
+        # A selection needs the mask fingerprint, never a second full mask.
+        rows, _, _ = capture_results(self.workspace, self.catalog, all_tabs=all_tabs,
+                                     anonymous=anonymous, metadata_only=True)
+        return self._current_study_rows(rows) if current_study else rows
+
     @Slot(bool, result='QVariantList')
     @Slot(bool, bool, result='QVariantList')
     def availableResults(self, all_tabs, current_study=False):
         try:
-            rows, _, _ = capture_results(self.workspace, self.catalog, all_tabs=all_tabs,
-                                         anonymous=True, region_jobs=[])
-            if current_study: rows = self._current_study_rows(rows)
+            rows = self._selection_snapshot(all_tabs, current_study)
             self._selection_rows = deepcopy(rows)
             return [dict(id=r['id'], label=f"{r['id']} · {r['kind']} · {r['patient']} / {r['series']} · {r['view']}") for r in rows]
         except ValueError:
@@ -458,15 +463,26 @@ class MeasurementReportController(QObject):
     @Slot(str, bool, bool, bool)
     @Slot(str, bool, bool, bool, bool)
     def exportReport(self, format, all_tabs=False, anonymous=True, include_images=False, current_study=False):
-        if self._busy: return
+        if self._closed or self._busy: return
         suffix = "pdf" if format == "pdf" else "csv"
+        try:
+            dialog_rows = deepcopy(self._selection_snapshot(all_tabs, current_study, anonymous))
+            unchanged = self.catalog.source_check(row["_series_uid"] for row in dialog_rows)
+        except (ValueError, OSError, MemoryError) as error:
+            self._finish(report_error(error), True)
+            return
         path, _ = QFileDialog.getSaveFileName(None, _msg('text.0395'), _msg('text.0396', value1=suffix), f"{suffix.upper()} (*.{suffix})")
-        if path:
-            if not path.lower().endswith("."+suffix): path += "."+suffix
-            self.export_to(path, format=suffix, all_tabs=all_tabs, anonymous=anonymous, include_images=include_images,
-                           current_study=current_study)
+        if not path or not isValid(self) or self._closed or self._busy:
+            return
+        if not unchanged():
+            self._finish(_msg("inventory.changed"), True)
+            return
+        if not path.lower().endswith("."+suffix): path += "."+suffix
+        self.export_to(path, format=suffix, all_tabs=all_tabs, anonymous=anonymous, include_images=include_images,
+                       current_study=current_study, dialog_rows=dialog_rows)
 
-    def export_to(self, path, *, format="csv", all_tabs=False, anonymous=True, include_images=False, options=None, content=None, selected_ids=None, current_study=False):
+    def export_to(self, path, *, format="csv", all_tabs=False, anonymous=True, include_images=False,
+                  options=None, content=None, selected_ids=None, current_study=False, dialog_rows=None):
         if self._busy or self._closed: return False
         try:
             from voxplane.core.report_options import validate_options, validate_content
@@ -478,26 +494,21 @@ class MeasurementReportController(QObject):
             rows, pictures, sources = capture_results(self.workspace, self.catalog, all_tabs=all_tabs,
                 anonymous=anonymous, include_images=include_images and format == "pdf", region_jobs=region_jobs,
                 verify_analyses=True)
-            if current_study:
-                study_rows = self._current_study_rows(rows)
-                if not study_rows: raise ValueError(_msg("text.0393"))
-                study_ids = {r["id"] for r in study_rows}
-            else:
-                study_ids = {r["id"] for r in rows}
+            study_rows = self._current_study_rows(rows) if current_study else rows
+            if not study_rows: raise ValueError(_msg("text.0393"))
+            if dialog_rows is not None and dialog_rows != study_rows:
+                raise ValueError(_msg("inventory.changed"))
+            study_ids = {r["id"] for r in study_rows}
             if selected_ids or path is None:
-                current, _, _ = capture_results(self.workspace, self.catalog, all_tabs=all_tabs, anonymous=True, region_jobs=[])
-                if current_study: current = self._current_study_rows(current)
+                current = study_rows if anonymous else self._selection_snapshot(all_tabs, current_study)
                 if selected_ids and (self._selection_rows is None or current != self._selection_rows):
                     raise ValueError(_msg("inventory.changed"))
             self._preview_guard = None
             if path is None:
                 frozen = deepcopy(current)
+                unchanged = self.catalog.source_check(row["_series_uid"] for row in frozen)
                 def check_preview():
-                    current_rows, _, _ = capture_results(self.workspace, self.catalog,
-                        all_tabs=all_tabs, anonymous=True, region_jobs=[])
-                    if current_study:
-                        current_rows = self._current_study_rows(current_rows)
-                    if current_rows != frozen:
+                    if not unchanged() or self._selection_snapshot(all_tabs, current_study) != frozen:
                         raise ValueError(_msg("inventory.changed"))
                 self._preview_guard = check_preview
             if selected_ids or current_study:

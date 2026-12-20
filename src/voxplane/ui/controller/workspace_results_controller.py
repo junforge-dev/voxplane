@@ -5,6 +5,7 @@ from pathlib import Path
 import time
 
 from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer
+from shiboken6 import isValid
 
 from voxplane.application.measurement_values import format_length_mm
 from voxplane.core.measurement_format import format_measurement
@@ -181,10 +182,17 @@ class WorkspaceResultsController(QObject):
 
     @Slot()
     def saveCsv(self):
+        rows, selection = self._rows, tuple(self._selected)
+        selected = set(selection)
+        unchanged = self.catalog.source_check(row["_series_uid"] for row in rows if row["result_id"] in selected)
         path, _ = QFileDialog.getSaveFileName(None, message("inventory.csv"),
             str(Path(self.app.settingsController.exportDirectory) / "Results-v1.csv"), "CSV (*.csv)")
-        if path:
-            self.export_to(path if path.lower().endswith(".csv") else path + ".csv")
+        if not path or not isValid(self) or self._report._closed:
+            return
+        if not unchanged() or rows is not self._rows or selection != tuple(self._selected):
+            self._set_error(message("inventory.changed"))
+            return
+        self.export_to(path if path.lower().endswith(".csv") else path + ".csv")
 
     @Slot(bool, result=bool)
     def preview(self, images):
@@ -220,9 +228,10 @@ class WorkspaceResultsController(QObject):
                 elif "_item" in row and include_images:
                     raise ValueError(message("results.locationUnavailable"))
             frozen = tuple((r["result_id"], r["revision"]) for r in rows)
+            unchanged = self.catalog.source_check(row["_series_uid"] for row in rows)
 
             def guard():
-                if frozen != tuple((r["result_id"], r["revision"]) for r in self.selected_results()):
+                if not unchanged() or frozen != tuple((r["result_id"], r["revision"]) for r in self.selected_results()):
                     raise ValueError(message("inventory.changed"))
 
             report._preview_guard = guard

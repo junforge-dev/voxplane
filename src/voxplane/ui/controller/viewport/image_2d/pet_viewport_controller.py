@@ -61,6 +61,8 @@ class LinkedPetViewport(MprViewportController):
     _i18n_secondaryCursorText = Signal()
 
     linkedOverlayChanged = Signal()
+    exportReadinessChanged = Signal()
+
     def __init__(self, config, tools, owner):
         self.owner = owner
         self._registration_drag = None
@@ -71,6 +73,7 @@ class LinkedPetViewport(MprViewportController):
         self._starting_nonlocator_drag = False
         self._ct_pixels = None
         super().__init__(config, tools, owner)
+        owner.outputReadinessChanged.connect(self.exportReadinessChanged)
         if config.role == "fusion":
             self._state = replace(self._state, display_settings=replace(
                 self._state.display_settings, show_color_bar=True))
@@ -87,6 +90,15 @@ class LinkedPetViewport(MprViewportController):
         # overlay property and the derived one via the existing signal bridge.
         owner.settingsChanged.connect(self.overlayChanged.emit)
         owner.settingsChanged.connect(self.preferencesChanged.emit)
+
+    @Property(bool, notify=exportReadinessChanged)
+    def exportReady(self):
+        return self.owner.outputReady
+
+    def _measurement_context(self, *args, **kwargs):
+        if not self.owner.outputReady:
+            return None
+        return super()._measurement_context(*args, **kwargs)
 
     def _apply_specific_render_result(self, result):
         super()._apply_specific_render_result(result)
@@ -134,7 +146,7 @@ class LinkedPetViewport(MprViewportController):
         return style
 
     def _crosshair_hit_test(self, position, center_tolerance, line_tolerance):
-        if not self.showLocalizer or self._plane_geometry is None:
+        if not self.owner.outputReady or not self.showLocalizer or self._plane_geometry is None:
             return None
         # The shared MPR hit test handles pixel-to-mm conversion. Preserve the
         # larger target for the compact locator without converting twice.
@@ -148,6 +160,8 @@ class LinkedPetViewport(MprViewportController):
 
     @Slot(bool, float, float, float, float, float, float)
     def selectMeasurementAt(self, valid, column, row, endpoint_tolerance, line_tolerance, *args):
+        if not self.owner.outputReady:
+            return
         if (valid and not self.owner.registrationActive and self._plane_geometry
                 and self._tool_controller.active_interaction in
                 (InteractionType.WINDOW, InteractionType.SCROLL, InteractionType.PAN,
@@ -216,6 +230,8 @@ class LinkedPetViewport(MprViewportController):
         locator = self._locator_press
         self._locator_press, self._press_captured = None, False
         if locator is not None:
+            if not self.owner.outputReady or locator[0] is not self._plane_geometry:
+                return
             self.cancelMeasurement()
             self._active_drag_operation = None
             self._annotation_drag_active = False
@@ -245,7 +261,7 @@ class LinkedPetViewport(MprViewportController):
         self._press_captured = True
         self._locator_press = None
         position = PointerPosition(Point(x, y), ImagePoint(column, row))
-        if self.activeInteraction == "rotate":
+        if not valid or self.activeInteraction == "rotate":
             return False
         if buttons & 1 and self._crosshair_hit_test(position, point_tolerance, line_tolerance) == CrosshairTargetKind.CENTER:
             center = self._crosshair_image_position
@@ -305,7 +321,7 @@ class LinkedPetViewport(MprViewportController):
 
 
 class PetMipViewport(Image2DViewportController):
-
+    exportReadinessChanged = Signal()
 
     def __init__(self, config, tools, owner):
         self.owner = owner
@@ -315,6 +331,7 @@ class PetMipViewport(Image2DViewportController):
         self._press_captured = False
         self._locator_hover = False
         super().__init__(config, tools, owner)
+        owner.outputReadinessChanged.connect(self.exportReadinessChanged)
         self._pet_display = owner.pet_display
         self._pet_display.changed.connect(self.petDisplayChanged.emit)
         self._pet_display.changed.connect(self.overlayChanged.emit)
@@ -351,6 +368,10 @@ class PetMipViewport(Image2DViewportController):
         else:
             super().apply_window_level(result)
 
+    @Property(bool, notify=exportReadinessChanged)
+    def exportReady(self):
+        return self.owner.outputReady
+
     def _validate_render_result(self, result):
         if not isinstance(result, PetMipRenderResult):
             raise TypeError("Expected PET MIP result")
@@ -369,7 +390,7 @@ class PetMipViewport(Image2DViewportController):
     @Slot(bool, float, float, float, float, float, float)
     def selectMeasurementAt(self, valid, column, row, *args):
         result = self._mip_result
-        if (not valid or result is None or result.preview
+        if (not valid or result is None or result.preview or not self.owner.outputReady
                 or self.owner.registrationActive or self.activeInteraction == "rotate"):
             return
         self._move_to_peak(result, column, row)
@@ -384,7 +405,8 @@ class PetMipViewport(Image2DViewportController):
                 self.owner.move_center(tuple(float(x) for x in point))
 
     def _locator_hit(self, column, row, tolerance):
-        if not self.showLocalizer or self._mip_result is None or self._mip_result.preview:
+        if (not self.owner.outputReady or not self.showLocalizer
+                or self._mip_result is None or self._mip_result.preview):
             return False
         g, center = self._mip_result.plane_geometry, self.crosshairImagePosition
         distance = np.hypot((column-center.x())*g.column_spacing, (row-center.y())*g.row_spacing)
@@ -406,7 +428,7 @@ class PetMipViewport(Image2DViewportController):
     def captureLocatorPress(self, x, y, buttons, valid, column, row, point_tolerance, line_tolerance):
         self._press_captured = True
         self._locator_press = None
-        if self.activeInteraction == "rotate":
+        if not valid or self.activeInteraction == "rotate":
             return False
         if buttons & 1 and self._locator_hit(column, row, point_tolerance):
             center = self.crosshairImagePosition
@@ -424,6 +446,10 @@ class PetMipViewport(Image2DViewportController):
         self._locator_drag = self._locator_press
         self.clearLocatorPress()
         if self._locator_drag is not None:
+            if (not self.owner.outputReady or self._mip_result is None
+                    or self._locator_drag[0].peak_positions is not self._mip_result.peak_positions):
+                self._locator_drag = None
+                return
             self.cancelMeasurement()
             self._active_drag_operation = None
             self._annotation_drag_active = False

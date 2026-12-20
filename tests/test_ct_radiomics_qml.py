@@ -386,6 +386,59 @@ def test_light_mask_row_uses_readable_text_and_retains_mask_swatch(mpr_scene, tm
     assert window.grabWindow().save(str(tmp_path / "light-mask-controls.png"))
 
 
+@pytest.mark.parametrize("change", ["mask", "pixels", "result", "workspace", "source"])
+def test_radiomics_save_dialog_rechecks_the_reviewed_result(mpr_scene, monkeypatch, tmp_path, change):
+    from voxplane.core.ct_analysis_state import group_key
+    from voxplane.core.ct_radiomics import mask_digest
+    from voxplane.i18n.widgets import QFileDialog, QMessageBox
+
+    window, app, tab, warnings = mpr_scene
+    first = add_mask(tab, (0, 42, 39), "Original")
+    mask = first["mask"]
+    source = dict(mask_offset_kji=list(first["mask_offset"]), mask_shape_kji=list(mask.shape),
+                  mask_sha256=mask_digest(mask))
+    volume = tab.activeViewport._voi_volume
+    key = group_key(volume, tab.voiController._phase)
+    report = dict(completed="2026-11-27", source=source, features=[])
+    tab._ct_analysis = {key: {"radiomics": {first["id"]: report}}}
+    analysis = app.ctAnalysisController
+    image = analysis.catalog.get_series(volume.series_uid).instances[0].path
+    original = image.read_bytes()
+    path = image if change == "workspace" else tmp_path / "previous.csv"
+    calls = []
+    monkeypatch.setattr("voxplane.core.ct_radiomics.export_csv", lambda *args: calls.append(args[0]))
+
+    def choose(*args):
+        if change == "workspace":
+            doc = app.workspaceDocumentController
+            monkeypatch.setattr(doc, "_ask_new_workspace", lambda: QMessageBox.Discard)
+            assert doc.newWorkspace()
+        elif change == "mask":
+            add_mask(tab, (0, 48, 51), "Other")
+        elif change == "pixels":
+            tab.voiController._record()["mask"][0, 0, 0] = False
+        elif change == "source":
+            from test_save_scope import replace_source_files
+            replace_source_files(analysis.catalog, volume.series_uid, tmp_path)
+        else:
+            report["features"].append(dict(name="new", value=2, unit="mm"))
+        return str(path), ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", choose)
+    analysis.exportResults(tab)
+    assert not calls and image.read_bytes() == original
+    if change == "pixels":
+        assert analysis.csvError(tab) and analysis.resultFor(tab, "radiomics")["stale"]
+    elif change not in ("workspace", "source"):
+        tab.voiController.select(first["id"])
+        assert analysis.csvError(tab)
+        fresh = tmp_path / "new.csv"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(fresh), ""))
+        analysis.exportResults(tab)
+        assert calls == [fresh] and not analysis.csvError(tab)
+    assert not warnings, warnings
+
+
 def test_csv_error_is_visible_for_original_mask_without_replacing_job_status(mpr_scene, monkeypatch, tmp_path):
     from voxplane.core.ct_analysis_state import group_key
     from voxplane.core.ct_radiomics import mask_digest

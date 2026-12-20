@@ -8,6 +8,7 @@ from urllib.parse import urlencode, quote
 from PySide6.QtCore import QObject, Property, Signal, Slot, QUrl, qVersion, QSaveFile, QIODevice
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtQuick import QQuickWindow
+from shiboken6 import isValid
 
 from voxplane import __version__
 from voxplane.i18n import message
@@ -15,7 +16,7 @@ from voxplane.i18n import message
 FEEDBACK_EMAIL = '5769389@qq.com'
 from voxplane.i18n.widgets import QFileDialog
 from voxplane.infrastructure.feedback_mail import (
-    validate_attachments, email_bytes, MacMailComposer, windows_compose)
+    attachment_review, validate_attachments, email_bytes, MacMailComposer, windows_compose)
 
 ISSUE_URL = 'https://github.com/junforge-dev/voxplane/issues/new'
 
@@ -26,14 +27,15 @@ class FeedbackController(QObject):
     mailFinished = Signal(str)
     changed = Signal()
 
-    def __init__(self, settings, parent=None, *, check_output=None):
+    def __init__(self, settings, parent=None, *, catalog=None):
         super().__init__(parent)
-        self._check_output = check_output
+        self._catalog = catalog
+        self._closed = False
         self._settings = settings
         self._info = ''
         self._status = ''
         self._attachments = []
-        self._reviewed = False
+        self._reviewed = None
         self._busy = False
         self._mac_mail = None
         self.mailFinished.connect(self._mail_finished)
@@ -51,7 +53,7 @@ class FeedbackController(QObject):
 
     @Property(bool, notify=attachmentsChanged)
     def attachmentsReviewed(self):
-        return self._reviewed
+        return self._reviewed is not None
 
     @Property(bool, notify=changed)
     def busy(self):
@@ -59,8 +61,22 @@ class FeedbackController(QObject):
 
     @Slot(bool)
     def setAttachmentsReviewed(self, value):
-        self._reviewed = value
+        self._reviewed = None
+        if value and self._attachments:
+            try:
+                self._reviewed = (self._generation(), attachment_review(self._attachments))
+                self._status = ''
+                self.changed.emit()
+            except (OSError, ValueError) as exc:
+                self._attachment_error(exc)
         self.attachmentsChanged.emit()
+
+    def _generation(self):
+        return self._catalog.workspace_generation if self._catalog is not None else 0
+
+    def _review_expired(self):
+        self.setAttachmentsReviewed(False)
+        self._set_status('feedback.attachmentChanged')
 
     @Slot()
     def chooseAttachments(self):
@@ -78,7 +94,7 @@ class FeedbackController(QObject):
             self._attachment_error(exc)
             return
         self._attachments = selected
-        self._reviewed = False
+        self._reviewed = None
         self._status = ''
         self.attachmentsChanged.emit()
         self.changed.emit()
@@ -87,7 +103,7 @@ class FeedbackController(QObject):
     def removeAttachment(self, index):
         if not self._busy and 0 <= index < len(self._attachments):
             del self._attachments[index]
-            self._reviewed = False
+            self._reviewed = None
             self.attachmentsChanged.emit()
 
     def _attachment_error(self, exc):
@@ -99,30 +115,43 @@ class FeedbackController(QObject):
             self._set_status('feedback.reviewRequired')
             return None
         try:
-            return validate_attachments(self._attachments)
+            if self._reviewed != (self._generation(), attachment_review(self._attachments)):
+                self._review_expired()
+                return None
+            return [path for path, _ in self._reviewed[1]]
         except (OSError, ValueError) as exc:
+            self.setAttachmentsReviewed(False)
             self._attachment_error(exc)
             return None
 
     @Slot(str, str, str, bool)
     def saveEmail(self, title, kind, description, include_info):
-        if self._busy or not title.strip() or not self._attachments:
+        if self._closed or self._busy or not title.strip() or not self._attachments:
             return
-        paths = self._checked_attachments()
-        if paths is None:
+        review = self._reviewed
+        if not review:
+            self._set_status('feedback.reviewRequired')
             return
         filename, _ = QFileDialog.getSaveFileName(None, message('feedback.saveEmail'),
             'VoxPlane-feedback.eml', 'Email (*.eml)')
-        if not filename:
+        if not filename or not isValid(self) or self._closed:
             return
-        if Path(filename).resolve() in paths:
-            self._set_status('feedback.saveFailed')
+        if review is not self._reviewed or review[0] != self._generation():
+            self._review_expired()
             return
         try:
-            payload = email_bytes(FEEDBACK_EMAIL, '[VoxPlane] ' + title[:160],
-                                  self._body(kind, description, include_info), paths)
-            if self._check_output:
-                self._check_output(filename)
+            paths = [path for path, _ in review[1]]
+            if Path(filename).resolve() in paths:
+                self._set_status('feedback.saveFailed')
+                return
+            if self._catalog is not None:
+                self._catalog.check_output_path(filename)
+            try:
+                payload = email_bytes(FEEDBACK_EMAIL, '[VoxPlane] ' + title[:160],
+                                      self._body(kind, description, include_info), paths, reviewed=review[1])
+            except (OSError, ValueError):
+                self._review_expired()
+                return
             file = QSaveFile(filename)
             if not file.open(QIODevice.WriteOnly) or file.write(payload) != len(payload) or not file.commit():
                 raise OSError('write failed')
@@ -166,6 +195,7 @@ class FeedbackController(QObject):
                          'feedback.mailReturned' if result == 'done' else 'feedback.mailUnavailable')
 
     def shutdown(self):
+        self._closed = True
         if self._mac_mail is not None:
             self._mac_mail.close()
 
@@ -231,7 +261,7 @@ class FeedbackController(QObject):
 
     @Slot(str, str, str, str, bool)
     def openDraft(self, channel, title, kind, description, include_info):
-        if self._busy or channel not in ('github', 'email') or (channel == 'email' and not title.strip()):
+        if self._closed or self._busy or channel not in ('github', 'email') or (channel == 'email' and not title.strip()):
             return
         title = title.strip()[:160]
         body = self._body(kind, description, include_info)

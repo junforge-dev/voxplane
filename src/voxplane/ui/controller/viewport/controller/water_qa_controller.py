@@ -1042,9 +1042,13 @@ class WaterQaController(QObject):
 
     def _save_report_snapshot(self, frozen):
         from voxplane.i18n.widgets import QFileDialog
+        if self._closed:
+            return
         category = "Air-QA" if frozen["report_kind"] == "air" else "Water-QA"
         filename = f"{category}-slice-{frozen['slice_number']:03d}.pdf"
         path, _ = QFileDialog.getSaveFileName(None, _msg("qa.exportReport"), filename, "PDF (*.pdf)")
+        if not isValid(self) or self._closed:
+            return
         if path:
             if not path.lower().endswith(".pdf"):
                 path += ".pdf"

@@ -134,7 +134,7 @@ ColumnLayout {
         RowLayout {
             Layout.fillWidth: true
             Components.AppButton { Layout.fillWidth: true; text: qsTrId("text.1066"); enabled: panel.ready; onClicked: panel.controller?.loadRegistration() }
-            Components.AppButton { Layout.fillWidth: true; text: qsTrId("text.1067"); enabled: panel.ready; onClicked: panel.controller?.saveRegistration() }
+            Components.AppButton { objectName: "savePetRegistration"; Layout.fillWidth: true; text: qsTrId("text.1067"); enabled: panel.controller?.outputReady === true; onClicked: panel.controller?.saveRegistration() }
         }
 
 

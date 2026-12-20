@@ -1,5 +1,6 @@
 """Run optional CT tools off the GUI thread and retain results on the source tab."""
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from dataclasses import dataclass
 from uuid import uuid4
 from datetime import datetime, timezone
@@ -11,6 +12,7 @@ from time import monotonic
 import weakref
 
 from PySide6.QtCore import QObject, Property, Signal, Slot
+from shiboken6 import isValid
 
 from voxplane.core.ai_tasks import TASKS
 from voxplane.core.ct_analysis_state import DECISIONS, group_key, review_rows, selected_run, task_runs
@@ -520,7 +522,6 @@ class CtAnalysisController(QObject):
             self._next_task()
 
     def _valid_source(self, target, series):
-        from shiboken6 import isValid
         ref, volume, phase, _ = target
         tab = ref()
         if tab is None or not isValid(tab) or self.catalog.get_series(volume.series_uid) is not series:
@@ -823,15 +824,35 @@ class CtAnalysisController(QObject):
                 return localize(detail)
         return ""
 
+    def _radiomics_for_export(self, tab):
+        # QML refreshes can reuse a digest while the mask object is stable.
+        # At each save boundary, also detect edits made to that same array.
+        self._digest_cache = None
+        return self.resultFor(tab, 'radiomics')
+
     @Slot(QObject)
     def exportResults(self, tab):
-        result = self.resultFor(tab, 'radiomics')
-        if not result or result['stale']:
+        context = _context(tab)
+        if self._closed or not context:
             return
-        voi, volume = _context(tab)
-        scope = weakref.ref(tab), group_key(volume, voi._phase), voi.selectedId
+        voi, volume = context
+        key, mask_id = group_key(volume, voi._phase), voi.selectedId
+        scope = weakref.ref(tab), key, mask_id
+        result = deepcopy(self._radiomics_for_export(tab))
+        if not result or result['stale'] or not _context(tab, starting=True):
+            self._csv_failure = (*scope, message("inventory.changed"))
+            self.changed.emit()
+            return
+        unchanged = self.catalog.source_check([volume.series_uid])
         path, _ = QFileDialog.getSaveFileName(None, message('ctAi.export'), 'radiomics.csv', 'CSV (*.csv)')
-        if path:
+        if not path or not isValid(self) or self._closed or not isValid(tab):
+            return
+        current = _context(tab, starting=True)
+        if (not unchanged() or not current or current[0] is not voi or current[1] is not volume
+                or group_key(volume, voi._phase) != key or voi.selectedId != mask_id
+                or self._radiomics_for_export(tab) != result):
+            self._csv_failure = (*scope, message("inventory.changed"))
+        else:
             from voxplane.core.ct_radiomics import export_csv
             try:
                 self.catalog.check_output_path(path)
@@ -841,7 +862,7 @@ class CtAnalysisController(QObject):
                                      message("analysis.csvFailed", reason=error_message(exc)))
             else:
                 self._csv_failure = None
-            self.changed.emit()
+        self.changed.emit()
 
     @Slot()
     def cancel(self):

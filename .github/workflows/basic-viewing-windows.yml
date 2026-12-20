@@ -100,6 +100,7 @@ jobs:
           tests/test_stack_fingerprint.py tests/test_dicom_overlay.py
           tests/test_measurement_controller.py tests/test_measurement_precision.py
           tests/test_report_failure_privacy.py tests/test_source_integrity.py
+          tests/test_save_scope.py tests/test_draft_integrity.py
           tests/test_four_d.py tests/test_workspace_integrity.py tests/test_workspace_results.py tests/test_series_export.py
           tests/test_mixed_study_recovery.py tests/test_incomplete_studies.py tests/test_workspace_import_gaps.py
           tests/test_stack_refresh.py tests/test_workspace_stack_order.py
@@ -125,6 +126,7 @@ jobs:
           .venv\Scripts\python.exe -m pytest -q --tb=short
           tests/test_volume_texture.py tests/test_standalone_pet_volume.py tests/test_volume_display.py
           tests/test_pet_projection.py tests/test_pet_volume.py
+          tests/test_pet_render_transactions.py tests/test_pet_navigation.py
           --deselect tests/test_volume_texture.py::test_preview_mapping_survives_until_the_last_view_is_released
           --junitxml=build/texture-tests.xml
       # Water QA checks both report languages and needs the native Windows CJK font database.
@@ -156,6 +158,9 @@ jobs:
           .venv\Scripts\python.exe -m pytest -q --tb=short
           tests/test_pinch_zoom.py::test_native_rendered_reference_and_slice_pinch
           tests/test_mtf_qml.py::test_failed_stack_return_clears_the_profile_overlay_and_recovers_it
+          tests/test_ct_radiomics_qml.py::test_radiomics_save_dialog_rechecks_the_reviewed_result
+          tests/test_water_qa_controller.py::test_closed_quality_review_cannot_save_after_the_dialog_returns
+          tests/test_feedback_qml.py::test_feedback_attachment_selection_review_export_and_remove
           tests/test_sidebar_style_polish.py::test_sidebar_tooltip_is_on_right_from_first_exposure
           tests/test_local_segmentation_qml.py::test_dependency_wait_displays_elapsed_time_and_clears_on_cancel
           --junitxml=build/native-navigation.xml

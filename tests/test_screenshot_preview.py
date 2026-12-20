@@ -101,6 +101,98 @@ def test_save_dialog_never_commits_a_different_preview(qt_app, tmp_path, monkeyp
     assert QImage(str(tmp_path / "other.png")).pixel(0, 0) == 0xff778899
 
 
+def test_direct_capture_rejects_an_image_changed_in_the_file_dialog(sidebar_scene, tmp_path, monkeypatch):
+    window, app, records, warnings = sidebar_scene
+    ws, export = app.workspaceController, app.exportController
+    ws.createTab(records[0].series_instance_uid, "A", "2d")
+    wait_until(lambda: export.canExportPng)
+    center = find(window, "centerPanel")
+    wait_until(lambda: center.property("exportItem") is not None)
+    item = center.property("exportItem")
+    path = tmp_path / "first.png"
+    path.write_bytes(b"unchanged")
+
+    def choose(*args):
+        view = ws.activeViewport
+        view.setSliceIndex(1)
+        wait_until(lambda: view.exportReady and view._frame_meta.slice_index == 1)
+        return str(path), "PNG"
+
+    monkeypatch.setattr("voxplane.ui.controller.export_controller.QFileDialog.getSaveFileName", choose)
+    export.exportScreenshot(item, item, dict(anonymous=False))
+    wait_until(lambda: not export.busy)
+    assert path.read_bytes() == b"unchanged" and export.isError
+    assert export.canExportPng and not warnings
+
+
+@pytest.mark.parametrize("action", ["new", "restore"])
+def test_switch_workspace_while_choosing_a_screenshot_never_overwrites_old_inputs(
+        sidebar_scene, tmp_path, monkeypatch, action):
+    from test_mr import write_mr_series
+    from voxplane.model import DicomFolderScanSnapshot
+    from PySide6.QtCore import QObject
+    from voxplane.i18n.widgets import QMessageBox
+
+    window, app, records, warnings = sidebar_scene
+    ws, document = app.workspaceController, app.workspaceDocumentController
+    previous = tmp_path / "previous.voxworkspace"
+    if action == "restore":
+        ws.createTab(records[0].series_instance_uid, "Original", "2d")
+        wait_until(lambda: ws.activeLoadState.status == "ready")
+        assert document.save_to(previous)
+        wait_until(lambda: not document.busy)
+        assert not document.isError, document.message
+
+    # This extra series is absent from both replacement workspaces.
+    folder = tmp_path / "additional-mr"
+    capture = write_mr_series(folder, count=3)
+    snapshot = DicomFolderScanSnapshot(folder, 3, 3, 0, [capture])
+    assert app.panelController.update_series_session(snapshot)
+    app.panelController._update_series_record(snapshot)
+    ws.createTab(capture.series_instance_uid, "Capture", "2d")
+    wait_until(lambda: ws.activeLoadState.status == "ready" and app.exportController.canExportPng)
+    source = capture.instances[0].path
+    original = source.read_bytes()
+    with pytest.raises(ValueError):
+        app._series_catalog.check_output_path(source)
+
+    tool = find(window, "primaryTool-export")
+    click(window, tool, ready=tool.isEnabled)
+    start = find(window, "exportPng")
+    click(window, start, ready=start.isEnabled)
+    preview = app.exportController.screenshotPreview
+    dialog = window.findChild(QObject, "screenshotPreviewDialog")
+    image = find(window, "actualScreenshotPreview")
+    wait_until(lambda: preview.ready and image.property("ready") and dialog.property("visible"))
+    saved = []
+    preview.saved.connect(saved.append)
+
+    if action == "new":
+        frozen = preview.source
+        monkeypatch.setattr(document, "_ask_new_workspace", lambda: QMessageBox.Cancel)
+        assert not document.newWorkspace()
+        assert dialog.property("visible") and preview.ready and preview.source == frozen
+
+    def choose(*args):
+        if action == "new":
+            assert document.newWorkspace()
+        else:
+            assert document.restore_from(previous)
+            wait_until(lambda: not document.busy, timeout=15000)
+            assert not document.isError, document.message
+        assert app._series_catalog.get_series(capture.series_instance_uid) is None
+        return str(source), "PNG"
+
+    monkeypatch.setattr(document, "_ask_new_workspace", lambda: QMessageBox.Discard)
+    monkeypatch.setattr("voxplane.ui.controller.screenshot_preview_controller.QFileDialog.getSaveFileName", choose)
+    result = preview.save()
+    assert source.read_bytes() == original
+    assert not result and not saved and not preview.ready and not preview.source
+    assert not preview.save_to(tmp_path / "stale.png")
+    wait_until(lambda: not dialog.property("visible"))
+    assert not warnings, warnings
+
+
 @pytest.mark.parametrize("locale", ["zh-CN", "en-US", "pt-BR"])
 def test_preview_save_error_and_retry_in_small_window(sidebar_scene, tmp_path, monkeypatch, locale):
     window, app, records, warnings = sidebar_scene

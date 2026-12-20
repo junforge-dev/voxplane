@@ -629,6 +629,7 @@ class WorkspaceDocumentController(QObject):
             self._loading_tab = None
             self._extra_paths.clear()
             self._cancel.clear()
+            self.app.windowManager.discard_screenshot_previews()
             for tab_id in list(self.workspace._tab_dict):
                 self.workspace._close_tab(tab_id)
             self.app.windowManager.restore_to_main()
@@ -829,6 +830,7 @@ class WorkspaceDocumentController(QObject):
         self._busy = self._restoring = True
         self._error = False
         # Parsing and UID/geometry checks finish before existing tabs are closed.
+        self.app.windowManager.discard_screenshot_previews()
         for tab_id in list(self.workspace._tab_dict):
             self.workspace._close_tab(tab_id)
         self.app.windowManager.restore_to_main()

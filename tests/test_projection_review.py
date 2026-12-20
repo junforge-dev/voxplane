@@ -162,6 +162,47 @@ def test_anonymous_pdf_cannot_include_padded_pixel_identity_flags(scene, tmp_pat
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("separate", [False, True])
+def test_anonymous_pdf_checks_overlay_storage_before_preview_and_save(scene, tmp_path, separate):
+    from voxplane.i18n import message
+
+    _, app, warnings = scene
+    ds = film()
+    ds.PixelSpacing = [0.4, 0.2]
+    ds.PixelSpacingCalibrationType, ds.PixelSpacingCalibrationDescription = "FIDUCIAL", "Target"
+    plane = np.zeros((ds.Rows, ds.Columns), dtype=np.uint8)
+    plane[0, :32] = np.unpackbits(np.frombuffer(b"TEST", dtype=np.uint8))
+    for element, value in ((0x0010, ds.Rows), (0x0011, ds.Columns), (0x0102, 0 if separate else 15)):
+        ds.add_new((0x6002, element), "US", value)
+    ds.add_new((0x6002, 0x0040), "CS", "G")
+    ds.add_new((0x6002, 0x0050), "SS", [1, 1])
+    if separate:
+        ds.add_new((0x6002, 0x0100), "US", 1)
+        ds.add_new((0x6002, 0x3000), "OW", np.packbits(plane, bitorder="little").tobytes())
+    else:
+        # Some legacy files retain the high-bit position but lack Overlay Bits Allocated.
+        ds.PixelData = (ds.pixel_array | (plane.astype("<u2") << 15)).astype("<u2").tobytes()
+    view = open_images(app, tmp_path / "input", ds)
+    assert draw(view, 10, 0) == pytest.approx(2)
+    report = app.exportController.measurementReport
+    target = tmp_path / "report.pdf"
+    target.write_bytes(b"previous")
+    assert report.previewReport(False, {"anonymous": True, "includeImages": True}, {}, [])
+    wait_until(lambda: not report.busy, timeout=20000)
+    assert report.isError == (not separate) and report.previewController.ready == separate, report.message
+    if not separate:
+        assert message("text.0157") in report.message
+    assert report.export_to(target, format="pdf", include_images=True, anonymous=True)
+    wait_until(lambda: not report.busy, timeout=20000)
+    assert report.isError == (not separate), report.message
+    if separate:
+        assert target.read_bytes().startswith(b"%PDF")
+    else:
+        assert message("text.0157") in report.message
+        assert target.read_bytes() == b"previous"
+    assert not warnings, warnings
+
+
 @pytest.mark.parametrize("closed", [False, True])
 def test_legacy_uncalibrated_workspace_values_stay_visible_but_not_exportable(scene, tmp_path, closed):
     from voxplane.ui.workspace_results import collect_results

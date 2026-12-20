@@ -93,6 +93,54 @@ def test_variable_intervals_are_source_relative_and_never_cross_clips(scene, tmp
     assert not warnings, warnings
 
 
+def test_queued_and_inflight_swaps_cannot_present_a_later_image(scene, tmp_path):
+    from PySide6.QtCore import QCoreApplication, QEvent, QObject, Signal
+
+    class Surface(QObject):
+        afterSynchronizing = Signal()
+        frameSwapped = Signal()
+
+        def isVisible(self):
+            return True
+
+        def update(self):
+            pass
+
+    def flush():
+        QCoreApplication.sendPostedEvents(None, QEvent.MetaCall)
+
+    window, app, warnings = scene
+    view = open_images(app, tmp_path / "in", clip((21, 168), interval=100))
+    tab = app.workspaceController.activeTab
+    surface = Surface()
+    view.attachCineWindow(surface)
+    clock = Clock()
+    tab.cine.clock = clock
+    tab.setPlaying(True)
+    wait_until(lambda: tab.cine.staged)
+    # These events already belong to an older scene, but the GUI thread
+    # will only see their queued callbacks after the image has changed.
+    surface.afterSynchronizing.emit()
+    surface.frameSwapped.emit()
+    clock.now += .1
+    tab.cine._source_checked(tab.cine._pending, None)
+    assert view.sliceIndex == 1
+    flush()
+    assert tab.playing
+    # A previous frame can also finish rendering after the new publication.
+    surface.frameSwapped.emit()
+    flush()
+    assert tab.playing
+    surface.afterSynchronizing.emit()
+    flush()
+    assert tab.playing
+    surface.frameSwapped.emit()
+    flush()
+    assert not tab.playing
+    assert center(window, view) == (168,) * 3
+    assert not warnings, warnings
+
+
 def test_cine_does_not_accumulate_presentation_latency_or_rush_after_a_stall(scene, tmp_path):
     window, app, warnings = scene
     levels = (21, 50, 78, 120, 168, 204)

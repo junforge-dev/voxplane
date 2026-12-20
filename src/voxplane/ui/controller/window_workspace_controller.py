@@ -55,7 +55,8 @@ class WindowWorkspaceController(QObject):
     def exportController(self):
         if self._export is None:
             from .export_controller import ExportController
-            self._export = ExportController(self, self.registry._series_catalog, self)
+            self._export = ExportController(self, self.registry._series_catalog, self,
+                                            image_provider=self.registry._image_provider)
         return self._export
 
     @translated_property('QVariantList', notify=_i18n_tabs, notify_name='_i18n_tabs', source_notify='tabsChanged')

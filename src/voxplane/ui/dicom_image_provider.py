@@ -58,6 +58,11 @@ class DicomImageProvider(QQuickImageProvider):
         self._images[image_id] = image.copy()
         self._content_keys.pop(image_id, None)
 
+    def set_snapshot(self, image_id: str, image: QImage) -> None:
+        """Share a Qt-owned decoded raster. Never use with borrowed pixel memory."""
+        self._images[image_id] = QImage(image)
+        self._content_keys.pop(image_id, None)
+
     def set_scalar(self, viewport_id, frame):
         from voxplane.core.scalar_display import pack_scalar
         from voxplane.core.color_maps import apply_color_map

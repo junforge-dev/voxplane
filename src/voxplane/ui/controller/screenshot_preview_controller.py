@@ -1,10 +1,11 @@
 """Frozen encoded screenshot: the preview and saved bytes are identical."""
-import base64
 import errno
 from pathlib import Path
+from uuid import uuid4
 from isotome_core.errors import error_code
-from PySide6.QtCore import QObject, Property, Signal, Slot, QBuffer, QIODevice
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QObject, Property, Signal, Slot, QBuffer, QIODevice, QRunnable, Qt
+from PySide6.QtGui import QImage, QPainter
+from voxplane.ui.dicom_image_provider import DicomImageProvider
 from voxplane.core.workspace_state import atomic_write
 from voxplane.i18n.widgets import QFileDialog
 from voxplane.i18n import localize, message as _msg
@@ -26,13 +27,80 @@ def screenshot_error(error, *, saving=False):
     return _msg("text.0466")
 
 
+def prepare_screenshot(image, options):
+    if image.isNull():
+        raise ValueError("Empty capture")
+    if options.get("anonymous", True):
+        # A fresh raster excludes inherited PNG text. Paint physical pixels
+        # explicitly, including when Qt returns a Retina image with DPR > 1.
+        clean = QImage(image.size(), QImage.Format_ARGB32)
+        if clean.isNull():
+            raise MemoryError()
+        clean.fill(0)
+        with QPainter(clean) as painter:
+            painter.drawImage(clean.rect(), image)
+        image = clean
+    if options["size"] == "longEdge":
+        edge = options["longEdge"]
+        image = image.scaled(edge, edge, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        if image.isNull():
+            raise MemoryError()
+    return image
+
+
+def _encode_preview(image, options, cancel=None):
+    image = prepare_screenshot(image, options)
+    if cancel is not None and cancel.is_set():
+        return None
+    fmt = options["format"]
+    buffer = QBuffer()
+    if not buffer.open(QIODevice.ReadWrite) or not image.save(
+            buffer, fmt.upper(), options["jpegQuality"] if fmt == "jpeg" else -1):
+        raise ValueError("Cannot encode screenshot")
+    if cancel is not None and cancel.is_set():
+        return None
+    # Decode exactly what will be saved, including lossy JPEG. Do not expose
+    # image bytes to QML URLs, diagnostic messages or the shared URL cache.
+    del image
+    # The PySide device overload releases the GIL while the codec runs.
+    # fromData can still block Python event handlers on the GUI thread.
+    decoded = QImage()
+    if not buffer.seek(0) or not decoded.load(buffer, fmt.upper()):
+        raise ValueError("Cannot decode screenshot")
+    return bytes(buffer.data()), decoded
+
+
+class _PreviewSignals(QObject):
+    finished = Signal(object, object, object)
+
+
+class ScreenshotPreviewJob(QRunnable):
+    def __init__(self, image, options, cancel):
+        super().__init__()
+        self.signals = _PreviewSignals()
+        self.image = QImage(image)
+        self.options = dict(options)
+        self.cancel = cancel
+
+    def run(self):
+        result = error = None
+        try:
+            if not self.cancel.is_set():
+                result = _encode_preview(self.image, self.options, self.cancel)
+        except Exception as exc:
+            error = screenshot_error(exc)
+        self.signals.finished.emit(self.cancel, result, error)
+
+
 class ScreenshotPreviewController(QObject):
     changed = Signal()
     saved = Signal(str)
 
-    def __init__(self, parent=None, *, check_output=None):
+    def __init__(self, parent=None, *, check_output=None, image_provider=None):
         super().__init__(parent)
         self._check_output = check_output
+        self._provider = image_provider if image_provider is not None else DicomImageProvider()
+        self._image_id = None
         self.clear()
 
     @Property(bool, notify=changed)
@@ -48,6 +116,9 @@ class ScreenshotPreviewController(QObject):
 
     @Slot()
     def clear(self):
+        if self._image_id is not None:
+            self._provider.remove_image(self._image_id)
+            self._image_id = None
         self._data = b''
         self._pixel_notice = ''
         self._source = self._dimensions = self._error = self._path = ''
@@ -56,16 +127,19 @@ class ScreenshotPreviewController(QObject):
 
     def set_image(self, image, options, path, *, pixel_notice=""):
         self.clear()
+        self.publish(_encode_preview(image, options), options, path, pixel_notice=pixel_notice)
+
+    def publish(self, result, options, path, *, pixel_notice=""):
+        data, image = result
+        if self._image_id is not None:
+            self.clear()
+        self._image_id = "capture-" + uuid4().hex
+        self._provider.set_snapshot(self._image_id, image)
         self._pixel_notice = pixel_notice
-        buffer = QBuffer(); buffer.open(QIODevice.WriteOnly)
         fmt = options['format']
-        if not image.save(buffer, fmt.upper(), options['jpegQuality'] if fmt == 'jpeg' else -1):
-            raise ValueError('Cannot encode screenshot')
-        data = bytes(buffer.data())
-        source = 'data:image/'+fmt+';base64,'+base64.b64encode(data).decode('ascii')
         self._options = dict(options)
         self._path = str(path)
-        self._source = source
+        self._source = "image://dicom/" + self._image_id
         self._dimensions = f'{image.width()} × {image.height()} px · {fmt.upper()}'
         self._data = data
         self.changed.emit()
@@ -88,11 +162,15 @@ class ScreenshotPreviewController(QObject):
     @Slot(result=bool)
     def save(self):
         if not self.ready: return False
+        image_id = self._image_id
+        reveal = self._options['revealAfter']
         extension = 'jpg' if self._options['format'] == 'jpeg' else 'png'
         path, _ = QFileDialog.getSaveFileName(None, _msg('screenshot.export'), self._path,
                                              'JPEG (*.jpg *.jpeg)' if extension == 'jpg' else 'PNG (*.png)')
-        if not path: return False
+        # A native save dialog can run a nested event loop. Its destination
+        # belongs only to the preview that was visible when it opened.
+        if not path or image_id != self._image_id: return False
         if not Path(path).suffix: path += '.'+extension
         saved = self.save_to(path)
-        if saved and self._options['revealAfter']: reveal_path(Path(path))
+        if saved and reveal: reveal_path(Path(path))
         return saved

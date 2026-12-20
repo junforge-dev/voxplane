@@ -2542,6 +2542,7 @@
         "feedback.missingFile": "Arquivo não encontrado",
         "feedback.reviewAttachments": "Verifiquei os dados dos pacientes e confirmo que estes arquivos podem ser compartilhados.",
         "feedback.reviewRequired": "Verifique se os anexos contêm informações de pacientes e confirme que podem ser compartilhados.",
+        "feedback.attachmentChanged": "Os anexos, a área de trabalho ou a confirmação mudaram. Verifique os dados dos pacientes nos arquivos e confirme novamente.",
         "feedback.attachmentInvalid": "Um anexo não foi encontrado, não pode ser lido ou não é um arquivo comum. Selecione-o novamente.",
         "feedback.attachmentLimit": "Selecione até 32 anexos, com no máximo 25 MiB no total. Reduza a seleção ou escolha um arquivo compactado.",
         "feedback.saveEmail": "Salvar arquivo de e-mail…",

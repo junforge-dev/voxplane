@@ -2684,6 +2684,7 @@
         "feedback.missingFile": "文件缺失",
         "feedback.reviewAttachments": "已检查附件中的患者信息，可以分享",
         "feedback.reviewRequired": "请先检查附件是否包含患者信息，再确认可以分享。",
+        "feedback.attachmentChanged": "附件、工作区或确认状态已变更。请重新检查附件中的患者信息，再确认分享。",
         "feedback.attachmentInvalid": "附件不存在、无法读取或不是普通文件，请重新选择。",
         "feedback.attachmentLimit": "附件最多 32 个、合计不超过 25 MiB。请减少文件或选择压缩包。",
         "feedback.saveEmail": "保存邮件文件…",

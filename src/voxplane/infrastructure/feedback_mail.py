@@ -6,6 +6,7 @@ macOS uses the Compose Email sharing service on the GUI thread.
 import ctypes as C
 from email.message import EmailMessage
 from email.policy import SMTP
+from hashlib import sha256
 import mimetypes
 from pathlib import Path
 import stat
@@ -31,25 +32,39 @@ def validate_attachments(paths):
     return files
 
 
-def email_bytes(recipient, subject, body, paths):
-    paths = validate_attachments(paths)
-    msg = EmailMessage(policy=SMTP)
-    msg['To'] = recipient
-    msg['Subject'] = subject.replace('\r', ' ').replace('\n', ' ')
-    msg['X-Unsent'] = '1'
-    msg.set_content(body)
+def _contents(paths):
     remaining = MAX_ATTACHMENT_BYTES
-    for path in paths:
+    for path in validate_attachments(paths):
         with path.open('rb') as stream:
             data = stream.read(remaining + 1)
         remaining -= len(data)
         if remaining < 0:
             raise ValueError('feedback.attachmentLimit')
+        yield path, data
+
+
+def attachment_review(paths):
+    """Bind approval to the exact ordered files without retaining their contents."""
+    return tuple((path, sha256(data).digest()) for path, data in _contents(paths))
+
+
+def email_bytes(recipient, subject, body, paths, *, reviewed=None):
+    msg = EmailMessage(policy=SMTP)
+    msg['To'] = recipient
+    msg['Subject'] = subject.replace('\r', ' ').replace('\n', ' ')
+    msg['X-Unsent'] = '1'
+    msg.set_content(body)
+    included = []
+    for path, data in _contents(paths):
+        if reviewed is not None:
+            included.append((path, sha256(data).digest()))
         mime = ('application/dicom' if path.suffix.lower() in ('.dcm', '.dicom') else
                 mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
         main, sub = mime.split('/', 1)
         name = path.name.replace('\r', '_').replace('\n', '_')
         msg.add_attachment(data, maintype=main, subtype=sub, filename=name)
+    if reviewed is not None and tuple(included) != reviewed:
+        raise ValueError('feedback.attachmentChanged')
     return msg.as_bytes()
 
 

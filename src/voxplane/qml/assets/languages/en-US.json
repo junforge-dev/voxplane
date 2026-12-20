@@ -2684,6 +2684,7 @@
         "feedback.missingFile": "Missing file",
         "feedback.reviewAttachments": "I have checked patient details; these files can be shared.",
         "feedback.reviewRequired": "Check attachments for patient information and confirm they can be shared.",
+        "feedback.attachmentChanged": "The attachments, workspace or confirmation changed. Check the files for patient information and confirm again.",
         "feedback.attachmentInvalid": "An attachment is missing, unreadable or not a regular file. Select it again.",
         "feedback.attachmentLimit": "Choose up to 32 attachments totaling no more than 25 MiB. Reduce the selection or choose an archive.",
         "feedback.saveEmail": "Save email file…",

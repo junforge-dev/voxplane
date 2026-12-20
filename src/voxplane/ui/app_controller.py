@@ -102,7 +102,7 @@ class AppController(QObject):
             cache=Path(settings_path).parent / "updates" if settings_path else None)
         from voxplane.ui.controller.feedback_controller import FeedbackController
         self._feedback_controller = FeedbackController(
-            self._settings_controller, self, check_output=self._series_catalog.check_output_path)
+            self._settings_controller, self, catalog=self._series_catalog)
         # The workspace document event filter handles save/discard/cancel for all
         # windows before accepting this normal Qt quit request.
         self._update_controller.exitRequested.connect(QCoreApplication.quit)

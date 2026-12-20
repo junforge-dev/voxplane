@@ -111,6 +111,16 @@ def test_feedback_attachment_selection_review_export_and_remove(scene, tmp_path,
     save = find(window, 'feedbackSaveEmail'); reveal(save); click(window, save)
     email = BytesParser(policy=policy.default).parsebytes(target.read_bytes())
     assert [p.get_payload(decode=True) for p in email.iter_attachments()] == [p.read_bytes() for p in files]
+    previous = target.read_bytes()
+    files[0].write_bytes(files[0].read_bytes()[:-1] + b'!')
+    click(window, save)
+    wait_until(lambda: not reviewed.property('checked') and not save.isEnabled())
+    assert not find(window, 'feedbackEmail').isEnabled()
+    assert app.feedbackController.status and target.read_bytes() == previous
+    reveal(reviewed)
+    click(window, reviewed)
+    wait_until(lambda: reviewed.property('checked') and save.isEnabled())
+    assert not app.feedbackController.status
     scroller.setProperty('contentY', 0)
     QTest.qWait(80)
     destination = Path('build/feedback-preview'); destination.mkdir(parents=True, exist_ok=True)

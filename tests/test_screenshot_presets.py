@@ -159,14 +159,41 @@ def test_capture_rgb_comparison_owns_odd_stride_pixels():
     assert pixels[22, 16].tolist() == [56, 107, 251]
 
 
+def _check_preview_notice(rgb, overlay):
+    """Compare both lines of the VTK legend with the pixels in the saved image."""
+    import numpy as np
+    from vtkmodules.util.numpy_support import vtk_to_numpy
+
+    assert overlay.actor.GetVisibility()
+    label = overlay.mapper.GetInput()
+    width, height, _ = label.GetDimensions()
+    x, bottom = map(round, overlay.actor.GetPosition())
+    y = rgb.shape[0] - bottom - height
+    expected = vtk_to_numpy(label.GetPointData().GetScalars()).reshape(height, width, 4)[::-1, :, :3]
+    actual = rgb[y:y+height, x:x+width]
+    assert actual.shape == expected.shape
+    # A dark blank rectangle must not pass, even if most of its pixels match.
+    for line in np.array_split(expected, 2):
+        assert np.count_nonzero(line[:, :, 0] > 150) > 20
+    np.testing.assert_allclose(actual, expected, atol=3)
+
+
 @pytest.mark.skipif(os.environ.get('VOXPLANE_NATIVE_QA') != '1', reason='Requires a native desktop OpenGL window')
-def test_native_3d_whole_tab_composes_frame_and_restores_flags(scene, paired_series, tmp_path, monkeypatch):
+@pytest.mark.parametrize("preview", [False, True], ids=["full", "preview"])
+def test_native_3d_whole_tab_composes_frame_and_restores_flags(scene, paired_series, tmp_path, monkeypatch, preview):
     import numpy as np
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtTest import QTest
     from test_dicom_tags import wait_until
     from test_tag_qml import find
     from voxplane.model import DicomFolderScanSnapshot
+    from voxplane.ui.volume_render_backend import VolumeRenderBackend
+
+    if preview:
+        # A driver can advertise a large per-axis limit but refuse the full allocation.
+        accepts = VolumeRenderBackend._can_allocate_texture
+        monkeypatch.setattr(VolumeRenderBackend, "_can_allocate_texture",
+                            lambda self, shape: max(shape) <= 3 and accepts(self, shape))
 
     window, app, warnings = scene
     catalog, ct, pet = paired_series
@@ -180,6 +207,13 @@ def test_native_3d_whole_tab_composes_frame_and_restores_flags(scene, paired_ser
     view = workspace.activeViewport
     wait_until(lambda: view._host is not None and view._host.isVisible()
                and view._host.frame_ready and view._host.surface_ready(), timeout=20000)
+    backend = view._host.backend
+    source = view.volume.modality_pixels.copy()
+    assert source.shape == (3, 4, 4)
+    if preview:
+        assert backend._preview_grids == (("", source.shape, (3, 3, 3)),)
+    else:
+        assert not backend._preview_grids
     center = find(window, 'centerPanel')
     item = center.property('tabExportItem')
     container = find(window, 'volumeWindowContainer')
@@ -219,6 +253,9 @@ def test_native_3d_whole_tab_composes_frame_and_restores_flags(scene, paired_ser
     assert not exported.textKeys()
     assert not warnings, warnings
     source_pixels = _rgb_pixels(original)
+    if preview:
+        _check_preview_notice(source_pixels, backend._preview_overlay)
+        _check_preview_notice(_rgb_pixels(actual), backend._preview_overlay)
     for scope in ('viewport', 'tab'):
         hidden_path = tmp_path / ('native-no-directions-' + scope + '.png')
         monkeypatch.setattr('voxplane.ui.controller.export_controller.QFileDialog.getSaveFileName',
@@ -231,6 +268,8 @@ def test_native_3d_whole_tab_composes_frame_and_restores_flags(scene, paired_ser
         hidden_native = hidden.copy(*bounds) if scope == 'tab' else hidden
         hidden_pixels = _rgb_pixels(hidden_native)
         assert hidden_pixels.shape == source_pixels.shape
+        if preview:
+            _check_preview_notice(hidden_pixels, backend._preview_overlay)
         height, width = hidden_pixels.shape[:2]
         assert np.abs(hidden_pixels[:height//3, 2*width//3:] - source_pixels[:height//3, 2*width//3:]).mean() > 1
         assert np.abs(hidden_pixels[height//3:2*height//3, width//3:2*width//3] - source_pixels[height//3:2*height//3, width//3:2*width//3]).mean() < 1
@@ -238,7 +277,6 @@ def test_native_3d_whole_tab_composes_frame_and_restores_flags(scene, paired_ser
         assert view.snapshot_image() == original
         assert (frame.property('capturingPng'), frame.opacity()) == before
 
-    backend = view._host.backend
     render = backend.render
     calls = []
     def fail_once(*args, **kwargs):
@@ -262,6 +300,7 @@ def test_native_3d_whole_tab_composes_frame_and_restores_flags(scene, paired_ser
         backend.marker.InteractiveOff()
         render(view.state, False, view.display_state, view.visible_mask)
     assert view.snapshot_image() == original
+    np.testing.assert_array_equal(view.volume.modality_pixels, source)
     print('Native screenshot evidence:', path)
 
 

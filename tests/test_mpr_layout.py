@@ -513,6 +513,8 @@ def test_native_four_up_reference_view(loaded, tmp_path):
         QTest.qWait(40)
         assert v.activeInteraction == "pan"
         assert view.grabWindow().save(str(tmp_path / "mpr-shared-toolbar.png"))
+        # The QML capture can finish before Cocoa has exposed the reparented VTK child.
+        wait_until(lambda: v.exportReady, timeout=10000)
         image = v.snapshot_image()
         assert not image.isNull()
         assert image.save(str(tmp_path / "mpr-reference.png"))

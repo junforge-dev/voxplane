@@ -1,8 +1,8 @@
-import base64
 import errno
 from pathlib import Path
+import threading
 import pytest
-from PySide6.QtCore import Qt, QPointF
+from PySide6.QtCore import Qt, QPointF, QSize
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from test_dicom_tags import qt_app, wait_until
@@ -11,19 +11,34 @@ from test_tag_qml import find, click
 from voxplane.settings.screenshot_presets import validate_options
 from voxplane.i18n import localize, message
 from voxplane.ui.controller.screenshot_preview_controller import ScreenshotPreviewController
+from voxplane.ui.dicom_image_provider import DicomImageProvider
 
 
 @pytest.mark.parametrize('format,quality',[('png',90),('jpeg',1),('jpeg',100)])
 def test_frozen_encoded_preview_matches_saved_file(qt_app,tmp_path,format,quality):
-    preview=ScreenshotPreviewController()
-    image=QImage(200,100,QImage.Format_RGB32);image.fill(0xff887766)
+    provider = DicomImageProvider()
+    preview = ScreenshotPreviewController(image_provider=provider)
+    image = QImage(200, 100, QImage.Format_RGB32)
+    image.fill(0xff887766)
+    image.setText("PatientName", "SYNTHETIC")
+    image.setPixel(7, 8, 0xff1234ef)
     preview.set_image(image,validate_options({'format':format,'jpegQuality':quality}),tmp_path/'image')
-    expected=base64.b64decode(preview.source.split(',',1)[1])
+    assert preview.source.startswith("image://dicom/")
+    key = preview.source.removeprefix("image://dicom/")
+    shown = provider.requestImage(key, QSize(), QSize())
+    assert not shown.isNull()
     image.fill(0xff000000)
     assert preview.save_to(tmp_path/'saved')
-    assert (tmp_path/'saved').read_bytes()==expected
+    encoded = (tmp_path/'saved').read_bytes()
+    assert preview._data == encoded
+    decoded = QImage.fromData(encoded)
+    assert "PatientName" not in decoded.textKeys()
+    assert shown == decoded
+    if format == "png":
+        assert shown.pixel(7, 8) == 0xff1234ef
     assert '200 × 100' in preview.dimensions
     preview.clear()
+    assert provider.requestImage(key, QSize(), QSize()).isNull()
     assert not preview.save_to(tmp_path/'cancelled')
     assert not (tmp_path/'cancelled').exists()
 
@@ -49,6 +64,7 @@ def test_screenshot_save_failure_hides_paths_and_allows_exact_retry(qt_app, tmp_
     target.write_bytes(b"original")
     preview.set_image(image, validate_options({"anonymous": True}), target)
     frozen = preview.source
+    original = preview._data
     assert not preview.save_to(target)
     assert preview.ready and preview.source == frozen and not saved
     assert preview.error == localize(message(key))
@@ -56,7 +72,33 @@ def test_screenshot_save_failure_hides_paths_and_allows_exact_retry(qt_app, tmp_
     preview._check_output = None
     assert preview.save_to(target)
     assert saved == [str(target.resolve())] and not preview.error
-    assert target.read_bytes() == base64.b64decode(frozen.split(",", 1)[1])
+    assert target.read_bytes() == original
+
+
+def test_save_dialog_never_commits_a_different_preview(qt_app, tmp_path, monkeypatch):
+    preview = ScreenshotPreviewController()
+    saved = []
+    preview.saved.connect(saved.append)
+    image = QImage(48, 36, QImage.Format_RGB32)
+    image.fill(0xff122333)
+    path = tmp_path / "initial.png"
+    path.write_bytes(b"previous result")
+    preview.set_image(image, validate_options({}), path)
+    original = preview.source
+
+    def select_path(*args):
+        # Native dialogs may run a nested event loop.
+        image.fill(0xff778899)
+        preview.set_image(image, validate_options({}), tmp_path / "other.png")
+        return str(path), "PNG"
+
+    monkeypatch.setattr("voxplane.ui.controller.screenshot_preview_controller.QFileDialog.getSaveFileName",
+                        select_path)
+    assert not preview.save()
+    assert preview.ready and preview.source != original
+    assert path.read_bytes() == b"previous result" and not saved
+    assert preview.save_to(tmp_path / "other.png")
+    assert QImage(str(tmp_path / "other.png")).pixel(0, 0) == 0xff778899
 
 
 @pytest.mark.parametrize("locale", ["zh-CN", "en-US", "pt-BR"])
@@ -76,13 +118,16 @@ def test_preview_save_error_and_retry_in_small_window(sidebar_scene, tmp_path, m
     monkeypatch.setattr("voxplane.ui.controller.screenshot_preview_controller.QFileDialog.getSaveFileName",
                         lambda *args: (str(next(choices)), "PNG"))
     tool = find(window, "primaryTool-export")
-    click(window, tool, ready=lambda: tool.mapToScene(QPointF(tool.width(), 0)).x() <= window.width())
-    click(window, find(window, "exportPng"))
+    click(window, tool, ready=lambda: tool.isEnabled() and app.exportController.canExportPng
+          and tool.mapToScene(QPointF(tool.width(), 0)).x() <= window.width())
+    capture = find(window, "exportPng")
+    click(window, capture, ready=capture.isEnabled)
     preview = app.exportController.screenshotPreview
     image = find(window, "actualScreenshotPreview")
     wait_until(lambda: preview.ready and image.property("ready"))
     frozen = preview.source
     save = find(window, "saveScreenshotPreview")
+    original = preview._data
     click(window, save)
     label = find(window, "screenshotPreviewError")
     assert preview.ready and preview.source == frozen and blocked.is_dir() and not saved.exists()
@@ -95,7 +140,7 @@ def test_preview_save_error_and_retry_in_small_window(sidebar_scene, tmp_path, m
     assert window.grabWindow().save(str(tmp_path / "preview-failure.png"))
     click(window, save)
     wait_until(lambda: not preview.ready)
-    assert not preview.error and saved.read_bytes() == base64.b64decode(frozen.split(",", 1)[1])
+    assert not preview.error and saved.read_bytes() == original
     assert not warnings, warnings
 
 
@@ -120,10 +165,11 @@ def test_actual_preview_directory_save_and_escape(sidebar_scene,monkeypatch,tmp_
     wait_until(lambda: image.property('ready') and image.width()>0 and image.height()>0)
     QTest.qWait(120)
     assert window.grabWindow().save(str(tmp_path/'actual-preview.png'))
-    original=base64.b64decode(preview.source.split(',',1)[1])
+    original = preview._data
     save = find(window, 'saveScreenshotPreview')
     click(window, save, ready=save.isEnabled)
     assert len(chosen) == 1 and Path(chosen[0]).parent == folder
+    assert app.exportController.resultPath == str(target.resolve())
     assert target.read_bytes()==original
     assert not preview.ready
     click(window,find(window,'exportPng'));wait_until(lambda:preview.ready)
@@ -145,9 +191,68 @@ def test_each_screenshot_layer_switch_changes_actual_pixels(sidebar_scene,flag):
     def capture(options):
         app.exportController.previewScreenshot(item,item,dict(anonymous=False,**options))
         wait_until(lambda:app.exportController.screenshotPreview.ready)
-        data=base64.b64decode(app.exportController.screenshotPreview.source.split(',',1)[1])
+        data=app.exportController.screenshotPreview._data
         image=QImage.fromData(data).convertToFormat(QImage.Format_RGB32)
         assert not item.property('capturingPng')
         return bytes(image.constBits())
     assert capture({})!=capture({flag:False})
     assert not warnings,warnings
+
+
+@pytest.mark.parametrize("action", ["cancel", "switch", "failure", "decode", "close"])
+def test_large_preview_encodes_off_thread_and_discards_unusable_results(
+        sidebar_scene, monkeypatch, action):
+    window, app, records, warnings = sidebar_scene
+    ws = app.workspaceController
+    ws.createTab(records[0].series_instance_uid, "Preview", "2d")
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    center = find(window, "centerPanel")
+    wait_until(lambda: center.property("exportItem") is not None)
+    item = center.property("exportItem")
+    exporter = app.exportController
+    preview = exporter.screenshotPreview
+    entered, release = threading.Event(), threading.Event()
+    owner = threading.get_ident()
+    calls = []
+    save = QImage.save
+
+    def blocked(image, *args):
+        if image.width() == 2048 or image.height() == 2048:
+            calls.append(threading.get_ident())
+            entered.set()
+            if calls[-1] != owner:
+                assert release.wait(5)
+            if action == "failure":
+                raise OSError("PRIVATE IDENTIFIER /private/source.dcm")
+        return save(image, *args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(QImage, "save", blocked)
+        if action == "decode":
+            patch.setattr(QImage, "load", lambda *args: False)
+        try:
+            exporter.previewScreenshot(item, item, dict(size="longEdge", longEdge=2048))
+            wait_until(entered.is_set)
+            assert len(calls) == 1 and calls[0] != owner
+            assert exporter.busy and not preview.ready and not item.property("capturingPng")
+            if action == "cancel":
+                exporter.cancel()
+            elif action == "switch":
+                ws.createTab(records[1].series_instance_uid, "Changed", "2d")
+            elif action == "close":
+                release.set()
+                exporter.shutdown()
+        finally:
+            release.set()
+        wait_until(lambda: not exporter.busy)
+    assert not preview.ready and not preview.source and not exporter.resultPath
+    if action in ("failure", "decode", "switch"):
+        assert exporter.isError
+        assert "PRIVATE" not in exporter.message and "/private" not in exporter.message
+    if action != "close":
+        wait_until(lambda: ws.activeLoadState.status == "ready")
+        current = center.property("exportItem")
+        exporter.previewScreenshot(current, current, {})
+        wait_until(lambda: preview.ready and not exporter.busy)
+        assert not exporter.isError
+    assert not warnings, warnings

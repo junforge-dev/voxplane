@@ -89,6 +89,7 @@ jobs:
           tests/test_static_ultrasound.py tests/test_benchmark_basic.py tests/test_benchmark_windows_cleanup.py
           tests/test_color_dicom.py tests/test_dicom_scanner.py tests/test_slice_playback.py
           tests/test_classic_ct_units.py tests/test_enhanced_ct.py tests/test_enhanced_mr.py tests/test_pet_fusion.py
+          tests/test_host_dicom_decode.py
           tests/test_pet_2d.py tests/test_benchmark_sources.py tests/test_spatial_audit_acceptance.py
           tests/test_pet_locator_performance.py tests/test_pet_workspace_qml.py
           tests/test_measurement_qml.py tests/test_two_d_selector.py tests/manual/test_resolution_workflow.py

@@ -520,7 +520,7 @@ wheels = [
 [[package]]
 name = "isotome-ai"
 version = "0.2.1"
-source = { git = "https://github.com/junforge-dev/isotome.git?subdirectory=packages%2Fisotome-ai&rev=5ff9e9149205fdfcdc09a1890f743fd74b99e73a#5ff9e9149205fdfcdc09a1890f743fd74b99e73a" }
+source = { git = "https://github.com/junforge-dev/isotome.git?subdirectory=packages%2Fisotome-ai&rev=953fce4e682ab3509dd3ddb435d538b6347932ed#953fce4e682ab3509dd3ddb435d538b6347932ed" }
 dependencies = [
     { name = "isotome-core" },
 ]
@@ -528,7 +528,7 @@ dependencies = [
 [[package]]
 name = "isotome-core"
 version = "0.2.1"
-source = { git = "https://github.com/junforge-dev/isotome.git?subdirectory=packages%2Fisotome-core&rev=5ff9e9149205fdfcdc09a1890f743fd74b99e73a#5ff9e9149205fdfcdc09a1890f743fd74b99e73a" }
+source = { git = "https://github.com/junforge-dev/isotome.git?subdirectory=packages%2Fisotome-core&rev=953fce4e682ab3509dd3ddb435d538b6347932ed#953fce4e682ab3509dd3ddb435d538b6347932ed" }
 dependencies = [
     { name = "highdicom" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -545,7 +545,7 @@ dependencies = [
 [[package]]
 name = "isotome-pacs"
 version = "0.2.1"
-source = { git = "https://github.com/junforge-dev/isotome.git?subdirectory=packages%2Fisotome-pacs&rev=5ff9e9149205fdfcdc09a1890f743fd74b99e73a#5ff9e9149205fdfcdc09a1890f743fd74b99e73a" }
+source = { git = "https://github.com/junforge-dev/isotome.git?subdirectory=packages%2Fisotome-pacs&rev=953fce4e682ab3509dd3ddb435d538b6347932ed#953fce4e682ab3509dd3ddb435d538b6347932ed" }
 dependencies = [
     { name = "isotome-core" },
     { name = "pynetdicom" },
@@ -1549,9 +1549,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "isotome-ai", git = "https://github.com/junforge-dev/isotome.git?subdirectory=packages%2Fisotome-ai&rev=5ff9e9149205fdfcdc09a1890f743fd74b99e73a" },
-    { name = "isotome-core", git = "https://github.com/junforge-dev/isotome.git?subdirectory=packages%2Fisotome-core&rev=5ff9e9149205fdfcdc09a1890f743fd74b99e73a" },
-    { name = "isotome-pacs", git = "https://github.com/junforge-dev/isotome.git?subdirectory=packages%2Fisotome-pacs&rev=5ff9e9149205fdfcdc09a1890f743fd74b99e73a" },
+    { name = "isotome-ai", git = "https://github.com/junforge-dev/isotome.git?subdirectory=packages%2Fisotome-ai&rev=953fce4e682ab3509dd3ddb435d538b6347932ed" },
+    { name = "isotome-core", git = "https://github.com/junforge-dev/isotome.git?subdirectory=packages%2Fisotome-core&rev=953fce4e682ab3509dd3ddb435d538b6347932ed" },
+    { name = "isotome-pacs", git = "https://github.com/junforge-dev/isotome.git?subdirectory=packages%2Fisotome-pacs&rev=953fce4e682ab3509dd3ddb435d538b6347932ed" },
     { name = "pyside6", specifier = ">=6.11.3" },
     { name = "vtk", specifier = "==9.5.2" },
 ]

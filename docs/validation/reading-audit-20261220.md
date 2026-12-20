@@ -82,6 +82,16 @@ Windows 的软件 OpenGL 在 3,600 层 CT 上报告纹理最长边为 2,048，�
 
 MR 计时从收到已建好的体数据开始，分别记录控制器返回、准备好窗值、界面事件间隔和每次预设调用耗时。预览测试模拟首次绘制时获知显卡只容纳 512 层，记录 768 层带填充值的 CT 缩小前后进程峰值常驻内存。两项均不包含文件导入和 GPU 出图时间。
 
+在 [Windows 第 50603552086 次运行](https://github.com/junforge-dev/voxplane/actions/runs/50603552086) 中，100、1,000 和 3,600 层 CT 的文件夹及 ZIP 共完成 72 次独立进程测试。3,600 层 CT 的 16 次 3D 预览均为 512 × 512 × 1,791。相同上下文下再试 1,792 层被拒绝。MPR 保留 3,600 行，100 和 1,000 层 CT 的 3D 均使用原网格。这组上限只适用于该次运行的图形环境。
+
+## 截图与本地模型
+
+截图预览把清除继承文本、缩放、编码及重新解码移到后台。QML 用独立的影像编号读取已解码像素，保存使用相同的编码字节。取消、切换视图和窗口关闭均须丢弃未完成的预览。打开保存对话框期间若有新预览，先前选择的文件不会被覆盖。匿名设置不能清除原片像素内已有的文字。
+
+[截图测试](../../tests/test_screenshot_preview.py)核对预览与保存、JPEG 质量、失败重试和失效的后台结果。用 `QT_QPA_PLATFORM=offscreen .venv/bin/python tests/manual/benchmark_screenshot_preview.py png 4096` 测量固定输入，另测 `jpeg 4096` 与 `png 8192`。每次独立启动进程，检查同版本 Qt 的输出哈希。计时从取得栅格到 QML 图像就绪，记录 5 ms 定时器最大事件间隔，不含窗口抓图、GPU 呈现或写盘。
+
+本地分割在长临时目录下可能只显示退出码 1。真实模型日志与最小用例均指向进程通信地址过长。[Python 多进程监听器](https://github.com/python/cpython/blob/3.12/Lib/multiprocessing/connection.py#L65-L74)会在临时目录下追加文件名，[macOS 的套接字路径](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/un.h#L77)受字节数限制。Isotome 只给受影响的 POSIX 任务创建短链接，实际数据放在所选临时目录中的私有子目录，进程组结束后清理。[回归用例](https://github.com/junforge-dev/isotome/blob/e1db900bb37da6ac083d47221f1fdd8a650bf2c1/tests/test_inference_tempdir.py)覆盖多字节路径、短路径及异常退出。
+
 ## 如何复验
 
 下面的命令适用于 macOS 和已安装的 3D Slicer。使用新建的本地目录和独立进程，测试目录可能包含原始图像、工作区和数据库。请勿提交或公开上传。

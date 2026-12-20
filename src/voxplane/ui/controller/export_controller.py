@@ -10,15 +10,17 @@ import tempfile
 from threading import Event
 from uuid import uuid4
 
-from PySide6.QtCore import QObject, Property, Signal, Slot, QRunnable, QThreadPool, QSaveFile, QIODevice, QTimer, Qt, QPointF, QRectF
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtCore import QObject, Property, Signal, Slot, QRunnable, QThreadPool, QSaveFile, QIODevice, QTimer, QPointF, QRectF
+from PySide6.QtGui import QPainter
 from shiboken6 import isValid
 from voxplane.core.series_export import ExportError, ExportSource, checked_source, verify_staged_sources, write_dicom
 from PySide6.QtQuick import QQuickItem
 from voxplane.ui.file_location import reveal_path
 from voxplane.settings.screenshot_presets import DEFAULTS, validate_options
 from voxplane.i18n.widgets import QFileDialog
-from .screenshot_preview_controller import ScreenshotPreviewController, screenshot_error
+from .screenshot_preview_controller import (
+    ScreenshotPreviewController, ScreenshotPreviewJob, prepare_screenshot, screenshot_error,
+)
 
 
 def copy_dicom_series(series, destination, cancelled=None, progress=lambda value: None, *, anonymous=False):
@@ -133,7 +135,7 @@ class ExportController(QObject):
     targetChanged = Signal()
     changed = Signal()
 
-    def __init__(self, workspace, catalog, parent=None):
+    def __init__(self, workspace, catalog, parent=None, *, image_provider=None):
         super().__init__(parent)
         self.workspace, self.catalog = workspace, catalog
         self._busy, self._error, self._message, self._progress = False, False, "", 0.0
@@ -156,7 +158,8 @@ class ExportController(QObject):
         self._screenshot_options = dict(DEFAULTS)
         self._preview_capture = False
         self._check_output = catalog.check_output_path if catalog is not None else None
-        self._screenshot_preview = ScreenshotPreviewController(self, check_output=self._check_output)
+        self._screenshot_preview = ScreenshotPreviewController(
+            self, check_output=self._check_output, image_provider=image_provider)
         self._screenshot_preview.saved.connect(lambda path: self._finish(_msg("text.0471"), path=path))
         self._capture_revisions = []
         self._native_captures = []
@@ -262,6 +265,14 @@ class ExportController(QObject):
     def _finish(self, message, error=False, path=""):
         self._busy, self._message, self._error = False, message, error
         self._result_path = path if not error else ""
+        self._release_grab()
+        self._job = None
+        self._png_context = None
+        self._preview_capture = False
+        self._capture_revisions = []
+        self.changed.emit()
+
+    def _release_grab(self):
         self._capture_timer.stop()
         if self._visibility_connection is not None:
             QObject.disconnect(self._visibility_connection)
@@ -269,13 +280,9 @@ class ExportController(QObject):
         if self._grab is not None and isValid(self._grab) and self._grab_callback:
             self._grab.ready.disconnect(self._grab_callback)
         self._grab_id = self._grab_callback = None
-        self._grab = self._job = None
-        self._png_context = None
+        self._grab = None
         self._restore_capture()
-        self._preview_capture = False
         self._native_captures = []
-        self._capture_revisions = []
-        self.changed.emit()
 
     @Slot(float)
     def _set_progress(self, progress):
@@ -402,10 +409,7 @@ class ExportController(QObject):
     def _capture_png(self):
         viewport, item, _pixel_ratio, path = self._png_context
         try:
-            if (not isValid(viewport) or self.workspace.activeViewport is not viewport
-                    or not self._png_ready_to_capture()
-                    or not self._capture_sources_ready()
-                    or self._capture_revision(viewport) != self._png_revision):
+            if not self._capture_current():
                 raise ValueError(_msg('text.0464'))
             if viewport.viewportType == "volume" and self._screenshot_options["scope"] == "viewport":
                 self._save_png(viewport.snapshot_image(directions=self._screenshot_options["directions"]), path)
@@ -445,10 +449,7 @@ class ExportController(QObject):
             if (self._png_context is None
                     or not isValid(self._png_context[1]) or not self._png_context[1].isVisible()
                     or self._png_context[1].width() <= 0 or self._png_context[1].height() <= 0
-                    or self.workspace.activeViewport is not self._png_context[0]
-                    or not self._png_ready_to_capture()
-                    or not self._capture_sources_ready()
-                    or self._capture_revision(self._png_context[0]) != self._png_revision):
+                    or not self._capture_current()):
                 self._finish(_msg('text.0464'), True)
                 return
             image = self._grab.image()
@@ -461,7 +462,7 @@ class ExportController(QObject):
                 for snapshot, bounds in self._native_captures:
                     painter.drawImage(QRectF(bounds.x()*sx, bounds.y()*sy, bounds.width()*sx, bounds.height()*sy), snapshot)
                 painter.end()
-            self._restore_capture()
+            self._release_grab()
             self._save_png(image, self._png_path)
 
     def _capture_items(self, item):
@@ -483,6 +484,14 @@ class ExportController(QObject):
                    and getattr(view, 'loadState', 'ready') == 'ready'
                    and getattr(view, 'exportReady', True)
                    for view, revision in self._capture_revisions)
+
+    def _capture_current(self):
+        if self._png_context is None:
+            return False
+        viewport = self._png_context[0]
+        return (isValid(viewport) and self.workspace.activeViewport is viewport
+                and self._png_ready_to_capture() and self._capture_sources_ready()
+                and self._capture_revision(viewport) == self._png_revision)
 
     def _prepare_capture(self, item):
         supported = False
@@ -519,31 +528,39 @@ class ExportController(QObject):
                 item.setProperty(name, previous)
         self._capture_properties.clear()
 
+    @Slot(object, object, object)
+    def _preview_finished(self, cancel, result, error):
+        if cancel is not self._cancel or not self._preview_capture:
+            return
+        if cancel.is_set():
+            self._finish(_msg("text.0450"))
+        elif error:
+            self._finish(error, True)
+        elif not self._capture_current():
+            self._finish(_msg("text.0464"), True)
+        else:
+            try:
+                self._screenshot_preview.publish(
+                    result, self._screenshot_options, self._png_context[3], pixel_notice=self.pixelNotice)
+            except (ValueError, RuntimeError, MemoryError, OSError) as exc:
+                self._screenshot_preview.clear()
+                self._finish(screenshot_error(exc), True)
+            else:
+                self._finish("")
+
     def _save_png(self, image, path):
-        if self._png_anonymous and not image.isNull():
-            # Repaint into a fresh image to exclude any inherited PNG text metadata.
-            clean = QImage(image.size(), QImage.Format_ARGB32)
-            clean.fill(0)
-            painter = QPainter(clean)
-            # An explicit target rectangle preserves physical pixels even when
-            # grabToImage returns a Retina/HiDPI image with DPR greater than 1.
-            painter.drawImage(clean.rect(), image)
-            painter.end()
-            image = clean
         options = self._screenshot_options
-        if options['size'] == 'longEdge' and not image.isNull():
-            edge = options['longEdge']
-            image = image.scaled(edge, edge, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         if self._preview_capture:
             try:
-                if image.isNull(): raise ValueError('Empty capture')
-                self._screenshot_preview.set_image(image, options, path, pixel_notice=self.pixelNotice)
-                self._finish('')
+                self._job = ScreenshotPreviewJob(image, options, self._cancel)
+                self._job.signals.finished.connect(self._preview_finished)
+                self._pool.start(self._job)
             except (ValueError, RuntimeError, MemoryError, OSError) as exc:
                 self._finish(screenshot_error(exc), True)
             return
         output = QSaveFile(str(path))
         try:
+            image = prepare_screenshot(image, options)
             if self._check_output:
                 self._check_output(path)
             if image.isNull() or not output.open(QIODevice.WriteOnly):
@@ -583,3 +600,6 @@ class ExportController(QObject):
         self._restore_capture()
         self._cancel.set()
         self._pool.waitForDone()
+        if isinstance(self._job, ScreenshotPreviewJob):
+            self._finish(_msg("text.0450"))
+        self._screenshot_preview.clear()

@@ -73,7 +73,7 @@ jobs:
           tests/test_spatial_capture.py tests/test_cine_timing.py tests/test_ordinary_multiframe.py
           tests/test_image_facts.py tests/test_projection_display.py tests/test_ct_domains.py
           tests/test_large_display_frames.py tests/test_pet_timing.py tests/test_pet_rwvm_decode.py tests/test_local_import.py
-          tests/test_scalar_resampling.py tests/test_pet_grid.py
+          tests/test_scalar_resampling.py tests/test_pet_grid.py tests/test_mpr_sampling.py
           tests/test_volume_render_data.py tests/test_segmentation_source.py tests/test_source_integrity.py
           tests/test_windows_file_revision.py --junitxml=../kernel-tests.xml
       - name: Run isolated import, image, recovery and CT/MR/PET controls
@@ -89,6 +89,7 @@ jobs:
           tests/test_pet_2d.py tests/test_benchmark_sources.py tests/test_spatial_audit_acceptance.py
           tests/test_pet_locator_performance.py tests/test_pet_workspace_qml.py
           tests/test_measurement_qml.py tests/test_two_d_selector.py tests/manual/test_resolution_workflow.py
+          tests/test_mpr_reslicer.py tests/test_two_d_layout.py
           tests/test_dicom_results.py tests/test_dicom_results_controller.py
           tests/test_scalar_display.py tests/test_failed_view_actions.py
           tests/test_stack_fingerprint.py tests/test_dicom_overlay.py
@@ -215,7 +216,7 @@ jobs:
         if: matrix.task == 'performance'
         run: >-
           .venv\Scripts\python.exe tests/manual/benchmark_study.py build/hu-study.json
-          --hu --slices 100 1000 --routes 2d-mpr-3d --repeats 4
+          --hu --slices 100 1000 3600 --routes 2d-mpr-3d mpr 3d --repeats 4
       - name: Keep results only
         if: '!cancelled()'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

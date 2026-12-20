@@ -10,7 +10,8 @@
 | --- | --- | --- |
 | CT、MR 与 4D | 小数舍入可能让规则薄层被拒绝，边缘层的窗位也会影响默认画面 | 按首末层确定步长，逐层检查间距和累计偏差，优先使用中部有效窗。未指定单位时保留 a.u. |
 | PET 与融合 | 注射时间精度不足、多次给药或无效剂量时可能误报 SUVbw，光标移出后可能残留读数 | 只有给药和计时信息无歧义才自动换算。保留源单位及独立标定，退出清空读数，移动时只刷新对应值 |
-| 2D 与电影播放 | 有风险的影像提示可能被隐藏或重复显示，解码耗时会累积到播放节拍 | 隐藏普通角标后仍保留必要提示。播放按时间轴控制，用实际交换帧检查进度 |
+| 2D 与电影播放 | 解码延迟会累积，旧画面的换帧通知可能提前确认下一帧 | 隐藏普通角标后仍保留必要提示。按时间轴播放，每张新图发布后等待场景同步及其后的画面交换 |
+| 长序列 MPR | 固定的 1,024 行采样可漏掉单层细节，放大后仍看不到 | 标准 MPR 和 2D 正交重建按轴长及总像素数分配网格，保留旧测量的采样位置，降采样时提示核对原片 |
 | 3D 与截图 | 0/255 掩膜再次乘 255 后溢出，复制有效性数组和重复绘制占用资源 | 统一掩膜值域，复用纹理范围，释放临时数组，避免额外绘制。保留预览分辨率提示 |
 | SEG、NRRD 与工作区 | 逐步误差很小，但远端掩膜可偏离原体素 | 验证所有边角的累计误差，每轴上限 0.001 个源体素。允许精确裁剪、轴交换和翻转 |
 | 导出结果 | 同路径同 SOP 的源影像被替换后，旧测量仍可能被写出 | 按实际文件检查扫描版本，在发布目录前再次核对。失败时清除旧链接，自动显示完整错误，保留已成功导出的目录 |
@@ -41,6 +42,14 @@
 | 分割与统计 | 28 组 Slicer NRRD 回读。Slicer Segment Editor 扩张 3 mm 后，两个 SEG 的 22,105 与 8,032 个体素及 8,032 个重叠体素往返完全一致。单分割和多分割的体积 SR 表格数值、单位均核对 |
 | 匿名导出后重开 | 整序列与页签两条路径，显式 VR、隐式 VR 和 RLE 共 6 组。合成 PET 的设备标签已替换，传输语法、像素和显式 SUVbw 标定保持一致。[导出回归](../../tests/test_series_export.py)与[内核定量回归](https://github.com/junforge-dev/isotome/blob/ab14ec58190929ad38dd3f69c2ce5aa938e6baa0/tests/test_pet_rwvm_decode.py) |
 | 匿名导出后跨软件回读 | [21 组合成单体数据](../../tests/spatial_audit/anonymous.py)共 189 个文件。与独立真值核对全部 77,027 个体素。Slicer 回读 76,820 个有效体素，强度最大差为 0，另有 207 个填充点。移除体重或时间后，BQML 不再推算 SUV，原生 GML 保留显式 SUVbw。仅选取可直接比较的单期数据，排除缺陷样本、MONOCHROME1 和逐帧标定的增强对象。 |
+
+### 长序列的单层细节
+
+[独立体模](../../tests/manual/check_slicer_long_mpr.py)含 3,600 层，每层 24 行、32 列。文件名和实例号均反向排列，层距 0.75 mm。只有第 1,801 层有高亮标记。原先的 1,024 行网格覆盖相同的 2,699.25 mm 中心间距范围，但冠状面和矢状面都漏掉了标记。新网格保留 3,600 行，两个视图的标记都位于从上数第 1,800 行。
+
+VoxPlane 和 Slicer 5.12.4 的 GDCM、DCMTK 两条读取路径均与 2,764,800 个源体素的解析值一致。按患者坐标用 Slicer 内的 vtkImageReslice 重建三张中心平面，GDCM 与 VoxPlane 的 202,368 个采样值全部一致。DCMTK 在本例中将横纵间距从 0.875 / 0.625 mm 读为 0.625 / 0.875 mm，按患者坐标比较有 202,366 个采样值不同。改用相同体素索引单独检查插值时，三张平面均一致。两项结果分别写入 `long-mpr.json`，保留患者坐标上的差异。
+
+桌面新网格每条边最多 4,096 个采样点，单平面最多 2,097,152 个像素。旧工作区沿用原网格，保留测量和标注的位置。出现降采样提示时请回看原片，或新开 MPR 核对。窗口缩放仍会影响屏幕上能分辨的细节。独立的 PET 融合、曲面和 3D 预览有各自的采样策略。
 
 ### DX 标定、短线和行列顺序
 
@@ -76,6 +85,8 @@ slicer=/Applications/Slicer.app/Contents/MacOS/Slicer
 PYTHONPATH=src:tests .venv/bin/python tests/manual/check_slicer_basic.py /Applications/Slicer.app/Contents/bin/PythonSlicer
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software PYTHONPATH=src:tests .venv/bin/python -m pytest -q tests/test_projection_review.py -k spacing_corner --basetemp="$work/dx"
 VOXPLANE_SPATIAL_AUDIT="$work/dx" "$slicer" --no-main-window --no-splash --ignore-slicerrc --disable-settings --python-script "$PWD/tests/manual/check_slicer_measurements.py"
+PYTHONPATH=src:tests .venv/bin/python tests/manual/check_slicer_long_mpr.py "$work/long-ct"
+VOXPLANE_SPATIAL_AUDIT="$work/long-ct" "$slicer" --no-main-window --no-splash --ignore-slicerrc --disable-settings --python-script "$PWD/tests/manual/check_slicer_long_mpr.py"
 PYTHONPATH=src:tests .venv/bin/python -m spatial_audit --output "$work/phantoms"
 for script in collect_spatial_slicer validate_slicer_suv
 do

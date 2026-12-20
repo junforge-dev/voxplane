@@ -282,3 +282,63 @@ def test_invalid_or_unrelated_failure_evidence_is_rejected(tmp_path, payload):
             validate_document(_document(manifest))
     finally:
         store.cleanup()
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+@pytest.mark.parametrize("unknown", [False, True])
+@pytest.mark.parametrize("start_over", [False, True])
+def test_early_damaged_files_survive_until_the_first_readable_sibling(tmp_path, mixed, unknown, start_over):
+    from pydicom import dcmread
+    from voxplane.application.series_catalog import SeriesCatalog
+    from voxplane.application.view_capabilities import view_capabilities
+    from voxplane.ui.workers.dicom_scan_worker import DicomScanWorker
+
+    catalog = SeriesCatalog()
+
+    def submit(paths):
+        worker = DicomScanWorker(paths, base_series=catalog.snapshot())
+        finished, errors = [], []
+        worker.finished.connect(finished.append)
+        worker.failed.connect(errors.append)
+        worker.run()
+        assert not errors and len(finished) == 1
+        catalog.update(finished[0])
+        return finished[0]
+
+    files = [_source(tmp_path, z, "CT") for z in range(5)]
+    damaged = files[1::2]
+    originals = [p.read_bytes() for p in damaged]
+    for file, data in zip(damaged, originals):
+        tag = b"\x20\x00\x0d\x00UI" if unknown else b"\x28\x00\x10\x00US"
+        file.write_bytes(data.replace(tag, tag[:4] + b"XX"))
+    batch = list(damaged)
+    if mixed:
+        unrelated = _source(tmp_path, 10, "CT")
+        ds = dcmread(unrelated)
+        ds.SeriesInstanceUID = "2.25.701"
+        ds.save_as(unrelated, enforce_file_format=True)
+        batch.insert(0, unrelated)
+    first = submit(batch)
+    assert first.unreadable_file_count == 2
+    assert catalog.get_series("2.25.30") is None
+    if mixed:
+        assert not catalog.get_series("2.25.701").unreadable_instances
+    if start_over:
+        catalog.replace(None)
+    second = submit(files[::2])
+    assert not second.unreadable_file_count and second.dicom_file_count == 3
+    record = catalog.get_series("2.25.30")
+    if start_over:
+        assert not record.unreadable_instances
+        return
+    assert len(record.unreadable_instances) == 2
+    assert not view_capabilities(record).permits("mpr")
+    with pytest.raises(VolumeBuildError):
+        VolumeManager.plan_reconstruction(record)
+    for path, raw, left in zip(damaged, originals, (1, 0)):
+        path.write_bytes(raw)
+        submit([path])
+        record = catalog.get_series("2.25.30")
+        assert len(record.unreadable_instances) == left
+    assert view_capabilities(record).permits("mpr")
+    VolumeManager.plan_reconstruction(record)

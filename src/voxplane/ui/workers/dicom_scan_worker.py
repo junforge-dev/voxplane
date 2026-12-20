@@ -10,7 +10,7 @@ from PySide6.QtCore import QObject, Slot, Signal, QThread
 from isotome_core.errors import IsotomeValueError
 from voxplane.core.dicom_scanner import DicomFolderScanner
 from voxplane.core.local_import import LocalImportStore, ImportCancelled, ImportErrorDetail
-from voxplane.core.series_import import merge_import_snapshot
+from voxplane.core.series_import import SeriesImportIndex, merge_import_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +27,7 @@ class DicomScanWorker(QObject):
         super().__init__()
         self.paths = [paths] if isinstance(paths, (str, Path)) else list(paths)
         self.store = store or LocalImportStore()
-        self._base_series = dict(base_series or {})
+        self._base_series = SeriesImportIndex(base_series if base_series is not None else ())
         self._phase_reference_series = dict(self._base_series)
         self._process_pending = Event()
         self._excluded_recent_roots = excluded_recent_roots

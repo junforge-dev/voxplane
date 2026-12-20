@@ -13,6 +13,30 @@ from spatial_audit.compare import compare
 from spatial_audit.verify import verify_case
 
 
+@pytest.mark.parametrize("name,expected", [("ct-oblique", "HU"), ("pet-bqml", "Bq/ml"), ("pet-gml", "SUVbw")])
+def test_anonymous_roundtrip_requires_complete_exports_and_supported_units(tmp_path, name, expected):
+    from spatial_audit.anonymous import CASES, check_case
+
+    case, = (case for case in CASES if case.name == name)
+    result = check_case(tmp_path, case)
+    assert result["unit"] == expected and result["voxels"] == 3519
+    assert result["files"] == 9
+
+
+def test_anonymous_roundtrip_detects_missing_file_even_if_other_frames_are_valid(tmp_path, monkeypatch):
+    from spatial_audit import anonymous
+    export = anonymous.export_series
+
+    def partial(request):
+        result = export(request)
+        next(result.directory.glob("*.dcm")).unlink()
+        return result
+
+    monkeypatch.setattr(anonymous, "export_series", partial)
+    with pytest.raises(AssertionError, match="incomplete"):
+        anonymous.check_case(tmp_path, Case("ct-incomplete"))
+
+
 def test_slicer_render_check_rejects_missing_presets_and_errors_hidden_by_background():
     from manual.validate_volume_slicer import check, compare_pixels
 

@@ -14,6 +14,7 @@
 | 3D 与截图 | 0/255 掩膜再次乘 255 后溢出，复制有效性数组和重复绘制占用资源 | 统一掩膜值域，复用纹理范围，释放临时数组，避免额外绘制。保留预览分辨率提示 |
 | SEG、NRRD 与工作区 | 逐步误差很小，但远端掩膜可偏离原体素 | 验证所有边角的累计误差，每轴上限 0.001 个源体素。允许精确裁剪、轴交换和翻转 |
 | 导出结果 | 同路径同 SOP 的源影像被替换后，旧测量仍可能被写出 | 按实际文件检查扫描版本，在发布目录前再次核对。失败时清除旧链接，自动显示完整错误，保留已成功导出的目录 |
+| 匿名 DICOM | 设备写入的变换名称可能含身份信息，部分显式标定的单位也会丢失 | 按名称分配代号，保留常用技术单位和已知 PET 标定。若单位以 `ANON_UNIT_` 开头，回到源影像核对。[匿名范围](../export.md#匿名范围) |
 
 分割回归使用 8,192 列合成数据，分别制造约 0.737 和 0.074 个体素的边缘偏差。另设反向偏差互相抵消、极小舍入、同体素不同相位、写入中断和恢复修改时间等反例。测试见 [内核用例](https://github.com/junforge-dev/isotome/blob/ce69a83d6211eefcee62a4ab48e7e14b1cefe510/tests/test_segmentation_source.py)、[结果导出](../../tests/test_dicom_results.py) 和 [实际导出按钮](../../tests/test_dicom_results_controller.py)。历史调用方若没有保存扫描时的文件版本，只能复核留存的身份及几何，无法事后证明像素未变。
 
@@ -31,6 +32,8 @@
 | MPR 与曲面重建 | Slicer 的 VTK 探针覆盖 162 个平面、6,714 个有效采样点，最大差 0.000061。17 组曲面重建最大强度差 0.0078 HU，中心线最大位置差 0.0000033 mm |
 | 3D CT | 标准体模、斜轴体模和公开 CTA 裁剪共 14 组。匹配相机和采样后，前景 RGB 每通道平均绝对误差最大 0.348/255，前景交并比最低 0.9865 |
 | 分割与统计 | 28 组 Slicer NRRD 回读。Slicer Segment Editor 扩张 3 mm 后，两个 SEG 的 22,105 与 8,032 个体素及 8,032 个重叠体素往返完全一致。单分割和多分割的体积 SR 表格数值、单位均核对 |
+| 匿名导出后重开 | 整序列与页签两条路径，显式 VR、隐式 VR 和 RLE 共 6 组。合成 PET 的设备标签已替换，传输语法、像素和显式 SUVbw 标定保持一致。[导出回归](../../tests/test_series_export.py)与[内核定量回归](https://github.com/junforge-dev/isotome/blob/ab14ec58190929ad38dd3f69c2ce5aa938e6baa0/tests/test_pet_rwvm_decode.py) |
+| 匿名导出后跨软件回读 | [21 组合成单体数据](../../tests/spatial_audit/anonymous.py)共 189 个文件。与独立真值核对全部 77,027 个体素。Slicer 回读 76,820 个有效体素，强度最大差为 0，另有 207 个填充点。移除体重或时间后，BQML 不再推算 SUV，原生 GML 保留显式 SUVbw。仅选取可直接比较的单期数据，排除缺陷样本、MONOCHROME1 和逐帧标定的增强对象。 |
 
 ### 需要单独解读的差异
 
@@ -56,6 +59,9 @@ do
   VOXPLANE_SPATIAL_AUDIT="$work/phantoms" "$slicer" --no-main-window --no-splash --ignore-slicerrc --disable-settings --python-script "$PWD/tests/manual/$script.py"
 done
 PYTHONPATH=src:tests .venv/bin/python -m spatial_audit.compare "$work/phantoms"
+PYTHONPATH=src:tests .venv/bin/python -m spatial_audit.anonymous "$work/anonymous"
+VOXPLANE_SPATIAL_AUDIT="$work/anonymous" "$slicer" --no-main-window --no-splash --ignore-slicerrc --disable-settings --python-script "$PWD/tests/manual/collect_spatial_slicer.py"
+PYTHONPATH=src:tests .venv/bin/python -m spatial_audit.compare "$work/anonymous"
 CPR_VALIDATION_ROOT="$work/cpr" .venv/bin/python tests/manual/validate_cpr_slicer.py
 VOXPLANE_TEST_SCREEN=T27qs-20 CPR_VALIDATION_ROOT="$work/cpr" .venv/bin/python tests/manual/validate_volume_slicer.py
 VOLUME_VALIDATION_STAGE=slicer CPR_VALIDATION_ROOT="$work/cpr" "$slicer" --no-main-window --no-splash --ignore-slicerrc --disable-settings --python-script "$PWD/tests/manual/validate_volume_slicer.py"

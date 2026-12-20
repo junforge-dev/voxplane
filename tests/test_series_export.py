@@ -86,6 +86,61 @@ def test_anonymous_dicom_preserves_pixels_geometry_and_uid_references(tmp_path, 
     assert [path.read_bytes() for path in paths] == originals
 
 
+@pytest.mark.parametrize("entry", ["series", "tab"])
+@pytest.mark.parametrize("encoding", ["explicit", "implicit", "rle"])
+def test_anonymous_pet_reopens_with_calibration_and_without_device_labels(tmp_path, entry, encoding):
+    from test_pet_2d import _pet_dataset
+    from voxplane.core.dicom_loader import DicomLoader
+    from voxplane.core.dicom_scanner import DicomFolderScanner
+    from voxplane.core.series_export import export_sources
+    from voxplane.ui.controller.export_controller import copy_dicom_series
+
+    ds = _pet_dataset(units="CNTS")
+    ds.RescaleType = "PRIVATE-123"
+    unit, mapping = Dataset(), Dataset()
+    unit.CodeValue, unit.CodingSchemeDesignator, unit.CodeMeaning = "g/mL{SUVbw}", "UCUM", "PRIVATE"
+    mapping.LUTLabel, mapping.LUTExplanation = "PRIVATE-456", "PRIVATE NAME"
+    mapping.RealWorldValueSlope, mapping.RealWorldValueIntercept = 0.005, 0.25
+    mapping.RealWorldValueFirstValueMapped, mapping.RealWorldValueLastValueMapped = 0, 65535
+    mapping.MeasurementUnitsCodeSequence = [unit]
+    ds.RealWorldValueMappingSequence = [mapping]
+    if encoding == "rle":
+        ds.compress(RLELossless, generate_instance_uid=False)
+    elif encoding == "implicit":
+        from pydicom.uid import ImplicitVRLittleEndian
+        ds.file_meta.TransferSyntaxUID = ImplicitVRLittleEndian
+    inputs, output = tmp_path / "inputs", tmp_path / "output"
+    inputs.mkdir()
+    output.mkdir()
+    source = inputs / "source.dcm"
+    ds.save_as(source, enforce_file_format=True)
+    original = source.read_bytes()
+    series, = list(DicomFolderScanner().scan(inputs))[-1].series
+    if entry == "series":
+        request = ExportRequest.from_sources(export_sources(series.instances), output, "dicom", True)
+        result = export_series(request).directory
+    else:
+        result, count = copy_dicom_series([series], output, anonymous=True)
+        assert count == 1
+    reopened, = list(DicomFolderScanner().scan(result))[-1].series
+    path = reopened.instances[0].path
+    assert source.read_bytes() == original
+    assert b"PRIVATE" not in path.read_bytes()
+    clean = pydicom.dcmread(path)
+    assert clean.PatientIdentityRemoved == "YES"
+    assert clean.PatientID != ds.PatientID
+    assert clean.PixelData == ds.PixelData
+    assert clean.file_meta.TransferSyntaxUID == ds.file_meta.TransferSyntaxUID
+    assert clean.RescaleType.startswith("ANON_UNIT_")
+    assert clean.RealWorldValueMappingSequence[0].LUTLabel.startswith("LUT_")
+    loader = DicomLoader()
+    for file in (source, path):
+        header, pixels = loader.read_frame(file)
+        view = loader.load_dataset(header, None, False, modality_pixels=pixels)
+        assert view.pixel_value_meta.unit == "SUVbw"
+        np.testing.assert_allclose(view.modality_pixel, [[.25, 5.25], [10.25, 15.25]], rtol=1e-6)
+
+
 def test_identified_dicom_is_exact_copy_and_exports_never_overwrite(tmp_path):
     series = make_series(tmp_path, 2)
     paths = tuple(i.path for i in series.instances)

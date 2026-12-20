@@ -715,11 +715,12 @@ class WorkspaceDocumentController(QObject):
                 identity = _file_identity(Path(path)) if recovering else None
                 document, digest = read_document_version(path)
                 digests = SourceDigests(cancelled=self._cancel.is_set)
+                missing_groups = {}
                 snapshot, missing = load_referenced_series(document, path, store, extra_paths=extra_paths, digests=digests,
-                    cancelled=self._cancel.is_set, progress=self.progress.emit)
+                    cancelled=self._cancel.is_set, progress=self.progress.emit, missing_gap_groups=missing_groups)
                 if self._cancel.is_set():
                     raise ImportCancelled(_msg('text.0421'))
-                return dict(kind="load", document=document, snapshot=snapshot, missing=missing,
+                return dict(kind="load", document=document, snapshot=snapshot, missing=missing, missing_groups=missing_groups,
                             store=store, path=str(path), identity=identity,
                             digest=digest, hashes=digests.by_revision)
             except BaseException:
@@ -830,6 +831,12 @@ class WorkspaceDocumentController(QObject):
             self.changed.emit()
             return
         if self._pending is not None:
+            if None in self._pending.get("missing_groups", {}).values():
+                # An earlier v3 display UID cannot always recover the original
+                # series. Keep the current workspace and offer relocation again.
+                self._message, self._error = _msg("workspace.relocateIncomplete"), True
+                self.changed.emit()
+                return
             # Skipping missing sources is a new user-requested restore, not a
             # continuation of a cancelled location retry.
             self._cancel.clear()
@@ -856,6 +863,11 @@ class WorkspaceDocumentController(QObject):
         available = {s.series_instance_uid: s for s in snapshot.series} if snapshot else {}
         doc = payload["document"]
         self._retained_source_manifests = {record["uid"]: record for record in doc["series"]}
+        for uid, group in payload.get("missing_groups", {}).items():
+            if group and group[0]:
+                # A verified sibling can upgrade a retained, older manifest.
+                self._retained_source_manifests[uid] = dict(self._retained_source_manifests[uid],
+                                                             unreadableGroup=list(group))
         self._sidebar_layout = doc.get("sidebarLayout", {"width": 300., "collapsed": False})
         if self.panel._thumbnail_service is not None:
             for uid in self.panel._scan_series_record:

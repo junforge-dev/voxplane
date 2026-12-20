@@ -161,6 +161,8 @@ def source_manifest(series, store, document_path, *, digests=None):
     if gaps := series.unreadable_instances:
         # Broken siblings are not loadable sources. Retain their identities so
         # reopening just the good files cannot silently authorize reconstruction.
+        source = series.instances[0]
+        result["unreadableGroup"] = [source.study_instance_uid, source.series_instance_uid]
         result["unreadableInstances"] = [list(pair) for pair in gaps]
         if series.unreadable_evidence:
             result["unreadableEvidence"] = [list(item) for item in series.unreadable_evidence]
@@ -172,13 +174,30 @@ def source_manifest(series, store, document_path, *, digests=None):
     return result
 
 
+def _gap_uid(uid):
+    return (isinstance(uid, str) and len(uid) <= 128
+            and (not uid or re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", uid) is not None))
+
+
+def _possible_display_uid(uid):
+    # MR and enhanced CT display IDs encode a 128-bit hash in decimal.
+    match = re.fullmatch(r"2\.25\.(0|[1-9][0-9]{0,38})", uid)
+    return match is not None and int(match[1]) < (1 << 128)
+
+
 def _unreadable_instances(record):
     pairs = record.get("unreadableInstances", [])
     if (not isinstance(pairs, list) or len(pairs) > 100000
             or any(not isinstance(pair, list) or len(pair) != 2
-                   or any(not isinstance(uid, str) or len(uid) > 128 or "\0" in uid for uid in pair)
+                   or any(not _gap_uid(uid) for uid in pair) or bool(pair[0]) != bool(pair[1])
                    for pair in pairs)):
         raise ValueError(_msg("text.0215"))
+    if "unreadableGroup" in record:
+        group = record["unreadableGroup"]
+        if (not pairs or not isinstance(group, list) or len(group) != 2
+                or not group[1] or not all(map(_gap_uid, group))
+                or (record["uid"] != group[1] and not _possible_display_uid(record["uid"]))):
+            raise ValueError(_msg("text.0215"))
     if pairs and record.get("phases"):
         raise ValueError(_msg("import.incompleteSeries"))
     identities = tuple(tuple(pair) for pair in pairs)
@@ -193,6 +212,26 @@ def _unreadable_instances(record):
     return identities
 
 
+def _gap_group(record, resolved):
+    """Resolve the original DICOM group even if only part of a saved row survived."""
+    verified = {(item.study_instance_uid, item.series_instance_uid) for item in resolved if item is not None}
+    if len(verified) > 1:
+        raise ValueError(_msg("results.changedSource"))
+    if saved := record.get("unreadableGroup"):
+        if verified and tuple(saved) not in verified:
+            raise ValueError(_msg("results.changedSource"))
+        return tuple(saved)
+    if verified:
+        return verified.pop()
+    # Earlier v3 manifests only stored the display UID. MR and enhanced CT
+    # groups may be identified by a 128-bit hash under the 2.25 namespace.
+    # A possible display alias cannot identify missing DICOM source files.
+    uid = record["uid"]
+    if uid and _gap_uid(uid) and not _possible_display_uid(uid):
+        return "", uid
+    return None
+
+
 def _pending_gaps(document):
     """Unmatched headers have no display row. Keep only scanner UIDs and evidence hashes."""
     sources = document.get("pendingSources", [])
@@ -204,8 +243,7 @@ def _pending_gaps(document):
         # The study can be missing. The scanner uses a pair of empty SOP UIDs
         # for an unknown object and for collisions requiring a fresh import.
         if (not isinstance(item, list) or len(item) != 4 or not item[1]
-                or any(not isinstance(uid, str) or len(uid) > 128
-                       or (uid and not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", uid)) for uid in item)
+                or not all(map(_gap_uid, item))
                 or bool(item[2]) != bool(item[3]) or tuple(item) in known):
             raise ValueError(_msg("text.0215"))
         known.add(tuple(item))
@@ -217,6 +255,23 @@ def _pending_gaps(document):
             raise ValueError(_msg("text.0215"))
         observations.add(tuple(item))
     return frozenset(known), frozenset(observations)
+
+
+def _rescan_pending(pending, observations, latest, skipped_groups):
+    """Carry new damage in an already tracked group through another save.
+
+    A relocation folder may contain unrelated studies. A missing Study UID
+    on either side can only be matched by the original Series UID.
+    """
+    if not latest or not latest.unreadable_sources:
+        return pending, observations
+    groups = {entry[:2] for entry in pending} | skipped_groups
+    unknown = {uid for study, uid in groups if not study}
+    groups |= {("", uid) for _, uid in groups}
+    matched = frozenset(entry for entry in latest.unreadable_sources
+                        if entry[:2] in groups or entry[1] in unknown)
+    stamps = frozenset(entry for entry in latest.unreadable_evidence if entry[:4] in matched)
+    return pending | matched, observations | stamps
 
 
 def _validate_phase_manifest(record):
@@ -569,7 +624,7 @@ def _check_stack_order(current, saved):
 
 
 def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=lambda: False,
-                           progress=lambda text: None, digests=None):
+                           progress=lambda text: None, digests=None, missing_gap_groups=None):
     if digests is None:
         digests = SourceDigests(cancelled=cancelled)
     pending, observations = _pending_gaps(document)
@@ -580,11 +635,7 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             candidate = relative if relative is not None and relative.is_file() else Path(source["path"])
             if candidate.is_file():
                 paths.add(candidate)
-    if not paths:
-        empty = DicomFolderScanSnapshot(Path(path).parent, 0, 0, 0, [],
-            unreadable_sources=pending, unreadable_evidence=observations) if pending else None
-        return empty, [record["uid"] for record in document["series"]]
-    files = store.prepare(sorted(paths), cancelled=cancelled, progress=progress)
+    files = store.prepare(sorted(paths), cancelled=cancelled, progress=progress) if paths else ()
     latest = None
     progress(_msg('text.0226'))
     for latest in DicomFolderScanner().scan_files(files, folder=Path(path).parent,
@@ -592,6 +643,7 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         pass
     available = {s.series_instance_uid: s for s in latest.series} if latest else {}
     missing, verified_frames, legacy_groups, saved_phases = [], set(), {}, {}
+    skipped, skipped_evidence, skipped_groups = set(), set(), set()
     saved_order = {}
     unreadable = defaultdict(set)
     evidence = defaultdict(set)
@@ -643,14 +695,42 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
                   for sig in record["instances"]]
         digests.prepare(item for sig, group in groups if "content_digest" in sig for item in group)
         resolved = [_resolve_signature(sig, group, digests) for sig, group in groups]
-        if series is None or any(instance is None for instance in resolved):
+        unavailable = series is None or any(instance is None for instance in resolved)
+        if gaps := _unreadable_instances(record):
+            group = _gap_group(record, resolved)
+            if unavailable:
+                # A skipped row loses its sidebar entry. Keep its known gaps
+                # for both the next ordinary import and a partial Save As.
+                if missing_gap_groups is not None:
+                    missing_gap_groups[record["uid"]] = group
+                elif group is None:
+                    raise ValueError(_msg("workspace.relocateIncomplete"))
+            if group is not None:
+                stamps = [tuple(item) for item in record.get("unreadableEvidence", ())]
+                unreadable[group].update(gaps)
+                evidence[group].update(stamps)
+                if unavailable:
+                    # A skipped row also loses the duplicate baseline. Its
+                    # previous good file must not repair a sibling sharing
+                    # both SOP UIDs when that same file is imported again.
+                    if not set(gaps).isdisjoint(_signature_file_identity(sig)[:2] for sig in record["instances"]):
+                        unreadable[group].add(("", ""))
+                        skipped.add((*group, "", ""))
+                    skipped.update((*group, *pair) for pair in gaps)
+                    skipped_evidence.update((*group, *entry) for entry in stamps)
+        if unavailable:
+            # A formerly complete row may have acquired damage during this
+            # rescan. Only bind new observations to actual verified siblings.
+            for item in resolved:
+                if item is None:
+                    continue
+                group = item.study_instance_uid, item.series_instance_uid
+                skipped_groups.add(group)
+                if any(item.file_identity[:2] in unreadable.get(key, ()) for key in (group, ("", group[1]))):
+                    unreadable[group].add(("", ""))
+                    skipped.add((*group, "", ""))
             missing.append(record["uid"])
             continue
-        source = resolved[0]
-        group = source.study_instance_uid, source.series_instance_uid
-        if gaps := _unreadable_instances(record):
-            unreadable[group].update(gaps)
-            evidence[group].update(tuple(item) for item in record.get("unreadableEvidence", ()))
         verified = {_scanned_frame(i) for i in resolved}
         if len(verified) != len(resolved):
             raise ValueError(_msg("results.changedSource"))
@@ -717,5 +797,9 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         series[index] = replace(record, instances=stack, phases=phases if phases is not None else record.phases)
     digests.verify_unchanged()
     file_count = len({path for path, _ in verified_frames})
+    pending, observations = _rescan_pending(pending | skipped, observations | skipped_evidence,
+                                             latest, skipped_groups)
+    if not paths and not pending:
+        return None, missing
     return DicomFolderScanSnapshot(Path(path).parent, len(files), file_count, 0, series,
         unreadable_sources=pending, unreadable_evidence=observations), missing

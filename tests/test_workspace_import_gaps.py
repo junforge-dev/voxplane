@@ -46,6 +46,359 @@ def _document(manifest):
     return dict(format=FORMAT, version=VERSION, series=[manifest], tabs=[])
 
 
+def _incomplete_row(root, modality, *, original_uid="2.25.30", unknown=False):
+    from pydicom import dcmread
+    from test_mr import mr_dataset
+
+    files = []
+    for z in range(5):
+        path = root / f"{z}.dcm"
+        ds = mr_dataset() if modality == "MR" else dcmread(_source(root, z, "CT"))
+        ds.StudyInstanceUID, ds.SeriesInstanceUID = "2.25.25", original_uid
+        ds.FrameOfReferenceUID, ds.InstanceNumber = "2.25.31", z + 1
+        ds.ImagePositionPatient = [0, 0, z]
+        ds.save_as(path, enforce_file_format=True)
+        files.append(path)
+    originals = [p.read_bytes() for p in files[1::2]]
+    for path, raw in zip(files[1::2], originals):
+        damaged = raw.replace(b"\x28\x00\x10\x00US", b"\x28\x00\x10\x00XX")
+        if unknown:
+            sop = dcmread(path).SOPInstanceUID.encode("ascii")
+            damaged = damaged.replace(sop, b" " * len(sop))
+        path.write_bytes(damaged)
+    series, = _scan(files, root).series
+    assert len(series.unreadable_instances) == (1 if unknown else 2)
+    return files, originals, series
+
+
+@pytest.mark.parametrize("unknown", [False, True])
+def test_skipped_row_cannot_be_repaired_by_a_known_good_file_with_the_same_uid(tmp_path, unknown):
+    from isotome_core.series_import import SeriesImportIndex
+    from pydicom import dcmread
+
+    files, _, series = _incomplete_row(tmp_path, "CT", unknown=unknown)
+    if not unknown:
+        # An old readable image shares both SOP UIDs with a damaged sibling.
+        ds = dcmread(files[0])
+        ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = dcmread(files[1]).SOPInstanceUID
+        ds.save_as(files[0], enforce_file_format=True)
+        series, = _scan([*files[::2], files[1]], tmp_path).series
+        assert series.unreadable_instances == ((ds.SOPInstanceUID, ds.SOPInstanceUID),)
+    store = LocalImportStore()
+    try:
+        target = tmp_path / "shared.voxworkspace"
+        document = validate_document(_document(source_manifest(series, store, target)))
+        moved = tmp_path / "other"
+        moved.mkdir()
+        for instance in series.instances:
+            instance.path.rename(moved / instance.path.name)
+        skipped, missing = load_referenced_series(document, target, store)
+        assert missing == [series.series_instance_uid]
+        index = SeriesImportIndex()
+        index.accept(skipped)
+        index.accept(merge_import_snapshot(_scan(sorted(moved.iterdir()), tmp_path), index))
+        current = index[series.series_instance_uid]
+        with pytest.raises(VolumeBuildError):
+            VolumeManager.plan_reconstruction(current)
+        assert ("", "") in current.unreadable_instances
+    finally:
+        store.cleanup()
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_new_damage_in_a_skipped_legacy_row_follows_verified_siblings_only(tmp_path, version):
+    from isotome_core.series_import import SeriesImportIndex
+    from pydicom import dcmread
+
+    files = [_source(tmp_path, z, "CT") for z in range(5)]
+    original, = _scan(files, tmp_path).series
+    target = tmp_path / "legacy.voxworkspace"
+    store = LocalImportStore()
+    try:
+        manifest = source_manifest(original, store, target)
+        document = validate_document(dict(_document(manifest), version=version))
+        assert document["version"] == 2
+        extra = _source(tmp_path, 9, "CT")
+        ds = dcmread(extra)
+        ds.SeriesInstanceUID = "2.25.77"
+        ds.save_as(extra, enforce_file_format=True)
+        originals = {path: path.read_bytes() for path in files[1::2]}
+        for path in [*originals, extra]:
+            path.write_bytes(path.read_bytes().replace(b"\x28\x00\x10\x00US", b"\x28\x00\x10\x00XX"))
+        skipped, missing = load_referenced_series(document, target, store, extra_paths=[extra])
+        assert missing == [original.series_instance_uid]
+        index = SeriesImportIndex()
+        index.accept(skipped)
+        assert {item[1] for item in index.pending_sources} == {"2.25.30"}
+        index.accept(merge_import_snapshot(_scan(files[::2], tmp_path), index))
+        with pytest.raises(VolumeBuildError):
+            VolumeManager.plan_reconstruction(index["2.25.30"])
+        for path, raw in originals.items():
+            path.write_bytes(raw)
+        index.accept(merge_import_snapshot(_scan(files[1::2], tmp_path), index))
+        VolumeManager.plan_reconstruction(index["2.25.30"])
+    finally:
+        store.cleanup()
+
+
+@pytest.mark.parametrize("modality,other_row", [("CT", False), ("CT", True), ("MR", False), ("MR", True)])
+def test_skip_missing_preserves_known_gaps_before_any_good_file_returns(qt_app, tmp_path, modality, other_row):
+    from pydicom import dcmread
+    from voxplane.ui.app_controller import AppController
+    from voxplane.ui.dicom_image_provider import DicomImageProvider
+
+    files, originals, series = _incomplete_row(tmp_path, modality)
+    display_uid = series.series_instance_uid
+    assert (display_uid != "2.25.30") == (modality == "MR")
+    selected = files.copy()
+    if other_row:
+        other = _source(tmp_path, 7, "CT")
+        ds = dcmread(other)
+        ds.SeriesInstanceUID = "2.25.52"
+        ds.save_as(other, enforce_file_format=True)
+        selected.append(other)
+
+    app = AppController(DicomImageProvider(), settings_path=False)
+    try:
+        manager = app.workspaceDocumentController
+        doc = tmp_path / "incomplete.voxworkspace"
+        app.panelController._handle_scan_process(_scan(selected, tmp_path), final=True)
+        assert manager.save_to(doc)
+        wait_until(lambda: not manager.busy)
+        assert not manager.isError, manager.message
+        saved = doc.read_bytes()
+        moved = tmp_path / "moved"
+        moved.mkdir()
+        for path in files[::2]:
+            path.rename(moved / path.name)
+        assert manager.restore_from(doc)
+        wait_until(lambda: not manager.busy)
+        assert manager.hasMissingSources
+        manager.skipMissing()
+        wait_until(lambda: not manager.busy)
+        assert not manager.hasMissingSources and manager.dirty
+        assert doc.read_bytes() == saved
+        skipped = app._series_catalog.snapshot()
+        assert set(skipped) == ({"2.25.52"} if other_row else set())
+        assert skipped.pending_sources == {("2.25.25", "2.25.30", *pair) for pair in series.unreadable_instances}
+        assert skipped.pending_evidence == {("2.25.25", "2.25.30", *item) for item in series.unreadable_evidence}
+
+        partial = tmp_path / "partial.voxworkspace"
+        assert manager.save_to(partial)
+        wait_until(lambda: not manager.busy)
+        assert not manager.isError, manager.message
+        assert read_document(partial)["version"] == 3
+        assert manager.restore_from(partial)
+        wait_until(lambda: not manager.busy)
+        assert not manager.isError, manager.message
+        restored = app._series_catalog.snapshot()
+        assert restored.pending_evidence == skipped.pending_evidence
+        incoming = _scan(sorted(moved.iterdir()), tmp_path)
+        restored.accept(merge_import_snapshot(incoming, restored))
+        current = restored[display_uid]
+        assert current.unreadable_instances == series.unreadable_instances
+        assert not restored.pending_sources
+        with pytest.raises(VolumeBuildError):
+            VolumeManager.plan_reconstruction(current)
+        for path, original in zip(files[1::2], originals):
+            path.write_bytes(original)
+        restored.accept(merge_import_snapshot(_scan(files[1::2], tmp_path), restored))
+        assert not restored[display_uid].unreadable_instances
+        VolumeManager.plan_reconstruction(restored[display_uid])
+        assert doc.read_bytes() == saved
+    finally:
+        app.shutdown()
+
+
+@pytest.mark.parametrize("mode", ["raw", "verified-sibling", "unbound"])
+def test_legacy_v3_missing_group_uses_only_identifiable_series(qt_app, tmp_path, mode):
+    from voxplane.ui.app_controller import AppController
+    from voxplane.ui.dicom_image_provider import DicomImageProvider
+
+    raw_uid = "1.2.840.999.21"
+    files, _, series = _incomplete_row(tmp_path, "CT" if mode == "raw" else "MR", original_uid=raw_uid)
+    target = tmp_path / "old.voxworkspace"
+    app = AppController(DicomImageProvider(), settings_path=False)
+    try:
+        manager = app.workspaceDocumentController
+        manifest = source_manifest(series, app.panelController._import_store, target)
+        manifest.pop("unreadableGroup", None)
+        document = _document(manifest)
+        if mode == "verified-sibling":
+            document["tabs"] = [dict(type="tag", label="Saved", closedId="saved-tags", series=[manifest["uid"]])]
+        target.write_bytes(dumps(validate_document(document)))
+        previous = _source(tmp_path, 7, "CT")
+        app.panelController._handle_scan_process(_scan([previous], tmp_path), final=True)
+        previous_record = app._series_catalog.get_series("2.25.30")
+        moved = tmp_path / "private-source-folder"
+        moved.mkdir()
+        for path in files[::2]:
+            if mode != "verified-sibling" or path != files[0]:
+                path.rename(moved / path.name)
+        assert manager.restore_from(target)
+        wait_until(lambda: not manager.busy)
+        assert manager.hasMissingSources
+        manager.skipMissing()
+        wait_until(lambda: not manager.busy)
+        if mode == "unbound":
+            assert manager.hasMissingSources and manager.isError
+            assert app._series_catalog.get_series("2.25.30") is previous_record
+            assert "定位" in manager.message
+            assert all(word not in manager.message for word in (tmp_path.name, raw_uid, series.series_instance_uid))
+            assert manager.restore_from(target, extra_paths=[moved])
+            wait_until(lambda: not manager.busy)
+            assert not manager.isError and not manager.hasMissingSources
+            current = app._series_catalog.get_series(series.series_instance_uid)
+        else:
+            index = app._series_catalog.snapshot()
+            assert not manager.hasMissingSources
+            assert {entry[:2] for entry in index.pending_sources} == {
+                ("" if mode == "raw" else "2.25.25", raw_uid)}
+            if mode == "verified-sibling":
+                partial = tmp_path / "partial.voxworkspace"
+                assert manager.save_to(partial)
+                wait_until(lambda: not manager.busy)
+                assert not manager.isError, manager.message
+                saved = partial.read_bytes()
+                upgraded, = read_document(partial)["series"]
+                assert upgraded["unreadableGroup"] == ["2.25.25", raw_uid]
+                assert upgraded["instances"] == manifest["instances"]
+                files[0].rename(moved / files[0].name)
+                assert manager.restore_from(partial)
+                wait_until(lambda: not manager.busy)
+                manager.skipMissing()
+                wait_until(lambda: not manager.busy)
+                assert not manager.hasMissingSources and manager.closedTabCount == 1
+                index = app._series_catalog.snapshot()
+            incoming = merge_import_snapshot(_scan(sorted(moved.iterdir()), tmp_path), index)
+            app.panelController._handle_scan_process(incoming, final=True)
+            current = app._series_catalog.get_series(series.series_instance_uid)
+            if mode == "verified-sibling":
+                assert not manager.reopenLastClosed()
+                assert not manager.save_to(partial)
+                assert partial.read_bytes() == saved
+        assert current.unreadable_instances == series.unreadable_instances
+        with pytest.raises(VolumeBuildError):
+            VolumeManager.plan_reconstruction(current)
+    finally:
+        app.shutdown()
+
+
+@pytest.mark.parametrize("group", [None, [], ["2"], [1, "2"], ["1", ""], ["1", "../x"], ["1", "2", "3"]])
+def test_invalid_incomplete_source_group_is_rejected(tmp_path, group):
+    _, _, series = _incomplete_row(tmp_path, "CT")
+    record = source_manifest(series, LocalImportStore(), tmp_path / "row.voxworkspace")
+    with pytest.raises(ValueError):
+        validate_document(_document(dict(record, unreadableGroup=group)))
+
+
+def test_incomplete_group_must_match_the_verified_source(tmp_path):
+    _, _, series = _incomplete_row(tmp_path, "MR")
+    target = tmp_path / "row.voxworkspace"
+    store = LocalImportStore()
+    try:
+        record = source_manifest(series, store, target)
+        record["unreadableGroup"] = ["2.25.25", series.series_instance_uid]
+        with pytest.raises(ValueError) as raised:
+            load_referenced_series(validate_document(_document(record)), target, store)
+        assert raised.value.args[0].key == "results.changedSource"
+    finally:
+        store.cleanup()
+
+
+def test_a_non_derived_series_uid_cannot_assign_its_gaps_to_a_different_group(tmp_path):
+    _, _, series = _incomplete_row(tmp_path, "CT", original_uid="1.2.840.998.51")
+    record = source_manifest(series, LocalImportStore(), tmp_path / "missing.voxworkspace")
+    record["unreadableGroup"] = ["2.25.25", "1.2.840.998.99"]
+    with pytest.raises(ValueError):
+        validate_document(_document(record))
+
+
+@pytest.mark.parametrize("mode", ["archive", "relocation", "lost-study", "new-study", "retry", "unrelated"])
+def test_pending_rescan_keeps_distinct_same_uid_failures_without_a_sidebar_row(tmp_path, mode):
+    from pydicom import dcmread
+    from isotome_core.series_import import SeriesImportIndex
+
+    def broken(path, *, drop_study=False, study="2.25.25", series="2.25.30"):
+        ds = dcmread(path)
+        ds.StudyInstanceUID, ds.SeriesInstanceUID = study, series
+        ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = "2.25.506"
+        ds.save_as(path, enforce_file_format=True)
+        raw = path.read_bytes()
+        tag = b"\x20\x00\x0d\x00UI" if drop_study else b"\x28\x00\x10\x00US"
+        damaged = raw.replace(tag, tag[:4] + b"XX")
+        assert raw != damaged
+        path.write_bytes(damaged)
+        return raw
+
+    first = _source(tmp_path, 3, "CT")
+    original = broken(first, drop_study=mode == "lost-study")
+    sibling = _source(tmp_path, 7, "CT")
+    ds = dcmread(sibling)
+    ds.SeriesInstanceUID = "2.25.52"
+    ds.save_as(sibling, enforce_file_format=True)
+    archive = tmp_path / "study.zip"
+    with ZipFile(archive, "w") as out:
+        out.write(sibling, sibling.name)
+        out.write(first, first.name)
+
+    def save(index, store):
+        manifest = source_manifest(index["2.25.52"], store, doc)
+        manifest_doc = dict(_document(manifest), pendingSources=list(map(list, index.pending_sources)),
+                            pendingEvidence=list(map(list, index.pending_evidence)))
+        doc.write_bytes(dumps(validate_document(manifest_doc)))
+
+    doc = tmp_path / "pending.voxworkspace"
+    store, index = LocalImportStore(), SeriesImportIndex()
+    try:
+        index.accept(_scan(store.prepare([archive]), tmp_path))
+        assert len(index.pending_evidence) == 1
+        save(index, store)
+    finally:
+        store.cleanup()
+
+    # The one saved, readable series is unchanged. Only the previously
+    # unrepresented series has a new damaged file under the same SOP pair.
+    folder = tmp_path / "relink"
+    folder.mkdir()
+    second = _source(folder, 4, "CT")
+    broken(second, drop_study=mode == "new-study", study="2.25.26" if mode == "unrelated" else "2.25.25")
+    if mode == "retry":
+        second.write_bytes(first.read_bytes())
+    unrelated = _source(folder, 8, "CT")
+    broken(unrelated, series="2.25.700")
+    with ZipFile(archive, "w") as out:
+        out.write(sibling, sibling.name)
+        if mode == "archive":
+            out.write(second, second.name)
+    collision = mode not in ("unrelated", "retry")
+    for attempt in range(2):
+        store, index = LocalImportStore(), SeriesImportIndex()
+        try:
+            extra = [folder] if not attempt and mode != "archive" else []
+            loaded, missing = load_referenced_series(read_document(doc), doc, store, extra_paths=extra)
+            assert not missing
+            index.accept(loaded)
+            assert set(index) == {"2.25.52"} and not index["2.25.52"].unreadable_instances
+            assert {entry[1] for entry in index.pending_sources} == {"2.25.30"}
+            assert len(index.pending_evidence) == (2 if collision else 1)
+            save(index, store)
+        finally:
+            store.cleanup()
+
+    first.write_bytes(original)
+    readable = [_source(tmp_path, z, "CT") for z in range(3)] + [first]
+    index.accept(merge_import_snapshot(_scan(readable, tmp_path), index))
+    current = index["2.25.30"]
+    if collision:
+        assert ("", "") in current.unreadable_instances
+        with pytest.raises(VolumeBuildError):
+            VolumeManager.plan_reconstruction(current)
+    else:
+        assert not current.unreadable_instances
+        VolumeManager.plan_reconstruction(current)
+
+
 @pytest.mark.parametrize("source,evidence", [
     (None, []), ([["1", "2"]], []), ([["", "", "", ""]], []),
     ([["", "2", "3", ""]], []), ([["x", "2", "", ""]], []),

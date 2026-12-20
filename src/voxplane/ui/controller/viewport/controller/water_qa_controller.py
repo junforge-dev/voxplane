@@ -1,6 +1,7 @@
 """Per-viewport water QA, asynchronous snapshots and bounded per-slice caching."""
 from voxplane.i18n.messages import error_message
 from voxplane.ui.controller.settings_controller import resolve_settings
+from voxplane.ui.report_errors import report_error
 from voxplane.i18n import message as _msg
 from voxplane.i18n.qt import translated_property as _TextProperty
 from collections import OrderedDict
@@ -965,8 +966,8 @@ class WaterQaController(QObject):
                 raise ValueError(_msg('qa.reportCaptureFailed'))
             self._report_grab.ready.connect(self._report_capture_ready)
             self._report_timer.start()
-        except (OSError, ValueError, RuntimeError) as exc:
-            self._report_capture_failed(error_message(exc))
+        except (OSError, ValueError, RuntimeError):
+            self._report_capture_failed(_msg("qa.reportCaptureFailed"))
 
     def _restore_report_capture(self):
         self._report_timer.stop()
@@ -1018,7 +1019,7 @@ class WaterQaController(QObject):
             if not self._show_report_preview(frozen):
                 self._report_message, self._report_error = self._preview.error, True
         except Exception as exc:
-            self._report_message, self._report_error = error_message(exc), True
+            self._report_message, self._report_error = report_error(exc, preview=True), True
 
     def _report_sources(self, frozen):
         from voxplane.core.report_sources import ReportSources
@@ -1066,7 +1067,7 @@ class WaterQaController(QObject):
             original = self._report_sources(frozen)
             atomic_write(Path(path), pdf_bytes(**frozen), before_replace=lambda: original.verify(path))
         except Exception as exc:
-            self._report_message, self._report_error = error_message(exc), True
+            self._report_message, self._report_error = report_error(exc, saving=True), True
             self.reportChanged.emit()
             return False
         self._report_saved(str(path))

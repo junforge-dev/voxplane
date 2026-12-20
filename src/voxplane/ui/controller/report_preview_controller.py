@@ -1,5 +1,4 @@
 """Own one frozen PDF and its raster preview; saving never recaptures results."""
-import errno
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from shiboken6 import delete
@@ -10,6 +9,7 @@ from voxplane.core.workspace_state import atomic_write
 from voxplane.i18n.widgets import QFileDialog
 from voxplane.i18n import message as _msg
 from voxplane.i18n.messages import localize
+from voxplane.ui.report_errors import report_error
 
 
 class ReportPreviewController(QObject):
@@ -87,7 +87,7 @@ class ReportPreviewController(QObject):
             return True
         except Exception as exc:
             self.clear()
-            self._error = str(exc)
+            self._error = localize(report_error(exc, preview=True))
             self.changed.emit()
             return False
 
@@ -100,21 +100,8 @@ class ReportPreviewController(QObject):
                 atomic_write(Path(path), self._data, before_replace=lambda: self._source_guard(path))
             else:
                 atomic_write(Path(path), self._data)
-        except ValueError as exc:
-            from voxplane.i18n import error_message
-            self._error = localize(error_message(exc))
-            self.changed.emit()
-            return False
-        except OSError as exc:
-            if exc.errno in (errno.EISDIR, errno.ENOENT, errno.ENOTDIR):
-                reason = _msg("report.saveDestination")
-            elif exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
-                reason = _msg("report.savePermission")
-            elif exc.errno == errno.ENOSPC:
-                reason = _msg("report.saveSpace")
-            else:
-                reason = _msg("report.saveFailed", value1=exc.strerror or str(exc))
-            self._error = localize(reason)
+        except (ValueError, OSError, RuntimeError, MemoryError) as exc:
+            self._error = localize(report_error(exc, saving=True))
             self.changed.emit()
             return False
         if self._error:

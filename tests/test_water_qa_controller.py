@@ -482,6 +482,26 @@ def test_center_only_diameter_keeps_deleted_rois_and_measures_large_region(qa_vi
     assert qa.currentResult == saved
 
 
+@pytest.mark.parametrize("preview", [True, False])
+def test_qa_report_failure_does_not_echo_raw_file_details(qa_view, qt_app, tmp_path, monkeypatch, preview):
+    qa = qa_view[0].qaController
+    qa.activate()
+    wait_qa(qt_app, qa)
+    def fail(*args, **kwargs):
+        raise OSError(5, "PRIVATE REPORT DETAIL", "PRIVATE PATH")
+    path = tmp_path / "test.pdf"
+    path.write_bytes(b"previous")
+    options = {"anonymous": True, "includeImages": False}
+    if preview:
+        monkeypatch.setattr("voxplane.qt_export.water_qa_report.pdf_bytes", fail)
+        qa.previewReport(None, options, {})
+    else:
+        monkeypatch.setattr("voxplane.core.workspace_state.atomic_write", fail)
+        assert not qa.export_to(path, options=options)
+    assert qa.reportMessage and "PRIVATE" not in qa.reportMessage
+    assert path.read_bytes() == b"previous"
+
+
 def test_qa_preview_without_image_retry_reveals_only_the_saved_file(qa_view, qt_app, tmp_path, monkeypatch):
     from voxplane.i18n.widgets import QFileDialog
     qa = qa_view[0].qaController

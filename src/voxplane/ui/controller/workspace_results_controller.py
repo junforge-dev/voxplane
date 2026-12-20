@@ -11,6 +11,7 @@ from voxplane.i18n import error_message, localize, message
 from voxplane.i18n.qt import translated_property
 from voxplane.i18n.widgets import QFileDialog
 from voxplane.ui.workspace_results import collect_results
+from voxplane.ui.report_errors import report_error
 from voxplane.ui.workspace_snapshot import view_key
 from .measurement_report_controller import MeasurementReportController, KINDS
 
@@ -226,7 +227,7 @@ class WorkspaceResultsController(QObject):
             return report._submit_report(path, rows, pictures, sources, [], format, True,
                                          {"anonymous": True, "includeImages": include_images}, {}, research=True)
         except (ValueError, OSError) as error:
-            self._set_error(error_message(error))
+            self._set_error(report_error(error))
             return False
 
     @Slot(str, result=bool)

@@ -73,6 +73,9 @@ class LinkedPetViewport(MprViewportController):
         if config.role == "fusion":
             self._state = replace(self._state, display_settings=replace(
                 self._state.display_settings, show_color_bar=True))
+            # Cursor motion changes only the sampled CT value. A committed
+            # frame still notifies the property through linkedOverlayChanged.
+            self.cursorController.cursorInfoChanged.connect(self._i18n_secondaryCursorText.emit)
         self._pet_display = owner.pet_display
         self._pet_display.changed.connect(self.petDisplayChanged.emit)
         self._pet_display.changed.connect(self.overlayChanged.emit)

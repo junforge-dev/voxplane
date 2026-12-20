@@ -18,6 +18,25 @@ from voxplane.ui.dicom_image_provider import DicomImageProvider
 
 
 @pytest.mark.parametrize("role", ["ct", "pet", "fusion", "mip"])
+def test_pointer_does_not_republish_study_metadata(fusion_scene, role):
+    _, tab, _, requests = fusion_scene
+    view = next(v for v in tab.viewports_by_id.values() if v.viewportRole == role)
+    cursor = view.cursorController
+    before = len(requests)
+    overlays, samples = [], []
+    view.overlayChanged.connect(lambda: overlays.append(True))
+    cursor.cursorInfoChanged.connect(lambda: samples.append(cursor.cursorInfo))
+    for x in (1, 1, 2, 2, 1):
+        cursor.updatePosition(x, 1, 1.5)
+    cursor.updatePosition(1, 1, 3.0)
+    cursor.clearPosition()
+    assert not overlays
+    assert [s["x"] for s in samples] == ["1", "2", "1", "1", "--"]
+    assert float(samples[-2]["value"]) == 3.0
+    assert len(requests) == before
+
+
+@pytest.mark.parametrize("role", ["ct", "pet", "fusion", "mip"])
 def test_rotation_takes_precedence_over_pet_locator(fusion_scene, role):
     _, tab, _, requests = fusion_scene
     view = next(v for v in tab.viewports_by_id.values() if v.viewportRole == role)

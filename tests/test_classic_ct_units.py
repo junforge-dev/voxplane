@@ -19,7 +19,8 @@ from test_pacs_qml import scene
 from test_tag_qml import descendants, find
 
 
-def ct_stack(root, image_type, rescale_type, multi_energy=None, storage=CTImageStorage, *, slope=2):
+def ct_stack(root, image_type, rescale_type, multi_energy=None, storage=CTImageStorage, *,
+             slope=2, manufacturer=None):
     source = Path(__file__).parent / 'fixtures/upgrades/v2.5.0/images'
     paths = []
     for path in sorted(source.glob('*.dcm')):
@@ -31,6 +32,8 @@ def ct_stack(root, image_type, rescale_type, multi_energy=None, storage=CTImageS
             ds.RescaleType = rescale_type
         if multi_energy:
             ds.MultienergyCTAcquisition = multi_energy
+        if manufacturer is not None:
+            ds.Manufacturer = manufacturer
         ds.RescaleSlope, ds.RescaleIntercept = slope, -3
         paths.append(root / path.name)
         ds.save_as(paths[-1], enforce_file_format=True)
@@ -312,9 +315,10 @@ def test_research_result_keeps_ct_unit(unit):
     assert exported["unit"] == unit and float(exported["mean"]) == 3.5
 
 
-def test_ct_unit_notice_is_visible_once_even_without_corner_annotations(scene, tmp_path):
+@pytest.mark.parametrize("manufacturer", ["", "Example CT"])
+def test_ct_unit_notice_is_visible_once_even_without_corner_annotations(scene, tmp_path, manufacturer):
     window, app, warnings = scene
-    app.panelController.acceptPacsImport(ct_stack(tmp_path, None, None))
+    app.panelController.acceptPacsImport(ct_stack(tmp_path, None, None, manufacturer=manufacturer))
     ws = app.workspaceController
     wait_until(lambda: ws.activeLoadState.status == "ready" and ws.activeViewport is not None)
     view = ws.activeViewport
@@ -330,6 +334,7 @@ def test_ct_unit_notice_is_visible_once_even_without_corner_annotations(scene, t
     assert view.quantificationWarning == "CT 强度单位未指定"
     wait_until(lambda: bool(notices()))
     assert notices() == [view.quantificationWarning]
+    assert ("Example CT" in visible_lines()) == bool(manufacturer)
     assert not any(text == "--" or "kV: --" in text or "Study date: --" in text
                    for text in visible_lines())
     view.setViewportSetting("window-annotations", False)

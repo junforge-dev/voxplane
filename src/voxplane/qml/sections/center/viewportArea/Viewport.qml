@@ -128,7 +128,10 @@ Item {
     onHeightChanged: syncViewportSize()
     onViewportControllerChanged: syncViewportSize()
     onVisibleChanged: {
-        if (!visible) viewportController?.discardPointClick?.()
+        if (!visible) {
+            viewportController?.discardPointClick?.()
+            viewportController?.cursorController?.clearPosition?.()
+        }
         if (!visible && viewportRoot.cprDragging) {
             viewportRoot.viewportController?.cprCancelDrag?.()
             viewportRoot.cprDragging = false
@@ -501,6 +504,7 @@ Item {
 
         onPointerExited: {
             cprPathOverlay.previewPoint = null
+            viewportRoot.viewportController?.cursorController?.clearPosition?.()
             viewportRoot.viewportController?.clearInteractionHover()
         }
 

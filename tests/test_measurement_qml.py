@@ -71,11 +71,61 @@ def _scene(pixel_layer, column, row):
     return pixel_layer.mapToScene(QPointF(column + .5, row + .5)).toPoint()
 
 
+@pytest.mark.parametrize("action", ["leave", "hide"])
+def test_cursor_sample_disappears_outside_viewport(viewport, action):
+    from PySide6.QtCore import QEvent, QObject
+    view, controller, pixels, warnings = viewport
+    cursor = controller.cursorController
+    corner = view.rootObject().findChild(QObject, "overlay-bottomRight")
+    QTest.mouseMove(view, _scene(pixels, 80, 90))
+    QTest.mouseMove(view, _scene(pixels, 113, 157))
+    wait_until(lambda: cursor.cursorInfo["inside"] and "170" in corner.property("text"))
+    assert float(cursor.cursorInfo["value"]) == 170
+    if action == "leave":
+        QApplication.sendEvent(view, QEvent(QEvent.Leave))
+    else:
+        view.rootObject().setVisible(False)
+    QTest.qWait(60)
+    assert not cursor.cursorInfo["inside"]
+    assert "170" not in corner.property("text")
+    # A later cine/phase result must not synthesize a new sample for an
+    # abandoned viewport from its last active position.
+    cursor.resample(np.full((256, 256), 230, np.float32))
+    assert not cursor.cursorInfo["inside"]
+    assert "230" not in corner.property("text")
+    assert not warnings, warnings
+
+
 def _visual_children(item):
     # Repeater 委托的 QObject 所属关系与视觉父子关系不同。
     for child in item.childItems():
         yield child
         yield from _visual_children(child)
+
+
+@pytest.mark.parametrize("action", ["window", "mirror", "rotate", "resize"])
+def test_cursor_sample_follows_final_pixel_without_another_mouse_move(viewport, action):
+    view, controller, pixels, warnings = viewport
+    start, current = _scene(pixels, 55, 92), _scene(pixels, 97, 123)
+    QTest.mouseMove(view, current)
+    QTest.mouseMove(view, start)
+    wait_until(lambda: controller.cursorController.cursorInfo["inside"])
+    if action == "window":
+        _mouse_drag(view, start, current)
+    else:
+        current = start
+        if action == "resize":
+            view.resize(910, 660)
+        else:
+            controller.applyTransformAction("rotate:mirror-h" if action == "mirror" else "rotate:cw90")
+    QTest.qWait(80)
+    pos = pixels.mapFromScene(QPointF(current))
+    x, y = int(pos.x()), int(pos.y())
+    assert (x, y) != (55, 92) and 0 <= x < 256 and 0 <= y < 256
+    info = controller.cursorController.cursorInfo
+    assert info["inside"] and (int(info["x"]), int(info["y"])) == (x, y)
+    assert float(info["value"]) == x + y - 100
+    assert not warnings, warnings
 
 
 def _mouse_drag(view, start, end):

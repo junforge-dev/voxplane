@@ -52,6 +52,9 @@ def open_for_read(path, mode):
 def frame_streams(loader, source, mode, *, opener=open_for_read):
     """Limit the substitution to read_frame on *one* generated file."""
     assert mode in MODES
+    # Local import resolves the source (including Windows short names).
+    # Resolve once, outside the timed jumps. Keep the exact path passed by the scanner.
+    spellings = (source, source.resolve(strict=True))
     stats = dict(reads=0, open_ms=[], close_ms=[])
     retained, owner = None, None
 
@@ -64,11 +67,11 @@ def frame_streams(loader, source, mode, *, opener=open_for_read):
         @contextmanager
         def open(self, access="r", *args, **kwargs):
             nonlocal retained, owner
-            assert access == "rb" and not args and not kwargs and self == source
+            assert access == "rb" and not args and not kwargs and self in spellings
             stats["reads"] += 1
             if retained is None:
                 start = perf_counter()
-                stream = opener(source, mode)
+                stream = opener(Path(self), mode)
                 stats["open_ms"].append(round((perf_counter() - start) * 1000, 3))
                 if mode == "kept":
                     retained, owner = stream, get_ident()
@@ -85,7 +88,7 @@ def frame_streams(loader, source, mode, *, opener=open_for_read):
     real_read = loader.read_frame
 
     def read(self, instance_path, *args, **kwargs):
-        if instance_path == source:
+        if instance_path in spellings:
             instance_path = CapturePath(instance_path)
         return real_read(self, instance_path, *args, **kwargs)
 

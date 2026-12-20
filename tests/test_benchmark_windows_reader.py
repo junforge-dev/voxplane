@@ -21,6 +21,20 @@ class Loader:
 
 
 class Experiments(unittest.TestCase):
+    def test_scanner_resolved_spelling_still_instruments_the_original_source(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "input").mkdir()
+            supplied = root / "input" / ".." / "target.dcm"
+            supplied.write_bytes(b"ab")
+            scanned = supplied.resolve(strict=True)
+            self.assertNotEqual(supplied, scanned)
+            with frame_streams(Loader, supplied, "normal") as report:
+                reader, pixels = Loader().read_frame(scanned)
+                self.assertTrue(reader.closed)
+                self.assertEqual(pixels, b"ab")
+            self.assertEqual(report["reads"], 1)
+
     def test_order_balances_positions_and_predecessors(self):
         layout = list(orders(4))
         self.assertEqual(len(layout), 16)

@@ -2,12 +2,15 @@
 import argparse
 from collections import Counter
 from datetime import datetime, timezone
-import hashlib
 from importlib.metadata import version
 import json
 from pathlib import Path
 from voxplane import __version__
-import subprocess
+
+if __package__:
+    from .provenance import revision, working_tree_hashes
+else:  # Also support invoking this report directly from the project root.
+    from provenance import revision, working_tree_hashes
 
 
 def report(root):
@@ -77,12 +80,9 @@ def report(root):
     native_path=root/'native/acceptance-summary.json'
     native=json.loads(native_path.read_text()) if native_path.exists() else dict(
         status='blocked',reason='No native UI acceptance record available')
-    changed=subprocess.check_output(['git','ls-files','-m','-o','--exclude-standard'],text=True).splitlines()
-    hashes={p:hashlib.sha256(Path(p).read_bytes()).hexdigest()
-            for p in sorted(changed) if p.startswith(('src/','tests/')) and Path(p).is_file()}
+    baseline = revision()
     return dict(schema=1,created=datetime.now(timezone.utc).isoformat(),
-        baseline=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),
-        working_tree_sha256=hashes,
+        baseline=baseline, working_tree_sha256=working_tree_hashes(baseline),
         software=dict(VoxPlane=__version__,**{p:version(p) for p in ['numpy','pydicom','PySide6','vtk']}),
         slicer=next(iter(versions)) if len(versions) == 1 else None,
         slicer_versions=sorted(versions),

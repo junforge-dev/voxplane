@@ -295,6 +295,28 @@ def test_absent_slicer_run_marks_required_exchange_unverified(tmp_path):
     assert result['exchange_status'] == 'blocked'
 
 
+def test_source_archive_without_git_can_collect_and_summarize(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    from spatial_audit import __main__ as audit
+    from spatial_audit.report import report
+
+    def missing_git(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(subprocess, "check_output", missing_git)
+    folder = tmp_path / "synthetic"
+    monkeypatch.setattr(sys, "argv", ["audit", "--output", str(folder)])
+    monkeypatch.setattr(audit, "CASES", [Case("ct")])
+    assert audit.main() == 0
+    data = json.loads((folder / "voxplane-summary.json").read_text())
+    assert data["commit"] is None and data["cases"][0]["status"] == "pass"
+    (tmp_path / "acceptance").mkdir()
+    (tmp_path / "acceptance/results.json").write_text('{"totals": {}}')
+    summary = report(tmp_path)
+    assert summary["baseline"] is None and summary["working_tree_sha256"] is None
+
+
 def test_summary_uses_current_versions_and_omits_private_error_paths(tmp_path):
     from spatial_audit.report import report
     folder = tmp_path / "real"

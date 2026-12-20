@@ -32,7 +32,15 @@ from voxplane.ui.workers.dicom_render_worker import (
 from voxplane.ui.controller.tab.tool_controller import ToolController
 from voxplane.ui.controller.viewport.controller.overlay_presenter import (
     _format_view_position,
+    _millimetres,
 )
+
+
+@pytest.mark.parametrize("value,expected", [
+    (.625, "0.625"), (.00375, "0.00375"), (1 / 3, "0.333333"), (2., "2"),
+    (0., "--"), (-.7, "--"), (None, "--"), (np.inf, "--"), (np.nan, "--")])
+def test_corner_spacing_and_source_thickness_keep_small_positive_values(value, expected):
+    assert _millimetres(value) == expected
 
 
 @pytest.mark.parametrize(

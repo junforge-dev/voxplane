@@ -22,6 +22,11 @@ _POSITION_LABELS_BY_AXIS = (
 )
 
 
+def _millimetres(value: float | None) -> str:
+    """Keep sub-millimetre spacing legible, including high-resolution captures."""
+    return f"{value:.6g}" if value is not None and isfinite(value) and value > 0 else "--"
+
+
 def _format_view_position(
     viewport_type,
     image_position_patient: Sequence[float] | None,
@@ -166,6 +171,7 @@ class OverlayPresenter:
                 instance.manufacturer if instance else None
             ),
             "viewType": _display_text(viewport_config.viewport_type),
+            "reformatted": isinstance(viewport_config.viewport_type, MprPlane),
             "viewPosition": position_label or _format_view_position(
                 viewport_config.viewport_type,
                 geometry.image_position_patient if geometry else None,
@@ -183,7 +189,7 @@ class OverlayPresenter:
                 if is_ct
                 else ""
             ),
-            "sliceThickness": _display_number(
+            "sliceThickness": _millimetres(
                 instance.slice_thickness if instance else None
             ),
             "sliceIndex": str(frame.slice_index + 1) if frame else "--",
@@ -201,8 +207,8 @@ class OverlayPresenter:
                 precision=0,
             ),
             # DICOM PixelSpacing 的顺序是 row(Y), column(X)。
-            "pixelSpacingX": _display_number(spacing[1] if spacing else None),
-            "pixelSpacingY": _display_number(spacing[0] if spacing else None),
+            "pixelSpacingX": _millimetres(spacing[1] if spacing else None),
+            "pixelSpacingY": _millimetres(spacing[0] if spacing else None),
             "positionX": _display_number(position[0] if position else None),
             "positionY": _display_number(position[1] if position else None),
             "positionZ": _display_number(position[2] if position else None),

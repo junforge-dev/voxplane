@@ -5,6 +5,7 @@ import csv
 from datetime import datetime
 import io
 import math
+from voxplane.application.measurement_values import format_length_mm
 from voxplane.core.measurement_format import DEFAULT_DECIMAL_PLACES, format_measurement
 
 COLUMNS = (
@@ -43,6 +44,13 @@ MEASUREMENT_COLUMNS = frozenset({"length_mm", "angle_deg", "width_mm", "height_m
 from isotome_core.utils import csv_cell as cell
 
 
+def _report_cell(row, key, decimal_places):
+    value = row.get(key)
+    if key == "length_mm" and isinstance(value, (int, float)) and not isinstance(value, bool):
+        return format_length_mm(value, decimal_places, missing="")
+    return cell(value, decimal_places=decimal_places if key in MEASUREMENT_COLUMNS else None)
+
+
 def csv_bytes(rows, *, translations=None, decimal_places=DEFAULT_DECIMAL_PLACES):
     translations = snapshot() if translations is None else translations
     rows = localize(list(rows), translations)
@@ -59,7 +67,7 @@ def csv_bytes(rows, *, translations=None, decimal_places=DEFAULT_DECIMAL_PLACES)
     for row in rows:
         if "profile_warnings" in row:
             row["profile_warnings"] = " | ".join(row["profile_warnings"])
-        writer.writerow([cell(row.get(key), decimal_places=decimal_places if key in MEASUREMENT_COLUMNS else None) for key, _ in columns])
+        writer.writerow([_report_cell(row, key, decimal_places) for key, _ in columns])
     return output.getvalue().encode("utf-8-sig")
 
 
@@ -135,11 +143,11 @@ def pdf_bytes(rows, *, anonymous=True, images=(), created=None, translations=Non
                     y += 38
                     paragraph = paragraph[count:]
         for row in rows:
-            metrics = [(localize(label, translations), cell(row.get(key), decimal_places=decimal_places if key in MEASUREMENT_COLUMNS else None)) for key, label in (*COLUMNS[9:22], COLUMNS[-3])
+            metrics = [(localize(label, translations), _report_cell(row, key, decimal_places)) for key, label in (*COLUMNS[9:22], COLUMNS[-3])
                        if row.get(key) is not None and row.get(key) != ""]
             if "actual_method" in row:
                 for key, label in (MTF_COLUMNS if "mtf50_x" in row else FWHM_COLUMNS):
-                    value = cell(row.get(key), decimal_places=decimal_places if key in MEASUREMENT_COLUMNS else None)
+                    value = _report_cell(row, key, decimal_places)
                     metrics.append((localize(label, translations), value or "—"))
             lines = ["  ·  ".join(f"{label}: {value}" for label, value in metrics[i:i+2])
                      for i in range(0, len(metrics), 2)]

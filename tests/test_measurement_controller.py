@@ -82,6 +82,31 @@ def _create_length(
     return items[0]["measurementId"]
 
 
+@pytest.mark.parametrize("pitch, delta, expected, label", [
+    (.00375, 1., .00375, "0.00375 mm"),
+    (.05, 10., .5, "0.50 mm"),
+    (2., .5, 1., "1.00 mm"),
+    (.05, .25, None, ""),
+    (.05, 0., None, ""),
+    (float("nan"), 10., None, ""),
+])
+def test_length_accepts_a_full_image_pixel_or_a_millimetre_but_not_jitter(pitch, delta, expected, label):
+    controller = MeasurementController()
+    context = _context()
+    context = replace(context, geometry=replace(context.geometry, pixel_spacing=PixelSpacing(1., pitch)))
+    a, b = _position(0., 0.), _position(delta, 0.)
+    controller.begin(a, context)
+    controller.update(_drag(a, b))
+    controller.end(b)
+    assert controller.activeTransaction == {}
+    if expected is None:
+        assert not controller.committed_measurements
+    else:
+        measurement, = controller.committed_measurements
+        assert measurement.length_mm == pytest.approx(expected)
+        assert controller.measurementItems[0]["label"] == label
+
+
 def test_create_transaction_commits_and_remains_selected() -> None:
     controller = MeasurementController()
 

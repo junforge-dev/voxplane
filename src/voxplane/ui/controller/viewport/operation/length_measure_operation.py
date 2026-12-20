@@ -107,7 +107,10 @@ class LengthMeasureOperation:
         if measurement.kind == MeasurementKind.ARROW:
             a, b = measurement.points
             return math.hypot(a.column - b.column, a.row - b.row) >= 1
-        return (
-            math.isfinite(measurement.length_mm)
-            and measurement.length_mm >= 1.0
-        )
+        # Keep existing millimetre-scale lines, including on coarse images.
+        # A full pixel can be much smaller than 1 mm on calibrated images.
+        a, b = measurement.points
+        span = math.hypot(a.column - b.column, a.row - b.row)
+        return (math.isfinite(span) and span > 0
+                and math.isfinite(measurement.length_mm) and measurement.length_mm > 0
+                and (span >= 1 or measurement.length_mm >= 1))

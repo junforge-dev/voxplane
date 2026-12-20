@@ -28,15 +28,16 @@ def film():
     return ds
 
 
-def draw(view, x, y):
+def draw(view, x, y, *, origin=None):
     controller = view._measure_controller
     context = view._measurement_context(3, 2, kind=MeasurementKind.LENGTH)
     before = set(controller._measurements)
     # Starting at a prior endpoint edits that line, so separate the two ROIs.
-    start = 24 if y else 0
-    controller.begin(_position(start, 0), context)
-    controller.update(_drag(_position(start, 0), _position(start + x, y)))
-    controller.end(_position(start + x, y))
+    col, row = origin or (24 if y else 0, 0)
+    a, b = _position(col, row), _position(col + x, row + y)
+    controller.begin(a, context)
+    controller.update(_drag(a, b))
+    controller.end(b)
     mid, = set(controller._measurements) - before
     return controller._measurements[mid].length_mm
 
@@ -92,6 +93,61 @@ def test_display_aspect_not_patient_scale_and_real_window_pixels(scene, tmp_path
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("detector_factor", [1, 2, None])
+@pytest.mark.parametrize("dy,dx", [(.625, .875), (.00375, .0075)])
+def test_spacing_corner_and_orthogonal_lengths_agree_in_row_column_order(scene, tmp_path, dy, dx, detector_factor):
+    import json
+
+    window, app, warnings = scene
+    ds = film()
+    pixels = np.full((20, 40), 3500, dtype="<u2")
+    pixels[10, [10, 20]] = pixels[[5, 15], 25] = 0
+    ds.PixelData = pixels.tobytes()
+    ds.PixelSpacing = [dy, dx]
+    # The absent detector pair is an intentionally incomplete DX header.
+    if detector_factor:
+        ds.ImagerPixelSpacing = [dy * detector_factor, dx * detector_factor]
+    ds.PixelSpacingCalibrationType = "FIDUCIAL"
+    ds.PixelSpacingCalibrationDescription = "Synthetic fiducial plane"
+    app.settingsController.setValue("corners", "bottomLeft", ["matrix", "spacing"])
+    view = open_images(app, tmp_path, ds)
+    cell = find(window, "imageViewport-" + view.viewportId)
+    corner = next(t for t in descendants(cell) if t.objectName() == "overlay-bottomLeft")
+    wait_until(lambda: corner.isVisible() and "mm" in corner.property("text"))
+    assert corner.property("text").splitlines() == ["20 × 40", f"Row × col: {dy} × {dx} mm"]
+    lines = [line for line in descendants(corner) if line.objectName() == "cornerInformationLine"]
+    assert len(lines) == 2 and all(line.isVisible() and not line.property("truncated") for line in lines)
+    assert draw(view, 10, 0, origin=(10, 10)) == pytest.approx(10 * dx)
+    assert draw(view, 0, 10, origin=(25, 5)) == pytest.approx(10 * dy)
+    view.applyTransformAction("rotate:cw90")
+    assert corner.property("text").endswith(f"Row × col: {dy} × {dx} mm")
+    # The independent Slicer check reopens this exact synthetic DICOM.
+    lines = [dict(ij=[[p.column, p.row] for p in m.points], mm=m.length_mm)
+             for m in view.measurementController.committed_measurements]
+    (tmp_path / "dx-lines.json").write_text(json.dumps(lines), encoding="utf-8")
+    if dx < .01:
+        session = tmp_path / "small.voxworkspace"
+        manager = app.workspaceDocumentController
+        assert manager.save_to(session)
+        wait_until(lambda: not manager.busy)
+        assert not manager.isError, manager.message
+        assert manager.restore_from(session)
+        wait_until(lambda: not manager.busy, timeout=20000)
+        assert not manager.isError, manager.message
+        restored = app.workspaceController.activeViewport
+        assert restored is not view
+        rows, _, _ = capture_results(app.workspaceController, app._series_catalog)
+        assert sorted(r["length_mm"] for r in rows) == pytest.approx([10 * dy, 10 * dx])
+        app.settingsController.setValue("measurement", "decimalPlaces", 0)
+        expected = {"0.0375 mm", "0.075 mm"}
+        assert {line["label"] for line in restored.measurementController.measurementItems} == expected
+        listing = app.workspaceController.activeTab.measurementResults
+        assert {row["value"] for row in listing.items} == expected
+        app.workspaceResults.refresh("workspace")
+        assert {row["value"] for row in app.workspaceResults.rows} == expected
+    assert not warnings, warnings
+
+
 @pytest.mark.parametrize("calibrated_first", [True, False])
 def test_mixed_projection_tools_follow_the_committed_image(scene, tmp_path, calibrated_first):
     from test_multiframe_review import select
@@ -112,6 +168,8 @@ def test_mixed_projection_tools_follow_the_committed_image(scene, tmp_path, cali
         select(view, index)
         allowed = ordered[index] is marked
         assert view.hasPhysicalSpacing == view.showScaleBar == allowed
+        assert (view.overlayInfo["pixelSpacingY"], view.overlayInfo["pixelSpacingX"]) == (
+            ("0.4", "0.2") if allowed else ("--", "--"))
         assert any(t["toolType"] == "measure" and t["available"] for t in tools.tools) == allowed
         if allowed:
             click(window, find(window, "primaryTool-measure"))

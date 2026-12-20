@@ -6,6 +6,7 @@ import time
 
 from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer
 
+from voxplane.application.measurement_values import format_length_mm
 from voxplane.core.measurement_format import format_measurement
 from voxplane.i18n import error_message, localize, message
 from voxplane.i18n.qt import translated_property
@@ -29,7 +30,8 @@ def _display(row, places):
         if value is not None:
             prefix = {"mean": message("text.0173"), "std": "SD", "score": message("ctAi.score"),
                       "estimate_ml": message("inventory.estimate")}.get(field, "")
-            metrics.append(f"{localize(prefix)} {format_measurement(value, places)} {unit or ''}".strip())
+            formatted = format_length_mm(value, places) if field == "length_mm" else format_measurement(value, places)
+            metrics.append(f"{localize(prefix)} {formatted} {unit or ''}".strip())
     if row["features"]:
         metrics.append(localize(message("inventory.features", count=len(row["features"]))))
     plane = {"stack": "2D", "axial": message("plane.axial"), "coronal": message("plane.coronal"),

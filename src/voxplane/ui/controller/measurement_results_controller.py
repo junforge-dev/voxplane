@@ -3,6 +3,7 @@ from PySide6.QtCore import QObject, Property, Signal, Slot
 from voxplane.i18n import message as _msg
 from voxplane.i18n.qt import translated_property as _TextProperty
 from voxplane.model.measure import AngleMeasurement, RoiMeasurement
+from voxplane.application.measurement_values import format_length_mm
 from voxplane.core.measurement_format import format_measurement
 from voxplane.core.segmentation_masks import native_roi_plane
 
@@ -95,7 +96,7 @@ class MeasurementResultsController(QObject):
                 fmt = lambda v: format_measurement(v, measure._decimal_places)
                 value = (f"{fmt(item.metrics.area_mm2)} mm²" if isinstance(item, RoiMeasurement)
                          else f"{fmt(item.angle)}°" if isinstance(item, AngleMeasurement)
-                         else "" if kind == "arrow" else f"{fmt(item.length_mm)} mm")
+                         else "" if kind == "arrow" else f"{format_length_mm(item.length_mm, measure._decimal_places)} mm")
                 if (measure.frame_for(item.measurement_id) == measure.frame_key
                         and not measure.matches_frame_pixels(item.measurement_id)):
                     value = _msg("inventory.stale")

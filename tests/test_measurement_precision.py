@@ -93,6 +93,22 @@ def test_csv_pdf_use_same_precision_and_keep_counts_and_missing_values(qt_app, t
     assert row == original
 
 
+@pytest.mark.parametrize("length,places,expected", [
+    (.00375, 2, "0.00375"), (.075, 0, "0.075"), (.12345, 2, "0.12"), (0., 2, "0.00")])
+def test_short_lines_never_export_as_zero_due_to_rounding(qt_app, tmp_path, length, places, expected):
+    row = dict(patient="Demo", series="Synthetic", modality="DX", view="2D", id="S001",
+               kind="Length", length_mm=length, slice=1)
+    values = list(csv.reader(io.StringIO(csv_bytes([row], decimal_places=places).decode("utf-8-sig"))))
+    assert values[1][next(i for i, col in enumerate(COLUMNS) if col[0] == "length_mm")] == expected
+    path = tmp_path / "short.pdf"
+    path.write_bytes(pdf_bytes([row], decimal_places=places))
+    document = QPdfDocument()
+    assert document.load(str(path)) == QPdfDocument.Error.None_
+    assert expected in document.getAllText(0).text()
+    document.close()
+    assert row["length_mm"] == length
+
+
 def test_voi_precision_refreshes_results_without_recalculating_volume(setup_voi):
     controller, viewport, tools = setup_voi
     draw(controller, viewport)

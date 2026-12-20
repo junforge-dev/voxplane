@@ -72,6 +72,8 @@ Item {
     readonly property var options: viewportController?.settingsController.canvasPreferences.corners ?? ({})
     readonly property bool petWorkspace: !!overlay.viewRole
     readonly property bool cprWorkspace: !!overlay.cprRole
+    readonly property string spacingLine: field("spacing")
+    readonly property string thicknessLine: field("sliceThickness")
     readonly property real bottomTextHeight: Math.max(bottomLeft.visible ? bottomLeft.height : 0,
                                                      bottomRight.visible ? bottomRight.height : 0)
     readonly property real topLeftTextHeight: (topLeft.visible ? topLeft.height : 0) + (hasViewSelector ? modeRow.height : 0)
@@ -165,7 +167,8 @@ Item {
                petWorkspace ? [label("correctedImage", "Corrections: "), label("decayCorrection", "Decay correction: ")].filter(Boolean).join("\n")
                    : "Correction: " + value("correctedImage") + " · " + value("decayCorrection")].filter(Boolean).join("\n")
             : [label("kvp", "kV: "), label("tubeCurrentMa", "mA: ")].filter(Boolean).join("   ")
-        case "sliceThickness": return label("sliceThickness", petWorkspace ? "Source thickness: " : overlay.cprRole ? "Source thk: " : "Thickness: ", " mm")
+        case "sliceThickness": return label("sliceThickness", overlay.cprRole ? "Source thk: "
+            : petWorkspace || overlay.reformatted ? "Source thickness: " : "Thickness: ", " mm")
         case "window": {
             if (overlay.sourceColor === true) return ""
             if (overlay.ctUnitUnknown && overlay.mappingMode !== "custom")
@@ -196,9 +199,8 @@ Item {
             + (viewportController?.secondaryCursorText ? "\n" + viewportController.secondaryCursorText : "")
         case "zoom": return label("zoom", "Zoom: ")
         case "matrix": return value("rows") && value("columns") ? (petWorkspace ? "Matrix: " : "") + value("rows") + " × " + value("columns") : ""
-        case "spacing": return value("pixelSpacingX") && value("pixelSpacingY") ? (petWorkspace
-            ? "Pixel spacing: " + value("pixelSpacingY") + " × " + value("pixelSpacingX")
-            : value("pixelSpacingX") + " × " + value("pixelSpacingY")) + " mm" : ""
+        case "spacing": return value("pixelSpacingY") && value("pixelSpacingX")
+            ? "Row × col: " + value("pixelSpacingY") + " × " + value("pixelSpacingX") + " mm" : ""
         default: return value(key)
         }
     }
@@ -267,6 +269,7 @@ Item {
                     text: corner.rows[index] ?? ""
                     // Preserve a long fractional readout after splitting the pair.
                     fontSizeMode: text === corner.windowLine || corner.windowFields.includes(text)
+                        || text === root.spacingLine || text === root.thicknessLine
                         ? Text.HorizontalFit : Text.FixedSize
                     minimumPixelSize: 7
                     color: text === root.unitWarning

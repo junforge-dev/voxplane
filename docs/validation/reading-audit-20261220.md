@@ -19,6 +19,10 @@
 
 分割回归使用 8,192 列合成数据，分别制造约 0.737 和 0.074 个体素的边缘偏差。另设反向偏差互相抵消、极小舍入、同体素不同相位、写入中断和恢复修改时间等反例。测试见 [内核用例](https://github.com/junforge-dev/isotome/blob/ce69a83d6211eefcee62a4ab48e7e14b1cefe510/tests/test_segmentation_source.py)、[结果导出](../../tests/test_dicom_results.py) 和 [实际导出按钮](../../tests/test_dicom_results_controller.py)。历史调用方若没有保存扫描时的文件版本，只能复核留存的身份及几何，无法事后证明像素未变。
 
+两处读数也已修正。角标和矩阵统一为行、列顺序，间距和源层厚保留最多六位有效数字。PET 重建平面和投影不继承某张源图的实例号、帧号或层位置。直线跨满一个图像像素或达到 1 mm 即可提交，两个条件均不满足的轻微移动仍会取消。正长度舍入为零时，画面、结果列表和常规测量报告改用三位有效数字。计算和工作区保留原值。
+
+匿名测量、工作区和质控报告在生成、预览、保存失败时使用已知错误代码和系统生成的结果编号。回归检查原始异常、临时路径、权限、磁盘不足、旧文件保护及再次保存。匿名选项无法移除用户主动填写在报告中的身份信息。
+
 ## 量化结果
 
 测试机为 Apple M5、32 GB，VoxPlane 使用 Qt 6.11.3、VTK 9.5.2，Slicer 使用 VTK 9.6.2。空间比较统一转换到 LPS，按 [DICOM 图像平面定义](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.6.2.html) 检查像素中心。几何对照每轴容差 0.001 mm，分割贴合的体素容差另计。
@@ -35,6 +39,20 @@
 | 分割与统计 | 28 组 Slicer NRRD 回读。Slicer Segment Editor 扩张 3 mm 后，两个 SEG 的 22,105 与 8,032 个体素及 8,032 个重叠体素往返完全一致。单分割和多分割的体积 SR 表格数值、单位均核对 |
 | 匿名导出后重开 | 整序列与页签两条路径，显式 VR、隐式 VR 和 RLE 共 6 组。合成 PET 的设备标签已替换，传输语法、像素和显式 SUVbw 标定保持一致。[导出回归](../../tests/test_series_export.py)与[内核定量回归](https://github.com/junforge-dev/isotome/blob/ab14ec58190929ad38dd3f69c2ce5aa938e6baa0/tests/test_pet_rwvm_decode.py) |
 | 匿名导出后跨软件回读 | [21 组合成单体数据](../../tests/spatial_audit/anonymous.py)共 189 个文件。与独立真值核对全部 77,027 个体素。Slicer 回读 76,820 个有效体素，强度最大差为 0，另有 207 个填充点。移除体重或时间后，BQML 不再推算 SUV，原生 GML 保留显式 SUVbw。仅选取可直接比较的单期数据，排除缺陷样本、MONOCHROME1 和逐帧标定的增强对象。 |
+
+### DX 标定、短线和行列顺序
+
+按 [DICOM PS3.3 §10.7](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_10.7.html)，Pixel Spacing 先行后列。FIDUCIAL 标定适用于与标记同深度且接近中央射线的物体。Imager Pixel Spacing 描述探测器平面，不能直接据此推断被摄物体的长度。
+
+在 6 张合成 DX 上分别横向、纵向测量相隔 10 个像素中心的标记，VoxPlane 的 12 条线均与标定值一致，绝对容差 0.0000001 mm。小间距组同时重开工作区检查。Slicer 5.12.4 使用同一 DICOM、相同端点和各自导入的 IJK 到 RAS 矩阵，通过 Markups 测量。下表为行距 0.625 mm、列距 0.875 mm 时的横向 / 纵向长度，单位为 mm。
+
+| 探测器间距条件 | 标定值与 VoxPlane | Slicer 经 GDCM | Slicer 经 DCMTK |
+| --- | --- | --- | --- |
+| 与标定值相同 | 8.75 / 6.25 | 8.75 / 6.25 | 6.25 / 8.75 |
+| 为标定值两倍 | 8.75 / 6.25 | 17.5 / 12.5 | 6.25 / 8.75 |
+| 缺失，故意构造的不完整 DX | 8.75 / 6.25 | 10 / 10 | 6.25 / 8.75 |
+
+另一组三张的标定值为 0.075 / 0.0375 mm，表现出相同的网格差异。该组只用于检查精度和导入行为。这些观察限于指定版本、读取路径和合成数据，不代表其他设备、读片软件或真实投照的准确度。
 
 ### 需要单独解读的差异
 
@@ -54,6 +72,8 @@ mkdir -p build
 work=$(mktemp -d "$PWD/build/reading-audit.XXXXXX")
 slicer=/Applications/Slicer.app/Contents/MacOS/Slicer
 PYTHONPATH=src:tests .venv/bin/python tests/manual/check_slicer_basic.py /Applications/Slicer.app/Contents/bin/PythonSlicer
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software PYTHONPATH=src:tests .venv/bin/python -m pytest -q tests/test_projection_review.py -k spacing_corner --basetemp="$work/dx"
+VOXPLANE_SPATIAL_AUDIT="$work/dx" "$slicer" --no-main-window --no-splash --ignore-slicerrc --disable-settings --python-script "$PWD/tests/manual/check_slicer_measurements.py"
 PYTHONPATH=src:tests .venv/bin/python -m spatial_audit --output "$work/phantoms"
 for script in collect_spatial_slicer validate_slicer_suv
 do

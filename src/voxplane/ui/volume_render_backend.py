@@ -7,7 +7,7 @@ import numpy as np
 from vtkmodules.util.misc import calldata_type
 from vtkmodules.util.numpy_support import numpy_to_vtk
 from vtkmodules.vtkCommonCore import (
-    vtkInformationVector, vtkUnsignedCharArray, vtkPoints, vtkOutputWindow, VTK_STRING,
+    vtkInformationVector, vtkUnsignedCharArray, vtkPoints, vtkOutputWindow, VTK_STRING, VTK_FLOAT,
 )
 from vtkmodules.vtkCommonMath import vtkMatrix4x4
 from vtkmodules.vtkCommonDataModel import vtkImageData, vtkPolyData, vtkCellArray
@@ -27,11 +27,14 @@ import vtkmodules.vtkRenderingFreeType  # noqa: F401
 import vtkmodules.vtkInteractionStyle  # noqa: F401
 
 from voxplane.core.volume_view import camera_parameters
-from voxplane.core.volume_render_data import prepare_volume_data, validate_render_grid, volume_data_key
+from voxplane.core.volume_render_data import (
+    PreparedVolumeData, prepare_volume_data, validate_render_grid, volume_data_key,
+)
 from voxplane.model.volume_models import VOLUME_DIRECTIONS, VolumeBlendMode, VolumeDisplayState
 from voxplane.volume_presets import VOLUME_PRESET_BY_ID
 from .volume_texture import (
-    DisplayTexture, display_steps, fit_texture, preview_ray_step, projection_window, resize_grid, texture_shape,
+    DisplayTexture, display_steps, fit_texture, preview_ray_step, projection_window,
+    resize_grid, supported_texture_edge, texture_shape,
 )
 
 logger = logging.getLogger(__name__)
@@ -131,7 +134,8 @@ def _prepare_texture(volume, padding, limit):
             return texture
     if volume.representative_instance_meta.mr_parameters is not None:
         padding = "mr"
-    return fit_texture(prepare_volume_data(volume, padding, masked=True), limit)
+    return fit_texture(prepare_volume_data(volume, padding, masked=True), limit,
+                       window_source=pixels if padding == "ct" else None)
 
 
 class VolumeRenderBackend:
@@ -196,6 +200,8 @@ class VolumeRenderBackend:
         self.volume = None
         self._image = None
         self._pixels = None
+        self._full_texture_key = None
+        self._texture_caps = {}
         self._sample_distance = None
         self._applied_display = None
         self._mask_source = None
@@ -238,14 +244,63 @@ class VolumeRenderBackend:
         self._texture_limit = limit
         return self.preparation_key(self.volume) != previous
 
+    def _can_allocate_texture(self, shape):
+        # Match vtkVolumeTexture's proxy check for a single float32 scalar.
+        # Run only on the GUI thread with this view's initialized GL context.
+        if not self.window.IsCurrent():
+            self.window.MakeCurrent()
+        probe = vtkTextureObject()
+        probe.SetContext(self.window)
+        try:
+            probe.SetInternalFormat(0x822E)  # GL_R32F
+            probe.SetFormat(0x1903)  # GL_RED
+            return probe.AllocateProxyTexture3D(*shape[::-1], 1, VTK_FLOAT)
+        finally:
+            probe.ReleaseGraphicsResources(self.window)
+
+    def _texture_sources(self):
+        return (self.volume,)
+
+    def _check_texture_capacity(self):
+        # The device's per-axis maximum alone cannot guarantee that the
+        # complete texture fits. Test once per shape and per native context.
+        if self._texture_limit is None:
+            return False
+        changed = False
+        for volume in self._texture_sources():
+            shape = texture_shape(volume.modality_pixels.shape, self._texture_limit)
+            if shape in self._texture_caps:
+                continue
+            edge = supported_texture_edge(shape, self._can_allocate_texture)
+            if edge is None:
+                raise RuntimeError(_msg('text.0019'))
+            if edge < max(shape):
+                logger.info("3D texture capacity reduced %s to %s", shape, texture_shape(shape, edge))
+                changed = True
+            self._texture_caps[shape] = edge
+        return changed
+
+    def texture_limit_for(self, volume):
+        shape = texture_shape(volume.modality_pixels.shape, self._texture_limit)
+        return self._texture_caps.get(shape, self._texture_limit)
+
     def _texture_key(self, volume):
-        return volume_data_key(volume), texture_shape(volume.modality_pixels.shape, self._texture_limit)
+        return volume_data_key(volume), texture_shape(volume.modality_pixels.shape, self.texture_limit_for(volume))
 
     def preparation_key(self, volume):
         return self._texture_key(volume)
 
     def preparation_request(self, volume):
-        return _prepare_texture, (volume, self.padding, self._texture_limit)
+        # On the first draw the GPU limit may only become known after VTK has
+        # received a validated full grid. Reuse it without retaining a second
+        # full padding replacement. A crop belongs to the current view only.
+        limit = self.texture_limit_for(volume)
+        if (limit is not None and self.volume is volume
+                and self._full_texture_key == volume_data_key(volume)
+                and max(self._pixels.shape) > limit):
+            native = PreparedVolumeData(self._pixels, mask_pixels=self._source_validity_pixels)
+            return fit_texture, (native, limit)
+        return _prepare_texture, (volume, self.padding, limit)
 
     def set_volume(self, volume, prepared=None):
         if prepared is None:
@@ -278,6 +333,9 @@ class VolumeRenderBackend:
         self.mapper.SetSampleDistance(self._sample_distance)
         self._image, self._pixels, self.volume = image, pixels, volume
         native = volume.modality_pixels.shape
+        self._full_texture_key = (volume_data_key(volume)
+                                  if pixels.shape == native and isinstance(prepared, DisplayTexture)
+                                  and prepared.finite_range is not None else None)
         self._preview_grids = (("", native, pixels.shape),) if pixels.shape != native else ()
         self._applied_display = None
         # The VTK mask already encodes validity as 0/255. Release the separate
@@ -418,6 +476,7 @@ class VolumeRenderBackend:
     def _render_frame(self, state, display_state, mask):
         self.apply_display(display_state or VolumeDisplayState())
         self.apply_mask(mask)
+        grid_changed = False
         if not self._initialized:
             # VTK may fall back to a headless window when native OpenGL fails.
             # It cannot present into QVTK's native child; OSMesa can even claim
@@ -445,10 +504,10 @@ class VolumeRenderBackend:
             self.marker.InteractiveOff()
             self._initialized = True
             logger.info("3D graphics capabilities: %s", self.window.ReportCapabilities())
-            if self._update_texture_limit():
-                # Skip the oversized draw. The host will prepare the changed
-                # display grid on the worker and only publish its real frame.
-                return False
+            grid_changed = self._update_texture_limit()
+        if self._check_texture_capacity() or grid_changed:
+            # Skip the oversized draw. The worker prepares the final grid once.
+            return False
         self.apply_state(state)
         if hasattr(self, "mpr_reference"):
             self.mpr_reference.project_marker(self.widget.devicePixelRatioF())
@@ -503,6 +562,7 @@ class VolumeRenderBackend:
         self.window.RemoveRenderer(self.renderer)
         self.widget.Finalize()
         self.volume = self._image = self._pixels = self._sample_distance = None
+        self._full_texture_key = None
         self._applied_display = None
         self._mask_source = self._mask_image = self._mask_pixels = None
         self._source_validity_pixels = None

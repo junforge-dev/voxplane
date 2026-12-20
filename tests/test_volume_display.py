@@ -1,4 +1,5 @@
 from dataclasses import replace
+from threading import get_ident
 from unittest.mock import Mock
 
 import numpy as np
@@ -18,6 +19,7 @@ from voxplane.ui.volume_render_backend import (
     VolumeRenderBackend, create_orientation_marker, create_transfer_functions,
 )
 from test_volume_view import make_tab, volume  # shared synthetic volume fixture
+from test_dicom_tags import qt_app, wait_until
 
 
 @pytest.fixture
@@ -213,6 +215,158 @@ def test_non_ct_cannot_apply_ct_templates_or_invalid_selection(loaded_tab):
     assert view.currentFace == "A"
     view.applyVolumePreset("mr-mip")
     assert view.currentPresetId == "mr-mip"
+
+
+@pytest.fixture
+def mr_view(qt_app):
+    tab = make_tab()
+    view = tab.activeViewport
+    view.viewport_config = replace(view.viewport_config,
+        series_meta=replace(view.viewport_config.series_meta, modality="MR"))
+    yield view
+    tab.dispose()
+
+
+def _receive_mr(view, volume, values):
+    pixels = np.broadcast_to(np.resize(np.array(values, dtype=np.float32), 128), (128, 128, 128))
+    data = replace(volume, modality_pixels=pixels, geometry=replace(
+        volume.geometry, slice_count=128, rows=128, columns=128))
+    view.refresh_volume(view.viewport_config.series_meta)
+    view.handleRenderResult(VolumeLoadResult(response_id=view._request_id,
+        viewport_id=view.viewportId, series_uid=data.series_uid, volume=data))
+    return data
+
+
+def test_mr_windows_leave_ui_thread_and_are_reused_across_presets(mr_view, volume, monkeypatch):
+    from voxplane.core import mr
+    calls = []
+    original = mr.mr_volume_windows
+
+    def counted(pixels):
+        calls.append(get_ident())
+        return original(pixels)
+
+    monkeypatch.setattr(mr, "mr_volume_windows", counted)
+    view = mr_view
+    _receive_mr(view, volume, [np.nan, -6] + [4]*62 + [16]*63 + [110])
+    wait_until(lambda: view.loadState == "ready")
+    assert len(calls) == 1 and calls[0] != get_ident()
+    assert view.display_state == VolumeDisplayState("mr-general", WindowLevel(10, 12))
+    for preset in ("mr-mip", "mr-bright", "mr-general", "mr-mip"):
+        expected = WindowLevel(52, 116) if preset == "mr-mip" else WindowLevel(10, 12)
+        view.applyVolumePreset(preset)
+        assert view.display_state == VolumeDisplayState(preset, expected)
+        view.applyWindowPreset(.5, .125)
+        view.autoWindow()
+        assert view.display_state.window == expected
+    view.reset_all_view_state()
+    assert view.currentPresetId == "mr-general"
+    assert len(calls) == 1
+
+
+@pytest.fixture
+def deferred_mr(monkeypatch):
+    from voxplane.ui.controller.viewport import volume_viewport_controller as controller
+    queued = []
+    pool = Mock()
+    pool.globalInstance.return_value.start.side_effect = queued.append
+    monkeypatch.setattr(controller, "QThreadPool", pool)
+    return queued
+
+
+def test_mr_late_windows_cannot_replace_new_source_or_restored_display(
+        mr_view, volume, deferred_mr, qt_app):
+    view = mr_view
+    _receive_mr(view, volume, [0, 2])
+    assert view.loadState == "loading"
+    view.autoWindow()
+    view.reset_tool_state(ToolType.VOLUME_PRESET)
+    view.reset_all_view_state()
+    assert view.display_state.window is None
+    newer = _receive_mr(view, volume, [-80, 120])
+    restored = VolumeDisplayState("mr-bright", WindowLevel(.125, .25))
+    view._set_display_state(restored)
+    assert len(deferred_mr) == 2
+    deferred_mr[1].run()
+    wait_until(lambda: view.loadState == "ready")
+    deferred_mr[0].run()
+    qt_app.processEvents()
+    assert view.volume is newer and view.display_state == restored
+    view.applyVolumePreset("mr-mip")
+    assert view.display_state.window == WindowLevel(20, 200)
+    _receive_mr(view, volume, [0, 20])
+    view.dispose()
+    deferred_mr[-1].run()
+    qt_app.processEvents()
+    assert view.volume is None and view.loadState != "ready"
+
+
+def test_mr_failed_statistics_can_retry(mr_view, volume, deferred_mr, monkeypatch):
+    from voxplane.core import mr
+    view = mr_view
+    with monkeypatch.context() as patch:
+        patch.setattr(mr, "mr_volume_windows", Mock(side_effect=ValueError("Failed to read pixels")))
+        data = _receive_mr(view, volume, [-2, 8])
+        assert len(deferred_mr) == 1
+        deferred_mr.pop().run()
+        wait_until(lambda: view.loadState == "error")
+        assert view.errorMessage
+    view.retry()
+    view.handleRenderResult(VolumeLoadResult(response_id=view._request_id,
+        viewport_id=view.viewportId, series_uid=data.series_uid, volume=data))
+    deferred_mr.pop().run()
+    wait_until(lambda: view.loadState == "ready")
+    assert not view.errorMessage and view.display_state.window == WindowLevel(3, 10)
+
+
+def test_shared_mr_replacement_does_not_need_a_separate_refresh(mr_view, volume, deferred_mr, qt_app):
+    view = mr_view
+    _receive_mr(view, volume, [0, 2])
+    deferred_mr.pop().run()  # Already queued before replacement.
+    # MPR supplies its next shared volume directly, even during a pending load.
+    view._request_id = "shared-mpr-volume"
+    view.handleRenderResult(VolumeLoadResult(response_id=view._request_id,
+        viewport_id=view.viewportId, series_uid=volume.series_uid, volume=volume))
+    assert view.volume is volume and view.loadState == "ready"
+    qt_app.processEvents()
+    view.applyVolumePreset("mr-mip")
+    assert view.display_state.window == WindowLevel(-.5, 59)
+
+
+@pytest.mark.parametrize("operation", ["reload", "dispose"])
+def test_obsolete_mr_task_never_starts_a_new_scan(operation, mr_view, volume, deferred_mr, monkeypatch):
+    from voxplane.core import mr
+    calculate = Mock()
+    monkeypatch.setattr(mr, "mr_volume_windows", calculate)
+    view = mr_view
+    _receive_mr(view, volume, [0, 2])
+    if operation == "reload":
+        view.refresh_volume(view.viewport_config.series_meta)
+    else:
+        view.dispose()
+    deferred_mr.pop().run()
+    calculate.assert_not_called()
+
+
+def test_mr_reference_reuses_completed_volume_statistics_only_for_matching_pixels(
+        mr_view, volume, deferred_mr, qt_app):
+    view = mr_view
+    source = _receive_mr(view, volume, [-20, 80])
+    deferred_mr.pop().run()
+    wait_until(lambda: view.loadState == "ready")
+    assert source.mr_windows == (WindowLevel(30, 100), WindowLevel(30, 100))
+    assert replace(source, modality_pixels=source.modality_pixels + 10).mr_windows is None
+    tab = make_tab()
+    try:
+        shared = tab.activeViewport
+        shared.viewport_config = replace(shared.viewport_config, series_meta=view.viewport_config.series_meta)
+        shared._request_id = "shared-mpr-volume"
+        shared.handleRenderResult(VolumeLoadResult(response_id=shared._request_id,
+            viewport_id=shared.viewportId, series_uid=source.series_uid, volume=source))
+        assert not deferred_mr and shared.loadState == "ready"
+        assert shared.display_state == VolumeDisplayState("mr-general", WindowLevel(30, 100))
+    finally:
+        tab.dispose()
 
 
 @pytest.mark.parametrize("modality, sample_divisor", [("CT", 4), ("MR", 2)])

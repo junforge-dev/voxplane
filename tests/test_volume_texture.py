@@ -124,6 +124,16 @@ def test_interpolation_never_uses_a_hidden_neighbour():
     assert mask[2].all()
 
 
+def test_preview_aborts_between_planes_without_changing_original():
+    from voxplane.core.render_cancellation import render_cancellation
+    event = Mock()
+    event.is_set.side_effect = [False, True]
+    pixels = np.ones((16, 8, 10), dtype=np.float32)
+    with render_cancellation(event), pytest.raises(InterruptedError):
+        resize_grid(pixels, (8, 8, 8))
+    assert event.is_set.call_count == 2 and np.all(pixels == 1)
+
+
 def test_physical_corners_crop_mask_and_transition_back_to_original(volume):
     b = new_backend()
     original = volume.modality_pixels.copy()
@@ -262,6 +272,154 @@ def test_unknown_cap_does_not_assume_a_smaller_device(volume, monkeypatch):
         assert not b._update_texture_limit()
         assert b.preparation_key(volume) and b._preview_grids == ()
         assert b._pixels is volume.modality_pixels
+    finally:
+        b.dispose()
+
+
+@pytest.mark.parametrize("budget", [1024, 1537, 2047, 2048])
+def test_proxy_texture_selects_the_largest_confirmed_edge_on_long_ct(budget):
+    from voxplane.ui.volume_texture import supported_texture_edge
+
+    probes = []
+    def accepts(shape):
+        probes.append(shape)
+        assert max(shape) <= 2048 and min(shape) >= 2
+        return np.prod(shape) <= budget * 512**2
+
+    assert supported_texture_edge((2048, 512, 512), accepts) == budget
+    assert (budget, 512, 512) in probes
+    assert len(probes) <= (1 if budget == 2048 else 13)
+
+
+def test_proxy_rejection_changes_preparation_once_and_preserves_unrelated_grids(volume, monkeypatch):
+    b = new_backend()
+    try:
+        b.set_volume(volume)
+        b._texture_limit = 2048
+        initial = b.preparation_key(volume)
+        probe = Mock(side_effect=lambda shape: np.prod(shape) <= 48)
+        monkeypatch.setattr(b, "_can_allocate_texture", probe)
+        assert b._check_texture_capacity()
+        assert b.preparation_key(volume) != initial
+        assert b.texture_limit_for(volume) == 4
+        assert b._texture_limit == 2048
+        b.set_volume(volume)
+        assert b._pixels.shape == (3, 4, 4)
+        assert b._preview_grids == (("", (3, 4, 5), (3, 4, 4)),)
+        assert b._pixels[-1, -1, -1] == volume.modality_pixels[-1, -1, -1]
+        probe.reset_mock()
+        assert not b._check_texture_capacity()
+        probe.assert_not_called()
+        smaller = replace(volume, modality_pixels=volume.modality_pixels[:, :3],
+                          geometry=replace(volume.geometry, rows=3))
+        b.set_volume(smaller)
+        assert not b._check_texture_capacity()
+        probe.assert_called_once_with((3, 3, 5))
+        assert b._pixels.shape == (3, 3, 5) and not b._preview_grids
+        b.set_volume(volume)
+        assert not b._check_texture_capacity() and b._pixels.shape == (3, 4, 4)
+    finally:
+        b.dispose()
+
+
+def test_unusable_texture_context_fails_before_rendering_an_empty_preview(volume, monkeypatch):
+    b = new_backend()
+    try:
+        b.set_volume(volume)
+        b._texture_limit = 3
+        probe = Mock(return_value=False)
+        monkeypatch.setattr(b, "_can_allocate_texture", probe)
+        with pytest.raises(RuntimeError):
+            b._check_texture_capacity()
+        assert 1 <= probe.call_count <= 3
+        assert not b._preview_grids
+        probe.return_value = True
+        assert not b._check_texture_capacity()
+    finally:
+        b.dispose()
+
+
+def test_fusion_does_not_reduce_the_other_layer_after_proxy_rejection(volume, monkeypatch):
+    pet = replace(volume, modality_pixels=volume.modality_pixels[:, :2].copy(),
+                  geometry=replace(volume.geometry, rows=2))
+    b = new_backend(Mock(scene=Mock(ct_volume=volume, pet_volume=pet)))
+    try:
+        b.set_volume(volume)
+        b._texture_limit = 2048
+        monkeypatch.setattr(b, "_can_allocate_texture", lambda shape: np.prod(shape) <= 48)
+        assert b._check_texture_capacity()
+        prepare, args = b.preparation_request(volume)
+        ct_layer, pet_layer = prepare(*args)
+        assert ct_layer.pixels.shape == (3, 4, 4) and pet_layer.pixels is pet.modality_pixels
+        b.set_volume(volume, (ct_layer, pet_layer))
+        assert b._preview_grids == (("CT", (3, 4, 5), (3, 4, 4)),)
+        assert not b._check_texture_capacity()
+    finally:
+        b.dispose()
+
+
+@pytest.mark.parametrize("mode", ["ct", "mr-inverted", "pet", "finite"])
+def test_new_device_limit_reuses_full_texture_without_borrowing_the_crop(volume, monkeypatch, mode):
+    import weakref
+    from voxplane.model.dicom_types import MrParameters
+    from voxplane.ui import volume_render_backend as backend
+
+    # All three axes shrink, including an interpolated invalid neighbour.
+    data = np.arange(8*6*7, dtype=np.float32).reshape(8, 6, 7)[:, ::-1]
+    if mode != "finite":
+        data[1, 1, 1] = np.nan
+        data[-1, -1, -1] = np.nan
+    data.flags.writeable = False
+    meta = volume.representative_instance_meta
+    if mode == "mr-inverted":
+        meta = replace(meta, mr_parameters=MrParameters(), photometric_interpretation="MONOCHROME1")
+    source = replace(volume, modality_pixels=data, representative_instance_meta=meta,
+        geometry=replace(volume.geometry, slice_count=8, rows=6, columns=7))
+    b = new_backend()
+    b.padding = "pet" if mode == "pet" else "ct"
+    try:
+        expected = backend._prepare_texture(source, b.padding, 5)
+        b.set_volume(source)
+        old = weakref.ref(b._pixels)
+        b.apply_mask(np.zeros_like(data, dtype=bool))
+        assert not b._mask_pixels.any()
+        monkeypatch.setattr(b, "_read_texture_limit", lambda: 5)
+        assert b._update_texture_limit()
+        with monkeypatch.context() as patch:
+            patch.setattr(backend, "_prepare_texture", lambda *_: pytest.fail("recreated full texture"))
+            b.set_volume(source)
+        assert old() is None
+        np.testing.assert_array_equal(b._pixels, expected.pixels)
+        np.testing.assert_array_equal(b._mask_pixels, expected.mask_pixels)
+        b.apply_mask(np.zeros_like(data, dtype=bool))
+        assert not b._mask_pixels.any()
+        b.apply_mask(None)
+        np.testing.assert_array_equal(b._mask_pixels, expected.mask_pixels)
+        # A further reduction starts from the source, never from a preview.
+        b._texture_limit = 4
+        b.set_volume(source)
+        reference = backend._prepare_texture(source, b.padding, 4)
+        np.testing.assert_array_equal(b._pixels, reference.pixels)
+        np.testing.assert_array_equal(b._mask_pixels, reference.mask_pixels)
+    finally:
+        b.dispose()
+
+
+def test_new_device_limit_rejects_replaced_source_even_with_same_uid(volume):
+    b = new_backend()
+    try:
+        b.set_volume(volume)
+        b._texture_limit = 3
+        data = np.full_like(volume.modality_pixels, 321)
+        b.set_volume(replace(volume, modality_pixels=data))
+        assert np.all(b._pixels == 321)
+        b._texture_limit = None
+        b.set_volume(volume)
+        b._texture_limit = 3
+        data[1, 0, 0] = np.inf
+        volume.modality_pixels = data
+        with pytest.raises(ValueError):
+            b.set_volume(volume)
     finally:
         b.dispose()
 
@@ -539,3 +697,44 @@ def test_ct_window_drag_reuses_only_the_unmodified_source_range(volume, monkeypa
     load(source)
     deliver(source.modality_pixels[::2])
     assert drag() == pytest.approx(246.)
+
+
+@pytest.mark.parametrize("limit", [None, 3])
+@pytest.mark.parametrize("kind", ["padded", "native", "double", "fusion"])
+def test_ct_worker_preserves_exact_drag_span_even_if_preview_skips_the_peak(
+        volume, monkeypatch, limit, kind):
+    from test_volume_view import make_tab
+    from voxplane.ui.volume_render_backend import _prepare_texture
+    from voxplane.ui.pet_volume_render_backend import _prepare_fusion_textures
+
+    pixels = np.full_like(volume.modality_pixels, -75, dtype="f8" if kind == "double" else "f4")
+    pixels[0, 0, 1] = 925.000001 if kind == "double" else 925
+    if kind != "native":
+        pixels[-1, -1, -1] = np.nan
+    span = float(np.nanmax(pixels)) - float(np.nanmin(pixels))
+    source = replace(volume, modality_pixels=pixels)
+    if kind == "fusion":
+        prepared = _prepare_fusion_textures(source, volume, limit)
+    else:
+        prepared = _prepare_texture(source, "ct", limit)
+    tab = make_tab()
+    try:
+        view = tab.activeViewport
+        view.volume = replace(source, modality_pixels=pixels.copy())
+        view.cache_window_range(prepared)
+        assert view._window_scalar_range is None
+        view.volume = source
+        view._set_display_state(view._default_display())
+        view._set_status("ready")
+        view.cache_window_range(prepared)
+        assert view._window_scalar_range == span
+        monkeypatch.setattr(np, "nanmax", lambda *_: pytest.fail("source scan on the GUI thread"))
+        monkeypatch.setattr(np, "nanmin", lambda *_: pytest.fail("source scan on the GUI thread"))
+        tab.toolController.activateTool("window")
+        initial = view.display_state.window
+        view.begin_drag((320, 240), (640, 480))
+        view.update_drag((320, 336))
+        view.end_drag()
+        assert initial.center - view.display_state.window.center == pytest.approx(span / 10)
+    finally:
+        tab.dispose()

@@ -304,6 +304,13 @@ class VolumeViewportHost(QWidget):
         if waiting:
             self._feedback_timer.start()
 
+    def _cancel_preparation(self):
+        self._prepare_token += 1
+        if self._prepare_task is not None:
+            self._prepare_task.cancel()
+            self._prepare_task = None
+        self._preparing_key = None
+
     def sync_status(self):
         if self._disposed:
             return
@@ -311,6 +318,8 @@ class VolumeViewportHost(QWidget):
         if self.controller.loadState == "ready":
             key = self.backend.preparation_key(self.controller.volume)
             if key == self._prepared_key:
+                if self._prepare_task is not None:
+                    self._cancel_preparation()
                 self._set_wait_feedback(False)
                 self.stack.setCurrentWidget(self.vtk_widget)
                 self.request_render()
@@ -328,7 +337,7 @@ class VolumeViewportHost(QWidget):
             self.close_button.setVisible(False)
             if not self._active or key == self._preparing_key:
                 return
-            self._prepare_token += 1
+            self._cancel_preparation()
             self._preparing_key = key
             function, args = self.backend.preparation_request(self.controller.volume)
             task = VolumeEditTask(self._prepare_token, "prepare", function, *args)
@@ -336,9 +345,7 @@ class VolumeViewportHost(QWidget):
             self._prepare_task = task
             QThreadPool.globalInstance().start(task)
         else:
-            self._prepare_token += 1
-            self._preparing_key = None
-            self._prepare_task = None
+            self._cancel_preparation()
             self.stack.setCurrentWidget(self.status_page)
             failed = self.controller.loadState == "error"
             self._set_wait_feedback(not failed)
@@ -481,8 +488,7 @@ class VolumeViewportHost(QWidget):
             return
         self._disposed = True
         self._set_wait_feedback(False)
-        self._prepare_token += 1
-        self._prepare_task = None
+        self._cancel_preparation()
         self._exposed_windows.clear()
         self._timer.stop()
         self._settle.stop()

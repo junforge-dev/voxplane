@@ -1,4 +1,7 @@
-"""CPU mask computation; neither QWidget nor OpenGL objects enter the worker."""
+"""CPU volume operations; neither QWidget nor OpenGL objects enter the worker."""
+from threading import Event
+
+from voxplane.core.render_cancellation import check_render_cancelled, render_cancellation
 from voxplane.i18n.messages import error_message
 from PySide6.QtCore import QObject, QRunnable, Signal
 
@@ -13,11 +16,19 @@ class VolumeEditTask(QRunnable):
         self.token, self.kind = token, kind
         self.function, self.args = function, args
         self.signals = EditSignals()
+        self._cancelled = Event()
+
+    def cancel(self):
+        self._cancelled.set()
 
     def run(self):
         try:
-            result = self.function(*self.args)
+            with render_cancellation(self._cancelled):
+                check_render_cancelled()
+                result = self.function(*self.args)
         except Exception as error:
-            self.signals.finished.emit(self.token, self.kind, None, error_message(error))
+            if not self._cancelled.is_set():
+                self.signals.finished.emit(self.token, self.kind, None, error_message(error))
         else:
-            self.signals.finished.emit(self.token, self.kind, result, "")
+            if not self._cancelled.is_set():
+                self.signals.finished.emit(self.token, self.kind, result, "")

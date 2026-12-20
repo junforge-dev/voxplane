@@ -72,7 +72,7 @@ jobs:
           ..\..\.venv\Scripts\python.exe -I -m pytest -q --tb=short
           tests/test_spatial_capture.py tests/test_cine_timing.py tests/test_ordinary_multiframe.py
           tests/test_image_facts.py tests/test_projection_display.py tests/test_ct_domains.py
-          tests/test_large_display_frames.py tests/test_pet_timing.py tests/test_local_import.py
+          tests/test_large_display_frames.py tests/test_pet_timing.py tests/test_pet_rwvm_decode.py tests/test_local_import.py
           tests/test_volume_render_data.py tests/test_segmentation_source.py tests/test_source_integrity.py
           tests/test_windows_file_revision.py --junitxml=../kernel-tests.xml
       - name: Run isolated import, image, recovery and CT/MR/PET controls
@@ -165,13 +165,14 @@ jobs:
         run: >-
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/spatial.jsonl
           --cases sc-rgb --repeats 6
-      - name: Diagnose RGB reads apart from the uninstrumented measurements
+      - name: Diagnose RGB reads and cine playback apart from the uninstrumented measurements
         if: matrix.task == 'performance'
         env:
           VOXPLANE_BENCHMARK_PHASES: '1'
         run: |
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-spatial.jsonl --cases sc-rgb --repeats 6
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-es.jsonl --cases es --reference build/reference --repeats 6
+          .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-cine.jsonl --cases us xa --repeats 3
       - name: Prepare Mesa for the calibrated CT study
         if: matrix.task == 'performance'
         run: ./scripts/prepare_windows_test_graphics.ps1
@@ -199,3 +200,4 @@ jobs:
             build/spatial.jsonl
             build/trace-spatial.jsonl
             build/trace-es.jsonl
+            build/trace-cine.jsonl

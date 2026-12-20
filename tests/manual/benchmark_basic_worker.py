@@ -135,6 +135,8 @@ def observe(kind, count, reference, controller, window, guard, frame, swaps, dro
         def published():
             commits.append((view.sliceIndex, perf_counter()))
         view.imageSourceChanged.connect(published)
+        if snapshot:
+            snapshot()
         tab.setPlaying(True)
         assert tab.playing
         wait(lambda: not tab.playing, 120)
@@ -142,6 +144,8 @@ def observe(kind, count, reference, controller, window, guard, frame, swaps, dro
         assert [idx for idx, _ in commits] == list(range(start + 1, count))
         data["display_fps"] = round(display_fps(commits, swaps), 3)
         data["intervals"] = len(commits) - 1
+        if snapshot:
+            data["cine_work"] = snapshot()
         data["last_rgb"] = check_image(window, view, kind, count - 1)
     return data
 
@@ -160,9 +164,9 @@ if __name__ == "__main__":
             data.update(outcome="shown", route=kind, first_ms=data["steps"][0]["from_drop_ms"])
         else:
             trace = nullcontext()
-            if kind in ("es", "sc-rgb") and os.environ.get("VOXPLANE_BENCHMARK_PHASES") == "1":
+            if kind in ("es", "sc-rgb", "us", "xa") and os.environ.get("VOXPLANE_BENCHMARK_PHASES") == "1":
                 from benchmark_image_phases import profile_sources
-                trace = profile_sources()
+                trace = profile_sources(display=kind in ("us", "xa") and not reference)
             with trace as snapshot:
                 data = run(Path(profile), Path(source), count, kind, None,
                            measure=partial(observe, kind, count, bool(reference), snapshot=snapshot))

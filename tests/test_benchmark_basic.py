@@ -116,6 +116,26 @@ def test_profile_separates_source_checks_and_color_reads_and_restores_hooks(benc
                          pixel_codecs.decode_pixels, dicom_loader.DicomLoader.read_frame)
 
 
+def test_profile_separates_cine_display_work_and_restores_static_methods(bench, tmp_path):
+    from benchmark_image_phases import profile_sources
+    from isotome_core.dicom_loader import DicomLoader
+    from voxplane.ui.workers import dicom_render_worker as worker
+
+    source, _, _ = bench.create_input(tmp_path, "xa", small=True)
+    originals = (DicomLoader.apply_window, DicomLoader.rescale_pixels, worker.pixel_fingerprint)
+    loader = DicomLoader()
+    with profile_sources(display=True) as snapshot:
+        header, values = loader.read_frame(source, 1)
+        loaded = loader.load_dataset(header, None, False, modality_pixels=values)
+        fingerprint = worker.pixel_fingerprint(loaded.modality_pixel)
+        work = snapshot()
+        for label in ("load", "decode", "rescale", "presentation", "window", "fingerprint"):
+            assert work[label]["calls"] == 1 and work[label]["ms"] >= 0
+        assert fingerprint not in str(work) and str(source) not in str(work)
+        assert snapshot() == {}
+    assert originals == (loader.apply_window, loader.rescale_pixels, worker.pixel_fingerprint)
+
+
 def test_profile_reports_digest_fallback_without_recording_the_digest(bench, tmp_path, monkeypatch):
     from benchmark_image_phases import profile_sources
     from isotome_core import source_identity

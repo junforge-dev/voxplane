@@ -219,6 +219,23 @@ def _pending_gaps(document):
     return frozenset(known), frozenset(observations)
 
 
+def _rescan_pending(pending, observations, latest):
+    """Carry new damage in an already tracked group through another save.
+
+    A relocation folder may contain unrelated studies. A missing Study UID
+    on either side can only be matched by the original Series UID.
+    """
+    if not pending or not latest or not latest.unreadable_sources:
+        return pending, observations
+    groups = {entry[:2] for entry in pending}
+    unknown = {uid for study, uid in groups if not study}
+    groups.update(("", entry[1]) for entry in pending)
+    matched = frozenset(entry for entry in latest.unreadable_sources
+                        if entry[:2] in groups or entry[1] in unknown)
+    stamps = frozenset(entry for entry in latest.unreadable_evidence if entry[:4] in matched)
+    return pending | matched, observations | stamps
+
+
 def _validate_phase_manifest(record):
     if "phases" not in record:
         return
@@ -717,5 +734,6 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         series[index] = replace(record, instances=stack, phases=phases if phases is not None else record.phases)
     digests.verify_unchanged()
     file_count = len({path for path, _ in verified_frames})
+    pending, observations = _rescan_pending(pending, observations, latest)
     return DicomFolderScanSnapshot(Path(path).parent, len(files), file_count, 0, series,
         unreadable_sources=pending, unreadable_evidence=observations), missing

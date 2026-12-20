@@ -46,6 +46,91 @@ def _document(manifest):
     return dict(format=FORMAT, version=VERSION, series=[manifest], tabs=[])
 
 
+@pytest.mark.parametrize("mode", ["archive", "relocation", "lost-study", "new-study", "retry", "unrelated"])
+def test_pending_rescan_keeps_distinct_same_uid_failures_without_a_sidebar_row(tmp_path, mode):
+    from pydicom import dcmread
+    from isotome_core.series_import import SeriesImportIndex
+
+    def broken(path, *, drop_study=False, study="2.25.25", series="2.25.30"):
+        ds = dcmread(path)
+        ds.StudyInstanceUID, ds.SeriesInstanceUID = study, series
+        ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = "2.25.506"
+        ds.save_as(path, enforce_file_format=True)
+        raw = path.read_bytes()
+        tag = b"\x20\x00\x0d\x00UI" if drop_study else b"\x28\x00\x10\x00US"
+        damaged = raw.replace(tag, tag[:4] + b"XX")
+        assert raw != damaged
+        path.write_bytes(damaged)
+        return raw
+
+    first = _source(tmp_path, 3, "CT")
+    original = broken(first, drop_study=mode == "lost-study")
+    sibling = _source(tmp_path, 7, "CT")
+    ds = dcmread(sibling)
+    ds.SeriesInstanceUID = "2.25.52"
+    ds.save_as(sibling, enforce_file_format=True)
+    archive = tmp_path / "study.zip"
+    with ZipFile(archive, "w") as out:
+        out.write(sibling, sibling.name)
+        out.write(first, first.name)
+
+    def save(index, store):
+        manifest = source_manifest(index["2.25.52"], store, doc)
+        manifest_doc = dict(_document(manifest), pendingSources=list(map(list, index.pending_sources)),
+                            pendingEvidence=list(map(list, index.pending_evidence)))
+        doc.write_bytes(dumps(validate_document(manifest_doc)))
+
+    doc = tmp_path / "pending.voxworkspace"
+    store, index = LocalImportStore(), SeriesImportIndex()
+    try:
+        index.accept(_scan(store.prepare([archive]), tmp_path))
+        assert len(index.pending_evidence) == 1
+        save(index, store)
+    finally:
+        store.cleanup()
+
+    # The one saved, readable series is unchanged. Only the previously
+    # unrepresented series has a new damaged file under the same SOP pair.
+    folder = tmp_path / "relink"
+    folder.mkdir()
+    second = _source(folder, 4, "CT")
+    broken(second, drop_study=mode == "new-study", study="2.25.26" if mode == "unrelated" else "2.25.25")
+    if mode == "retry":
+        second.write_bytes(first.read_bytes())
+    unrelated = _source(folder, 8, "CT")
+    broken(unrelated, series="2.25.700")
+    with ZipFile(archive, "w") as out:
+        out.write(sibling, sibling.name)
+        if mode == "archive":
+            out.write(second, second.name)
+    collision = mode not in ("unrelated", "retry")
+    for attempt in range(2):
+        store, index = LocalImportStore(), SeriesImportIndex()
+        try:
+            extra = [folder] if not attempt and mode != "archive" else []
+            loaded, missing = load_referenced_series(read_document(doc), doc, store, extra_paths=extra)
+            assert not missing
+            index.accept(loaded)
+            assert set(index) == {"2.25.52"} and not index["2.25.52"].unreadable_instances
+            assert {entry[1] for entry in index.pending_sources} == {"2.25.30"}
+            assert len(index.pending_evidence) == (2 if collision else 1)
+            save(index, store)
+        finally:
+            store.cleanup()
+
+    first.write_bytes(original)
+    readable = [_source(tmp_path, z, "CT") for z in range(3)] + [first]
+    index.accept(merge_import_snapshot(_scan(readable, tmp_path), index))
+    current = index["2.25.30"]
+    if collision:
+        assert ("", "") in current.unreadable_instances
+        with pytest.raises(VolumeBuildError):
+            VolumeManager.plan_reconstruction(current)
+    else:
+        assert not current.unreadable_instances
+        VolumeManager.plan_reconstruction(current)
+
+
 @pytest.mark.parametrize("source,evidence", [
     (None, []), ([["1", "2"]], []), ([["", "", "", ""]], []),
     ([["", "2", "3", ""]], []), ([["x", "2", "", ""]], []),

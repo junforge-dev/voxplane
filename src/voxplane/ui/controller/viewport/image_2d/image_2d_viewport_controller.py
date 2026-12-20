@@ -1240,6 +1240,7 @@ class Image2DViewportController(PaletteViewportController):
         base = "image://dicom/"+self.viewportId
         return dict(source=f"{base}:scalar/{self._scalar_data_revision}",
                     cpu=f"{base}:scalar-cpu/{self._scalar_revision}",
+                    cpuOnly=frame.encoded is None,
                     lut=f"{base}:lut/{frame.color_map}", minimum=frame.minimum, span=frame.span,
                     center=frame.window.center, width=frame.window.width,
                     voiFunction=frame.voi_lut_function,
@@ -1253,6 +1254,7 @@ class Image2DViewportController(PaletteViewportController):
         if not self._scalar_display_enabled:
             return
         from voxplane.core.scalar_display import ScalarDisplayFrame, pack_scalar
+        from voxplane.ui.scalar_frame import SoftwareScalarFrame, software_scene_graph
         frame, pixels = self._frame_meta, self._modality_pixel
         if frame is not None and frame.window_pixels is not None:
             pixels = frame.window_pixels
@@ -1276,17 +1278,22 @@ class Image2DViewportController(PaletteViewportController):
             window = WindowLevel((intent.lower+intent.upper)/2,intent.upper-intent.lower)
             inverted = False
             voi_function = "LINEAR_EXACT"
-        signature = (id(pixels),window,inverted,self.activeColorMap,voi_function)
+        software = software_scene_graph()
+        signature = (id(pixels),window,inverted,self.activeColorMap,voi_function,software)
         if signature == self._scalar_signature:
             return
         old = self._scalar_frame
-        if old is not None and old.pixels is pixels:
-            encoded, lower, span = old.encoded,old.minimum,old.span
+        if software:
+            scalar = SoftwareScalarFrame(pixels, window, inverted, self.activeColorMap,
+                                         voi_lut_function=voi_function)
         else:
-            encoded, lower, span = pack_scalar(pixels)
-            self._scalar_data_revision += 1
-        scalar = ScalarDisplayFrame(pixels,window,inverted,self.activeColorMap,encoded,lower,span,
-                                    voi_lut_function=voi_function)
+            if old is not None and old.pixels is pixels and old.encoded is not None:
+                encoded, lower, span = old.encoded, old.minimum, old.span
+            else:
+                encoded, lower, span = pack_scalar(pixels)
+                self._scalar_data_revision += 1
+            scalar = ScalarDisplayFrame(pixels, window, inverted, self.activeColorMap, encoded, lower, span,
+                                        voi_lut_function=voi_function)
         self._scalar_frame, self._scalar_signature = scalar,signature
         self._scalar_revision += 1
         self.scalarDisplayUpdateRequested.emit(self.viewportId,scalar)

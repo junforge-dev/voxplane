@@ -61,6 +61,7 @@ class DicomImageProvider(QQuickImageProvider):
     def set_scalar(self, viewport_id, frame):
         from voxplane.core.scalar_display import pack_scalar
         from voxplane.core.color_maps import apply_color_map
+        from voxplane.ui.scalar_frame import SoftwareScalarFrame
         if frame is None:
             self._scalar_frames.pop(viewport_id, None)
             self.remove_image(viewport_id+":scalar")
@@ -68,6 +69,13 @@ class DicomImageProvider(QQuickImageProvider):
             return
         previous = self._scalar_frames.get(viewport_id)
         self._scalar_frames[viewport_id] = frame
+        if isinstance(frame, SoftwareScalarFrame):
+            if previous is not None and not isinstance(previous, SoftwareScalarFrame):
+                self.remove_image(viewport_id+":scalar")
+                self.remove_image(viewport_id+":lut")
+            return
+        if isinstance(previous, SoftwareScalarFrame):
+            previous = None
         if previous is None or previous.pixels is not frame.pixels:
             encoded = frame.encoded if frame.encoded is not None else pack_scalar(frame.pixels)[0]
             self.set_array(viewport_id+":scalar", encoded)

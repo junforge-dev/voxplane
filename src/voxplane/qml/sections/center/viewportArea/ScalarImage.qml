@@ -13,7 +13,7 @@ Item {
     // 24-bit texture packing can move a value exactly on a binary threshold
     // across it. Use the original scalar samples for this discontinuous VOI.
     readonly property bool binaryWindow: scalar.voiFunction === "LINEAR" && scalar.width <= 1
-    readonly property bool useShader: available && gpu && !binaryWindow && effect.status !== ShaderEffect.Error
+    readonly property bool useShader: available && gpu && !scalar.cpuOnly && !binaryWindow && effect.status !== ShaderEffect.Error
     Image {
         id: texture
         source: root.useShader ? root.scalar.source : ""

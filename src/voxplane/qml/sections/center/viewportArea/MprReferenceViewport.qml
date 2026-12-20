@@ -47,6 +47,13 @@ Rectangle {
             font.pixelSize: 12
         }
         Components.AppButton {
+            objectName: "retryMprReference"
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: root.controller?.canRetryReference === true
+            text: qsTrId("text.0009")
+            onClicked: root.volume.retry()
+        }
+        Components.AppButton {
             anchors.horizontalCenter: parent.horizontalCenter
             visible: root.volume?.loadState === "error"
             text: qsTrId("text.0897")

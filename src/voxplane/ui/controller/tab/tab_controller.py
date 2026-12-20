@@ -1137,6 +1137,8 @@ class TabController(QObject):
             # Phase changes re-render the last complete volume. Ordinary
             # failures have no such rollback and must retire the old plane.
             viewport.handleRenderFailure(failure)
+            if self._mpr_layout is not None and not self._active_mpr_requests:
+                self._mpr_layout.fail_missing_volume(viewport.errorMessage)
         self._continue_after_mpr_activity()
 
 

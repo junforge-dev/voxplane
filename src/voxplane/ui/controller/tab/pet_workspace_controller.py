@@ -58,7 +58,7 @@ class PetWorkspaceController(TabController):
         self._last_result = None
         self._requested = None
         self._committed_request = None
-        self._output_ready = False
+        self._output_state = "idle"
         self._warning = ""
         self._error = ""
         self._syncing = False
@@ -222,7 +222,16 @@ class PetWorkspaceController(TabController):
     @Property(bool, notify=outputReadinessChanged)
     def outputReady(self):
         """All linked panes show the final result for the current request."""
-        return self._output_ready and not self._closed
+        return self._output_state == "ready" and not self._closed
+
+    @Property(bool, notify=outputReadinessChanged)
+    def reconstructionPending(self):
+        return self._output_state == "pending" and not self._closed
+
+    @Slot()
+    def retryReconstruction(self):
+        if self._output_state == "error":
+            self.request_render()
 
     @property
     def registration_pending(self):
@@ -235,13 +244,15 @@ class PetWorkspaceController(TabController):
         return (not np.array_equal(self.matrix.ravel(), request.transform)
                 or not np.array_equal(self.pivot, self._committed_pivot))
 
-    def _set_output_ready(self, value):
-        if self._output_ready == value:
+    def _set_output_state(self, state, *, grid_changed=False):
+        if self._output_state == state and not grid_changed:
             return
-        self._output_ready = value
+        self._output_state = state
         for view in self._viewport_dict.values():
-            view.textAnnotationController.set_placement_enabled(value)
-            view.cursorController.set_pending(not value)
+            if not self.outputReady and view.measurementController.has_active_transaction:
+                view.cancelMeasurement()
+            view.textAnnotationController.set_placement_enabled(self.outputReady)
+            view.cursorController.set_pending(not self.outputReady)
         self.outputReadinessChanged.emit()
 
     @_TextProperty(str, notify=_i18n_warning, notify_name='_i18n_warning', source_notify='settingsChanged')
@@ -310,10 +321,12 @@ class PetWorkspaceController(TabController):
             # longer be used for output, even if the new render fails.
             self._committed_request = None
             self._last_result = None
+            if self._mpr_layout is not None:
+                self._mpr_layout.invalidate_grid(meta)
             if not self.isFusion or self.ct_series.series_instance_uid == change.uid:
                 self._initial_mpr_state = reconstruction.initial_state()
                 self._target_mpr_state = reconstruction.expanded_state(self._target_mpr_state)
-            self._set_output_ready(False)
+            self._set_output_state("pending", grid_changed=True)
             self.settingsChanged.emit()
             self.request_render()
 
@@ -355,7 +368,7 @@ class PetWorkspaceController(TabController):
             interaction_final=locator_final or finish_preview)
         if locator:
             self._requested = replace(self._requested, interaction_id=self._locator_interaction_id)
-        self._set_output_ready(False)
+        self._set_output_state("pending")
         self.renderRequested.emit(self._requested)
 
     def _slice_playback_busy(self, viewport):
@@ -397,7 +410,7 @@ class PetWorkspaceController(TabController):
         finally:
             self._applying = False
         if not intermediate and self._latest == request.request_id:
-            self._set_output_ready(True)
+            self._set_output_state("ready")
 
     def handleRenderFailure(self, failure):
         if failure.request_id != self._latest or self._closed:
@@ -440,12 +453,17 @@ class PetWorkspaceController(TabController):
                 v.handleRenderResult(frame)
         self._error = error_message(failure.error)
         if self._last_result is None:
+            if self._mpr_layout is not None:
+                self._mpr_layout.fail_missing_volume(self._error)
             for v in self._viewport_dict.values():
+                v.discard_failed_frame()
+                self.imageRemovalRequested.emit(v.viewportId)
                 v._set_load_state("error", self._error)
+            self._set_output_state("error")
         else:
             for v in self._viewport_dict.values():
                 v._set_load_state("ready", self._error)
-            self._set_output_ready(True)
+            self._set_output_state("ready")
         self.settingsChanged.emit()
 
     def _sync_locator_positions(self):
@@ -474,7 +492,7 @@ class PetWorkspaceController(TabController):
         self._locator_submitted_at = 0.
         # A result from before the press cannot replace the new target.
         self._latest = None
-        self._set_output_ready(False)
+        self._set_output_state("pending")
 
     @Slot()
     def _submit_locator(self):

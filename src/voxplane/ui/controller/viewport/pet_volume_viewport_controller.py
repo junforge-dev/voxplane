@@ -38,6 +38,11 @@ class PetVolumeViewportController(PaletteVolumeController):
     @Property(bool, constant=True)
     def isFusionVolume(self): return True
 
+    @Property(bool, notify=sceneChanged)
+    def canRetryFusion(self):
+        return (self.source_workspace is not None and self.scene is None
+                and self.loadState == "error" and not self.source_workspace.reconstructionPending)
+
     @Property(str, notify=sceneChanged)
     def volumeMode(self): return self._mode
 
@@ -103,7 +108,7 @@ class PetVolumeViewportController(PaletteVolumeController):
 
     @Slot(str)
     def setCtPreset(self, value):
-        if not self._disposed and value in ("bone", "general", "lung"):
+        if not self._disposed and self.scene is not None and value in ("bone", "general", "lung"):
             self._ct_preset = value
             self._set_display_state(replace(self.display_state,
                 window=VOLUME_PRESET_BY_ID[value].default_window or self.scene.ct_window))
@@ -121,14 +126,32 @@ class PetVolumeViewportController(PaletteVolumeController):
         self.source_workspace = source
         self._source_open = True
         source.snapshotCommitted.connect(self.accept_snapshot)
+        source.outputReadinessChanged.connect(self._sync_source)
         source.sourceClosed.connect(self._detach_source)
         self.accept_snapshot(source._last_result)
+
+    @Slot()
+    def _sync_source(self):
+        source = self.source_workspace
+        if self._disposed or source is None or source.ready:
+            return
+        # A window adjustment or registration preview can use the last
+        # committed scene. Once either grid changes, that scene is obsolete.
+        self.scene = self.volume = self._window_scalar_range = None
+        if source.reconstructionPending:
+            self._set_status("loading")
+        else:
+            self._set_status("error", source.warning)
+        self.sceneChanged.emit()
 
     @Slot()
     def _detach_source(self):
         if self.source_workspace is not None:
             self.source_workspace.snapshotCommitted.disconnect(self.accept_snapshot)
+            self.source_workspace.outputReadinessChanged.disconnect(self._sync_source)
             self.source_workspace.sourceClosed.disconnect(self._detach_source)
+            if self.scene is None and not self._disposed:
+                self._set_status("error", _msg("pet.volumeSourceClosed"))
         self.source_workspace = None
         self._source_open = False
         self.sceneChanged.emit()
@@ -137,7 +160,7 @@ class PetVolumeViewportController(PaletteVolumeController):
     def accept_snapshot(self, result):
         if self._disposed or result is None or result.ct_volume is None:
             return
-        initial = self.scene is None
+        initial = self.loadState == "idle"
         self.scene = result
         if self.volume is not result.ct_volume:
             self._window_scalar_range = None
@@ -159,9 +182,15 @@ class PetVolumeViewportController(PaletteVolumeController):
 
     def request_render(self):
         # Both volumes have already been decoded by the linked workspace.
-        if self.scene is not None and not self._disposed:
+        if self._disposed:
+            return
+        if self.scene is not None:
             self._set_status("ready")
             self._scene_changed()
+        elif self.source_workspace is not None:
+            self.source_workspace.retryReconstruction()
+        else:
+            self._set_status("error", _msg("pet.volumeSourceClosed"))
 
     def _reset_ct_window(self):
         if self.scene:

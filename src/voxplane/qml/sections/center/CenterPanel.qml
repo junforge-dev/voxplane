@@ -263,6 +263,9 @@ Rectangle {
                 activityKey: centerPanel.workspaceController.activeTabId
                 alternateClip: workspaceLoader.status === Loader.Ready ? (centerPanel.opening?.alternateClip ?? 0) : 0
                 onAlternateRequested: centerPanel.opening?.openAlternateClip()
+                allowRetry: workspaceLoader.status === Loader.Ready
+                    && centerPanel.workspaceController.activeViewport?.canRetryFusion === true
+                onRetryRequested: centerPanel.workspaceController.retryActiveTab()
                 allowClose: !(centerPanel.documentController?.restoring ?? false)
                 visible: centerPanel.hasTabs && (workspaceLoader.status !== Loader.Ready
                     || centerPanel.opening?.status === "loading" || centerPanel.opening?.status === "error")

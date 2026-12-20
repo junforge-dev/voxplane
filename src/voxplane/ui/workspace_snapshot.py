@@ -246,6 +246,8 @@ def tab_snapshot(tab):
                 state["preferVoiLut"] = view.prefer_voi_lut
         if hasattr(view, "state"):
             state.update(volume=view.state, display=view.display_state)
+        if getattr(view, "isFusionVolume", False) and view.scene is None:
+            raise ValueError(_msg("pet.volumeNotReady"))
         if getattr(view, "scene", None) is not None:
             scene = view.scene
             request = scene.request

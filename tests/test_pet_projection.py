@@ -239,6 +239,78 @@ def test_failed_grid_refresh_cannot_save_previous_registration(delayed_fusion, t
         np.testing.assert_allclose(views["ct"]._plane_geometry.image_origin_patient[2], 6.)
 
 
+@pytest.mark.parametrize("modality", ["CT", "PT"])
+@pytest.mark.parametrize("retry_at", ["volume", "source", "close"])
+def test_fusion_volume_cannot_reuse_a_superseded_grid(delayed_fusion, tmp_path, modality, retry_at):
+    from voxplane.ui.workspace_snapshot import tab_snapshot
+
+    ws, source, _, export, requests, deliver = delayed_fusion
+    source.openVolumeView()
+    volume_tab, view = ws.activeTab, ws.activeViewport
+    view.setPetOpacity(.45)
+    assert view.scene is source._last_result and view.loadState == "ready"
+    old = source.ct_series if modality == "CT" else source.pet_series
+    new = _extend_series(old, tmp_path)
+    # Invalidate the grid even if a palette change has already made the
+    # linked source busy. Same-grid display requests may keep the old 3D.
+    source.setOpacity(.6)
+    pending = requests[-1]
+    assert not source.outputReady and view.scene is source._last_result
+    apply = ws.prepare_series_refresh([(old, new)])
+    ws._series_catalog.update(DicomFolderScanSnapshot(tmp_path, 4, 4, 0, [new]))
+    apply()
+    assert view.loadState == ws.activeLoadState.status == "loading"
+    assert view.scene is None and view.volume is None
+    with pytest.raises(ValueError):
+        tab_snapshot(volume_tab)
+    failed = requests[-1]
+    ws.handleRenderFailure(RenderFailure(request_id=failed.request_id, viewport_id=failed.viewport_id,
+                                         error=OSError("private-source")))
+    assert view.loadState == ws.activeLoadState.status == "error"
+    assert view.canRetryFusion and not export.canExportPng and "private-source" not in view.errorMessage
+    with pytest.raises(ValueError):
+        tab_snapshot(volume_tab)
+    if retry_at == "close":
+        ws._close_tab(source.tab_config.tab_id)
+        assert view.scene is None and not view.canRetryFusion
+        assert ws.activeLoadState.status == "error" and ws.closeTab(ws.activeTabId)
+        return
+    before = len(requests)
+    if retry_at == "volume":
+        ws.retryActiveTab()
+    else:
+        source.retryReconstruction()
+    assert len(requests) == before + 1 and ws.activeLoadState.status == "loading"
+    ws.handleRenderFailure(RenderFailure(request_id=pending.request_id, viewport_id=pending.viewport_id,
+                                         error=OSError("stale")))
+    assert view.loadState == "loading" and view.scene is None
+    deliver()
+    assert source.outputReady and view.scene is source._last_result
+    assert view.loadState == ws.activeLoadState.status == "ready"
+    assert not view.canRetryFusion and view.petOpacity == .45
+    current = view.scene.ct_volume if modality == "CT" else view.scene.pet_volume
+    assert current.geometry.slice_count == 4
+    assert "fusionSource" in tab_snapshot(volume_tab)
+
+
+def test_plane_change_cancels_only_the_incomplete_fusion_measurement(delayed_fusion):
+    _, tab, views, _, _, deliver = delayed_fusion
+    view = views["fusion"]
+    tab.toolController.selectInteraction("measure:length")
+    measure = view.measurementController
+    for x, y in ((0, 0), (3, 2), (1, 2)):
+        assert view.placeFixedPoint(True, x, y, .01, .01, x, y)
+    assert measure.has_active_transaction and len(measure.measurementItems) == 1
+    original = measure.measurementItems[0]["measurementId"]
+    tab.setPlane("coronal")
+    assert not measure.has_active_transaction and not tab.outputReady
+    deliver()
+    assert not measure.measurementItems
+    tab.setPlane("axial")
+    deliver()
+    assert [r["measurementId"] for r in measure.measurementItems] == [original]
+
+
 def test_pending_fusion_plane_has_no_measurement_target(delayed_fusion):
     _, tab, views, _, _, deliver = delayed_fusion
     pane = views["fusion"]

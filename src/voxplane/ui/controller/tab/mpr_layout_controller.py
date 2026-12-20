@@ -77,6 +77,7 @@ class ReferenceVolumeMixin:
         if self.volume is not None:
             self._set_status("ready")
         else:
+            self._set_status("loading")
             self._layout_owner.tab.retry_initial_load()
 
     def toggleMaximized(self):
@@ -154,6 +155,7 @@ class PetMprReferenceVolumeController(ReferenceVolumeMixin, StandalonePetVolumeC
 
 class MprLayoutController(QObject):
     changed = Signal()
+    referenceLoadChanged = Signal()
     preferencesChanged = Signal()
     _i18n_options = Signal()
     activeChanged = Signal()
@@ -317,6 +319,7 @@ class MprLayoutController(QObject):
 
     @Slot()
     def _reference_load_changed(self):
+        self.referenceLoadChanged.emit()
         if self.tab.temporalPlayback and self._view.loadState == "error":
             self.tab.pausePlayback()
         self.tab.playbackAvailabilityChanged.emit()
@@ -328,10 +331,30 @@ class MprLayoutController(QObject):
         return (self._layout == "quad" and host is not None and host._active
                 and not host.frame_ready and self._view.loadState != "error")
 
+    @Property(bool, notify=referenceLoadChanged)
+    def canRetryReference(self):
+        return self._pending_volume is None and self._view.loadState == "error"
+
+    def invalidate_grid(self, meta):
+        # Keep the camera and display preferences, never the old volume.
+        # The pending volume is also used when a hidden quad is reopened.
+        view = self._view
+        if isinstance(view, StandalonePetVolumeController) and view.volume is not None:
+            self._pending_pet = self.snapshot()["pet"]
+        self._pending_volume = view.volume = view._window_scalar_range = None
+        view.viewport_config = replace(view.viewport_config, series_meta=meta)
+        view._set_status("loading")
+
+    def fail_missing_volume(self, message):
+        if self._pending_volume is None and self._view.loadState == "loading":
+            self._view._set_status("error", message)
+
     def accept_volume(self, volume):
         if self._disposed or volume is None:
             return
         self._pending_volume = volume
+        if self._layout != "quad" and self._view.loadState == "error" and self._view.volume is None:
+            self._view._set_status("idle")
         if self._layout != "quad" or self._view.volume is volume:
             return
         self._view._request_id = "shared-mpr-volume"
@@ -435,7 +458,8 @@ class MprLayoutController(QObject):
                 pet["offset"] = offset
         return dict(layout=self._layout, reference=self._reference_mode, linked=self._link_rotation,
                     camera=view.state, display=view.display_state,
-                    pet=pet, tool=str(self._tools.activeTool), toolSelection=self._tools.persistent_selection())
+                    pet=pet or self._pending_pet or {}, tool=str(self._tools.activeTool),
+                    toolSelection=self._tools.persistent_selection())
 
     def restore(self, record):
         self.setLinkRotation(False)

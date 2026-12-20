@@ -9,6 +9,8 @@ Rectangle {
     objectName: "workspaceLoadingState"
     property bool loading: true
     property bool allowClose: true
+    property bool allowRetry: false
+    signal retryRequested()
     property int alternateClip: 0
     signal alternateRequested()
     property string message: qsTrId("text.0895")
@@ -49,6 +51,12 @@ Rectangle {
         RowLayout {
             Layout.alignment: Qt.AlignHCenter
             spacing: 10
+            Components.AppButton {
+                objectName: "retryLinkedVolume"
+                visible: root.allowClose && !root.loading && root.allowRetry
+                text: qsTrId("text.0009")
+                onClicked: root.retryRequested()
+            }
             Components.AppButton {
                 objectName: "recoverOtherClip"
                 visible: root.allowClose && !root.loading && root.alternateClip > 0

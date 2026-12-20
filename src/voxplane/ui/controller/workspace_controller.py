@@ -514,9 +514,15 @@ class WorkspaceController(QObject):
         return tab, new_tab is not None
 
 
-    def prepare_series_refresh(self, replacements):
-        from voxplane.ui.stack_refresh import prepare_refresh
-        return prepare_refresh(self, replacements)
+    def prepare_series_refresh(self, replacements, *, recheck_sources=()):
+        from voxplane.ui.stack_refresh import prepare_refresh, recheck_stack_sources
+        try:
+            return prepare_refresh(self, replacements, recheck_sources=recheck_sources)
+        except ValueError:
+            # Rejecting a changed reconstruction keeps the previous catalog,
+            # but cannot make a failed physical source safe to keep displaying.
+            recheck_stack_sources(self, recheck_sources)
+            raise
 
     @Slot(object)
     def check_review_sources(self, changed):

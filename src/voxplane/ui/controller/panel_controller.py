@@ -230,7 +230,8 @@ class PanelController(QObject):
                 if self._import_progress >= 1:
                     return
                 result = replace(result, series=[ScanPreview.from_record(s) for s in result.series])
-            if self.update_series_session(result) is False:
+            sources = self._scan_worker.recheck_sources if final and self._scan_worker else ()
+            if self.update_series_session(result, recheck_sources=sources) is False:
                 return
             requested = result.incoming_series_uids
             if requested is None:
@@ -282,14 +283,17 @@ class PanelController(QObject):
 
     seriesChanged = Signal(object)
 
-    def update_series_session(self, dicom_scan_snapshot:DicomFolderScanSnapshot):
+    def update_series_session(self, dicom_scan_snapshot:DicomFolderScanSnapshot, *, recheck_sources=()):
         changed = [s for s in dicom_scan_snapshot.series
                    if self._series_catalog.get_series(s.series_instance_uid) is not s]
         replacements = [(previous, series) for series in changed
                         if (previous := self._series_catalog.get_series(series.series_instance_uid)) is not None]
         self._refresh_error = ""
         try:
-            apply = self._prepare_refresh(replacements) if replacements and self._prepare_refresh else None
+            if recheck_sources and self._prepare_refresh:
+                apply = self._prepare_refresh(replacements, recheck_sources=recheck_sources)
+            else:
+                apply = self._prepare_refresh(replacements) if replacements and self._prepare_refresh else None
         except ValueError as exc:
             self._refresh_error = error_message(exc)
             return False
@@ -378,6 +382,9 @@ class PanelController(QObject):
             }
             if self._retain_interrupted_preview(self._last_import_snapshot):
                 reason = reason + "\n" + _msg("import.unverifiedSeries")
+            elif self._prepare_refresh and self._scan_worker and self._scan_worker.recheck_sources:
+                apply = self._prepare_refresh((), recheck_sources=self._scan_worker.recheck_sources)
+                apply()
             self._set_status(reason, True, conflict=conflict)
 
     @_TextProperty(str, notify=_i18n_statusMessage, notify_name='_i18n_statusMessage', source_notify='statusMessageChanged')

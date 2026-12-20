@@ -288,8 +288,13 @@ def test_reimport_conflicting_version_keeps_original_measurement_separate(partia
     assert panel.importError, panel.statusMessage
     assert app._series_catalog.get_series(full.series_instance_uid) == original
     assert view._measure_controller._measurements[mid].sop_instance_uid == source.sop_instance_uid
+    wait_until(lambda: not view.render_pending)
+    assert view.loadState == "error" and not view.imageSource and not view.scalarDisplay
+    assert not view._measure_controller.visible_measurements
+    assert view.viewportId not in app._image_provider._images
     view.setSliceIndex(1)
     wait_until(lambda: not view.render_pending)
+    assert view.loadState == "ready" and view.imageSource
     view.setSliceIndex(0)
     wait_until(lambda: not view.render_pending)
     assert view.loadState == "error"

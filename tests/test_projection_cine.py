@@ -36,6 +36,66 @@ def projection(sop=XA, *, levels=(40, 115, 175), parent=None, interval=60, mask=
     return ds
 
 
+def test_xa_software_uses_full_samples_without_building_gpu_textures(scene, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from PySide6.QtCore import QSize
+    from PySide6.QtQuick import QSGRendererInterface
+    from voxplane.core import scalar_display
+    from voxplane.model import WindowLevel, WindowLevelChange
+    from voxplane.ui import scalar_frame
+
+    window, app, warnings = scene
+    if window.rendererInterface().graphicsApi() == QSGRendererInterface.GraphicsApi.Software:
+        assert scalar_frame.software_scene_graph()
+    else:
+        # A software-only frame can also be attached to a GPU window.
+        monkeypatch.setattr(scalar_frame, "QQuickWindow", SimpleNamespace(sceneGraphBackend=lambda: "software"))
+    packed = []
+    pack = scalar_display.pack_scalar
+
+    def record(pixels):
+        packed.append(pixels.shape)
+        return pack(pixels)
+
+    monkeypatch.setattr(scalar_display, "pack_scalar", record)
+    ds = clip((320, 2048, 3072), sop=XA, modality="XA", bits=16)
+    ds.BitsStored, ds.HighBit = 12, 11
+    ds.WindowCenter, ds.WindowWidth = 2048, 4096
+    ds.ImagerPixelSpacing = [.4, .2]
+    view = open_images(app, tmp_path / "software", ds)
+    provider = app.workspaceController._image_provider
+    key = view.viewportId
+    select(view, 1)
+    wait_until(lambda: center(window, view) == (127,) * 3)
+    assert not packed
+    assert key + ":scalar" not in provider._images and key + ":lut" not in provider._images
+    assert provider._scalar_frames[key].pixels is view._modality_pixel
+    assert view._modality_pixel.shape == (64, 128) and np.all(view._modality_pixel == 2048)
+    view.apply_window_level(WindowLevelChange(WindowLevel(2048, 2048), True))
+    select(view, 2)
+    wait_until(lambda: center(window, view) == (0,) * 3)
+    assert view.inverted and view.current_window == WindowLevel(2048, 2048)
+    assert view._frame_meta.instance_meta.frame_index == 2
+    assert view._modality_pixel[0, 0] == 3072 and not packed
+    assert view.scalarDisplay["cpuOnly"]
+    for width, height in [(11, 7), (1, 2), (128, 64)]:
+        output = provider.requestImage(key + ":scalar-cpu/1", QSize(), QSize(width, height))
+        assert (output.width(), output.height()) == (width, height)
+        assert output.pixelColor(0, 0).red() == 0
+    # Until the backend is known keep the complete shader resources, even
+    # if the previous software frame used the very same scalar array.
+    with monkeypatch.context() as patch:
+        patch.setattr(scalar_frame, "QQuickWindow", SimpleNamespace(sceneGraphBackend=lambda: ""))
+        view._refresh_scalar_display()
+        assert not view.scalarDisplay["cpuOnly"] and packed == [(64, 128)]
+        assert key + ":scalar" in provider._images and key + ":lut" in provider._images
+    view._refresh_scalar_display()
+    assert view.scalarDisplay["cpuOnly"] and packed == [(64, 128)]
+    assert key + ":scalar" not in provider._images and key + ":lut" not in provider._images
+    assert provider._scalar_frames[key].pixels is view._modality_pixel
+    assert not warnings, warnings
+
+
 @pytest.mark.parametrize("sop,expected", [(XA, "RAO 32°"), (RF, "Column +13°")])
 def test_different_clips_restore_angles_rate_and_original_frame(scene, tmp_path, sop, expected):
     window, app, warnings = scene

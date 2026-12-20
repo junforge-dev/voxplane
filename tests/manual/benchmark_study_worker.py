@@ -159,7 +159,15 @@ def vtk_pixels(view, count):
     assert host.isVisible() and host.vtk_widget.isVisible() and host.surface_ready()
     assert view.volume is host.backend.volume
     backend = host.backend
-    limit = backend._texture_limit
+    limit = (backend.texture_limit_for(view.volume) if hasattr(backend, "texture_limit_for")
+             else backend._texture_limit)
+    if backend._texture_limit is not None:
+        assert 2 <= limit <= backend._texture_limit
+        if limit < min(max(512, count), backend._texture_limit):
+            # Validate the effective cap independently of the cache. An
+            # arbitrary smaller preview is not a successful capacity check.
+            assert backend._can_allocate_texture(tuple(min(n, limit) for n in (count, 512, 512)))
+            assert not backend._can_allocate_texture(tuple(min(n, limit+1) for n in (count, 512, 512)))
     expected = tuple(min(n, limit) if limit else n for n in (512, 512, count))
     assert backend._image.GetDimensions() == expected
     assert backend._pixels.shape == expected[::-1]
@@ -350,6 +358,8 @@ def run(root, source, count, route, shots, *, measure=None):
                 step["mapper"] = backend.mapper.GetClassName()
                 step["texture"] = backend._image.GetDimensions()
                 step["device_limit"] = backend._texture_limit
+                if hasattr(backend, "texture_limit_for"):
+                    step["confirmed_edge"] = backend.texture_limit_for(view.volume)
                 step["preview"] = bool(backend._preview_grids)
             else:
                 image = window.grabWindow()

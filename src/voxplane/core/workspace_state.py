@@ -174,6 +174,12 @@ def decode(value, depth=0, *, budget=None):
             from voxplane.core.mpr_sampling import valid_plane_grid
             if not valid_plane_grid(result, allow_cpr=True):
                 raise ValueError(_msg('text.0222'))
+        if cls.__name__ == "MprState" and result.view_grids is not None:
+            # Orthogonal navigation never uses CPR's larger plane budget.
+            from voxplane.core.mpr_sampling import valid_plane_grid
+            grids = result.view_grids
+            if not all(valid_plane_grid(g) for g in (grids.axial, grids.coronal, grids.sagittal)):
+                raise ValueError(_msg('text.0222'))
         if cls.__name__ in ('MtfSensitivitySample', 'MtfAxisResult', 'MtfSampling', 'BeadMtfResult'):
             from voxplane.core.analysis_records import validate_mtf_diagnostics
             validate_mtf_diagnostics(result)

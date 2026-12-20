@@ -23,8 +23,12 @@ def _saved_cell_grid(view, state, edits):
     # navigation state only. Never infer it from rounded display spacing.
     for field in ("sources", "annotationPlanes"):
         for source in edits.get(field, {}).values():
-            params = source.get("parameters", {})
-            if (source.get("kind") != "mpr" or params.get("series_uid") != config.series_uid
+            if source.get("kind") != "mpr":
+                continue
+            params = source.get("parameters")
+            if not isinstance(params, dict):
+                raise ValueError(_msg('text.0222'))
+            if (params.get("series_uid") != config.series_uid
                     or params.get("plane") != config.viewport_type):
                 continue
             grid = params.get("mpr_grid")

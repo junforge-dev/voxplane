@@ -53,6 +53,8 @@ class VolumeViewportController(ViewportController):
         self._current_face = "A"
         self.volume = None
         self._window_scalar_range = None
+        self._mr_task = None
+        self._mr_token = 0
         self._request_id = None
         self._host = None
         self._runtime_pending = False
@@ -207,30 +209,24 @@ class VolumeViewportController(ViewportController):
 
     def _default_display(self):
         if self.isMrViewport:
-            from voxplane.core.mr import automatic_mr_window
-            return VolumeDisplayState(preset_id="mr-general", window=automatic_mr_window(self.volume.modality_pixels))
+            return VolumeDisplayState("mr-general", self._preset_window("mr-general"))
         if self.supportsCtWindow:
             return VolumeDisplayState("aaa", VOLUME_PRESET_BY_ID["aaa"].default_window)
         return VolumeDisplayState(window=self.volume.default_window)
 
     def _preset_window(self, preset_id):
-        if self.isMrViewport and self.volume is not None and preset_id == "mr-mip":
-            # MIP selects ray extrema. The ordinary volume's 99th percentile
-            # clips many projected pixels, so include the full finite range.
-            from voxplane.model import WindowLevel
-            pixels = self.volume.modality_pixels
-            finite = np.isfinite(pixels)
-            if finite.any():
-                low = float(np.min(pixels, where=finite, initial=np.inf))
-                high = float(np.max(pixels, where=finite, initial=-np.inf))
-                return WindowLevel((low+high)/2, max(high-low, .001))
-        # Generic/MIP/XRay use the sequence window, independently of the CT
-        # startup preset. MR retains its automatic intensity window.
-        return self._default_display().window if self.isMrViewport else self.volume.default_window
+        if self.isMrViewport:
+            if self.volume.mr_windows is None:
+                from voxplane.core.mr import mr_volume_windows
+                self.volume.mr_windows = mr_volume_windows(self.volume.modality_pixels)
+            # MIP needs the ray extrema. Ordinary presets use the robust window.
+            automatic, full = self.volume.mr_windows
+            return full if preset_id == "mr-mip" else automatic
+        return self.volume.default_window
 
     @Slot()
     def autoWindow(self):
-        if self.volume is not None and self.isMrViewport:
+        if not self._disposed and self._load_state == "ready" and self.isMrViewport:
             self._set_display_state(replace(self.display_state, window=self._preset_window(self.currentPresetId)))
 
     @Slot(float, float)
@@ -323,6 +319,8 @@ class VolumeViewportController(ViewportController):
         # A running worker owns its immutable input; a late result cannot restore
         # edits after reset, reload or disposal.
         self._edit_token += 1
+        if self._edit_task is not None:
+            self._edit_task.cancel()
         self._edit_kind = ""
         self._edit_message = ""
         self._edit_task = None
@@ -500,16 +498,15 @@ class VolumeViewportController(ViewportController):
 
         if not self.supportsCtWindow or self.volume is None:
             return
-        # A fusion view prepares two layers. Only the exact source buffer has
-        # the right span for a CT drag. A preview or a padding replacement can
-        # lose extrema, even when the visible image looks the same.
+        # A fusion view prepares two layers. Only use statistics from the
+        # exact CT source, never the range of a preview or its fill values.
         textures = prepared if isinstance(prepared, tuple) else (prepared,)
         for texture in textures:
-            if (isinstance(texture, DisplayTexture) and texture.pixels is self.volume.modality_pixels
-                    and texture.finite_range is not None):
-                low, high = texture.finite_range
-                self._window_scalar_range = high - low
-                return
+            if isinstance(texture, DisplayTexture):
+                span = texture.span_for(self.volume.modality_pixels)
+                if span is not None:
+                    self._window_scalar_range = span
+                    return
 
     def handleRenderResult(self, result: VolumeLoadResult):
         if not self.accepts_result(result):
@@ -517,12 +514,46 @@ class VolumeViewportController(ViewportController):
         self._request_id = None
         if self.volume is not result.volume:
             self._window_scalar_range = None
+            self._cancel_mr_windows()
             self._cancel_edit()
             self._bed_enabled = False
             self._bed_mask = self.crop_mask = self.visible_mask = None
             self._clear_crop_selection()
             self._update_mask()
         self.volume = result.volume
+        if self.isMrViewport and self.volume.mr_windows is None:
+            # Both direct 3D and the MPR reference arrive here. Keep the
+            # synchronous path bounded to the equivalent of one 512² slice.
+            pixels = self.volume.modality_pixels
+            if pixels.size > 512 * 512:
+                from voxplane.core.mr import mr_volume_windows
+                if self._load_state != "loading":
+                    self._set_status("loading")
+                self._mr_token += 1
+                task = VolumeEditTask(self._mr_token, "mr-windows", mr_volume_windows, pixels)
+                task.signals.finished.connect(self._mr_windows_finished, Qt.QueuedConnection)
+                self._mr_task = task
+                QThreadPool.globalInstance().start(task)
+                return
+        self._volume_ready()
+
+    def _cancel_mr_windows(self):
+        if self._mr_task is not None:
+            self._mr_task.cancel()
+            self._mr_task = None
+
+    @Slot(int, str, object, object)
+    def _mr_windows_finished(self, token, kind, windows, error):
+        if self._disposed or self._mr_task is None or token != self._mr_token:
+            return
+        self._mr_task = None
+        if error:
+            self._set_status("error", error)
+            return
+        self.volume.mr_windows = windows
+        self._volume_ready()
+
+    def _volume_ready(self):
         if self.display_state.window is None:
             self._set_display_state(self._default_display())
         self._set_status("ready")
@@ -541,6 +572,7 @@ class VolumeViewportController(ViewportController):
         if state == "loading":
             self._runtime_error = False
         if state != "ready":
+            self._cancel_mr_windows()
             self.cancel_drag()
             self._cancel_edit()
             self.editStateChanged.emit()
@@ -652,7 +684,7 @@ class VolumeViewportController(ViewportController):
         elif tool == ToolType.WINDOW:
             self.applyVolumePreset(self.currentPresetId)
         elif tool == ToolType.VOLUME_PRESET:
-            if self.volume is not None:
+            if self._load_state == "ready":
                 self.applyVolumePreset(self._default_display().preset_id)
         elif tool == ToolType.VOLUME_CROP:
             self.resetCrop()
@@ -673,13 +705,14 @@ class VolumeViewportController(ViewportController):
             self.cropModeChanged.emit()
         self._update_mask()
         self._set_state(VolumeViewState())
-        if self.volume is not None:
+        if self.volume is not None and self._load_state == "ready":
             self._set_display_state(self._default_display())
 
     def dispose(self):
         if self._disposed:
             return
         self._disposed = True
+        self._cancel_mr_windows()
         self._native_owner = None
         self._request_id = None
         self._drag = None

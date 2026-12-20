@@ -767,3 +767,32 @@ def test_workspace_limits_cover_nested_grids_and_allow_cpr_cross_sections():
     for size in ((4098, 10), (4096, 1025)):
         with pytest.raises(ValueError):
             decode(snapshot(*size))
+
+
+def test_mpr_restore_enforces_plane_budget_without_truncating_valid_cpr():
+    from voxplane.core.workspace_state import decode, encode
+    from voxplane.model.dicom_core import MprGridSpec, MprViewGrids
+    from voxplane.ui.measurement_source import capture_request, restore_request
+
+    frame = MprFrame((0., 0., 0.), (1., 0., 0.), (0., 1., 0.), (0., 0., 1.))
+    source = capture_request(MprRenderRequest(request_id="id", viewport_id="view", series_uid="ct",
+        plane=MprPlane.AXIAL, mpr_frame=frame, window=None, inverted=False))
+    for rows, columns in ((4097, 512), (2049, 1024)):
+        grid = MprGridSpec(rows, columns, .75, .5)
+        state = MprState(frame=frame, view_grids=MprViewGrids(grid, grid, grid))
+        with pytest.raises(ValueError):
+            decode(encode(state))
+        with pytest.raises(ValueError):
+            restore_request(dict(source, navigation=state), "view")
+        direct = dict(source, parameters=dict(source["parameters"], mpr_grid=grid))
+        with pytest.raises(ValueError):
+            restore_request(direct, "view")
+        with pytest.raises(ValueError):
+            restore_request(dict(direct, cpr={}), "view")
+        provenance = dict(role="reference-a", frameIndex=0, frameCount=1, fingerprint="a"*64)
+        assert restore_request(dict(direct, cpr=provenance), "view").mpr_grid == grid
+    for bad in (None, [], "unexpected"):
+        with pytest.raises(ValueError):
+            restore_request(dict(source, parameters=bad), "view")
+        with pytest.raises(ValueError):
+            restore_request(dict(source, parameters=dict(source["parameters"], mpr_grid=bad or [])), "view")

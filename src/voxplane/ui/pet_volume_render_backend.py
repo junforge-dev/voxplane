@@ -52,10 +52,12 @@ def padding_safe_vtk(volume, pet=False, prepared=None):
     return volume_to_vtk(volume, prepared, scalar_name="Intensity")
 
 
-def _prepare_fusion_textures(ct, pet, limit):
+def _prepare_fusion_textures(ct, pet, limit, pet_limit=None):
     prepared = prepare_fusion_data(ct, pet)
-    return tuple(fit_texture(data, limit, fusion_source=volume.modality_pixels)
-                 for data, volume in zip(prepared, (ct, pet), strict=True))
+    limits = (limit, limit if pet_limit is None else pet_limit)
+    return tuple(fit_texture(data, edge, fusion_source=volume.modality_pixels,
+                             window_source=volume.modality_pixels if volume is ct else None)
+                 for data, volume, edge in zip(prepared, (ct, pet), limits, strict=True))
 
 
 class PetVolumeRenderBackend(VolumeRenderBackend):
@@ -80,9 +82,13 @@ class PetVolumeRenderBackend(VolumeRenderBackend):
         scene = self.controller.scene
         return self._texture_key(scene.ct_volume), self._texture_key(scene.pet_volume)
 
-    def preparation_request(self, volume):
+    def _texture_sources(self):
         scene = self.controller.scene
-        return _prepare_fusion_textures, (scene.ct_volume, scene.pet_volume, self._texture_limit)
+        return scene.ct_volume, scene.pet_volume
+
+    def preparation_request(self, volume):
+        ct, pet = self._texture_sources()
+        return _prepare_fusion_textures, (ct, pet, self.texture_limit_for(ct), self.texture_limit_for(pet))
 
     def set_volume(self, volume, prepared=None):
         self.volume = volume
@@ -96,7 +102,7 @@ class PetVolumeRenderBackend(VolumeRenderBackend):
             if key != self._sources[port]:
                 if prepared is None:
                     data = prepare_volume_data(volume, "pet" if port else "ct")
-                    data = fit_texture(data, self._texture_limit, fusion_source=volume.modality_pixels)
+                    data = fit_texture(data, self.texture_limit_for(volume), fusion_source=volume.modality_pixels)
                 else:
                     data = prepared[port]
                 image, pixels = padding_safe_vtk(volume, bool(port), data)

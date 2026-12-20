@@ -136,6 +136,14 @@ def test_edited_plane_restores_measured_grid_when_default_resolution_changes(com
     if legacy:
         # Earlier 2D snapshots only included the original grid in navigation.
         state.pop("sliceGrid")
+        original = source["parameters"]
+        for parameters in (None, [], dict(original, mpr_grid=replace(sampled, rows=4096, columns=513))):
+            source["parameters"] = parameters
+            path.write_bytes(dumps(saved))
+            with pytest.raises(ValueError):
+                read_document(path)
+            assert app.workspaceController.activeViewport is view
+        source["parameters"] = original
         path.write_bytes(dumps(saved))
     worker._mpr_reslicer = current
     assert doc.restore_from(path)

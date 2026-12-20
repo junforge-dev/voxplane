@@ -5,10 +5,12 @@ continue to use the source volume, including its original geometry and padding.
 """
 from dataclasses import dataclass, field, replace
 import math
+from weakref import ReferenceType, ref
 
 import numpy as np
 
 from isotome_core.volume_storage import empty_voxel_grid
+from voxplane.core.render_cancellation import check_render_cancelled
 from voxplane.core.volume_render_data import PreparedVolumeData
 
 
@@ -18,6 +20,17 @@ class DisplayTexture(PreparedVolumeData):
     # describe the final GPU input. They match the source range only when
     # the original voxel buffer itself is used without conversion.
     finite_range: tuple[float, float] | None = field(init=False, default=None)
+    # A converted/preview texture can lose source peaks or contain a fill
+    # value. Keep its CT interaction span separate from VTK's scalar range.
+    window_span: tuple[ReferenceType, float] | None = field(default=None, kw_only=True)
+
+    def span_for(self, pixels):
+        if self.pixels is pixels and self.finite_range is not None:
+            low, high = self.finite_range
+            return high - low
+        if self.window_span is not None and self.window_span[0]() is pixels:
+            return self.window_span[1]
+        return None
 
     def __post_init__(self):
         if self.pixels.dtype != np.float32 or not self.pixels.size:
@@ -35,6 +48,20 @@ def texture_shape(shape, limit):
     return tuple(min(n, limit) for n in shape)
 
 
+def supported_texture_edge(shape, accepts):
+    """Keep the largest tested common edge that still preserves both ends."""
+    if accepts(shape):
+        return max(shape)
+    good, bad = 1, max(shape)
+    while bad - good > 1:
+        trial = (good + bad) // 2
+        if accepts(texture_shape(shape, trial)):
+            good = trial
+        else:
+            bad = trial
+    return good if good >= 2 else None
+
+
 def resize_grid(values, shape):
     """Separable linear interpolation at matching physical positions, bounded temporary storage.
 
@@ -46,7 +73,9 @@ def resize_grid(values, shape):
         return values
     if values.ndim != 3 or len(shape) != 3:
         raise ValueError("Expected a 3D display grid")
-    binary = values.dtype == np.bool_
+    # Boolean validity and VTK's 0/255 byte masks have the same intersection
+    # rule. Keep their encodings so neither needs an extra full-grid copy.
+    binary = values.dtype in (np.bool_, np.uint8)
     for axis, count in enumerate(shape):
         length = values.shape[axis]
         if count == length:
@@ -55,16 +84,18 @@ def resize_grid(values, shape):
             raise ValueError("Invalid 3D display extent")
         dims = list(values.shape)
         dims[axis] = count
+        check_render_cancelled()
         result = empty_voxel_grid(dims, dtype=values.dtype)
         source = np.moveaxis(values, axis, 0)
         target = np.moveaxis(result, axis, 0)
         temp = None if binary else np.empty(source.shape[1:], dtype=source.dtype)
         for j, plane in enumerate(target):
+            check_render_cancelled()
             i, remainder = divmod(j * (length - 1), count - 1)
             if not remainder:
                 plane[:] = source[i]
             elif binary:
-                np.logical_and(source[i], source[i+1], out=plane)
+                np.minimum(source[i], source[i+1], out=plane)
             else:
                 weight = remainder / (count - 1)
                 np.multiply(source[i], 1.0 - weight, out=plane)
@@ -74,9 +105,18 @@ def resize_grid(values, shape):
     return values
 
 
-def fit_texture(prepared, limit, *, fusion_source=None):
+def fit_texture(prepared, limit, *, fusion_source=None, window_source=None):
     data = _fit_grid(prepared, limit, fusion_source)
-    return DisplayTexture(data.pixels, data.validity, data.mask_pixels)
+    span = None
+    if window_source is not None and data.pixels is not window_source:
+        if prepared.valid_range is not None and window_source.dtype == np.float32:
+            low, high = prepared.valid_range
+        else:
+            low = float(np.fmin.reduce(window_source, axis=None))
+            high = float(np.fmax.reduce(window_source, axis=None))
+        if math.isfinite(low) and math.isfinite(high):
+            span = ref(window_source), high - low
+    return DisplayTexture(data.pixels, data.validity, data.mask_pixels, window_span=span)
 
 
 def _fit_grid(prepared, limit, fusion_source):
@@ -88,6 +128,8 @@ def _fit_grid(prepared, limit, fusion_source):
         valid = resize_grid(prepared.validity, shape)
         mask = np.multiply(valid, np.uint8(255), dtype=np.uint8, order="C")
         return replace(prepared, pixels=pixels, validity=valid, mask_pixels=mask)
+    if prepared.mask_pixels is not None:
+        return replace(prepared, pixels=pixels, mask_pixels=resize_grid(prepared.mask_pixels, shape))
     if fusion_source is not None and prepared.pixels is not fusion_source:
         # The fusion mapper uses the layer's padding value instead of a mask.
         # Do not interpolate that sentinel into an otherwise valid intensity.

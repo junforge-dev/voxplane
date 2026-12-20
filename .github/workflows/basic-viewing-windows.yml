@@ -76,7 +76,7 @@ jobs:
           tests/test_source_integrity.py tests/test_pet_rwvm_decode.py tests/test_pet_grid.py tests/test_scan_recovery.py
           tests/test_large_display_frames.py
           tests/test_pacs_completed_scan.py tests/test_pacs_pixel_transport.py
-          tests/test_pet_timing.py tests/test_local_import.py tests/test_mpr_sampling.py
+          tests/test_pet_timing.py tests/test_local_import.py tests/test_mpr_sampling.py tests/test_mr_window.py
           tests/test_volume_render_data.py tests/test_segmentation_source.py
           --junitxml=../kernel-tests.xml
       - name: Run isolated import, image, recovery and CT/MR/PET controls
@@ -114,13 +114,13 @@ jobs:
         if: matrix.task == 'regression' && !cancelled()
         run: |
           ./scripts/prepare_windows_test_graphics.ps1
-      - name: Verify native CT and PET mask buffers and range caching
+      - name: Verify native CT and PET masks, MR presets and range caching
         if: matrix.task == 'regression' && !cancelled()
         env:
           QT_QPA_PLATFORM: offscreen
         run: >-
           .venv\Scripts\python.exe -m pytest -q --tb=short
-          tests/test_volume_texture.py tests/test_standalone_pet_volume.py
+          tests/test_volume_texture.py tests/test_standalone_pet_volume.py tests/test_volume_display.py
           --deselect tests/test_volume_texture.py::test_preview_mapping_survives_until_the_last_view_is_released
           --junitxml=build/texture-tests.xml
       # Water QA checks both report languages and needs the native Windows CJK font database.
@@ -252,7 +252,7 @@ jobs:
         if: matrix.task == 'ct-study'
         run: >-
           .venv\Scripts\python.exe tests/manual/benchmark_study.py build/hu-study.json
-          --hu --slices 100 1000 3600 --routes 2d-mpr-3d mpr 3d --repeats 4
+          --hu --slices 3600 1000 100 --routes 2d-mpr-3d mpr 3d --repeats 4
       - name: Separate metadata cleanup from read and display delays on six fresh SC files
         if: matrix.task == 'attribute-io'
         run: |

@@ -7,6 +7,16 @@ Item {
     objectName: "viewportMetadataOverlay"
     required property var viewportController
     property bool technicalOnly: false
+    readonly property string pendingSlice: viewportController?.pendingSliceText ?? ""
+    property bool showPendingSlice: false
+    onPendingSliceChanged: if (!pendingSlice) showPendingSlice = false
+    Timer {
+        // A quick seek needs no flash. Keep the latest target visible while
+        // the user continues scrolling through one long read.
+        interval: 150
+        running: root.pendingSlice.length > 0 && !root.showPendingSlice
+        onTriggered: root.showPendingSlice = !!root.pendingSlice
+    }
     readonly property string technicalContext: {
         if (overlay.planarRgbCapture)
             return qsTrId("basic.checkPlanarRgb")
@@ -92,7 +102,8 @@ Item {
         font.pixelSize: root.textPixelSize
         font.weight: root.overlay.compactOverlay ? Font.Normal : Font.DemiBold
     }
-    visible: technicalContext.length > 0 || !technicalOnly
+    readonly property bool hasOverlayContent: technicalContext.length > 0 || showPendingSlice || !technicalOnly
+    visible: hasOverlayContent
 
     readonly property var occupiedRegions: {
         if (!visible) return []
@@ -343,7 +354,16 @@ Item {
         reservedHeight: root.hasViewSelector && !root.technicalOnly ? modeRow.height : 0
         text: root.lines("topLeft")
     }
-    CornerText { id: topRight; objectName: "overlay-topRight"; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 2; horizontalAlignment: Text.AlignRight; text: [root.technicalContext, root.technicalOnly || root.cprWorkspace ? "" : root.lines("topRight")].filter(Boolean).join("\n") }
+    CornerText {
+        id: topRight
+        objectName: "overlay-topRight"
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: 2
+        horizontalAlignment: Text.AlignRight
+        text: [root.technicalContext, root.showPendingSlice ? root.pendingSlice : "",
+               root.technicalOnly || root.cprWorkspace ? "" : root.lines("topRight")].filter(Boolean).join("\n")
+    }
     CornerText { id: bottomLeft; objectName: "overlay-bottomLeft"; anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 2; text: root.lines("bottomLeft") }
     CornerText { id: bottomRight; objectName: "overlay-bottomRight"; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 2; horizontalAlignment: Text.AlignRight; text: root.lines("bottomRight") }
 }

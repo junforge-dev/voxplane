@@ -2544,6 +2544,7 @@
         "analysis.axisY": "Y-axis curve",
         "slice.jump": "Go to slice",
         "slice.number": "Slice number",
+        "slice.pending": "Showing {current} · Loading {target}",
         "slice.position": "Slice %1 of %2",
         "view.accessibleName": "Image viewport · %1",
         "view.accessibleState": "Slice %1/%2; window width %3; window center %4; state %5",

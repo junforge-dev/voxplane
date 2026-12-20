@@ -2405,6 +2405,7 @@
         "analysis.axisY": "Curva do eixo Y",
         "slice.jump": "Ir para o corte",
         "slice.number": "Número do corte",
+        "slice.pending": "Exibindo {current} · Carregando {target}",
         "slice.position": "Corte %1 de %2",
         "view.accessibleName": "Vista da imagem · %1",
         "view.accessibleState": "Corte %1/%2, largura da janela %3, centro %4, estado %5",

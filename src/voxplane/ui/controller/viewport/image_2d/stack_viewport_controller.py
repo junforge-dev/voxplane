@@ -4,6 +4,8 @@ from dataclasses import replace
 from PySide6.QtCore import Property, QObject, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
+from voxplane.i18n import message
+from voxplane.i18n.qt import translated_property
 from voxplane.model import (
     RenderRequest,
     RenderResult,
@@ -25,6 +27,7 @@ from .image_2d_viewport_controller import (
 logger = logging.getLogger(__name__)
 class StackViewportController(Image2DViewportController):
     exportReadinessChanged = Signal()
+    _i18n_pendingSliceText = Signal()
 
     def __init__(
         self,
@@ -90,6 +93,15 @@ class StackViewportController(Image2DViewportController):
     @Property(bool, notify=exportReadinessChanged)
     def exportReady(self):
         return not self.render_pending and not getattr(self.workspaceTab, "playing", False)
+
+    @translated_property(str, notify=_i18n_pendingSliceText, notify_name="_i18n_pendingSliceText",
+                         source_notify="exportReadinessChanged")
+    def pendingSliceText(self):
+        frame = self._frame_meta
+        if (not self.render_pending or self.loadState != "ready" or frame is None
+                or self.sliceIndex == frame.slice_index):
+            return ""
+        return message("slice.pending", current=frame.slice_index + 1, target=self.sliceIndex + 1)
 
     def cine_request(self, index):
         request = replace(self._build_render_request(initial=False), slice_index=index)

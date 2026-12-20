@@ -19,7 +19,8 @@ ColumnLayout {
     }
     Text {
         Layout.fillWidth: true
-        text: panel.count > 0 ? I18n.format(qsTrId("browse.page"), {page: panel.current + 1, total: panel.count}) : qsTrId("text.1026")
+        text: panel.viewportController?.pendingSliceText || (panel.count > 0
+            ? I18n.format(qsTrId("browse.page"), {page: panel.current + 1, total: panel.count}) : qsTrId("text.1026"))
         color: Theme.textSecondary
         font.pixelSize: 12
         wrapMode: Text.Wrap

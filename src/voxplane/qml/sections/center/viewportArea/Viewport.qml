@@ -29,7 +29,7 @@ Item {
     required property bool hasTabs
     Accessible.role: Accessible.Pane
     Accessible.name: qsTrId("view.accessibleName").arg(viewportController?.viewportType ?? "2D")
-    Accessible.description: (viewportController?.voiLutActive
+    Accessible.description: viewportController?.pendingSliceText || (viewportController?.voiLutActive
         ? qsTrId("view.accessibleLutState")
             .arg((viewportController?.sliceIndex ?? 0) + 1)
             .arg(viewportController?.sliceCount ?? 0)
@@ -255,7 +255,7 @@ Item {
         anchors.margins: 8
         viewportController: viewportRoot.viewportController
         technicalOnly: viewportRoot.anonymousExport || !viewportRoot.viewportController?.showWindowAnnotations
-        visible: viewportRoot.captureParameters && (technicalContext.length > 0 || !technicalOnly)
+        visible: viewportRoot.captureParameters && hasOverlayContent
             && (viewportRoot.viewportController?.isCprViewport !== true
                 || viewportRoot.viewportController.imageRows > 0)
 

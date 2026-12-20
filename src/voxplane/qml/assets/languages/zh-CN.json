@@ -2544,6 +2544,7 @@
         "analysis.axisY": "Y 方向曲线",
         "slice.jump": "跳转切片",
         "slice.number": "切片编号",
+        "slice.pending": "显示第 {current} 张 · 正在加载第 {target} 张",
         "slice.position": "第 %1 张，共 %2 张",
         "view.accessibleName": "影像视口 · %1",
         "view.accessibleState": "切片 %1/%2；窗宽 %3；窗位 %4；状态 %5",

@@ -487,8 +487,7 @@ class WorkspaceDocumentController(QObject):
         def save():
             check_output(target)
             document["series"] += [source_manifest(record, resolver, path, digests=digests) for record in records]
-            validate_document(document)
-            data = dumps(document)
+            data = dumps(validate_document(document))
             saved = {"kind": "save", "path": str(path), "recovery": recovery}
             if recovery:
                 with _workspace_lock(target):

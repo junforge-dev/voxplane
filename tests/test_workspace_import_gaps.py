@@ -1,0 +1,226 @@
+"""Opening a saved incomplete study must not turn a regular subset into a volume."""
+from zipfile import ZipFile
+
+import pytest
+from pydicom import uid
+
+from basic_images import image
+from test_bulk_import import dismiss_import_result
+from test_dicom_tags import qt_app, wait_until
+from test_multiframe_review import committed
+from test_pacs_qml import scene
+from test_tag_qml import click, find
+from test_workspace_persistence import draw_length
+from voxplane.core.dicom_scanner import DicomFolderScanner
+from voxplane.core.local_import import LocalImportStore
+from voxplane.core.series_import import merge_import_snapshot
+from voxplane.core.volume_manager import VolumeBuildError, VolumeManager
+from voxplane.core.workspace_document import (
+    FORMAT, VERSION, load_referenced_series, read_document, source_manifest, validate_document,
+)
+from voxplane.core.workspace_state import dumps
+
+
+def _scan(files, root):
+    return next(DicomFolderScanner().scan_files(files, folder=root, can_publish=lambda: False))
+
+
+def _source(folder, z, kind):
+    ds = image(uid.CTImageStorage if kind == "CT" else uid.DigitalXRayImageStorageForPresentation, kind)
+    ds.StudyInstanceUID = "2.25.25"
+    ds.SeriesInstanceUID = "2.25.30"
+    ds.FrameOfReferenceUID = "2.25.31"
+    ds.InstanceNumber = z + 1
+    ds.ImageType = ["ORIGINAL", "PRIMARY", "AXIAL"]
+    ds.ImagePositionPatient = [0, 0, z]
+    ds.ImageOrientationPatient = [1, 0, 0, 0, 1, 0]
+    ds.PixelSpacing, ds.SliceThickness = [1, 1], 1
+    if kind == "CT":
+        ds.RescaleSlope, ds.RescaleIntercept, ds.RescaleType = 1, -1024, "HU"
+    path = folder / f"{z}.dcm"
+    ds.save_as(path, enforce_file_format=True)
+    return path
+
+
+def _document(manifest):
+    return dict(format=FORMAT, version=VERSION, series=[manifest], tabs=[])
+
+
+@pytest.mark.parametrize("kind,packed", [("CT", False), ("CT", True), ("DX", False)])
+def test_reopen_restore_then_complete_known_gaps(tmp_path, kind, packed):
+    originals = [_source(tmp_path, z, kind) for z in range(5)]
+    missing_paths = originals[1::2]
+    saved = [path.read_bytes() for path in missing_paths]
+    doc = tmp_path / "gaps.voxworkspace"
+    store = LocalImportStore()
+    try:
+        for path, raw in zip(missing_paths, saved):
+            damaged = raw.replace(b"\x28\x00\x10\x00US", b"\x28\x00\x10\x00XX")
+            assert damaged != raw
+            path.write_bytes(damaged)
+        if packed:
+            archive = tmp_path / "study.zip"
+            with ZipFile(archive, "w") as out:
+                for path in originals:
+                    out.write(path, path.name)
+            files = store.prepare([archive])
+        else:
+            files = originals
+        snapshot = _scan(files, tmp_path)
+        series, = snapshot.series
+        assert snapshot.unreadable_file_count == len(series.unreadable_instances) == 2
+        assert [i.instance_number for i in series.instances] == [1, 3, 5]
+        manifest = source_manifest(series, store, doc)
+        assert len(manifest["instances"]) == 3
+        doc.write_bytes(dumps(validate_document(_document(manifest))))
+    finally:
+        store.cleanup()
+
+    for path in missing_paths:
+        path.unlink()
+    fresh = LocalImportStore()
+    try:
+        document = read_document(doc)
+        assert document["version"] == 3
+        restored, missing = load_referenced_series(document, doc, fresh)
+        assert not missing
+        current, = restored.series
+        assert current.unreadable_instances == series.unreadable_instances
+        for path, raw, left in zip(missing_paths, saved, (1, 0)):
+            with pytest.raises(VolumeBuildError):
+                VolumeManager.plan_reconstruction(current)
+            path.write_bytes(raw)
+            current, = merge_import_snapshot(_scan([path], tmp_path),
+                                               {current.series_instance_uid: current}).series
+            assert len(current.unreadable_instances) == left
+        assert [i.instance_number for i in current.instances] == [1, 2, 3, 4, 5]
+        repaired = source_manifest(current, fresh, doc)
+        assert "unreadableInstances" not in repaired
+        assert validate_document(_document(repaired))["version"] == 2
+        with pytest.raises(ValueError):
+            validate_document(dict(_document(repaired), version=3))
+        if kind == "CT":
+            VolumeManager.plan_reconstruction(current)
+        else:
+            with pytest.raises(VolumeBuildError):
+                VolumeManager.plan_reconstruction(current)
+    finally:
+        fresh.cleanup()
+
+
+@pytest.mark.parametrize("invalid", [None, "abc", [["1"]], [["1", 2]], [["1", "x" * 129]]])
+def test_workspace_rejects_invalid_gap_record(tmp_path, invalid):
+    series, = _scan([_source(tmp_path, 0, "CT")], tmp_path).series
+    store = LocalImportStore()
+    try:
+        manifest = source_manifest(series, store, tmp_path / "gaps.voxworkspace")
+        manifest["unreadableInstances"] = invalid
+        with pytest.raises(ValueError):
+            validate_document(_document(manifest))
+    finally:
+        store.cleanup()
+
+
+@pytest.mark.parametrize("unknown_study", [False, True])
+def test_new_gap_in_a_saved_secondary_phase_blocks_relink(tmp_path, unknown_study):
+    from pydicom import dcmread
+    sources = []
+    for phase in range(1, 4):
+        folder = tmp_path / f"phase-{phase}"
+        folder.mkdir()
+        for z in (0, 2, 4):
+            path = _source(folder, z, "CT")
+            ds = dcmread(path)
+            ds.SeriesInstanceUID = f"2.25.{15 + phase}"
+            ds.SeriesDescription = f"Dynamic phase {phase}"
+            ds.SpacingBetweenSlices = ds.SliceThickness = 2
+            ds.save_as(path, enforce_file_format=True)
+            sources.append(path)
+    series = _scan(sources, tmp_path).series
+    assert len(series) == 3 and all(len(s.phases) == 3 for s in series)
+    store = LocalImportStore()
+    try:
+        doc = tmp_path / "phases.voxworkspace"
+        first = next(s for s in series if s.series_instance_uid == "2.25.16")
+        document = validate_document(_document(source_manifest(first, store, doc)))
+        clean, missing = load_referenced_series(document, doc, store)
+        assert not missing and len(clean.series[0].phases) == 3
+        extra = _source(tmp_path, 1, "CT")
+        ds = dcmread(extra)
+        ds.SeriesInstanceUID = "2.25.17"
+        ds.save_as(extra, enforce_file_format=True)
+        tag = b"\x20\x00\x0d\x00UI" if unknown_study else b"\x28\x00\x10\x00US"
+        extra.write_bytes(extra.read_bytes().replace(tag, tag[:4] + b"XX"))
+        with pytest.raises(ValueError) as raised:
+            load_referenced_series(document, doc, store, extra_paths=[extra])
+        assert raised.value.args[0].key == "import.incompleteSeries"
+    finally:
+        store.cleanup()
+
+
+@pytest.mark.parametrize("unknown_study", [False, True])
+def test_only_damaged_new_files_update_reconstruction_at_final_snapshot(tmp_path, unknown_study):
+    from voxplane.ui.workers.dicom_scan_worker import DicomScanWorker
+    paths = [_source(tmp_path, z, "CT") for z in range(5)]
+    current, = _scan(paths[::2], tmp_path).series
+    bad = paths[1::2]
+    for path in bad:
+        tag = b"\x20\x00\x0d\x00UI" if unknown_study else b"\x28\x00\x10\x00US"
+        path.write_bytes(path.read_bytes().replace(tag, tag[:4] + b"XX"))
+    worker = DicomScanWorker(bad, base_series={current.series_instance_uid: current})
+    worker.process_report_interval = 0
+    previews, finished, errors = [], [], []
+    worker.process.connect(previews.append)
+    worker.finished.connect(finished.append)
+    worker.failed.connect(errors.append)
+    try:
+        worker.run()
+        assert not errors and not previews and not worker.recent_paths
+        result, = finished
+        updated, = result.series
+        assert result.unreadable_file_count == 2 and not result.incoming_series_uids
+        assert updated.instances == current.instances and len(updated.unreadable_instances) == 2
+    finally:
+        worker.store.cleanup()
+
+
+def test_saved_incomplete_stack_restores_visible_warning_slice_and_measurement(scene, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    window, app, warnings = scene
+    panel, ws = app.panelController, app.workspaceController
+    folder = tmp_path / "source"
+    folder.mkdir()
+    paths = [_source(folder, z, "CT") for z in range(5)]
+    for path in paths[1::2]:
+        path.write_bytes(path.read_bytes().replace(b"\x28\x00\x10\x00US", b"\x28\x00\x10\x00XX"))
+    assert panel._start_import([folder])
+    wait_until(lambda: not panel.scanning)
+    dismiss_import_result(window, panel)
+    click(window, find(window, "homeOpenSelected"))
+    wait_until(lambda: ws.activeViewport and committed(ws.activeViewport, 0))
+    ws.activeViewport.setSliceIndex(1)
+    wait_until(lambda: committed(ws.activeViewport, 1))
+    key = draw_length(ws.activeViewport)
+    manager = app.workspaceDocumentController
+    doc = tmp_path / "partial.voxworkspace"
+    assert manager.save_to(doc)
+    wait_until(lambda: not manager.busy)
+    assert not manager.isError, manager.message
+    assert read_document(doc)["version"] == 3
+    # The layout can settle after saving. Discard only the live test session.
+    monkeypatch.setattr(manager, "_ask_new_workspace", lambda: QMessageBox.Discard)
+    assert manager.newWorkspace()
+    assert not app._series_catalog.snapshot()
+    assert manager.restore_from(doc)
+    wait_until(lambda: not manager.busy, timeout=15000)
+    assert not manager.isError, manager.message
+    wait_until(lambda: ws.activeViewport and committed(ws.activeViewport, 1))
+    restored = ws.activeViewport
+    assert restored._frame_meta.instance_meta.instance_number == 3
+    assert restored._measure_controller.visible_measurements[0].measurement_id == key
+    assert panel.activeViewTypes == ["2d", "tag"]
+    assert not find(window, "openView-mpr").isEnabled()
+    notice = find(window, "viewportWarningText")
+    assert notice.isVisible() and "补齐" in notice.property("text")
+    assert window.grabWindow().save(str(tmp_path / "restored-warning.png"))
+    assert not warnings, warnings

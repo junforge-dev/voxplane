@@ -87,6 +87,9 @@ class DicomScanWorker(QObject):
                         self.progress.emit(processed, len(files), dicom, skipped)
 
                 existing_studies = {s.study_instance_uid for s in self._base_series.values()}
+                existing_sources = {group.instances[0].series_instance_uid
+                                    for s in self._base_series.values()
+                                    for group in (s, *s.phases) if group.instances}
                 deferred = None
                 for result in DicomFolderScanner().scan_files(
                     files, folder=Path(self.paths[0]).parent, cancelled=cancelled,
@@ -97,7 +100,10 @@ class DicomScanWorker(QObject):
                     # Extending an existing study can affect an open reconstruction
                     # or its temporal peers. Only publish the validated final grid,
                     # never a prefix which a later slice might invalidate.
-                    if deferred is not None or any(s.study_instance_uid in existing_studies for s in result.series):
+                    if (deferred is not None
+                            or any(s.study_instance_uid in existing_studies for s in result.series)
+                            or any(study in existing_studies or (not study and uid in existing_sources)
+                                   for study, uid, _, _ in result.unreadable_sources)):
                         deferred = result
                         continue
                     latest = self._merge_snapshot(result)

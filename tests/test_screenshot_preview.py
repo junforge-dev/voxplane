@@ -1,12 +1,15 @@
 import base64
+import errno
+from pathlib import Path
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QPointF
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from test_dicom_tags import qt_app, wait_until
 from test_series_sidebar import sidebar_scene
 from test_tag_qml import find, click
 from voxplane.settings.screenshot_presets import validate_options
+from voxplane.i18n import localize, message
 from voxplane.ui.controller.screenshot_preview_controller import ScreenshotPreviewController
 
 
@@ -23,6 +26,77 @@ def test_frozen_encoded_preview_matches_saved_file(qt_app,tmp_path,format,qualit
     preview.clear()
     assert not preview.save_to(tmp_path/'cancelled')
     assert not (tmp_path/'cancelled').exists()
+
+
+@pytest.mark.parametrize("failure,key", [
+    (PermissionError(errno.EACCES, "PRIVATE DETAIL", "PRIVATE PATH"), "text.0469"),
+    (OSError(errno.ENOSPC, "PRIVATE DETAIL", "PRIVATE PATH"), "text.0470"),
+    (ValueError("PRIVATE SOURCE"), "text.0469"),
+    (RuntimeError("PRIVATE SOURCE"), "text.0469"),
+    (MemoryError("PRIVATE SOURCE"), "errors.outOfMemory"),
+    (ValueError(message("output.protectSource", detail="PRIVATE DETAIL")), "output.protectSource"),
+])
+def test_screenshot_save_failure_hides_paths_and_allows_exact_retry(qt_app, tmp_path, failure, key):
+    def guard(path):
+        raise failure
+
+    preview = ScreenshotPreviewController(check_output=guard)
+    saved = []
+    preview.saved.connect(saved.append)
+    image = QImage(100, 50, QImage.Format_RGB32)
+    image.fill(0xff887766)
+    target = tmp_path / "PRIVATE.png"
+    target.write_bytes(b"original")
+    preview.set_image(image, validate_options({"anonymous": True}), target)
+    frozen = preview.source
+    assert not preview.save_to(target)
+    assert preview.ready and preview.source == frozen and not saved
+    assert preview.error == localize(message(key))
+    assert target.read_bytes() == b"original" and not list(tmp_path.glob(".isotome-*"))
+    preview._check_output = None
+    assert preview.save_to(target)
+    assert saved == [str(target.resolve())] and not preview.error
+    assert target.read_bytes() == base64.b64decode(frozen.split(",", 1)[1])
+
+
+@pytest.mark.parametrize("locale", ["zh-CN", "en-US", "pt-BR"])
+def test_preview_save_error_and_retry_in_small_window(sidebar_scene, tmp_path, monkeypatch, locale):
+    window, app, records, warnings = sidebar_scene
+    window.resize(1280, 720)
+    app.languageController.selectLanguage(locale)
+    wait_until(lambda: window.width() == 1280 and window.height() == 720
+               and window.contentItem().width() == window.width())
+    ws = app.workspaceController
+    ws.createTab(records[0].series_instance_uid, "Preview", "2d")
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    blocked = tmp_path / "PRIVATE.png"
+    blocked.mkdir()
+    saved = tmp_path / "saved.png"
+    choices = iter((blocked, saved))
+    monkeypatch.setattr("voxplane.ui.controller.screenshot_preview_controller.QFileDialog.getSaveFileName",
+                        lambda *args: (str(next(choices)), "PNG"))
+    tool = find(window, "primaryTool-export")
+    click(window, tool, ready=lambda: tool.mapToScene(QPointF(tool.width(), 0)).x() <= window.width())
+    click(window, find(window, "exportPng"))
+    preview = app.exportController.screenshotPreview
+    image = find(window, "actualScreenshotPreview")
+    wait_until(lambda: preview.ready and image.property("ready"))
+    frozen = preview.source
+    save = find(window, "saveScreenshotPreview")
+    click(window, save)
+    label = find(window, "screenshotPreviewError")
+    assert preview.ready and preview.source == frozen and blocked.is_dir() and not saved.exists()
+    assert label.property("text") == localize(message("text.0469"))
+    assert label.height() >= label.property("contentHeight") - 1
+    assert label.width() >= label.property("contentWidth") - 1
+    assert label.mapToScene(QPointF()).y() >= 0
+    assert label.mapToScene(QPointF(0, label.height())).y() <= save.mapToScene(QPointF()).y()
+    assert save.isEnabled() and save.mapToScene(QPointF(0, save.height())).y() <= window.height()
+    assert window.grabWindow().save(str(tmp_path / "preview-failure.png"))
+    click(window, save)
+    wait_until(lambda: not preview.ready)
+    assert not preview.error and saved.read_bytes() == base64.b64decode(frozen.split(",", 1)[1])
+    assert not warnings, warnings
 
 
 def test_actual_preview_directory_save_and_escape(sidebar_scene,monkeypatch,tmp_path):
@@ -56,9 +130,6 @@ def test_actual_preview_directory_save_and_escape(sidebar_scene,monkeypatch,tmp_
     wait_until(lambda:not preview.ready)
     assert len(chosen)==1
     assert not warnings,warnings
-
-from pathlib import Path
-
 
 @pytest.mark.parametrize('flag',['measurements','directions','scale','parameters'])
 def test_each_screenshot_layer_switch_changes_actual_pixels(sidebar_scene,flag):

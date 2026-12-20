@@ -42,7 +42,15 @@ Components.AppDialog {
             wrapMode: Text.Wrap
             color: Theme.warningColor
         }
-        Text { Layout.fillWidth: true; text: root.preview?.error ?? ""; visible: text.length>0; color: Theme.dangerColor; wrapMode: Text.Wrap }
+        Text {
+            objectName: "screenshotPreviewError"
+            Layout.fillWidth: true
+            text: root.preview?.error ?? ""
+            textFormat: Text.PlainText
+            visible: text.length > 0
+            color: Theme.dangerColor
+            wrapMode: Text.Wrap
+        }
     }
     footer: Components.AppDialogFooter {
         Components.AppButton { id: cancelButton; text: qsTrId("text.0539"); onClicked: root.reject() }

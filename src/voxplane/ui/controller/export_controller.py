@@ -18,6 +18,7 @@ from PySide6.QtQuick import QQuickItem
 from voxplane.ui.file_location import reveal_path
 from voxplane.settings.screenshot_presets import DEFAULTS, validate_options
 from voxplane.i18n.widgets import QFileDialog
+from .screenshot_preview_controller import ScreenshotPreviewController, screenshot_error
 
 
 def copy_dicom_series(series, destination, cancelled=None, progress=lambda value: None, *, anonymous=False):
@@ -150,7 +151,6 @@ class ExportController(QObject):
         self._png_revision = None
         self._screenshot_options = dict(DEFAULTS)
         self._preview_capture = False
-        from .screenshot_preview_controller import ScreenshotPreviewController
         self._check_output = catalog.check_output_path if catalog is not None else None
         self._screenshot_preview = ScreenshotPreviewController(self, check_output=self._check_output)
         self._screenshot_preview.saved.connect(lambda path: self._finish(_msg("text.0471"), path=path))
@@ -422,8 +422,8 @@ class ExportController(QObject):
                 self._capture_timer.start(self.CAPTURE_TIMEOUT_MS)
             else:
                 raise ValueError(_msg('text.0467'))
-        except (OSError, ValueError, RuntimeError) as exc:
-            self._finish(_msg('text.0468', value1=exc), True)
+        except (OSError, ValueError, RuntimeError, MemoryError) as exc:
+            self._finish(screenshot_error(exc), True)
 
     @Slot()
     def _capture_timed_out(self):
@@ -535,21 +535,30 @@ class ExportController(QObject):
                 if image.isNull(): raise ValueError('Empty capture')
                 self._screenshot_preview.set_image(image, options, path, pixel_notice=self.pixelNotice)
                 self._finish('')
-            except ValueError:
-                self._finish(_msg('text.0470'), True)
+            except (ValueError, RuntimeError, MemoryError, OSError) as exc:
+                self._finish(screenshot_error(exc), True)
             return
+        output = QSaveFile(str(path))
         try:
             if self._check_output:
                 self._check_output(path)
-        except (ValueError, OSError) as exc:
-            self._finish(error_message(exc), True)
+            if image.isNull() or not output.open(QIODevice.WriteOnly):
+                self._finish(_msg('text.0469'), True)
+                return
+            quality = options["jpegQuality"] if options["format"] == "jpeg" else -1
+            if not image.save(output, options["format"].upper(), quality):
+                output.cancelWriting()
+                self._finish(_msg('text.0470'), True)
+                return
+            # Encoding may take seconds. Recheck the destination before replacement.
+            if self._check_output:
+                self._check_output(path)
+        except (ValueError, OSError, RuntimeError, MemoryError) as exc:
+            if output.isOpen():
+                output.cancelWriting()
+            self._finish(screenshot_error(exc, saving=True), True)
             return
-        output = QSaveFile(str(path))
-        if image.isNull() or not output.open(QIODevice.WriteOnly):
-            self._finish(_msg('text.0469'), True)
-            return
-        if not image.save(output, options["format"].upper(), options["jpegQuality"] if options["format"] == "jpeg" else -1) or not output.commit():
-            output.cancelWriting()
+        if not output.commit():
             self._finish(_msg('text.0470'), True)
             return
         self._finish(_msg('text.0471'), path=str(Path(path).resolve()))

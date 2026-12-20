@@ -1,5 +1,6 @@
 """验证服务入口的真实 QML 点击、图片加载及与绘制交互的隔离。"""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -8,9 +9,11 @@ from PySide6.QtQuick import QQuickView
 from PySide6.QtTest import QTest
 from shiboken6 import delete
 
+from voxplane.core.dicom_loader import DicomLoader
 from voxplane.model import TabType
 from voxplane.ui.controller.tab.tool_controller import ToolController
 from test_dicom_tags import wait_until
+from test_viewport_transform import _render_result
 from test_measurement_qml import (
     _mouse_drag, _click_points, _scene, _visual_children, qt_app, viewport,
 )
@@ -169,14 +172,29 @@ def test_automatic_qa_cancels_draft_and_does_not_draw_manual_measurements(viewpo
 
     tools.selectService("service:" + entry)
     assert not controller.measurementController.has_active_transaction
+    requests = []
+    controller.renderRequested.connect(requests.append)
     _mouse_drag(view, _scene(pixel_layer, 30, 35), _scene(pixel_layer, 95, 95))
     assert controller.measurementController.measurementItems == []
     assert not controller.measurementController.has_active_transaction
     assert tools.activeInteraction == "service:qa"
     assert not warnings, warnings
 
+    # QA uses the window tool for a drag. This single-viewport fixture has
+    # no worker, so return the requested contrast on its original 256² image.
+    assert controller.render_pending
+    request = requests[-1]
+    pixels = controller._modality_pixel
+    controller.handleRenderResult(replace(
+        _render_result(controller), response_id=request.request_id,
+        modality_pixel=pixels, image=DicomLoader.apply_window(pixels, request.window, request.inverted),
+        frame_meta=replace(controller._frame_meta, window=request.window, inverted=request.inverted),
+    ))
+    assert not controller.render_pending and controller._frame_meta.window == request.window
+
     # 切回普通测量后，原有矩形绘制功能仍可正常使用。
     tools.activateTool("measure")
     tools.selectInteraction("measure:rect")
     _click_points(view, _scene(pixel_layer, 30, 35), _scene(pixel_layer, 95, 95))
     assert len(controller.measurementController.measurementItems) == 1
+    assert not warnings, warnings

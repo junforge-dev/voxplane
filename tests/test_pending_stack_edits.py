@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import pytest
 
-from voxplane.model import RenderFailure
+from voxplane.model import RenderFailure, WindowLevel, WindowLevelChange
 
 from test_mtf_controller import capture_tasks, deliver_frame, draw, finish, mtf_viewport, qt_app
 
@@ -24,6 +24,27 @@ def test_cursor_waits_for_the_requested_pixels_even_without_mouse_motion(mtf_vie
     assert cursor.cursorInfo["inside"] and seen[-1]["inside"]
     assert float(cursor.cursorInfo["value"]) == pytest.approx(float(info["value"]) + 100, abs=.1)
     assert all(readout["value"] != info["value"] for readout in seen)
+
+
+def test_window_preview_keeps_a_verified_sample_but_cannot_release_a_pending_slice(mtf_viewport):
+    view, first = mtf_viewport
+    cursor = view.cursorController
+    view.updateCursorPosition(1, 1, 2, 1, 2, 1, True, .1, .1)
+    initial = cursor.cursorInfo
+    assert initial["inside"]
+    for center in (15, 30, 45):
+        view.apply_window_level(WindowLevelChange(WindowLevel(center, 380), False))
+        assert cursor.cursorInfo == initial
+    second = _request_second(view, first)
+    assert not cursor.cursorInfo["inside"]
+    view.setSliceIndex(0)
+    view.apply_window_level(WindowLevelChange(WindowLevel(75, 400), False))
+    assert view.sliceIndex == view._frame_meta.slice_index == 0
+    assert not cursor.cursorInfo["inside"]
+    view.handleRenderResult(second)
+    assert not cursor.cursorInfo["inside"]
+    view.handleRenderResult(replace(first, response_id=view._latest_request_id))
+    assert cursor.cursorInfo == initial
 
 
 @pytest.mark.parametrize("column,row", [

@@ -397,10 +397,10 @@ class Image2DViewportController(PaletteViewportController):
         )
         self.renderRequested.emit(request)
 
-    def request_render(self) -> None:
+    def request_render(self, *, window_only: bool = False) -> None:
         request = self._build_render_request(initial=False)
         self._latest_request_id = request.request_id
-        self.render_pending = True
+        self._set_render_pending(True, window_only=window_only)
         logger.debug(
             "Render started: request_id=%s viewport_id=%s window=%r",
             request.request_id,
@@ -445,9 +445,16 @@ class Image2DViewportController(PaletteViewportController):
 
     @render_pending.setter
     def render_pending(self, value: bool):
-        if self._render_pending != value:
+        self._set_render_pending(value)
+
+    def _set_render_pending(self, value: bool, *, window_only: bool = False):
+        if value or self._render_pending:
             self._render_pending = value
-            self._cursor_controller.set_pending(value)
+            # A live stack window changes contrast, never the source sample.
+            # Preserve the cursor's current gate. A window drag during a
+            # pending A -> B -> A navigation must not re-enable that sample.
+            if not window_only:
+                self._cursor_controller.set_pending(value)
 
     def _complete_request(self):
         self.render_pending = False
@@ -1391,7 +1398,10 @@ class Image2DViewportController(PaletteViewportController):
             self._pet_display.set_upper(result.window.center + result.window.width / 2.0)
             return
         if self.set_window_state(result):
-            self.request_render()
+            if self.viewport_config.viewport_type == TwoDViewType.STACK:
+                self.request_render(window_only=True)
+            else:
+                self.request_render()
 
     @Property(QObject, constant=True)
     def measurementController(self) -> QObject:

@@ -330,7 +330,10 @@ class Image2DViewportController(PaletteViewportController):
             self._state,
             slice_index=index,
         )
-        self._text_annotation_controller.set_current_slice(index)
+        # A stack request has no annotation target until set_frame installs
+        # the accepted SOP and pixels, even on a rapid A → B → A reversal.
+        self._text_annotation_controller.set_current_slice(
+            None if self.viewport_config.viewport_type == TwoDViewType.STACK else index)
         self.sliceChanged.emit()
         return True
 
@@ -1992,6 +1995,10 @@ class Image2DViewportController(PaletteViewportController):
             kind = MeasurementKind.RECT
         # 翻页但新图尚未返回时，不把旧像素误当成新切片的统计数据。
         if frame is None or kind is None or frame.slice_index != self._state.slice_index:
+            return None
+        if self.render_pending and self.viewport_config.viewport_type == TwoDViewType.STACK:
+            # Returning to the previous index does not restore the profile's
+            # pixel buffer. Its cached result must remain tied to the old ROI.
             return None
         # A missing/invalid PixelSpacing may use a unit grid for display only.
         # Never interpret that fallback as calibrated millimetres in measurements

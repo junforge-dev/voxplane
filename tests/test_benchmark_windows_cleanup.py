@@ -117,3 +117,30 @@ def test_comparison_creates_output_and_balances_fresh_inputs(monkeypatch, tmp_pa
     assert [r['deferred'] for r in rows] == [False, True, True, False, True, False, False, True]
     with pytest.raises(FileExistsError):
         compare(output, 2)
+
+
+@pytest.mark.parametrize('lost', [None, 'before', 'after', 'nested'])
+def test_concurrent_thumbnail_revision_cannot_supply_either_frame_check(monkeypatch, lost):
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / 'manual'))
+    from benchmark_windows_cleanup import verify_frame_checks
+
+    events = []
+    def record(phase, start, thread=2, wall=.1):
+        events.append(dict(phase=phase, thread=thread, start_ms=start, wall_ms=wall))
+
+    for label, start in [('before', 2), ('after', 6)]:
+        record('attribute_stat', start, 3 if label == lost else 2)
+        record('windows_change', start + .1)
+        record('revision', start + .2, 3 if lost == 'nested' and label == 'after' else 2)
+        # The thumbnail may report a separate source revision during the same jump.
+        record('revision', start + .3, 3)
+        if label == 'before':
+            record('decode', 4)
+    record('read_frame', 1, wall=8)
+    if lost:
+        with pytest.raises(AssertionError):
+            verify_frame_checks(events, 1)
+    else:
+        verify_frame_checks(events, 1)
+        with pytest.raises(AssertionError):
+            verify_frame_checks(events, 2)

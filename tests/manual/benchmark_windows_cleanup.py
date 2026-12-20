@@ -66,6 +66,23 @@ def schedule_closes(module, defer):
             raise failures[0]
 
 
+def verify_frame_checks(timeline, expected):
+    """Count both identity checks on the thread doing each full frame read."""
+    reads = [v for v in timeline if v["phase"] == "read_frame"]
+    assert len(reads) == expected, (len(reads), expected)
+    check = ["attribute_stat", "windows_change", "revision"]
+    for i, read in enumerate(reads):
+        # Concurrent thumbnails can add revisions to a wall-clock snapshot.
+        # These events are recorded on return and rounded to microseconds.
+        start = read["start_ms"]
+        end = start + read["wall_ms"]
+        phases = [v["phase"] for v in timeline
+                  if v["thread"] == read["thread"] and start <= v["start_ms"]
+                  and v["start_ms"] + v["wall_ms"] <= end + .002
+                  and (v["phase"] in check or v["phase"] == "decode")]
+        assert phases == [*check, "decode", *check], (i, phases)
+
+
 def observe_capture(source, count, defer):
     from isotome_core import source_identity
     from benchmark_basic_worker import observe, run
@@ -80,9 +97,10 @@ def observe_capture(source, count, defer):
             finished = perf_counter()
         data["drain_ms"] = round((perf_counter() - finished) * 1000, 3)
     assert data["outcome"] == 'shown' and len(data["seek_work"]) == 24
-    assert all(w["calls"]["revision"]["calls"] == w["calls"]["attribute_stat"]["calls"] == 2
-               for w in data["seek_work"])
-    assert len(released) == sum(e["phase"] == "attribute_close" for e in timeline) >= 48
+    assert all(w["calls"]["read_frame"]["calls"] == 1 for w in data["seek_work"])
+    # The full SC fixture shows the first image, 24 distinct seeks and the last image.
+    verify_frame_checks(timeline, 26)
+    assert len(released) == sum(e["phase"] == "attribute_close" for e in timeline) == 52
     return dict(data, deferred=defer, close_events=released, phase_events=timeline)
 
 

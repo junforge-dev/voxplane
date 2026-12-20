@@ -12,7 +12,7 @@ from test_workspace_integrity import replace_value, finish
 from voxplane.ui.app_controller import AppController
 from voxplane.ui.dicom_image_provider import DicomImageProvider
 from voxplane.ui.workspace_results import collect_results
-from voxplane.model import DicomFolderScanSnapshot
+from voxplane.model import DicomFolderScanSnapshot, ToolType, WindowLevel
 
 
 @pytest.fixture
@@ -160,6 +160,95 @@ def test_retained_tab_reopens_with_supplemented_frame_numbers(partial_stack):
     assert current.sliceIndex == 1 and current.sliceCount == 3
     item = current._measure_controller._measurements[mid]
     assert item.slice_index == 1 and current._measure_controller._visible(item)
+
+
+@pytest.mark.parametrize("mode", ["prepend", "copy", "duplicate_uid"])
+def test_closed_stack_reset_follows_the_original_image_after_prepend(partial_stack, tmp_path, mode):
+    app, full, view, mid = partial_stack
+    ws, doc, panel = app.workspaceController, app.workspaceDocumentController, app.panelController
+    original = full.instances[1].path
+    baseline = view.viewport_state.window, view.prefer_voi_lut
+    # The saved image and window differ from the ones reset should return to.
+    view.setSliceIndex(1)
+    wait_until(lambda: view._frame_meta.slice_index == 1 and not view.render_pending)
+    view.applyWindowPreset(100, 800)
+    wait_until(lambda: not view.render_pending)
+    assert ws.closeTab(ws.activeTabId)
+    paths = [full.instances[0].path]
+    if mode != "prepend":
+        other = tmp_path / "other.dcm"
+        other.write_bytes(original.read_bytes())
+        if mode == "duplicate_uid":
+            replace_value(other, "pixels")
+        else:
+            original = other
+        paths.append(other)
+    assert panel.importUrls([QUrl.fromLocalFile(str(p)) for p in paths])
+    wait_until(lambda: not panel.scanning)
+    assert not panel.importError, panel.statusMessage
+    if mode != "prepend":
+        saved = tmp_path / "closed.voxworkspace"
+        assert doc.save_to(saved)
+        finish(doc)
+        assert doc.restore_from(saved)
+        finish(doc)
+    assert doc.reopenLastClosed()
+    finish(doc)
+    current = ws.activeViewport
+    wait_until(lambda: not current.render_pending)
+    instances = app._series_catalog.get_series(full.series_instance_uid).instances
+    assert instances[current._frame_meta.slice_index].path == full.instances[2].path
+    assert current.viewport_state.window == WindowLevel(100, 800)
+    current.reset_tool_state(ToolType.SCROLL)
+    wait_until(lambda: not current.render_pending)
+    source = instances[current._frame_meta.slice_index]
+    assert source.path == original
+    assert current.displayed_revision == source.source_revision
+    assert current.viewport_state.window == WindowLevel(100, 800)
+    assert current._measure_controller._visible(current._measure_controller._measurements[mid])
+    current.reset_tool_state(ToolType.WINDOW)
+    wait_until(lambda: not current.render_pending)
+    assert (current.viewport_state.window, current.prefer_voi_lut) == baseline
+
+
+@pytest.mark.parametrize("retained", [False, True])
+@pytest.mark.parametrize("saved", [False, True])
+def test_copy_and_uid_collision_together_require_a_verified_old_source(partial_stack, tmp_path, retained, saved):
+    app, full, _, mid = partial_stack
+    ws, doc, panel = app.workspaceController, app.workspaceDocumentController, app.panelController
+    doc._autosave.stop()
+    original = full.instances[1]
+    if retained:
+        assert ws.closeTab(ws.activeTabId)
+    if saved:
+        assert doc.save_to(tmp_path / "before.voxworkspace")
+        finish(doc)
+    copy, conflict = tmp_path / "copy.dcm", tmp_path / "conflict.dcm"
+    for path in (copy, conflict):
+        path.write_bytes(original.path.read_bytes())
+    replace_value(conflict, "pixels")
+    paths = [full.instances[0].path, copy, conflict]
+    assert panel.importUrls([QUrl.fromLocalFile(str(p)) for p in paths])
+    wait_until(lambda: not panel.scanning)
+    # Windows filesystems without a journal already have a content digest.
+    verified = saved or isinstance(original.source_revision.change, str)
+    assert panel.importConflict == (not verified), panel.statusMessage
+    instances = app._series_catalog.get_series(full.series_instance_uid).instances
+    assert len(instances) == (4 if verified else 2)
+    if retained:
+        assert doc.reopenLastClosed()
+        finish(doc)
+    current = ws.activeViewport
+    wait_until(lambda: not current.render_pending)
+    source = instances[current._frame_meta.slice_index]
+    assert source.path == (copy if verified else original.path)
+    assert current.displayed_revision == source.source_revision
+    current.setSliceIndex(len(instances) - 1)
+    wait_until(lambda: not current.render_pending)
+    current.reset_tool_state(ToolType.SCROLL)
+    wait_until(lambda: not current.render_pending)
+    assert current.displayed_revision == source.source_revision
+    assert current._measure_controller._visible(current._measure_controller._measurements[mid])
 
 
 @pytest.mark.parametrize("mode", ["changed", "missing"])

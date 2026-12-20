@@ -8,7 +8,7 @@ from voxplane.model import TabType
 
 
 class StackRefresh:
-    def __init__(self, previous, current, *, status_only=False):
+    def __init__(self, previous, current, *, status_only=False, source_hashes=None):
         self.uid = current.series_instance_uid
         self.current = current
         self.status_only = status_only
@@ -23,13 +23,29 @@ class StackRefresh:
         # separate. A source may be renamed or replaced by a verified copy.
         lookup = {(i.path, i.frame_index): (index, i) for index, i in enumerate(current.instances)}
         identities = None
+        collisions = set()
         self.positions = {}
         for index, before in enumerate(self.old):
             entry = lookup.get((before.path, before.frame_index))
             if entry is None:
                 if identities is None:
-                    identities = {i.frame_identity: (n, i) for n, i in enumerate(current.instances)}
+                    identities = {}
+                    for n, item in enumerate(current.instances):
+                        identities[item.frame_identity] = n, item
+                        if item.content_digest:
+                            collisions.add(item.file_identity[:2])
                 entry = identities.get(before.frame_identity)
+                if entry is None and before.file_identity[:2] in collisions:
+                    # A verified copy can move paths in the same batch that first
+                    # splits a reused UID. Resolve it only from an existing digest
+                    # bound to the old revision. Never hash files on the UI thread.
+                    revision = before.source_revision
+                    digest = (source_hashes or {}).get(revision) or getattr(revision, "change", None)
+                    if not before.content_digest and isinstance(digest, str):
+                        before = replace(before, content_digest=digest)
+                        entry = identities.get(before.frame_identity)
+                    if entry is None:
+                        raise ValueError(message("results.changedSource"))
                 if entry is None:
                     continue
                 # Only the path and its scan revision may change here.
@@ -161,6 +177,12 @@ class StackRefresh:
                 image = view["image"]
                 view["image"] = replace(image, slice_index=self.positions.get(image.slice_index, image.slice_index),
                                         slice_count=self.count)
+                if "stackReset" in view:
+                    # Reset targets the first decoded source, independent of the saved slice.
+                    reset = view["stackReset"]
+                    if reset["index"] not in self.positions:
+                        raise ValueError(message("results.changedSource"))
+                    reset["index"] = self.positions[reset["index"]]
             analyses = view.get("analyses", {})
             for kind in ("mtf", "fwhm"):
                 self.analysis(analyses.get(kind, {}))
@@ -255,7 +277,9 @@ def prepare_refresh(workspace, replacements):
         if (same_instances and original_only_reason(previous) == restriction
                 and getattr(previous, "unreadable_instances", ()) == getattr(current, "unreadable_instances", ())):
             continue
-        change = StackRefresh(previous, current, status_only=same_instances)
+        document = getattr(workspace.parent(), "workspaceDocumentController", None)
+        change = StackRefresh(previous, current, status_only=same_instances,
+                              source_hashes=getattr(document, "_source_hashes", None))
         for tab in tabs:
             if tab.tab_config.tab_type == TabType.TAG:
                 change.tag_page(tab.tagController.currentPage)

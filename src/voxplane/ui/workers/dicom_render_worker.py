@@ -141,7 +141,8 @@ class DicomRenderWorker(QObject):
         self._mpr_reslicer = desktop_reslicer()
         self._montage_cache = _MontageFrameCache()
         self._stack_loader = DicomLoader()
-        self._pet_reconstructor = PetReconstructor(self.series_catalog, self._volume_manager)
+        self._pet_reconstructor = PetReconstructor(
+            self.series_catalog, self._volume_manager, reslicer=self._mpr_reslicer)
 
     @Slot(object)
     def clear_caches(self, done):

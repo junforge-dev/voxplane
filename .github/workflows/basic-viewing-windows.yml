@@ -77,6 +77,7 @@ jobs:
           tests/test_large_display_frames.py
           tests/test_pacs_completed_scan.py tests/test_pacs_pixel_transport.py
           tests/test_pet_timing.py tests/test_local_import.py tests/test_mpr_sampling.py tests/test_mr_window.py
+          tests/test_pet_mip.py tests/test_planar_sampling.py
           tests/test_volume_render_data.py tests/test_segmentation_source.py
           --junitxml=../kernel-tests.xml
       - name: Run isolated import, image, recovery and CT/MR/PET controls
@@ -123,6 +124,7 @@ jobs:
         run: >-
           .venv\Scripts\python.exe -m pytest -q --tb=short
           tests/test_volume_texture.py tests/test_standalone_pet_volume.py tests/test_volume_display.py
+          tests/test_pet_projection.py tests/test_pet_volume.py
           --deselect tests/test_volume_texture.py::test_preview_mapping_survives_until_the_last_view_is_released
           --junitxml=build/texture-tests.xml
       # Water QA checks both report languages and needs the native Windows CJK font database.

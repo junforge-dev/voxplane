@@ -135,6 +135,72 @@ def test_padding_and_camera_fit_do_not_modify_quantitative_data(fusion_scene):
         pet_transfer_functions(0, 2, "hotIron", .8)
 
 
+@pytest.mark.parametrize("prepare", [False, True])
+@pytest.mark.parametrize("limit", [3, 2048])
+@pytest.mark.parametrize("minimum", [-950., -4096.])
+def test_ct_padding_remains_transparent_in_a_wide_fusion_window(fusion_scene, prepare, limit, minimum):
+    from voxplane.ui.volume_render_backend import create_transfer_functions
+    from voxplane.volume_presets import VOLUME_PRESET_BY_ID
+
+    workspace, source, _, _ = fusion_scene
+    source.openVolumeView()
+    view = workspace.activeViewport
+    scene = view.scene
+    pixels = np.full_like(scene.ct_volume.modality_pixels, minimum, dtype=np.float32)
+    pixels[:, :, 0] = np.nan
+    pixels[:, :, -1] = 50.
+    padded = replace(scene, ct_volume=replace(scene.ct_volume, modality_pixels=pixels))
+    view.accept_snapshot(padded)
+    view.setCtPreset("general")
+    view.setCtOpacity(1.)
+    window = vtkGenericOpenGLRenderWindow()
+    interactor = vtkGenericRenderWindowInteractor()
+    interactor.SetRenderWindow(window)
+    widget = Mock()
+    widget.GetRenderWindow.return_value = window
+    backend = PetVolumeRenderBackend(widget, view)
+    backend._texture_limit = limit
+
+    def install():
+        if prepare:
+            func, args = backend.preparation_request(view.volume)
+            backend.set_volume(view.volume, func(*args))
+        else:
+            backend.set_volume(view.volume)
+        view.applyWindowPreset(-3000, 12000)
+
+    def curve(mode):
+        view.setVolumeMode(mode)
+        backend.apply_display(view.display_state)
+        return backend.layers[0].GetProperty().GetScalarOpacity()
+
+    try:
+        install()
+        _, reference = create_transfer_functions(VOLUME_PRESET_BY_ID["general"], view.display_state.window, 1.)
+        for mode in ("ct", "fusion", "pet"):
+            opacity = curve(mode)
+            texture = backend._buffers[0][1]
+            assert max(texture.shape) <= limit
+            fill = float(texture.min())
+            assert fill < minimum and reference.GetValue(fill) > 0
+            assert opacity.GetValue(fill) == 0
+            for value in (minimum, -900., 0., 50., 1500.):
+                expected = 0 if mode == "pet" else reference.GetValue(value)
+                assert opacity.GetValue(value) == pytest.approx(expected, abs=1e-10)
+        assert np.isnan(pixels[:, :, 0]).all()
+
+        # The very same intensity can be real in a replacement series.
+        valid = np.nan_to_num(pixels, nan=fill)
+        view.accept_snapshot(replace(scene, ct_volume=replace(scene.ct_volume, modality_pixels=valid)))
+        install()
+        assert curve("ct").GetValue(fill) == pytest.approx(reference.GetValue(fill))
+        view.accept_snapshot(padded)
+        install()
+        assert curve("ct").GetValue(fill) == 0
+    finally:
+        backend.dispose()
+
+
 def test_fusion_volume_window_is_independent_of_source(fusion_scene):
     workspace, source, renderer, requests = fusion_scene
     source.openVolumeView()

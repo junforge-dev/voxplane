@@ -169,7 +169,7 @@ def test_mip_preview_is_bounded_and_does_not_replace_full_precision_cache(paired
     base = volumes.get_or_build(pet)
     z, y, x = np.indices((72, 140, 152), dtype=np.float32)
     pixels = np.exp(-((z-35)**2 + (y-70)**2 + (x-75)**2) / 30)
-    volume = replace(base, modality_pixels=pixels, fingerprint="large-preview",
+    volume = replace(base, modality_pixels=pixels, source_pixels=None, suv_pixels=None, fingerprint="large-preview",
         geometry=replace(base.geometry, slice_count=72, rows=140, columns=152))
     monkeypatch.setattr(volumes, "get_or_build", lambda series: volume)
     renderer = PetReconstructor(catalog, volumes)
@@ -184,11 +184,14 @@ def test_mip_preview_is_bounded_and_does_not_replace_full_precision_cache(paired
     preview = renderer.render(request).frames[0]
     assert preview.preview
     assert max(preview.image.shape[:2]) <= 128
-    assert len(calls) <= 65  # Initial plane plus at most 64 projection samples.
-    preview_count = len(calls)
+    assert 0 < len(calls) <= 64
     calls.clear()
     full = renderer.render(replace(request, request_id="full", preview=False)).frames[0]
-    assert not full.preview and len(calls) > preview_count
+    assert not full.preview and not calls  # Aligned grid borrows source planes directly.
+    np.testing.assert_array_equal(full.modality_pixel, pixels[::-1].max(axis=1))
+    expected = volume.geometry.voxel_to_patient @ [35., 70., 75., 1.]
+    np.testing.assert_allclose(full.peak_positions[36, 75], expected[:3], atol=1e-5)
+    assert not np.shares_memory(full.modality_pixel, pixels)
     assert max(full.image.shape[:2]) > 128
     for field, count in (("row_spacing", "rows"), ("column_spacing", "columns")):
         assert getattr(preview.plane_geometry, field) * getattr(preview.plane_geometry, count) == pytest.approx(
@@ -196,7 +199,8 @@ def test_mip_preview_is_bounded_and_does_not_replace_full_precision_cache(paired
     calls.clear()
     again = renderer.render(replace(request, request_id="full2", preview=False)).frames[0]
     assert not calls
-    np.testing.assert_array_equal(again.modality_pixel, full.modality_pixel)
+    assert again.modality_pixel is full.modality_pixel
+    assert again.peak_positions is full.peak_positions
 
 
 def test_registration_rigid_direction_and_file_round_trip(paired_series):

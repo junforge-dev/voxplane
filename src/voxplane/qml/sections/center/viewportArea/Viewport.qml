@@ -711,8 +711,9 @@ Item {
         id: quantificationWarning
         readonly property string detail: viewportRoot.viewportController?.quantificationWarning
             || (viewportRoot.captureParameters && !viewportRoot.anonymousExport ? metadataOverlay.unitWarning : "")
-        readonly property string sampling: viewportRoot.viewportController?.samplingReduced
-            ? qsTrId("viewport.mprReduced") : ""
+        readonly property string sampling: !viewportRoot.viewportController?.samplingReduced ? ""
+            : viewportRoot.viewportController.viewportRole === "mip"
+            ? qsTrId("viewport.mipReduced") : qsTrId("viewport.mprReduced")
         readonly property string viewportMessage: !viewportRoot.viewportController ? ""
             : viewportRoot.viewportController.errorMessage !== ""
             ? I18n.format(qsTrId("viewport.error"), {detail: viewportRoot.viewportController.errorMessage})

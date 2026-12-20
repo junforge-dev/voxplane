@@ -116,7 +116,8 @@ def fit_texture(prepared, limit, *, fusion_source=None, window_source=None):
             high = float(np.fmax.reduce(window_source, axis=None))
         if math.isfinite(low) and math.isfinite(high):
             span = ref(window_source), high - low
-    return DisplayTexture(data.pixels, data.validity, data.mask_pixels, window_span=span)
+    return DisplayTexture(data.pixels, data.validity, data.mask_pixels,
+                          valid_range=data.valid_range, window_span=span)
 
 
 def _fit_grid(prepared, limit, fusion_source):

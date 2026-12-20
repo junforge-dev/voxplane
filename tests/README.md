@@ -24,7 +24,21 @@ PET 基准使用接近实际规模的体积，需要足够内存。各项验收�
 
 Windows 构建完成后，`manual/verify_windows_icons.py --icon <ICO> <EXE...>` 逐帧检查 PE 图标资源与品牌 ICO 一致，需要 build 依赖组；Windows 自动打包工作流会执行此检查。
 
+### 公开 XA 逐帧复查
+
+将 [GDCMData 中的 12 帧 XA](https://sourceforge.net/p/gdcm/gdcmdata/ci/9b38ac7a8baee4e943505ab3c56fb7d19d54754f/tree/XA-MONO2-8-12x-catheter.dcm) 原文件路径传给 `VOXPLANE_XA_SAMPLE`。测试不会联网，也不把样本放进仓库。
+
+```sh
+VOXPLANE_XA_SAMPLE=/path/to/XA-MONO2-8-12x-catheter.dcm \
+  QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software VOXPLANE_TEST_SCREEN=T27qs-20 \
+  uv run --locked --group dev python -m pytest tests/manual/test_public_xa.py -q
+```
+
+该样本是无损 JPEG、8 位灰度、512 × 512、33 ms 帧间隔。文件和解码后按帧顺序拼接的字节各有独立的 SHA-256。后者由 3D Slicer 的 GDCM 与 DCMTK 解码结果交叉核对。测试检查乱序寻帧的全部像素、可见角标与中心灰度、逐帧播放顺序及末帧 PNG。旧式 UID 可能引起 pydicom 警告。此例仅验证这份公开测试文件。
+
 ### 本地 CT 阅片速度
+
+`manual/benchmark_reader.py` 在 `wheel_timings` 中分开保存第一轮 16 次和预热后 48 次的输入到交帧时间。首个输入见 `wheel_first_ms`。P95、`wheel_max_ms` 和 `wheel_over_250`（超过 250 ms 的次数）均按后 48 次计算。
 
 [测试条件、逐次数据和完整复测命令](../docs/performance.md)覆盖单文件、同一批 DICOM 的文件夹与 ZIP、六种传输语法和切换视图。以下命令可用少量样本检查本机是否能完成测量，请使用新的输出路径。
 

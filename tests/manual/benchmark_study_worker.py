@@ -281,6 +281,7 @@ def run(root, source, count, route, shots, *, measure=None):
         assert app.screenAt(window.geometry().center()) == screen, (window.frameGeometry(), area)
         assert not workspace.tabs and manager.cache_bytes == 0
         result = dict(platform=app.platformName(), qt=qt_version, size=[window.width(), window.height()],
+                      graphics_api=window.rendererInterface().graphicsApi().name,
                       dpr=window.devicePixelRatio(), route=route, slices=count,
                       source=source_kind(source))
         listed = []

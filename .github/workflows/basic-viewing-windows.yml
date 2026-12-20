@@ -73,6 +73,7 @@ jobs:
           tests/test_spatial_capture.py tests/test_cine_timing.py tests/test_ordinary_multiframe.py
           tests/test_image_facts.py tests/test_projection_display.py tests/test_ct_domains.py
           tests/test_large_display_frames.py tests/test_pet_timing.py tests/test_pet_rwvm_decode.py tests/test_local_import.py
+          tests/test_scalar_resampling.py tests/test_pet_grid.py
           tests/test_volume_render_data.py tests/test_segmentation_source.py tests/test_source_integrity.py
           tests/test_windows_file_revision.py --junitxml=../kernel-tests.xml
       - name: Run isolated import, image, recovery and CT/MR/PET controls
@@ -90,6 +91,9 @@ jobs:
           tests/test_measurement_qml.py tests/test_two_d_selector.py tests/manual/test_resolution_workflow.py
           tests/test_dicom_results.py tests/test_dicom_results_controller.py
           tests/test_scalar_display.py tests/test_failed_view_actions.py
+          tests/test_stack_fingerprint.py tests/test_dicom_overlay.py
+          tests/test_measurement_controller.py tests/test_measurement_precision.py
+          tests/test_report_failure_privacy.py
           tests/test_four_d.py tests/test_workspace_integrity.py tests/test_workspace_results.py tests/test_series_export.py
           tests/test_startup_loading.py tests/test_window_template_scroll.py
           tests/test_manual.py tests/test_manual_tasks.py --output build/controls
@@ -165,6 +169,36 @@ jobs:
         run: >-
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/spatial.jsonl
           --cases sc-rgb --repeats 6
+      - name: Read the pre-optimization viewer with full US and XA support
+        if: matrix.task == 'performance'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 18f23ac79e23aaeaf704fc6d2d352d1c80eb64dd
+          sparse-checkout: src
+          path: build/cine-reference
+      - name: Read its matching scalar renderer
+        if: matrix.task == 'performance'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          repository: junforge-dev/isotome
+          ref: af8b44799a74ef6295a04e22afd400e34fc17259
+          sparse-checkout: packages
+          path: build/cine-isotome
+      - name: Alternate full-size cine inputs between both builds on the same Windows desktop
+        if: matrix.task == 'performance'
+        run: |
+          Move-Item build/cine-isotome/packages build/cine-reference/packages
+          .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/cine-pairs.jsonl --cases us xa --reference build/cine-reference --repeats 6
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $samples = Get-Content build/cine-pairs.jsonl | ForEach-Object { ConvertFrom-Json $_ }
+          if ($samples.Count -ne 24) { throw "Incomplete paired cine observations" }
+          foreach ($sample in $samples) {
+            if ($sample.graphics_api -ne 'Software' -or $sample.intervals -ne 50) {
+              throw "Unexpected rendering backend or missing frame swaps"
+            }
+          }
       - name: Diagnose RGB reads and cine playback apart from the uninstrumented measurements
         if: matrix.task == 'performance'
         env:
@@ -201,3 +235,4 @@ jobs:
             build/trace-spatial.jsonl
             build/trace-es.jsonl
             build/trace-cine.jsonl
+            build/cine-pairs.jsonl

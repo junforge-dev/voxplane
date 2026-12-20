@@ -17,14 +17,25 @@ from time import perf_counter
 from unittest.mock import patch
 
 MODES = ("normal", "random", "shared", "kept")
+STAT_MODES = ("normal", "random", "stat", "stat-random")
 
 
-def orders(cycles):
+def orders(cycles, modes=MODES):
     """Balance launch position and the mode preceding each process on the same file."""
     for cycle in range(cycles):
         for i in range(4):
             offset = i if cycle % 2 == 0 else 3 - i
-            yield tuple(MODES[(j + offset) % 4] for j in (0, 1, 3, 2))
+            yield tuple(modes[(j + offset) % 4] for j in (0, 1, 3, 2))
+
+
+@contextmanager
+def path_query(module, ordinary):
+    """Replace just the attribute-only query with a fresh Path.stat each time."""
+    if not ordinary:
+        yield
+    else:
+        with patch.object(module, "_windows_path_stat", lambda path: path.stat()):
+            yield
 
 
 def open_for_read(path, mode):
@@ -101,12 +112,15 @@ def frame_streams(loader, source, mode, *, opener=open_for_read):
 
 
 def observe(source, count, mode):
+    from isotome_core import source_identity
     from isotome_core.dicom_loader import DicomLoader
     from benchmark_windows_cleanup import observe_capture
 
     start = perf_counter()
-    with frame_streams(DicomLoader, source, mode) as stats:
-        data = observe_capture(source, count, False)
+    direct = mode in ("stat", "stat-random")
+    reader = {"stat": "normal", "stat-random": "random"}.get(mode, mode)
+    with frame_streams(DicomLoader, source, reader) as stats, path_query(source_identity, direct):
+        data = observe_capture(source, count, False, path_stat=direct)
     # Account for the final close even when it falls outside the timed jumps.
     data["wall_including_close_ms"] = round((perf_counter() - start) * 1000, 3)
     assert stats["reads"] == 26, stats
@@ -116,18 +130,18 @@ def observe(source, count, mode):
     return data
 
 
-def compare(output, cycles):
+def compare(output, cycles, modes):
     from benchmark_basic_images import create_input
     from benchmark_study import sample_process
 
     output.parent.mkdir(exist_ok=True, parents=True)
     with output.open("x", encoding="utf-8") as stream:
-        for number, modes in enumerate(orders(cycles), 1):
+        for number, order in enumerate(orders(cycles, modes), 1):
             with TemporaryDirectory(prefix="test-reader-") as folder:
                 source, count, size = create_input(Path(folder), "sc-rgb")
                 assert count == 1878 and size > 1_500_000_000
                 created = perf_counter()
-                for index, mode in enumerate(modes, 1):
+                for index, mode in enumerate(order, 1):
                     cmd = [sys.executable, __file__, "--worker", str(source), str(count), mode]
                     age = round((perf_counter() - created) * 1000, 3)
                     with TemporaryDirectory(prefix="sc-view-") as profile:
@@ -143,6 +157,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, nargs="?")
     parser.add_argument("--cycles", type=int, default=4)
+    parser.add_argument("--compare-stat", action="store_true")
     parser.add_argument("--worker", nargs=3, help=argparse.SUPPRESS)
     options = parser.parse_args()
     if not __debug__ or os.name != "nt":
@@ -151,6 +166,6 @@ if __name__ == "__main__":
         source, count, mode = options.worker
         print(json.dumps(observe(Path(source), int(count), mode)))
     elif options.output and options.cycles > 0:
-        compare(options.output, options.cycles)
+        compare(options.output, options.cycles, STAT_MODES if options.compare_stat else MODES)
     else:
         parser.error("Use a fresh output and positive cycle count")

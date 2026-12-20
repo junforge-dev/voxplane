@@ -83,7 +83,7 @@ def verify_frame_checks(timeline, expected):
         assert phases == [*check, "decode", *check], (i, phases)
 
 
-def observe_capture(source, count, defer):
+def observe_capture(source, count, defer, *, path_stat=False):
     from isotome_core import source_identity
     from benchmark_basic_worker import observe, run
     from benchmark_image_phases import profile_sources
@@ -100,7 +100,13 @@ def observe_capture(source, count, defer):
     assert all(w["calls"]["read_frame"]["calls"] == 1 for w in data["seek_work"])
     # The full SC fixture shows the first image, 24 distinct seeks and the last image.
     verify_frame_checks(timeline, 26)
-    assert len(released) == sum(e["phase"] == "attribute_close" for e in timeline) == 52
+    if path_stat:
+        # The path is queried before and after decoding every frame.
+        # No attribute-only reader is opened by this experiment.
+        assert not released and not any(e["phase"] == "attribute_close" for e in timeline)
+        assert all(w["calls"]["stat"]["calls"] >= 2 for w in data["seek_work"])
+    else:
+        assert len(released) == sum(e["phase"] == "attribute_close" for e in timeline) == 52
     return dict(data, deferred=defer, close_events=released, phase_events=timeline)
 
 

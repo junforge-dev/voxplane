@@ -57,8 +57,8 @@ jobs:
           .venv\Scripts\python.exe -m pytest -q --tb=short
           tests/test_benchmark_windows_cleanup.py tests/test_benchmark_windows_reader.py
           --junitxml=build/reader-tests.xml
-      - name: Compare four reader modes on sixteen independent synthetic files
-        run: .venv\Scripts\python.exe tests/manual/benchmark_windows_reader.py build/captures.jsonl
+      - name: Compare file attributes and stat with and without random-access hints on 32 inputs
+        run: .venv\Scripts\python.exe tests/manual/benchmark_windows_reader.py build/captures.jsonl --cycles 8 --compare-stat
       - name: Keep only observations and test results
         if: '!cancelled()'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

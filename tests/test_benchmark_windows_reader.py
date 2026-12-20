@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).parent / 'manual'))
-from benchmark_windows_reader import MODES, orders, frame_streams
+from benchmark_windows_reader import MODES, orders, frame_streams, path_query
 
 
 class Loader:
@@ -21,6 +21,26 @@ class Loader:
 
 
 class Experiments(unittest.TestCase):
+    def test_query_uses_current_path_and_restores_query_after_failure(self):
+        from types import SimpleNamespace
+        original = lambda path: "normal"
+        module = SimpleNamespace(_windows_path_stat=original)
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "file.dcm"
+            target.write_bytes(b"initial")
+            with path_query(module, False):
+                self.assertIs(module._windows_path_stat, original)
+            with self.assertRaises(FileNotFoundError):
+                with path_query(module, True):
+                    self.assertEqual(module._windows_path_stat(target).st_size, 7)
+                    second = Path(directory) / "new.dcm"
+                    second.write_bytes(b"replacement")
+                    second.replace(target)
+                    self.assertEqual(module._windows_path_stat(target).st_size, 11)
+                    target.unlink()
+                    module._windows_path_stat(target)
+            self.assertIs(module._windows_path_stat, original)
+
     def test_scanner_resolved_spelling_still_instruments_the_original_source(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

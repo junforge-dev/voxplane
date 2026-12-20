@@ -288,25 +288,75 @@ def test_import_and_repair_alternating_ct_headers(scene, tmp_path, separate_batc
 
 @pytest.mark.skipif(not hasattr(DicomFolderScanSnapshot, "unreadable_sources"),
                     reason="Requires Isotome to propagate gaps across batches")
-def test_unreadable_append_rechecks_the_displayed_file_if_it_is_a_failed_source(scene, tmp_path):
+@pytest.mark.parametrize("damage", [
+    "same-uid", "new-uid", "lost-uid", "lost-header", "other-path", "hardlink", "append", "rejected",
+])
+def test_unreadable_append_rechecks_the_displayed_file_if_it_is_a_failed_source(scene, tmp_path, damage):
     window, app, warnings = scene
     panel, ws = app.panelController, app.workspaceController
     folder = tmp_path / "input"
     folder.mkdir()
     series = phantom_series(folder, 1, "A", "1.2.3.1", "20260101")
+    if damage == "hardlink":
+        try:
+            (tmp_path / series.first_file.name).hardlink_to(series.first_file)
+        except OSError:
+            pytest.skip("Test volume does not support hard links")
     assert panel._start_import([folder])
     wait_until(lambda: not panel.scanning)
+    if damage == "rejected":
+        panel.openSeriesView(series.series_instance_uid, "mpr")
+        wait_until(lambda: ws.activeLoadState and ws.activeLoadState.status == "ready")
     panel.openSeriesView(series.series_instance_uid, "2d")
     wait_until(lambda: ws.activeViewport and committed(ws.activeViewport, 0))
     view = ws.activeViewport
-    draw_length(view)
+    mid = draw_length(view)
+    text = view.textAnnotationController
+    text.setAnnotationText("current")
+    text.addAnnotation(10, 11, 25, 26)
+    assert text.annotationItems
+    source, frame, revision = view.imageSource, view._frame_meta, view.displayed_revision
+    renders = []
+    view.renderRequested.connect(renders.append)
     path = series.first_file
-    path.write_bytes(corrupt_header(path.read_bytes()))
+    data = path.read_bytes()
+    if damage in ("new-uid", "append"):
+        ds = dcmread(path)
+        ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = uid.generate_uid()
+        ds.InstanceNumber, ds.ImagePositionPatient = 50, [0, 0, 6]
+        data = encoded(ds)
+    if damage == "lost-uid":
+        sop = series.instances[0].sop_instance_uid.encode()
+        assert data.count(sop) == 2
+        data = data.replace(sop, b" " * len(sop))
+    if damage in ("other-path", "hardlink", "append"):
+        path = tmp_path / path.name
+    if damage == "lost-header":
+        data = data[:80]
+    elif damage != "append":
+        data = corrupt_header(data)
+    path.write_bytes(data)
     assert panel._start_import([path])
     wait_until(lambda: not panel.scanning and not view.render_pending)
-    assert panel.importError and "已有序列" in panel.statusMessage
-    assert view.loadState == "error" and not view.imageSource
-    assert not view._measure_controller.visible_measurements and not app.exportController.canExportPng
+    assert panel.importError == (damage != "append")
+    if damage == "rejected":
+        assert panel.importConflict
+    elif damage not in ("append", "lost-header"):
+        assert "已有序列" in panel.statusMessage
+    if damage in ("other-path", "append"):
+        assert committed(view, 0) and text.annotationItems
+        assert view._measure_controller.visible_measurements[0].measurement_id == mid
+        if damage == "other-path":
+            # A damaged copy with both the same file name and SOP isn't our source.
+            assert not renders and view.imageSource == source and view._frame_meta is frame
+        else:
+            assert len(renders) == 1 and view.sliceCount == 4
+            assert view.displayed_revision == revision
+    else:
+        assert view.loadState == "error" and not view.imageSource
+        assert len(renders) == 1 and view._frame_meta is None
+        assert not view._measure_controller.visible_measurements and not text.annotationItems
+        assert not app.exportController.canExportPng and find(window, "closeFailedViewport").isVisible()
     assert not warnings, warnings
 
 

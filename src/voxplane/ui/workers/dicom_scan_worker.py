@@ -2,6 +2,7 @@ from voxplane.i18n.messages import error_message
 from voxplane.i18n import message as _msg
 import logging
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 
@@ -13,6 +14,33 @@ from voxplane.core.local_import import LocalImportStore, ImportCancelled, Import
 from voxplane.core.series_import import SeriesImportIndex, merge_import_snapshot
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class _RecheckSources:
+    paths: frozenset[Path]
+    file_ids: frozenset[tuple[int, int]] = frozenset()
+
+    @classmethod
+    def skipped(cls, paths, cancelled):
+        # A second hard link may point at the image already on screen. Only
+        # probe skipped paths, never a whole series or the GUI thread.
+        ids = set()
+        for path in paths:
+            if cancelled():
+                break
+            try:
+                info = path.stat()
+            except OSError:
+                continue  # The original path still requires a revision check.
+            if info.st_ino:
+                ids.add((info.st_dev, info.st_ino))
+        return cls(frozenset(paths), frozenset(ids))
+
+    def __contains__(self, item):
+        revision = item.source_revision
+        return item.path in self.paths or (revision is not None
+                                           and (revision.device, revision.inode) in self.file_ids)
 
 
 class DicomScanWorker(QObject):
@@ -33,6 +61,7 @@ class DicomScanWorker(QObject):
         self._excluded_recent_roots = excluded_recent_roots
         self.recent_paths = []
         self.recent_directory = ''
+        self.recheck_sources = ()
 
     def acknowledge_process(self):
         self._process_pending.clear()
@@ -47,6 +76,7 @@ class DicomScanWorker(QObject):
     @Slot()
     def run(self):
         latest = None
+        files = ()
         cancelled = QThread.currentThread().isInterruptionRequested
         try:
             # Resolve/probe inputs here, never on startup or the GUI thread.
@@ -56,6 +86,8 @@ class DicomScanWorker(QObject):
             found = set()
 
             def image_found(path):
+                if unrecognized:
+                    unrecognized.discard(path)
                 # Once every selected source yielded an image the history is
                 # complete. Avoid resolving every path again on large stacks.
                 if len(found) == len(selected):
@@ -71,6 +103,11 @@ class DicomScanWorker(QObject):
             with self.store.staged_inputs(
                 self.paths, cancelled=cancelled, progress=self.status.emit,
             ) as (files, retain):
+                # The store resolves and deduplicates these paths. A corrupt
+                # replacement may have lost every UID, including the series.
+                # image_found also runs for readable duplicates.
+                unrecognized = set(files) if self._base_series else set()
+
                 def retain_snapshot(snapshot):
                     if snapshot is not None:
                         retain(i.path for series in snapshot.series for group in (series, *series.phases)
@@ -116,6 +153,8 @@ class DicomScanWorker(QObject):
                     latest = self._merge_snapshot(deferred)
                 retain_snapshot(latest)
             if not cancelled():
+                if unrecognized:
+                    self.recheck_sources = _RecheckSources.skipped(unrecognized, cancelled)
                 accepted = [path for path in selected if path in found]
                 self.recent_paths = [str(path) for path in accepted]
                 if accepted:
@@ -125,6 +164,10 @@ class DicomScanWorker(QObject):
         except ImportCancelled:
             self.finished.emit(latest)
         except IsotomeValueError as error:
+            # A rejected batch can contain a readable, changed version of
+            # an open image. Its incoming records must never reach the catalog.
+            if self._base_series and files:
+                self.recheck_sources = _RecheckSources(frozenset(files))
             self.failed.emit(error_message(error))
         except ImportErrorDetail as error:
             logger.exception("Local import rejected")

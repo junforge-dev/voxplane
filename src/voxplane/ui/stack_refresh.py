@@ -8,10 +8,11 @@ from voxplane.model import TabType
 
 
 class StackRefresh:
-    def __init__(self, previous, current, *, status_only=False, source_hashes=None):
+    def __init__(self, previous, current, *, status_only=False, source_hashes=None, recheck_sources=()):
         self.uid = current.series_instance_uid
         self.current = current
         self.status_only = status_only
+        self.recheck_sources = recheck_sources
         self.completeness_changed = original_only_reason(previous) != original_only_reason(current)
         self.unreadable = frozenset(getattr(current, "unreadable_instances", ()))
         self.old = previous.instances
@@ -62,7 +63,10 @@ class StackRefresh:
 
     def can_keep_source(self, item):
         # A bad sibling does not change the displayed frame. A failed import
-        # of that frame itself must run the normal source revision check.
+        # of that frame itself must run the normal source revision check. Use
+        # the local scan's full paths when available, even if UIDs were reused.
+        if self.recheck_sources:
+            return self.status_only and item not in self.recheck_sources
         return self.status_only and item.file_identity[:2] not in self.unreadable
 
     def tag_page(self, page):
@@ -241,7 +245,23 @@ def _validate_volume_edits(workspace, tabs, saved):
             raise ValueError(message("import.keepReconstruction"))
 
 
-def prepare_refresh(workspace, replacements):
+def recheck_stack_sources(workspace, sources, refreshed=()):
+    # A lost header or a repeat failure need not produce a catalog change.
+    # Inspect only open stacks. The render worker verifies revisions off-thread.
+    if not sources:
+        return
+    for tab in workspace._tab_dict.values():
+        for view in tab.viewports_by_id.values():
+            if not hasattr(view, "refresh_stack") or view in refreshed:
+                continue
+            series = workspace._series_catalog.get_series(view.viewport_config.series_uid)
+            index = view.sliceIndex
+            if series and 0 <= index < len(series.instances) and series.instances[index] in sources:
+                view._pause_cine()
+                view.request_render()
+
+
+def prepare_refresh(workspace, replacements, *, recheck_sources=()):
     """Validate every changed grid before publishing any of the new catalog."""
     from voxplane.core.volume_manager import VolumeBuildError
     from voxplane.ui.reconstruction_refresh import ReconstructionRefresh
@@ -279,7 +299,7 @@ def prepare_refresh(workspace, replacements):
             continue
         document = getattr(workspace.parent(), "workspaceDocumentController", None)
         change = StackRefresh(previous, current, status_only=same_instances,
-                              source_hashes=getattr(document, "_source_hashes", None))
+                              source_hashes=getattr(document, "_source_hashes", None), recheck_sources=recheck_sources)
         for tab in tabs:
             if tab.tab_config.tab_type == TabType.TAG:
                 change.tag_page(tab.tagController.currentPage)
@@ -305,6 +325,7 @@ def prepare_refresh(workspace, replacements):
 
     def apply():
         workspace._closed_tab_snapshots.update(closed)
+        refreshed = set()
         for tabs, change, reconstruction in changes:
             meta = workspace._series_catalog.get_series_display_meta(change.uid)
             for tab in tabs:
@@ -345,8 +366,10 @@ def prepare_refresh(workspace, replacements):
                     tab.historyController.reindex_stack(change)
                 for view in views:
                     view.refresh_stack(meta, change)
+                    refreshed.add(view)
                 if change.completeness_changed and hasattr(tab, "twoDLayout"):
                     tab.twoDLayout.cellsChanged.emit()
                 for view in planes:
                     reconstruction.refresh_plane(view, meta)
+        recheck_stack_sources(workspace, recheck_sources, refreshed)
     return apply

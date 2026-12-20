@@ -11,6 +11,7 @@ from PySide6.QtCore import QPointF
 from voxplane.ui.controller.dicom_results_controller import (
     DicomResultsController,
 )
+from voxplane.i18n import message
 from voxplane.model import DicomFolderScanSnapshot
 from test_dicom_results import source as source, segmentation, freehand
 from test_dicom_tags import qt_app as qt_app, wait_until
@@ -212,6 +213,7 @@ def test_background_snapshot_survives_edit_tab_close_and_preserves_metrics(
         assert not controller.isError, controller.message
         output = Path(controller.resultPath)
         assert len(list(output.glob("*.dcm"))) == 3
+        assert str(message("results.slicerHint")) in controller.message
         assert (
             pydicom.dcmread(output / "SEG-001.dcm").SegmentSequence[0].SegmentLabel
             == "测试分割"
@@ -265,19 +267,30 @@ def test_actual_export_panel_buttons_write_seg_and_linked_sr(
     QTest.qWait(80)
     flickable = find(window, "toolDetailFlickable")
 
+    def in_view(item):
+        top = flickable.mapToScene(QPointF()).y()
+        bottom = top + flickable.height()
+        start = item.mapToScene(QPointF())
+        end = item.mapToScene(QPointF(item.width(), item.height()))
+        return (
+            item.isVisible()
+            and 0 <= start.x() < end.x() <= window.width()
+            and top <= start.y() < end.y() <= bottom
+        )
+
     def reveal(name):
         button = find(window, name)
+        top = flickable.mapToScene(QPointF()).y()
+        start = button.mapToScene(QPointF()).y()
         point = button.mapToScene(QPointF(0, button.height()))
         bottom = flickable.mapToScene(QPointF(0, flickable.height())).y()
-        if point.y() > bottom:
+        if start < top:
+            flickable.setProperty("contentY", flickable.property("contentY") + start - top - 8)
+        elif point.y() > bottom:
             flickable.setProperty(
                 "contentY", flickable.property("contentY") + point.y() - bottom + 8
             )
-        QTest.qWait(50)
-        start = button.mapToScene(QPointF(0, 0))
-        end = button.mapToScene(QPointF(button.width(), button.height()))
-        assert 0 <= start.x() < end.x() <= window.width()
-        assert 0 <= start.y() < end.y() <= window.height()
+        wait_until(lambda: in_view(button))
         return button
 
     controller = app.exportController.dicomResults
@@ -285,10 +298,31 @@ def test_actual_export_panel_buttons_write_seg_and_linked_sr(
     wait_until(lambda: not controller.busy)
     assert controller.resultPath and not controller.isError, controller.message
     assert len(list(Path(controller.resultPath).glob("SEG-*.dcm"))) == 1
+    assert str(message("results.slicerHint")) not in controller.message
     click(window, reveal("exportStructuredReport"))
     wait_until(lambda: not controller.busy)
     assert controller.resultPath and not controller.isError, controller.message
     assert len(list(Path(controller.resultPath).glob("*.dcm"))) == 2
+    assert str(message("results.slicerHint")) not in controller.message
+    result_link = find(window, "dicomResultsPath")
+    wait_until(lambda: in_view(result_link))
+    assert result_link.property("text") == controller.resultPath
+    published = set(tmp_path.glob("*voxplane-results-*"))
+    assert len(published) == 2
+    original = series.instances[1].path
+    changed = pydicom.dcmread(original)
+    changed.PixelData = (changed.pixel_array + 1).tobytes()
+    changed.save_as(original, enforce_file_format=True)
+    for action in ("exportSegmentation", "exportStructuredReport"):
+        click(window, reveal(action))
+        wait_until(lambda: not controller.busy)
+        assert controller.isError and not controller.resultPath
+        feedback = find(window, "dicomResultsMessage")
+        assert str(message("results.changedSource")) in feedback.property("text")
+        # The user should see the whole error without scrolling or opening an old result.
+        wait_until(lambda: in_view(feedback))
+        assert not result_link.isVisible() and not result_link.property("text")
+        assert set(tmp_path.glob("*voxplane-results-*")) == published
     assert not warnings, warnings
 
 
@@ -363,6 +397,7 @@ def test_four_d_planar_export_references_recorded_phase_after_switch(qt_app, tem
         assert export.export_to(tmp_path)
         wait_until(lambda: not export.busy)
         assert not export.isError, export.message
+        assert str(message("results.slicerHint")) in export.message
         sr = pydicom.dcmread(Path(export.resultPath) / 'SR-001.dcm')
         referenced = {str(ref.ReferencedSOPInstanceUID)
                       for study in sr.CurrentRequestedProcedureEvidenceSequence

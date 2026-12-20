@@ -34,24 +34,37 @@ ColumnLayout {
     Components.DelayedActivity { id: imageFeedback; active: root.visible && (root.exportController?.busy ?? false) }
     Components.DelayedActivity { id: reportFeedback; active: root.visible && (root.report?.busy ?? false) }
     Components.DelayedActivity { id: resultFeedback; active: root.visible && (root.dicomResults?.busy ?? false) }
-    // Long paths and localized scope notes can push results below the fold.
-    // Reveal newly written files without taking keyboard focus from a button.
+    // Reveal the outcome, including a failure with no output path, without
+    // taking keyboard focus from the action that started the export.
+    component RevealResult: Timer {
+        required property Item targetItem
+        interval: 32 // Wait for ColumnLayout and the parent clip to resize.
+        onTriggered: {
+            if (!targetItem.visible) return
+            let view = targetItem.parent
+            while (view && !(view instanceof Flickable)) view = view.parent
+            if (view) ScrollFocus.reveal(view, targetItem)
+        }
+    }
+    component ExportMessage: Text {
+        id: feedback
+        required property bool failed
+        readonly property string errorText: failed ? text : ""
+        Layout.fillWidth: true
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        font.pixelSize: 12
+        color: failed ? Theme.dangerColor : Theme.textSecondary
+        onErrorTextChanged: if (errorText) revealError.restart()
+        RevealResult { id: revealError; targetItem: feedback }
+    }
     component ExportPath: Components.AppLinkButton {
         id: resultLink
         Layout.fillWidth: true
         visible: text !== ""
         tooltip: (Qt.platform.os === "osx" ? qsTrId("text.1014") : qsTrId("text.1015")) + "\n" + text
         onTextChanged: if (text) revealTimer.restart()
-        Timer {
-            id: revealTimer
-            interval: 32 // Wait for ColumnLayout and the parent clip to resize.
-            onTriggered: {
-                if (!resultLink.visible) return
-                let view = resultLink.parent
-                while (view && !(view instanceof Flickable)) view = view.parent
-                if (view) ScrollFocus.reveal(view, resultLink)
-            }
-        }
+        RevealResult { id: revealTimer; targetItem: resultLink }
     }
     component ExportOption: Components.AppCheckBox {
         Layout.fillWidth: true
@@ -178,15 +191,11 @@ ColumnLayout {
         value: root.exportController ? root.exportController.progress : 0
         indeterminate: value === 0
     }
-    Text {
+    ExportMessage {
         objectName: "exportMessage"
-        Layout.fillWidth: true
         text: root.exportController ? root.exportController.message : ""
-        textFormat: Text.PlainText
         visible: text !== "" && (!root.exportController?.busy || imageFeedback.showing)
-        wrapMode: Text.Wrap
-        font.pixelSize: 12
-        color: root.exportController && root.exportController.isError ? Theme.dangerColor : Theme.textSecondary
+        failed: root.exportController?.isError ?? false
     }
     ExportPath {
         objectName: "exportResultPath"
@@ -247,15 +256,11 @@ ColumnLayout {
         visible: reportFeedback.showing
         onClicked: root.report.cancel()
     }
-    Text {
+    ExportMessage {
         objectName: "measurementReportMessage"
-        Layout.fillWidth: true
         text: root.report?.message ?? ""
-        textFormat: Text.PlainText
         visible: text !== "" && (!root.report?.busy || reportFeedback.showing)
-        wrapMode: Text.WrapAnywhere
-        font.pixelSize: 12
-        color: root.report?.isError ? Theme.dangerColor : Theme.textSecondary
+        failed: root.report?.isError ?? false
     }
     ExportPath {
         objectName: "measurementReportResultPath"
@@ -303,15 +308,11 @@ ColumnLayout {
     }
 
     Components.AppProgressBar { Layout.fillWidth: true; visible: resultFeedback.showing; indeterminate: true }
-    Text {
+    ExportMessage {
         objectName: "dicomResultsMessage"
-        Layout.fillWidth: true
         text: root.dicomResults?.operation === "export" ? root.dicomResults.message : ""
-        textFormat: Text.PlainText
         visible: text !== "" && (!root.dicomResults?.busy || resultFeedback.showing)
-        wrapMode: Text.WrapAnywhere
-        font.pixelSize: 12
-        color: root.dicomResults?.isError ? Theme.dangerColor : Theme.textSecondary
+        failed: root.dicomResults?.isError ?? false
     }
     Components.AppButton {
         text: qsTrId("text.0656")

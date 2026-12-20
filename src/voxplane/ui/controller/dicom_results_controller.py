@@ -291,11 +291,10 @@ class DicomResultsController(QObject):
         def done(future):
             try:
                 output, count = future.result()
-                message, error, path = (
-                    _msg("results.written", count=count),
-                    False,
-                    str(output.resolve()),
-                )
+                message = _msg("results.written", count=count)
+                if planar:
+                    message += "\n" + _msg("results.slicerHint")
+                error, path = False, str(output.resolve())
             except InterruptedError:
                 message, error, path = _msg("results.cancelled"), False, ""
             except Exception as exc:

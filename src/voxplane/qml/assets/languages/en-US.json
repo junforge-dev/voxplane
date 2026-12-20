@@ -2396,7 +2396,7 @@
         "manual.segmentation.section5.body": "After importing source DICOM on the left, open its MPR / 4D tab and phase—or click **Open in MPR and import** from a 2D view for directed import—then load segmentation on the right. Native-grid binary SEG supports multiple and overlapping segments, with clear guidance if `FrameOfReferenceUID` is missing. Rename, recolor, show, hide, refine or delete segments, with undo and workspace persistence.",
         "manual.measurement.section5.title": "Convert freehand ROI to segmentation",
         "manual.measurement.section5.body": "Select a completed freehand ROI in MPR / 4D and choose **Convert to segmentation** on its result card. Conversion feedback appears below the list. Native voxel centers create one layer nearest the current plane, retaining the measurement without extending across slices. Oblique and projected contours are unsupported. Later contour edits do not update the mask, which can be saved and exported as SEG.",
-        "results.slicerHint": "Slicer can read segmentation statistics reports. Planar measurement SRs, including freehand ROIs, remain limited in Slicer 5.12.4. Use PDF/CSV above to view these measurements.",
+        "results.slicerHint": "3D Slicer 5.12.4 may not show planar measurements. Export a PDF or CSV to view them.",
         "volume.surfaceUnavailable": "The 3D drawing window could not be created or displayed. Close this tab and check the graphics driver and remote desktop graphics support.",
         "volume.reducedPreview": "3D preview · reduced resolution",
         "volume.openGLUnavailable": "The current graphics environment does not support the OpenGL required for 3D. Update the graphics driver or open the application locally with hardware acceleration.",

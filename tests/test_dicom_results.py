@@ -380,6 +380,20 @@ def test_mpr_sr_uses_patient_coordinates_and_native_mismatch_is_rejected(
         planar_group(replace(result, is_mpr=False), {})
 
 
+def test_matching_plane_tolerance_does_not_grow_with_distance_from_origin(source):
+    from voxplane.core.dicom_results import planar_group
+
+    series, vol = source
+    roi = freehand(series, vol)
+    pose = list(roi.frame[5])
+    pose[4] += .00025
+    result = replace(roi, frame=(*roi.frame[:5], tuple(pose)), is_mpr=True)
+    group, _ = planar_group(result, {})
+    assert any(item.get("ValueType") == "SCOORD3D" for item in walk(group[0]))
+    with pytest.raises(ValueError):
+        planar_group(replace(result, is_mpr=False), {})
+
+
 @pytest.mark.parametrize("kind", ["length", "curve", "curve_tight", "angle", "rect", "ellipse"])
 def test_sr_existing_measurement_types_have_units_and_readable_regions(
     source, tmp_path, kind
@@ -531,6 +545,50 @@ def test_seg_only_rejects_inconsistent_source_identity(source, tmp_path, key, va
     with pytest.raises(ValueError):
         write_results(tmp_path, segments=[segmentation(series, volume)], report=False)
     assert not list(tmp_path.glob("voxplane-results-*"))
+
+
+@pytest.mark.parametrize("kind", ["sr", "seg"])
+@pytest.mark.parametrize("change", ["pixels", "patient", "study", "series", "frame-of-reference"])
+def test_export_rejects_replaced_source_even_with_consistent_headers(source, tmp_path, kind, change):
+    series, volume = source
+    options = (dict(planar=[freehand(series, volume)]) if kind == "sr" else
+               dict(segments=[segmentation(series, volume)], report=False))
+    replacement = generate_uid()
+    for index, instance in enumerate(series.instances):
+        if change == "pixels" and index != 1:
+            continue
+        ds = pydicom.dcmread(instance.path)
+        if change == "pixels":
+            ds.PixelData = (ds.pixel_array + 1).tobytes()
+        elif change == "patient":
+            ds.PatientID = "DIFFERENT"
+        else:
+            setattr(ds, {"study": "StudyInstanceUID", "series": "SeriesInstanceUID",
+                         "frame-of-reference": "FrameOfReferenceUID"}[change], replacement)
+        ds.save_as(instance.path, enforce_file_format=True)
+    with pytest.raises(ValueError) as error:
+        write_results(tmp_path, **options)
+    assert error.value.args[0].key == "results.changedSource"
+    assert not list(tmp_path.glob("*voxplane-results-*"))
+
+
+def test_recheck_source_after_writing_last_sr_before_publish(source, tmp_path, monkeypatch):
+    series, volume = source
+    save_as = pydicom.dataset.Dataset.save_as
+
+    def save_then_replace(self, path, **kwargs):
+        save_as(self, path, **kwargs)
+        if self.Modality == "SR":
+            target = series.instances[1].path
+            ds = pydicom.dcmread(target)
+            ds.PixelData = (ds.pixel_array + 1).tobytes()
+            save_as(ds, target, enforce_file_format=True)
+
+    monkeypatch.setattr(pydicom.dataset.Dataset, "save_as", save_then_replace)
+    with pytest.raises(ValueError) as error:
+        write_results(tmp_path, planar=[freehand(series, volume)])
+    assert error.value.args[0].key == "results.changedSource"
+    assert not list(tmp_path.glob("*voxplane-results-*"))
 
 
 def test_grouped_segments_reference_matching_numbers_and_keep_overlap(source, tmp_path):

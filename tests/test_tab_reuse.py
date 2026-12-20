@@ -162,8 +162,11 @@ def test_fusion_pair_reuse_and_undo_preserve_independent_registration(qt_app, tm
         ws.createFusionTab(*pair)
         wait_until(lambda: ws.activeLoadState.status == 'ready')
         historical = ws.activeTab
-        historical.matrix[0, 3] = 1.5
-        historical._registration_changed = True
+        matrix = historical.matrix.copy()
+        matrix[0, 3] = 1.5
+        historical.set_registration(matrix)
+        wait_until(lambda: historical.outputReady and not historical.registration_pending)
+        assert historical.matrix[0, 3] == 1.5
         ws.createFusionTab(*pair)
         assert ws.activeTab is historical and len(ws.tabs) == 1
         assert ws.closeTab(ws.activeTabId)

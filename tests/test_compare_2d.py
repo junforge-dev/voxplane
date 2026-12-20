@@ -137,6 +137,12 @@ def test_display_sync_options_reset_and_measurement_isolation(comparison):
     wait_until(lambda: right.viewport_state.window == WindowLevel(90, 700))
     assert left.viewport_state.window == WindowLevel(50, 500)
     assert not left.inverted  # Inversion has its own link.
+    # Window controls publish the requested preview immediately. Start the
+    # measurement only after both independent stacks accept their frames.
+    wait_until(lambda: not left.render_pending and not right.render_pending)
+    for view in (left, right):
+        assert view._frame_meta.window == view.current_window
+        assert view._frame_meta.inverted == view.inverted
     mid = draw_length(left)
     other_mid = draw_length(right)
     tab.historyController.capture()

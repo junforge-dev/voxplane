@@ -13,6 +13,28 @@ from spatial_audit.compare import compare
 from spatial_audit.verify import verify_case
 
 
+def test_slicer_render_check_rejects_missing_presets_and_errors_hidden_by_background():
+    from manual.validate_volume_slicer import check, compare_pixels
+
+    reference = np.zeros((256, 320, 3), dtype=np.uint8)
+    reference[10:20, 30:40] = (200, 150, 40)
+    actual = reference.copy()
+    row = dict(preset='cardiac', **compare_pixels(actual, reference))
+    other = dict(row, preset='lung2')
+    check({'oblique': [row, other]})
+    for missing in ([], [row], [row, row]):
+        with pytest.raises(AssertionError):
+            check({'oblique': missing})
+    with pytest.raises(AssertionError):
+        compare_pixels(np.zeros_like(actual), reference)
+    actual[10:20, 30:40] = (40, 150, 200)
+    for bad in (actual, np.roll(reference, 1, axis=0)):
+        metrics = compare_pixels(bad, reference)
+        assert metrics['all_mae'] < 1
+        with pytest.raises(AssertionError):
+            check({'oblique': [dict(preset='cardiac', **metrics), other]})
+
+
 def test_multi_bed_suv_reference_is_independent_of_spatial_order(tmp_path):
     source = tmp_path / 'pet'
     generate(source, Case('pet', modality='PT', slope=2, intercept=0, signed=False))

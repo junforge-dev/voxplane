@@ -1,6 +1,7 @@
 from voxplane.i18n import message as _msg
 import logging
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from dataclasses import replace
 
@@ -45,6 +46,7 @@ from voxplane.model.render_models import PetBatchRenderRequest
 logger = logging.getLogger(__name__)
 
 MONTAGE_CACHE_BYTES = 128 * 1024 * 1024
+PARALLEL_FINGERPRINT_BYTES = 2 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +130,11 @@ class DicomRenderWorker(QObject):
         super().__init__()
         self.series_catalog = series_catalog
         self._volume_manager = volume_manager
+        # The executor starts its single thread lazily. A worker handles one
+        # request at a time and joins that request's hash before returning.
+        pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="frame-fingerprint")
+        self._fingerprints = pool
+        self.destroyed.connect(lambda *_: pool.shutdown(wait=False))
         self._reset_decoders()
 
     def _reset_decoders(self):
@@ -303,6 +310,44 @@ class DicomRenderWorker(QObject):
             )
         )
 
+    def _load_stack_frame(self, **kwargs):
+        """Overlap the read-only hash of a large scalar plane with its VOI mapping."""
+        loader = self._stack_loader
+        observe = getattr(loader, "observe_display_pixels", None)
+        pool = self._fingerprints
+        if observe is None or pool is None:
+            return loader.load_a_dicom(**kwargs), None
+
+        pending = None
+
+        def start(pixels):
+            nonlocal pending
+            if (pending is not None or type(pixels) is not np.ndarray or pixels.ndim != 2
+                    or pixels.nbytes < PARALLEL_FINGERPRINT_BYTES or not pixels.flags.c_contiguous):
+                return
+            check_render_cancelled()
+            try:
+                pending = pixels, pool.submit(pixel_fingerprint, pixels)
+            except (RuntimeError, OSError, MemoryError):
+                # Thread creation can fail after submit has enqueued the array.
+                # Drop that queue and keep using the synchronous fingerprint.
+                pool.shutdown(wait=False, cancel_futures=True)
+                self._fingerprints = None
+
+        try:
+            with observe(start):
+                loaded = loader.load_a_dicom(**kwargs)
+        except BaseException:
+            if pending is not None:
+                wait((pending[1],))  # Preserve the original load failure.
+            raise
+        if pending is not None:
+            pixels, future = pending
+            digest = future.result()
+            if loaded is not None and loaded.modality_pixel is pixels:
+                return loaded, digest
+        return loaded, None
+
     def _handle_stack_request(
         self,
         request: StackRenderRequest,
@@ -330,12 +375,13 @@ class DicomRenderWorker(QObject):
             if not instance.image_facts:
                 validate_pet_2d_series(series)
                 validate_mr_series(series)
-            dicom_load_result = self._stack_loader.load_a_dicom(
+            dicom_load_result, displayed = self._load_stack_frame(
                 instance_path=instance.path, expected_instance=instance,
                 render_request=request,
                 frame_index=instance.frame_index,
                 pet_series_start=series.pet_series_start,
             )
+            check_render_cancelled()
             if dicom_load_result is None:
                 raise ValueError(
                     _msg('text.0550', value1=instance.path.name)
@@ -346,12 +392,14 @@ class DicomRenderWorker(QObject):
             # Do the linear pixel scan on the worker. Keep the exact quantitative
             # domain for reports and the native PET plane for overlay matching.
             pixels = dicom_load_result.modality_pixel
-            displayed = pixel_fingerprint(pixels if pixels is not None else image)
+            if displayed is None:
+                displayed = pixel_fingerprint(pixels if pixels is not None else image)
             native = dicom_load_result.source_pixels
             calibrated = ""
             if native is not None:
                 native_hash = displayed if native is pixels else pixel_fingerprint(native)
                 calibrated = pet_frame_fingerprint(native_hash, dicom_load_result.pixel_value_meta)
+            check_render_cancelled()
             result = StackRenderResult(
                 source_revision=instance.source_revision,
                 pixel_fingerprint=displayed,

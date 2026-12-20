@@ -2,7 +2,7 @@ from voxplane.i18n.messages import error_message
 from voxplane.i18n import message as _msg
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import chain
 from pathlib import Path
 from threading import Event
@@ -10,7 +10,7 @@ from threading import Event
 from PySide6.QtCore import QObject, Slot, Signal, QThread
 
 from isotome_core.errors import IsotomeValueError
-from isotome_core.source_identity import FileRevision
+from isotome_core.source_identity import FileRevision, file_revision
 from voxplane.core.dicom_scanner import DicomFolderScanner
 from voxplane.core.local_import import LocalImportStore, ImportCancelled, ImportErrorDetail
 from voxplane.core.series_import import SeriesImportIndex, merge_import_snapshot
@@ -54,16 +54,39 @@ class _RecheckSources:
                 continue  # The original path still requires a revision check.
             if info.st_ino:
                 ids.add((info.st_dev, info.st_ino))
-        # A directly selected file can now be an archive. Staging returns
-        # its private extracted paths, not the file that was replaced.
+        # Staging omits deleted files and replaces archives with their
+        # extracted paths. Keep the original selection as well.
         return cls(frozenset(chain(paths, selected)), frozenset(ids), frozenset(revisions))
+
+    def _covers(self, path):
+        return path in self.paths or any(parent in self.paths for parent in path.parents)
+
+    @classmethod
+    def rejected(cls, paths, displayed_revisions):
+        # Preparation can fail before a single staged path is returned. Check
+        # only displayed sources under this selection, off the UI thread. A
+        # broken sibling must not interrupt a healthy image or its cine.
+        scope = cls(frozenset(paths))
+        revisions = set()
+        for revision in displayed_revisions:
+            path = Path(revision.path)
+            if scope._covers(path):
+                try:
+                    revisions.add(file_revision(path))
+                except (OSError, IsotomeValueError):
+                    continue  # The render worker will report the unavailable image.
+                except Exception:
+                    # A failed probe must not suppress the original failed signal,
+                    # which also tells the scan thread to exit.
+                    logger.exception("Could not verify an open source after a rejected import")
+        return replace(scope, revisions=frozenset(revisions))
 
     def __contains__(self, item):
         revision = item.source_revision
         if revision in self.revisions:
             return False
-        return item.path in self.paths or (revision is not None
-                                           and (revision.device, revision.inode) in self.file_ids)
+        return self._covers(item.path) or (revision is not None
+                                          and (revision.device, revision.inode) in self.file_ids)
 
 
 class DicomScanWorker(QObject):
@@ -74,7 +97,7 @@ class DicomScanWorker(QObject):
     progress = Signal(int, int, int, int)
     process_report_interval = 0.75
 
-    def __init__(self, paths, store=None, *, base_series=None, excluded_recent_roots=()):
+    def __init__(self, paths, store=None, *, base_series=None, excluded_recent_roots=(), displayed_revisions=()):
         super().__init__()
         self.paths = [paths] if isinstance(paths, (str, Path)) else list(paths)
         self.store = store or LocalImportStore()
@@ -82,6 +105,7 @@ class DicomScanWorker(QObject):
         self._phase_reference_series = dict(self._base_series)
         self._process_pending = Event()
         self._excluded_recent_roots = excluded_recent_roots
+        self._displayed_revisions = displayed_revisions
         self.recent_paths = []
         self.recent_directory = ''
         self.recheck_sources = ()
@@ -99,8 +123,14 @@ class DicomScanWorker(QObject):
     @Slot()
     def run(self):
         latest = None
-        files = ()
+        files = selected = ()
         cancelled = QThread.currentThread().isInterruptionRequested
+
+        def failed(reason):
+            if self._base_series and selected:
+                self.recheck_sources = _RecheckSources.rejected(chain(files, selected), self._displayed_revisions)
+            self.failed.emit(reason)
+
         try:
             # Resolve/probe inputs here, never on startup or the GUI thread.
             selected = dict.fromkeys(Path(path).expanduser().resolve() for path in self.paths)
@@ -169,7 +199,7 @@ class DicomScanWorker(QObject):
                     latest = self._merge_snapshot(deferred)
                 retain_snapshot(latest)
             if not cancelled():
-                if self._base_series and files and result is not None:
+                if self._base_series and result is not None:
                     self.recheck_sources = _RecheckSources.scanned(files, result, cancelled, selected=selected)
                 accepted = [path for path in selected if path in found]
                 self.recent_paths = [str(path) for path in accepted]
@@ -180,14 +210,10 @@ class DicomScanWorker(QObject):
         except ImportCancelled:
             self.finished.emit(latest)
         except IsotomeValueError as error:
-            # A rejected batch can contain a readable, changed version of
-            # an open image. Its incoming records must never reach the catalog.
-            if self._base_series and files:
-                self.recheck_sources = _RecheckSources(frozenset(chain(files, selected)))
-            self.failed.emit(error_message(error))
+            failed(error_message(error))
         except ImportErrorDetail as error:
             logger.exception("Local import rejected")
-            self.failed.emit(error_message(error))
+            failed(error_message(error))
         except Exception:
             logger.exception("Local import failed")
-            self.failed.emit(_msg('text.0547'))
+            failed(_msg('text.0547'))

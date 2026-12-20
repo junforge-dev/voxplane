@@ -245,20 +245,31 @@ def _validate_volume_edits(workspace, tabs, saved):
             raise ValueError(message("import.keepReconstruction"))
 
 
-def recheck_stack_sources(workspace, sources, refreshed=()):
-    # A lost header or a repeat failure need not produce a catalog change.
-    # Inspect only open stacks. The render worker verifies revisions off-thread.
-    if not sources:
-        return
+def _stack_sources(workspace, refreshed=()):
     for tab in workspace._tab_dict.values():
         for view in tab.viewports_by_id.values():
             if not hasattr(view, "refresh_stack") or view in refreshed:
                 continue
             series = workspace._series_catalog.get_series(view.viewport_config.series_uid)
             index = view.sliceIndex
-            if series and 0 <= index < len(series.instances) and series.instances[index] in sources:
-                view._pause_cine()
-                view.request_render()
+            if series and 0 <= index < len(series.instances):
+                yield view, series.instances[index]
+
+
+def displayed_stack_revisions(workspace):
+    return frozenset(item.source_revision for _, item in _stack_sources(workspace)
+                     if item.source_revision is not None)
+
+
+def recheck_stack_sources(workspace, sources, refreshed=()):
+    # A lost header or a repeat failure need not produce a catalog change.
+    # Inspect only open stacks. The render worker verifies revisions off-thread.
+    if not sources:
+        return
+    for view, item in _stack_sources(workspace, refreshed):
+        if item in sources:
+            view._pause_cine()
+            view.request_render()
 
 
 def prepare_refresh(workspace, replacements, *, recheck_sources=()):

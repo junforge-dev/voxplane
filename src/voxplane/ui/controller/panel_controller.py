@@ -9,6 +9,7 @@ from voxplane.core.local_import import LocalImportStore
 from PySide6.QtCore import QObject, Signal, QThread, QTimer, Slot, Property, QUrl, QPointF
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from voxplane.ui.dialogs.local_import_dialog import select_import_paths
+from voxplane.ui.stack_refresh import displayed_stack_revisions
 
 from voxplane.model import DicomFolderScanSnapshot, DicomSeriesRecord
 from voxplane.application.series_catalog import SeriesCatalog
@@ -176,8 +177,10 @@ class PanelController(QObject):
         self._set_scanning(True)
         thread = QThread(self)
         pacs = getattr(self.parent(), '_pacs_controller', None)
+        workspace = getattr(self.parent(), "workspaceController", None)
         worker = DicomScanWorker(paths, self._import_store,
             base_series=self._series_catalog.snapshot() if self._series_catalog else {},
+            displayed_revisions=displayed_stack_revisions(workspace) if workspace is not None else (),
             excluded_recent_roots=([pacs._import_root] if pacs is not None else []))
         self._progress_delay.start()
         self.importTaskChanged.emit()
@@ -380,6 +383,8 @@ class PanelController(QObject):
             conflict = getattr(reason, "key", None) in {
                 "import.changedVersion", "import.conflictingSeries", "results.changedSource",
             }
+            # Retained previews already apply the worker's rechecks via the
+            # final scan callback. Only the no-preview case needs a separate pass.
             if self._retain_interrupted_preview(self._last_import_snapshot):
                 reason = reason + "\n" + _msg("import.unverifiedSeries")
             elif self._prepare_refresh and self._scan_worker and self._scan_worker.recheck_sources:

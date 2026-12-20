@@ -174,7 +174,7 @@ class Image2DViewportController(PaletteViewportController):
         )
         self._image_revision = 0
         self._latest_request_id: str | None = None
-        self.render_pending = False
+        self._render_pending = False
         self._has_image = False
         self._last_good_slice = None
         self._load_state = "idle"
@@ -439,6 +439,16 @@ class Image2DViewportController(PaletteViewportController):
         if initial_pixel:
             self._initial_pixel_state = self._state
 
+    @property
+    def render_pending(self) -> bool:
+        return self._render_pending
+
+    @render_pending.setter
+    def render_pending(self, value: bool):
+        if self._render_pending != value:
+            self._render_pending = value
+            self._cursor_controller.set_pending(value)
+
     def _complete_request(self):
         self.render_pending = False
 
@@ -451,7 +461,6 @@ class Image2DViewportController(PaletteViewportController):
             return
         if not self.accepts_result(result):
             return
-        self._complete_request()
         self._validate_render_result(result)
         content_key = getattr(result, "content_key", None)
         if content_key is not None and content_key == self._content_key:
@@ -459,6 +468,7 @@ class Image2DViewportController(PaletteViewportController):
             # sample grid stays fixed. Keep annotations/ROI/textures untouched.
             self._frame_meta = result.frame_meta
             self._apply_specific_render_result(result)
+            self._complete_request()
             self._set_load_state("ready")
             return
         self._content_key = content_key
@@ -565,6 +575,7 @@ class Image2DViewportController(PaletteViewportController):
             self._measure_controller.refresh_roi_metrics(result.modality_pixel, result.frame_meta)
         self._cursor_controller.resample(result.modality_pixel)
         self._apply_specific_render_result(result)
+        self._complete_request()
         self._set_load_state("ready")
         if previous_value_meta != result.frame_meta.pixel_value_meta:
             self.windowPresetsChanged.emit()
@@ -593,7 +604,6 @@ class Image2DViewportController(PaletteViewportController):
             return
         if self._latest_request_id and failure.request_id != self._latest_request_id:
             return
-        self._complete_request()
         self._pet_display.fail()
         # A failed PET unit switch can roll back to the same verified frame.
         # A failed read of a different or changed source must retire old pixels.
@@ -619,6 +629,7 @@ class Image2DViewportController(PaletteViewportController):
             self.overlayChanged.emit()
             self.imageDimensionChanged.emit()
             self.directionLabelsChanged.emit()
+        self._complete_request()
         self._set_load_state("ready" if rollback else "error", error_message(failure.error))
 
     def _set_load_state(self, state: str, message: str = "") -> None:
@@ -1063,7 +1074,11 @@ class Image2DViewportController(PaletteViewportController):
         self.previewFixedPoint(column, row)
         self.refreshInteractionHover(x, y, column, row, point_tolerance, line_tolerance)
 
-        if self._modality_pixel is None or not image_valid:
+        # A hover queued against an older canvas can be outside the new
+        # pixel buffer. Negative NumPy indices would sample the opposite edge.
+        if (self._modality_pixel is None or not image_valid
+                or not 0 <= clipRow < self._modality_pixel.shape[0]
+                or not 0 <= clipColumn < self._modality_pixel.shape[1]):
             self._cursor_controller.clearPosition()
             return
 

@@ -207,7 +207,7 @@ class LinkedPetViewport(MprViewportController):
 
     @_TextProperty(str, notify=_i18n_secondaryCursorText, notify_name='_i18n_secondaryCursorText', source_notify='linkedOverlayChanged')
     def secondaryCursorText(self):
-        p = self.cursorController._pointer_meta
+        p = self.cursorController.visible_pointer
         if self.viewportRole != "fusion" or self._ct_pixels is None or p is None:
             return ""
         row, col = int(p.pointer_y), int(p.pointer_x)

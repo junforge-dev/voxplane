@@ -103,6 +103,23 @@ def delayed_plane(opening_scene, request):
 
 
 @pytest.mark.parametrize("delayed_plane", ["mpr", "2d"], indirect=True)
+def test_cursor_resamples_only_the_settled_plane(delayed_plane):
+    _, _, view, _, _, move, requests, worker = delayed_plane
+    cursor = view.cursorController
+    view.updateCursorPosition(1, 1, 2, 1, 2, 1, True, .1, .1)
+    first = cursor.cursorInfo
+    assert first["inside"]
+    move(4.)
+    assert not cursor.cursorInfo["inside"]
+    view.updateCursorPosition(1, 1, 2, 1, 2, 1, True, .1, .1)
+    assert not cursor.cursorInfo["inside"]
+    drain(requests, worker)
+    final = cursor.cursorInfo
+    assert final["inside"] and float(final["value"]) == pytest.approx(view._modality_pixel[1, 2], abs=.1)
+    assert first["value"] != final["value"]
+
+
+@pytest.mark.parametrize("delayed_plane", ["mpr", "2d"], indirect=True)
 def test_plane_navigation_disallows_stale_annotations_and_capture(delayed_plane):
     window, ws, view, initial, export, move, requests, worker = delayed_plane
     canvas = find(window, "imageViewport-" + view.viewportId)

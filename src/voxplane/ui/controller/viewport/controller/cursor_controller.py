@@ -15,6 +15,7 @@ class CursorController(QObject):
         super().__init__(parent)
         self.viewport_config = viewport_config
         self._pointer_meta: PointerDisplayMeta | None = None
+        self._pending = False
         self._pixel_value_meta = PixelValueMeta(
             unit=(
                 "HU"
@@ -36,6 +37,18 @@ class CursorController(QObject):
         self._pixel_value_meta = meta
         self.cursorInfoChanged.emit()
 
+    def set_pending(self, pending: bool):
+        # Keep the last pointer location for resampling after a stationary
+        # wheel gesture. No displayed readout belongs to the target yet.
+        if self._pending != pending:
+            self._pending = pending
+            if self._pointer_meta is not None:
+                self.cursorInfoChanged.emit()
+
+    @property
+    def visible_pointer(self):
+        return None if self._pending else self._pointer_meta
+
     def resample(self, pixels):
         pointer = self._pointer_meta
         if pointer is None:
@@ -51,7 +64,7 @@ class CursorController(QObject):
 
     @Property('QVariantMap', notify=cursorInfoChanged)
     def cursorInfo(self) -> dict:
-        pointer = self._pointer_meta
+        pointer = self.visible_pointer
 
         if pointer is None:
             return {

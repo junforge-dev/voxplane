@@ -241,6 +241,7 @@ class PetWorkspaceController(TabController):
         self._output_ready = value
         for view in self._viewport_dict.values():
             view.textAnnotationController.set_placement_enabled(value)
+            view.cursorController.set_pending(not value)
         self.outputReadinessChanged.emit()
 
     @_TextProperty(str, notify=_i18n_warning, notify_name='_i18n_warning', source_notify='settingsChanged')

@@ -57,6 +57,7 @@ ColumnLayout {
                 wrapMode: Text.Wrap
             }
             Components.AppProgressBar {
+                id: progress
                 objectName: "installProgress_" + row.tool
                 Layout.fillWidth: true
                 visible: row.preparing
@@ -66,12 +67,25 @@ ColumnLayout {
                 indeterminate: visible && root.analysis.downloadPercent < 0
                 Accessible.name: root.analysis?.statusMessage ?? ""
             }
+            Timer {
+                id: preparationClock
+                property string elapsed: ""
+                running: progress.visible && progress.indeterminate
+                interval: 1000
+                repeat: true
+                triggeredOnStart: true
+                onTriggered: elapsed = root.analysis?.preparationElapsed() ?? ""
+            }
             Text {
                 objectName: "installStatus_" + row.tool
                 Layout.fillWidth: true
                 visible: !!text
-                text: row.preparing || (row.ownsInstall && (row.installation !== "ready" || root.analysis.statusMessage !== qsTrId("ctAi.installed")))
-                    ? root.analysis.statusMessage : ""
+                text: {
+                    if (row.preparing && preparationClock.running && preparationClock.elapsed)
+                        return root.analysis.statusMessage + " · " + qsTrId("ctAi.elapsed").replace("{time}", preparationClock.elapsed)
+                    return row.preparing || (row.ownsInstall && (row.installation !== "ready" || root.analysis.statusMessage !== qsTrId("ctAi.installed")))
+                        ? root.analysis.statusMessage : ""
+                }
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 color: row.preparing ? Theme.primaryColor : Theme.textSecondary

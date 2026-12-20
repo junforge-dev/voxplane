@@ -39,6 +39,66 @@ def partial_mpr(qt_app, tmp_path):
         app.shutdown()
 
 
+@pytest.mark.parametrize("retained", [False, True])
+def test_unmarked_mpr_after_prepend_covers_new_slice_at_same_crosshair(partial_mpr, retained):
+    from voxplane.core.mpr_sampling import desktop_reslicer
+    from voxplane.core.volume_manager import VolumeManager
+
+    app, full = partial_mpr
+    ws, doc = app.workspaceController, app.workspaceDocumentController
+    before = ws.activeTab._target_mpr_state
+    if retained:
+        assert ws.closeTab(ws.activeTabId)
+    prepend(app, full)
+    if retained:
+        assert doc.reopenLastClosed()
+        finish(doc)
+    tab = ws.activeTab
+    ready(tab)
+    state = tab._target_mpr_state
+    assert state.frame.center_patient == before.frame.center_patient
+    plan = VolumeManager.plan_reconstruction(full)
+    expected = desktop_reslicer().create_view_grids(plan)
+    assert expected != before.view_grids
+    assert state.view_grids == expected
+    for view in tab.viewports_by_id.values():
+        if view.viewportType in ("coronal", "sagittal"):
+            plane = view._plane_geometry
+            assert plane.rows == expected.coronal.rows
+            assert plane.image_origin_patient[2] == pytest.approx(plan.geometry.origin_patient[2]
+                + (plan.geometry.slice_count - 1) * plan.geometry.slice_spacing)
+
+
+@pytest.mark.parametrize("retained", [False, True])
+@pytest.mark.parametrize("marked", ["coronal", "axial"])
+def test_marks_pin_only_their_own_sampling_grid(partial_mpr, marked, retained):
+    app, full = partial_mpr
+    ws, doc = app.workspaceController, app.workspaceDocumentController
+    tab = ws.activeTab
+    view = next(v for v in tab.viewports_by_id.values() if v.viewportType == marked)
+    mid = draw_length(view)
+    tab.historyController.capture()
+    key = view.measurementController.frame_for(mid)
+    center = tab._target_mpr_state.frame.center_patient
+    if retained:
+        assert ws.closeTab(ws.activeTabId)
+    prepend(app, full)
+    if retained:
+        assert doc.reopenLastClosed()
+        finish(doc)
+    tab = ws.activeTab
+    ready(tab)
+    assert tab._target_mpr_state.frame.center_patient == center
+    for view in tab.viewports_by_id.values():
+        if view.viewportType == marked:
+            measure = view.measurementController
+            assert measure.frame_for(mid)[3:] == key[3:]
+            assert measure._visible(measure._measurements[mid])
+        elif view.viewportType != "axial":
+            assert view._plane_geometry.rows == 3
+            assert view._plane_geometry.image_origin_patient[2] == pytest.approx(4.)
+
+
 def check_plane(tab, expected, measurements):
     ready(tab)
     for view in tab.viewports_by_id.values():
@@ -408,6 +468,7 @@ def test_unedited_pet_views_load_new_volume_and_keep_display(qt_app, paired_seri
             if kind == "fusion":
                 ws.createFusionVolumeTab(tab)
                 linked = ws.activeViewport
+        before = tab._target_mpr_state if kind != "3d" else None
         prepend(app, full)
         if kind == "3d":
             wait_until(lambda: view.loadState == "ready")
@@ -417,6 +478,9 @@ def test_unedited_pet_views_load_new_volume_and_keep_display(qt_app, paired_seri
             series = tab.pet_series if source == "PT" else tab.ct_series
             assert len(series.instances) == 3
             assert tab._last_result.pet_volume.geometry.slice_count == 3
+            state = tab._last_result.state
+            assert state.frame.center_patient == before.frame.center_patient
+            assert state.view_grids.coronal.rows == state.view_grids.sagittal.rows == 3
             if kind == "fusion":
                 assert tab._last_result.ct_volume.geometry.slice_count == 3
                 assert linked.scene is tab._last_result

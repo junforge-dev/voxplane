@@ -3,10 +3,11 @@ from dataclasses import replace
 
 import numpy as np
 
+from voxplane.core.mpr_rotation import move_mpr_state_center
 from voxplane.core.mpr_sampling import desktop_reslicer
 from voxplane.core.volume_manager import VolumeManager
 from voxplane.model import MprPlane, TabType
-from voxplane.model.dicom_core import MprFrame, MprGridSpec
+from voxplane.model.dicom_core import MprFrame, MprGridSpec, MprState, MprViewAnchors, MprViewGrids
 
 
 def _annotation_plane(pose, plane):
@@ -25,6 +26,7 @@ def _annotation_plane(pose, plane):
 class ReconstructionRefresh:
     def __init__(self, previous, current, positions):
         self.uid = current.series_instance_uid
+        self.modality = current.modality
         self.original = VolumeManager.plan_reconstruction(previous)
         self.extended = VolumeManager.plan_reconstruction(current)
         self.reslicer = desktop_reslicer()
@@ -34,6 +36,43 @@ class ReconstructionRefresh:
         # then check the physical order actually used by the reslicer.
         matches = {id(previous.instances[i]): current.instances[j] for i, j in positions.items()}
         self.offset = self._voxel_offset(matches)
+
+    @property
+    def grew(self):
+        return self.extended.geometry.slice_count > self.original.geometry.slice_count
+
+    def expanded_state(self, state, pinned=()):
+        """Cover the extended lattice, keeping the crosshair at its patient position."""
+        if state is None or not self.grew:
+            return state
+        frame = replace(state.frame, center_patient=self.extended.geometry.center_patient)
+        specs = {}
+        for plane in MprPlane:
+            geometry, _, _ = self.reslicer.prepare_plane(
+                self.extended, plane, frame, state.view_rolls.for_plane(plane))
+            specs[plane.value] = MprGridSpec(geometry.rows, geometry.columns,
+                                             geometry.row_spacing, geometry.column_spacing)
+        grids = MprViewGrids(**specs)
+        centered = replace(state, frame=frame, view_grids=grids, view_anchors=MprViewAnchors.centered(grids))
+        expanded = move_mpr_state_center(centered, state.frame.center_patient)
+        if not pinned or state.view_grids is None:
+            return expanded
+        # Pixel-based marks are local to a plane. Preserve both the spacing
+        # and the original image origin there, without clipping its peers.
+        anchors = state.view_anchors or MprViewAnchors.centered(state.view_grids)
+        return replace(expanded,
+            view_grids=replace(expanded.view_grids, **{p: state.view_grids.for_plane(p) for p in pinned}),
+            view_anchors=replace(expanded.view_anchors, **{p: anchors.for_plane(p) for p in pinned}))
+
+    def initial_state(self):
+        frame = MprFrame.standard_lps(self.extended.geometry.center_patient)
+        grids = self.reslicer.create_view_grids(self.extended, frame)
+        return MprState(frame=frame, view_grids=grids, view_anchors=MprViewAnchors.centered(grids))
+
+    def _marked_planes(self, edits):
+        return {MprPlane(key.split("|", 2)[1]) for key, view in edits["views"].items()
+                if key.startswith(self.uid + "|") and (view.get("measurements") or view.get("annotations"))
+                and key.split("|", 2)[1] in MprPlane}
 
     def _voxel_offset(self, matches):
         # Only translate a mask when the original lattice is an exact
@@ -127,8 +166,15 @@ class ReconstructionRefresh:
         if snapshot.get("type") == TabType.COMPARE_MPR:
             for group in snapshot["mprCompare"]["groups"]:
                 self.closed(group)
-        elif snapshot.get("type") != TabType.MPR or "pet" in snapshot:
+        elif "pet" in snapshot:
+            if snapshot["type"] == TabType.PETCT_FUSION and self.modality != "CT":
+                return False
+            snapshot["mpr"] = self.expanded_state(snapshot.get("mpr"))
+            return True
+        elif snapshot.get("type") != TabType.MPR:
             return False
+        else:
+            snapshot["mpr"] = self.expanded_state(snapshot.get("mpr"), self._marked_planes(snapshot["edits"]))
         self.edits(snapshot["edits"])
         snapshot.pop("regionResults", None)
         return True
@@ -142,6 +188,12 @@ class ReconstructionRefresh:
                     self.refresh(group, meta)
             return
         tab._tab_config = replace(tab.tab_config, series_metas=(meta,))
+        if self.grew and tab._target_mpr_state is not None:
+            from voxplane.ui.workspace_snapshot import editable_state
+            pinned = self._marked_planes(editable_state(tab))
+            tab._initial_mpr_state = self.initial_state()
+            tab._mpr_3d_reset_state = self.expanded_state(tab._mpr_3d_reset_state, pinned)
+            tab._set_target_mpr_state(self.expanded_state(tab._target_mpr_state, pinned))
         voi = tab.voiController
         if voi is not None:
             voi.cancel()

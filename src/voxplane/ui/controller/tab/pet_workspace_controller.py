@@ -41,6 +41,7 @@ class PetWorkspaceController(TabController):
         self.ct_series, self.pet_series = ct_series, pet_series
         self.matrix = np.eye(4)
         self.pivot = np.zeros(3)
+        self._committed_pivot = self.pivot.copy()
         self._plane = MprPlane.AXIAL
         self._compact_crosshair = True
         self._compact_overlay = True
@@ -223,6 +224,17 @@ class PetWorkspaceController(TabController):
         """All linked panes show the final result for the current request."""
         return self._output_ready and not self._closed
 
+    @property
+    def registration_pending(self):
+        """Only a completed transform may enter undo, recovery or a retained tab."""
+        if not self.isFusion:
+            return False
+        request = self._committed_request
+        if request is None:
+            return self._registration_changed
+        return (not np.array_equal(self.matrix.ravel(), request.transform)
+                or not np.array_equal(self.pivot, self._committed_pivot))
+
     def _set_output_ready(self, value):
         if self._output_ready == value:
             return
@@ -281,7 +293,7 @@ class PetWorkspaceController(TabController):
                              and request.interaction_id == self._locator_interaction_id))
                     and request.revision > self._presented_revision)
 
-    def refresh_pet_series(self, change, meta):
+    def refresh_pet_series(self, change, meta, reconstruction):
         # PET planes, MIP and linked 3D are one render transaction. Sending a
         # generic single-plane MPR request would bypass unit and transform state.
         if self.pet_series.series_instance_uid == change.uid:
@@ -297,7 +309,9 @@ class PetWorkspaceController(TabController):
             # longer be used for output, even if the new render fails.
             self._committed_request = None
             self._last_result = None
-            self._initial_mpr_state = None
+            if not self.isFusion or self.ct_series.series_instance_uid == change.uid:
+                self._initial_mpr_state = reconstruction.initial_state()
+                self._target_mpr_state = reconstruction.expanded_state(self._target_mpr_state)
             self._set_output_ready(False)
             self.settingsChanged.emit()
             self.request_render()
@@ -357,6 +371,7 @@ class PetWorkspaceController(TabController):
             if not intermediate:
                 self._last_result = result
                 self._committed_request = request
+                self._committed_pivot = self.pivot.copy()
                 self._committed_sources = self._follow_pet, self._follow_fusion
                 self._target_mpr_state = result.state
                 if self._mpr_layout is not None:
@@ -403,6 +418,7 @@ class PetWorkspaceController(TabController):
             self._requested = request
             self._presented_revision = request.revision
             self.matrix = np.asarray(request.transform).reshape(4, 4).copy()
+            self.pivot = self._committed_pivot.copy()
             self._registration_changed = not np.allclose(self.matrix, np.eye(4))
             self._plane = request.plane
             self._ct_window = self._last_result.ct_window
@@ -649,6 +665,9 @@ class PetWorkspaceController(TabController):
             self.finishRegistrationPreview()
         if enabled:
             self.pivot = np.asarray(self._target_mpr_state.frame.center_patient)
+            # Activating the tool rebases parameter display without rendering.
+            if self.outputReady:
+                self._committed_pivot = self.pivot.copy()
         self._registration_active = enabled
         for v in self._viewport_dict.values():
             v.cancelMeasurement()
@@ -724,21 +743,28 @@ class PetWorkspaceController(TabController):
             self.ct_series.frame_of_reference_uid, self.pet_series.frame_of_reference_uid,
             self.matrix, self.pivot)
 
-    @Slot()
-    def saveRegistration(self):
+    def _registration_path(self, *, save):
         if not self.isFusion or not self.outputReady:
             return
         request = self._committed_request
         catalog = getattr(self.parent(), "_series_catalog", None)
         unchanged = catalog.source_check([request.series_uid, request.ct_series_uid]) if catalog else None
-        path, _ = QFileDialog.getSaveFileName(None, _msg('text.0564'), "petct-registration.json", "JSON (*.json)")
+        if save:
+            path, _ = QFileDialog.getSaveFileName(None, _msg('text.0564'), "petct-registration.json", "JSON (*.json)")
+        else:
+            path, _ = QFileDialog.getOpenFileName(None, _msg('text.0565'), "", "JSON (*.json)")
         if not path or not isValid(self) or self._closed:
             return
-        if self._committed_request is not request or (unchanged and not unchanged()):
+        if not self.outputReady or self._committed_request is not request or (unchanged and not unchanged()):
             self._error = _msg("pet.registrationChanged")
             self.settingsChanged.emit()
             return
-        self.save_registration_to(path)
+        return path
+
+    @Slot()
+    def saveRegistration(self):
+        if path := self._registration_path(save=True):
+            self.save_registration_to(path)
 
     def save_registration_to(self, path):
         try:
@@ -758,8 +784,7 @@ class PetWorkspaceController(TabController):
 
     @Slot()
     def loadRegistration(self):
-        path, _ = QFileDialog.getOpenFileName(None, _msg('text.0565'), "", "JSON (*.json)")
-        if path:
+        if path := self._registration_path(save=False):
             self.load_registration_from(path)
 
     def load_registration_from(self, path):
@@ -770,6 +795,8 @@ class PetWorkspaceController(TabController):
             self.pivot = pivot
             self._error = ""
             self.set_registration(matrix)
+        except (OverflowError, RecursionError):
+            self._error = _msg("text.0021")
         except (ValueError, OSError, TypeError, AttributeError) as error:
             self._error = error_message(error)
         self.settingsChanged.emit()

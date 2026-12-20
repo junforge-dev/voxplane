@@ -173,6 +173,16 @@ def test_failed_grid_refresh_cannot_save_previous_registration(delayed_fusion, t
     assert tab.outputReady and export.canExportPng
     tab.save_registration_to(target)
     assert json.loads(target.read_bytes())[key] != geometry
+    tab.setPlane("coronal")
+    deliver()
+    # The same patient-space extent must be available after a retry as on a
+    # fresh open. CT sets the fusion plane grid, PT sets the MIP support.
+    expected = 4 if modality == "CT" else 3
+    assert tab._last_result.state.view_grids.coronal.rows == expected
+    assert views["ct"]._modality_pixel.shape[0] == expected
+    assert views["mip"]._mip_result.modality_pixel.shape[0] == (4 if modality == "PT" else 3)
+    if modality == "CT":
+        np.testing.assert_allclose(views["ct"]._plane_geometry.image_origin_patient[2], 6.)
 
 
 def test_pending_fusion_plane_has_no_measurement_target(delayed_fusion):
@@ -215,6 +225,226 @@ def test_registration_save_cannot_outlive_either_source(delayed_fusion, tmp_path
     monkeypatch.setattr(QFileDialog, "getSaveFileName", choose)
     tab.saveRegistration()
     assert target.read_bytes() == b"existing"
+
+
+def test_failed_registration_import_restores_rotation_center_as_well_as_image(delayed_fusion, tmp_path):
+    import json
+
+    from voxplane.core.pet_fusion import registration_from_parameters
+    ws, tab, _, _, requests, deliver = delayed_fusion
+    tab.setRegistrationActive(True)
+    matrix = registration_from_parameters([1., 2., 3.], [0., 0., 25.], tab.pivot)
+    tab.set_registration(matrix)
+    deliver()
+    before = tab._document()
+    parameters = tab.registrationParameters
+    path = tmp_path / "different-center.json"
+    changed = dict(before, pivot=[80., 90., 0.], matrix=np.eye(4).tolist())
+    path.write_text(json.dumps(changed), encoding="utf-8")
+    tab.load_registration_from(path)
+    assert tab.pivot.tolist() == changed["pivot"] and not tab.outputReady
+    ws.handleRenderFailure(RenderFailure(request_id=requests[-1].request_id,
+        viewport_id=requests[-1].viewport_id, error=ValueError("registration failed")))
+    assert tab.outputReady
+    np.testing.assert_allclose(tab.registrationParameters, parameters)
+    assert tab._document() == before
+    tab.load_registration_from(path)
+    deliver()
+    assert tab._document() == changed
+
+
+@pytest.mark.parametrize("finish", ["failure", "success"])
+def test_registration_snapshot_waits_for_render_without_losing_a_committed_edit(delayed_fusion, finish):
+    from voxplane.ui.workspace_snapshot import tab_snapshot
+
+    ws, tab, _, _, requests, deliver = delayed_fusion
+    history = tab.historyController
+    matrix = np.eye(4)
+    matrix[0, 3] = .5
+    tab.set_registration(matrix.copy())
+    deliver()
+    assert history.capture()
+    previous = history._current
+    matrix[0, 3] = 1.25
+    tab.set_registration(matrix)
+    assert not history.capture() and history._current == previous
+    with pytest.raises(ValueError):
+        tab_snapshot(tab)
+    if finish == "failure":
+        ws.handleRenderFailure(RenderFailure(request_id=requests[-1].request_id,
+            viewport_id=requests[-1].viewport_id, error=ValueError("failed")))
+    else:
+        deliver()
+    assert tab.outputReady and history.capture()
+    assert (history._current == previous) == (finish == "failure")
+    saved = tab_snapshot(tab)["edits"]["registration"]["matrix"]
+    assert saved[0, 3] == (.5 if finish == "failure" else 1.25)
+    assert ws.closeTab(tab.tab_config.tab_id)
+
+
+def test_registration_preview_cannot_enter_closed_tab_storage(delayed_fusion):
+    ws, tab, _, _, _, deliver = delayed_fusion
+    matrix = np.eye(4)
+    matrix[1, 3] = .5
+    tab.set_registration(matrix, preview=True)
+    deliver()
+    key = tab.tab_config.tab_id
+    assert not ws.closeTab(key)
+    assert ws.activeTab is tab and not ws._closed_tab_snapshots
+    tab.finishRegistrationPreview()
+    deliver()
+    assert ws.closeTab(key) and key in ws._closed_tab_snapshots
+
+
+def test_workspace_file_keeps_accepted_transform_until_next_registration_succeeds(
+        qt_app, paired_series, tmp_path):
+    from PySide6.QtCore import QSignalBlocker
+
+    from voxplane.core.workspace_document import read_document
+    from voxplane.ui.app_controller import AppController
+
+    _, ct, pet = paired_series
+    app = AppController(DicomImageProvider(), settings_path=False)
+    try:
+        snapshot = DicomFolderScanSnapshot(tmp_path, 6, 6, 0, [ct, pet])
+        app.panelController.update_series_session(snapshot)
+        app.panelController._update_series_record(snapshot)
+        ws = app.workspaceController
+        ws.createFusionTab(ct.series_instance_uid, pet.series_instance_uid)
+        tab = ws.activeTab
+        wait_until(lambda: tab.outputReady)
+        doc = app.workspaceDocumentController
+        target = tmp_path / "reviewed.voxworkspace"
+        assert doc.save_to(target)
+        wait_until(lambda: not doc.busy)
+        original = target.read_bytes()
+        matrix = np.eye(4)
+        matrix[0, 3] = 1.25
+        with QSignalBlocker(tab):
+            tab.set_registration(matrix)
+        request = tab._requested
+        attempted = doc.save_to(target)
+        wait_until(lambda: not doc.busy)
+        assert target.read_bytes() == original and not attempted and doc.isError
+        ws.handleRenderFailure(RenderFailure(request_id=request.request_id,
+            viewport_id=request.viewport_id, error=ValueError("failed")))
+        assert tab.outputReady
+        tab.set_registration(matrix)
+        wait_until(lambda: tab.outputReady)
+        assert doc.save_to(target)
+        wait_until(lambda: not doc.busy)
+        assert not doc.isError and target.read_bytes() != original
+        saved, = read_document(target)["tabs"]
+        np.testing.assert_array_equal(saved["edits"]["registration"]["matrix"], matrix)
+    finally:
+        app.shutdown()
+
+
+def test_registration_import_ignores_a_tab_closed_in_the_dialog(delayed_fusion, tmp_path, monkeypatch):
+    import json
+
+    from voxplane.i18n.widgets import QFileDialog
+    ws, tab, _, _, _, _ = delayed_fusion
+    before = tab.pivot.copy()
+    path = tmp_path / "different-center.json"
+    path.write_text(json.dumps(dict(tab._document(), pivot=[50., 60., 0.])), encoding="utf-8")
+
+    def choose(*args):
+        ws.closeTab(tab.tab_config.tab_id)
+        assert tab._closed
+        return str(path), ""
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", choose)
+    tab.loadRegistration()
+    np.testing.assert_array_equal(tab.pivot, before)
+
+
+@pytest.mark.parametrize("change", ["ct", "pet", "pending", "complete", "none"])
+def test_registration_import_requires_the_reviewed_sources_and_render(
+        delayed_fusion, tmp_path, monkeypatch, change):
+    import json
+
+    from test_save_scope import replace_source_files
+
+    from voxplane.i18n.widgets import QFileDialog
+    ws, tab, _, _, requests, deliver = delayed_fusion
+    path = tmp_path / "registration.json"
+    matrix = np.eye(4)
+    matrix[2, 3] = 2.
+    path.write_text(json.dumps(dict(tab._document(), matrix=matrix.tolist())), encoding="utf-8")
+    expected = requests[-1]
+
+    def choose(*args):
+        nonlocal expected
+        if change in ("ct", "pet"):
+            source = tab.ct_series if change == "ct" else tab.pet_series
+            replace_source_files(ws._series_catalog, source.series_instance_uid, tmp_path)
+        elif change in ("pending", "complete"):
+            tab.setPlane("coronal")
+            expected = requests[-1]
+            if change == "complete":
+                deliver()
+        return str(path), ""
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", choose)
+    tab.loadRegistration()
+    if change == "none":
+        assert requests[-1] is not expected
+        deliver()
+        np.testing.assert_array_equal(tab.matrix, matrix)
+    else:
+        assert requests[-1] is expected and tab._error
+        np.testing.assert_array_equal(tab.matrix, np.eye(4))
+
+
+@pytest.mark.parametrize("bad", ["pivot", "matrix"])
+def test_invalid_workspace_registration_never_reaches_live_views(delayed_fusion, bad):
+    from voxplane.ui.workspace_snapshot import apply_edits, editable_state
+    _, tab, _, _, requests, _ = delayed_fusion
+    request = requests[-1]
+    before = tab._document()
+    state = editable_state(tab)
+    if bad == "pivot":
+        state["registration"]["pivot"][0] = np.nan
+    else:
+        state["registration"]["matrix"][0, 0] = 2.
+    with pytest.raises(ValueError):
+        apply_edits(tab, state)
+    assert tab._document() == before and requests[-1] is request
+
+
+@pytest.mark.parametrize("bad", ["scale", "shape"])
+def test_reject_invalid_detached_registration_before_updating_scene(delayed_fusion, bad):
+    from voxplane.ui.workspace_snapshot import apply_fusion_source
+    _, tab, _, _, requests, _ = delayed_fusion
+    request = requests[-1]
+    before = tab._document()
+    invalid = np.diag([2., 1., 1., 1.]) if bad == "scale" else np.eye(4).ravel()
+    state = {"matrix": invalid, "mpr": tab._target_mpr_state, "plane": tab._plane,
+                 "ctWindow": tab._ct_window, "ctInverted": True, "opacity": .3, "petColor": tab._pet_color,
+                 "fusionColor": tab._fusion_color, "petMeta": tab.pet_display.target.meta,
+                 "petUpper": tab.pet_display.target.upper}
+    original_opacity = tab._opacity
+    with pytest.raises(ValueError):
+        apply_fusion_source(tab, state)
+    assert tab._document() == before and requests[-1] is request and tab._opacity == original_opacity
+
+
+@pytest.mark.parametrize("bad", ["pivot", "matrix"])
+def test_unrepresentable_json_registration_is_reported_without_partial_state(delayed_fusion, tmp_path, bad):
+    import json
+    _, tab, _, _, requests, _ = delayed_fusion
+    request = requests[-1]
+    before = tab._document()
+    doc = tab._document()
+    if bad == "pivot":
+        doc["pivot"][0] = 10 ** 400
+    else:
+        doc["matrix"][0][3] = 10 ** 400
+    path = tmp_path / "extreme.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    tab.load_registration_from(path)
+    assert tab._error and tab._document() == before and requests[-1] is request
 
 
 def test_pending_registration_cannot_replace_a_saved_transform(delayed_fusion, tmp_path, monkeypatch):

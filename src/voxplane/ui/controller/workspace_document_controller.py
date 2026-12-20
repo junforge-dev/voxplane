@@ -1117,6 +1117,9 @@ class WorkspaceDocumentController(QObject):
         if (self._autosave_enabled and not self.recoveryAvailable and self._recovery_dirty
                 and not self._busy and not self.hasMissingSources
                 and self.hasContent):
+            if any(getattr(tab, "registration_pending", False) for tab in self.app.windowManager.ordered_tabs()):
+                # Keep the previous recovery copy and retry on the next timer tick.
+                return
             self._previous_recovery = False
             self.save_to(self._recovery_path, recovery=True)
 

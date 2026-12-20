@@ -845,7 +845,7 @@
         "text.0561": "Ajustando registro",
         "text.0562": "Ajustado manualmente",
         "text.0563": "Carregue TC/PET primeiro",
-        "pet.registrationChanged": "O registro ainda está em andamento ou o resultado mudou. Confira a imagem de fusão mais recente antes de salvar novamente.",
+        "pet.registrationChanged": "O registro ainda está em andamento ou o resultado mudou. Confira a imagem de fusão mais recente e tente novamente.",
         "text.0564": "Salvar registro PET/CT",
         "text.0565": "Carregar registro PET/CT",
         "text.0566": "Todos os voxels válidos",

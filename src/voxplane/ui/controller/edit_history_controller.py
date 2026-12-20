@@ -84,6 +84,7 @@ class EditHistoryController(QObject):
     def capture(self):
         self._timer.stop()
         if (self._restoring or getattr(self.tab, "_registration_dragging", False)
+                or getattr(self.tab, "registration_pending", False)
                 or getattr(self.tab, "_edit_transaction_active", False)):
             return False
         try:

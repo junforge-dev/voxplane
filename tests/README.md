@@ -36,6 +36,18 @@ VOXPLANE_XA_SAMPLE=/path/to/XA-MONO2-8-12x-catheter.dcm \
 
 该样本是无损 JPEG、8 位灰度、512 × 512、33 ms 帧间隔。文件和解码后按帧顺序拼接的字节各有独立的 SHA-256。后者由 3D Slicer 的 GDCM 与 DCMTK 解码结果交叉核对。测试检查乱序寻帧的全部像素、可见角标与中心灰度、逐帧播放顺序及末帧 PNG。旧式 UID 可能引起 pydicom 警告。此例仅验证这份公开测试文件。
 
+### 公开 XC 摄影图复查
+
+从 [ISIC 2020 挑战数据页](https://challenge.isic-archive.com/data/) 的 Test Data 一栏选 DICOM Corrected。遵守页面所列的 CC BY-NC 条件。把包含 [8 个测试文件](manual/test_public_xc.py) 的解压目录传给 `VOXPLANE_XC_SAMPLE_DIR`。脚本只读取指定文件并核对摘要，不下载或提交影像。
+
+```sh
+VOXPLANE_XC_SAMPLE_DIR=/path/to/test \
+  QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software VOXPLANE_TEST_SCREEN=T27qs-20 \
+  uv run --locked --group dev python -m pytest tests/manual/test_public_xc.py -q
+```
+
+样本是 ISIC 整理的 VL Photographic Image Storage，尺寸从 1,872 × 1,053 到 6,000 × 4,000，声明 YBR_FULL_422，使用 JPEG Baseline。以 Pillow 解码同一条内嵌 JPEG，逐像素核对 2D 显示缓冲和 PNG，检查窗口中心取色、缩略图及工具限制。对比只涵盖这些数据集对象，不推断有损编码前的颜色或其他相机的原生 DICOM 兼容性。
+
 ### 本地 CT 阅片速度
 
 `manual/benchmark_reader.py` 在 `wheel_timings` 中分开保存第一轮 16 次和预热后 48 次的输入到交帧时间。首个输入见 `wheel_first_ms`。P95、`wheel_max_ms` 和 `wheel_over_250`（超过 250 ms 的次数）均按后 48 次计算。

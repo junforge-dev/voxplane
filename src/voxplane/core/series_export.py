@@ -57,11 +57,25 @@ class ExportSource:
                 raise ExportError(_msg("export.sourceChanged")) from exc
 
 
+def check_anonymous_pixels(dataset):
+    """Only expose known pixel privacy messages, never a raw decoder error."""
+    from voxplane.core.dicom_anonymizer import check_pixel_identity
+
+    try:
+        check_pixel_identity(dataset)
+    except InterruptedError:
+        raise
+    except Exception as exc:
+        code = error_code(exc)
+        if code not in {"text.0155", "text.0156", "text.0157", "text.0158"}:
+            code = "text.0455"
+        raise ExportError(_msg(code)) from exc
+
+
 @contextmanager
 def checked_source(path, source, *, anonymous=False, full=False, revision=None):
     """Read metadata and payload from one open file; reject any revision change."""
     import pydicom
-    from voxplane.core.dicom_anonymizer import check_pixel_identity
     before = file_revision(path)
     if revision is not None and revision != before:
         raise ExportError(_msg("export.sourceChanged"))
@@ -71,15 +85,7 @@ def checked_source(path, source, *, anonymous=False, full=False, revision=None):
             raise ExportError(_msg("export.sourceChanged"))
         dataset = pydicom.dcmread(stream, stop_before_pixels=not full)
         if anonymous:
-            try:
-                check_pixel_identity(dataset)
-            except ValueError as exc:
-                # Only a known privacy refusal may reach the UI. A decoder
-                # exception can contain source text in any language.
-                code = error_code(exc)
-                if code in {"text.0155", "text.0156", "text.0157", "text.0158"}:
-                    raise ExportError(_msg(code)) from exc
-                raise
+            check_anonymous_pixels(dataset)
         if source is not None:
             source.check_header(dataset, before)
         stream.seek(0)

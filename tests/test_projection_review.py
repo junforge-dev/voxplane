@@ -203,6 +203,32 @@ def test_anonymous_pdf_checks_overlay_storage_before_preview_and_save(scene, tmp
     assert not warnings, warnings
 
 
+def test_anonymous_pdf_does_not_expose_decoder_text_on_a_failed_header_check(scene, tmp_path, monkeypatch):
+    import pydicom
+    from voxplane.i18n import message
+
+    _, app, warnings = scene
+    ds = film()
+    ds.PixelSpacing = [0.4, 0.2]
+    ds.PixelSpacingCalibrationType, ds.PixelSpacingCalibrationDescription = "FIDUCIAL", "Target"
+    view = open_images(app, tmp_path / "input", ds)
+    assert draw(view, 10, 0) == pytest.approx(2)
+    report = app.exportController.measurementReport
+    target = tmp_path / "report.pdf"
+    target.write_bytes(b"previous")
+
+    def fail(*args, **kwargs):
+        raise ValueError(str(message("text.0141")) + " PRIVATE HEADER VALUE")
+
+    monkeypatch.setattr(pydicom, "dcmread", fail)
+    assert report.export_to(target, format="pdf", include_images=True, anonymous=True)
+    wait_until(lambda: not report.busy, timeout=20000)
+    assert report.isError and "PRIVATE HEADER VALUE" not in report.message
+    assert message("text.0455") in report.message
+    assert target.read_bytes() == b"previous"
+    assert not warnings, warnings
+
+
 @pytest.mark.parametrize("closed", [False, True])
 def test_legacy_uncalibrated_workspace_values_stay_visible_but_not_exportable(scene, tmp_path, closed):
     from voxplane.ui.workspace_results import collect_results

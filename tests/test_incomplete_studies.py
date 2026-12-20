@@ -75,8 +75,9 @@ def test_no_new_images_can_still_update_an_existing_series(scene, tmp_path):
     assert not warnings, warnings
 
 
-@pytest.mark.parametrize("damaged", [False, True])
-def test_preview_cannot_turn_into_a_volume_before_last_header(scene, tmp_path, monkeypatch, damaged):
+@pytest.mark.parametrize("outcome", ["complete", "damaged", "cancelled", "failed"])
+def test_preview_cannot_turn_into_a_volume_before_last_header(scene, tmp_path, monkeypatch, outcome):
+    damaged = outcome == "damaged"
     if damaged and not hasattr(DicomSeriesRecord, "unreadable_instances"):
         pytest.skip("Requires Isotome to identify the affected series")
     window, app, warnings = scene
@@ -97,6 +98,11 @@ def test_preview_cannot_turn_into_a_volume_before_last_header(scene, tmp_path, m
     def pause_before_last(scanner, files, **kwargs):
         yield from scan_files(scanner, [i.path for i in candidate.instances], **kwargs)
         assert release.wait(10)
+        if outcome == "failed":
+            raise RuntimeError("simulated scan failure after first preview")
+        if outcome == "cancelled":
+            assert kwargs["cancelled"]()
+            return
         yield from scan_files(scanner, files, **kwargs)
 
     monkeypatch.setattr(DicomFolderScanner, "scan_files", pause_before_last)
@@ -116,14 +122,64 @@ def test_preview_cannot_turn_into_a_volume_before_last_header(scene, tmp_path, m
         wait_until(lambda: ws.activeViewport and committed(ws.activeViewport, 0))
         assert not ws.activeTab.twoDLayout.cells[0]["allowPlanes"]
         assert "扫描" in find(window, "viewportWarningText").property("text")
+        if outcome == "cancelled":
+            panel.cancelImport()
     finally:
         release.set()
         wait_until(lambda: not panel.scanning)
     assert not panel.importConflict and panel.importWarning == damaged
-    assert find(window, "openView-mpr").isEnabled() != damaged
-    assert ws.activeTab.twoDLayout.cells[0]["allowPlanes"] != damaged
-    assert panel.compareController.supportsSeries(key) != damaged
+    complete = outcome == "complete"
+    assert find(window, "openView-mpr").isEnabled() == complete
+    assert ws.activeTab.twoDLayout.cells[0]["allowPlanes"] == complete
+    assert panel.compareController.supportsSeries(key) == complete
     assert ("补齐" in panel.seriesViewError(key, "mpr")) == damaged
+    if outcome in ("cancelled", "failed"):
+        record = app._series_catalog.get_series(key)
+        assert ("", "") in record.unreadable_instances and not record.phases
+        assert panel.activeViewTypes == ["2d", "tag"] and committed(ws.activeViewport, 0)
+        assert "新工作区" in find(window, "viewportWarningText").property("text")
+        assert "新工作区" in panel.statusMessage
+        assert panel.canOpenSeriesView(prior.series_instance_uid, "mpr")
+        dismiss_import_result(window, panel)
+        panel.openSeriesView(key, "tag")
+        wait_until(lambda: ws.activeTabType == "tag" and not ws.activeTab.tagController.loading)
+        assert "新工作区" in ws.activeTab.tagController.sourceNotice
+        if hasattr(DicomSeriesRecord, "unreadable_instances"):
+            from voxplane.core.workspace_document import read_document
+            monkeypatch.setattr(DicomFolderScanner, "scan_files", scan_files)
+            doc, path = app.workspaceDocumentController, tmp_path / "preview.voxworkspace"
+            assert doc.save_to(path)
+            wait_until(lambda: not doc.busy)
+            assert not doc.isError, doc.message
+            saved = read_document(path)
+            assert ["", ""] in next(r for r in saved["series"] if r["uid"] == key)["unreadableInstances"]
+            assert doc.restore_from(path)
+            wait_until(lambda: not doc.busy, timeout=15000)
+            assert not doc.isError, doc.message
+            assert not panel.canOpenSeriesView(key, "mpr")
+            assert panel._start_import([folder])
+            wait_until(lambda: not panel.scanning)
+            updated = app._series_catalog.get_series(key)
+            assert len(updated.instances) == 4 and ("", "") in updated.unreadable_instances
+            assert not panel.canOpenSeriesView(key, "mpr")
+    assert not warnings, warnings
+
+
+def test_uncalibrated_ct_notice_does_not_identify_the_source_as_pet(scene, tmp_path):
+    window, app, warnings = scene
+    data = phantom_series(tmp_path, 1, "A", "1.2.3.1", "20260101")
+    ds = dcmread(data.first_file)
+    del ds.RescaleSlope
+    snapshot = scan(tmp_path / "uncalibrated", ds)
+    app.panelController.acceptPacsImport(snapshot)
+    ws = app.workspaceController
+    wait_until(lambda: ws.activeViewport and committed(ws.activeViewport, 0))
+    assert ws.activeViewport.quantificationWarning
+    for locale in ("zh-CN", "en-US", "pt-BR"):
+        app.languageController.selectLanguage(locale)
+        notice = find(window, "viewportWarningText")
+        assert notice.isVisible() and notice.property("text")
+        assert "PET" not in notice.property("text")
     assert not warnings, warnings
 
 

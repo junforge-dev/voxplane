@@ -143,9 +143,6 @@ class TabLoadingController(QObject):
         if self.recovery.get("target") != target:
             return
         view = self.parent().activeViewport
-        series = self._workspace._series_catalog.get_series(view.viewport_config.series_uid)
-        self._tried.add(series.instances[view.sliceIndex].frame_identity)
-        self.restart()
         # Before the first successful decode the slider has no slice count.
         view.apply_slice_index(target)
 
@@ -158,6 +155,11 @@ class TabLoadingController(QObject):
     def observe_request(self, request):
         if not self._closed and self._status != "ready":
             self._pending[request.viewport_id] = request.request_id
+            # A montage detail, stack refresh or recovery button can all
+            # request a frame in the original failed 2D tab. Track the new
+            # identity before notifying observers, even for cached renders.
+            if request.viewport_id in self._expected and self._failed_stack() is not None:
+                self.restart()
 
     def accept_result(self, result):
         if (self._closed or self._status != "loading"
@@ -176,6 +178,10 @@ class TabLoadingController(QObject):
                 and self._pending.get(failure.viewport_id) == failure.request_id):
             self._status = "error"
             self._error = error_message(failure.error) or _msg('text.0440')
+            if (view := self._failed_stack()) is not None:
+                series = self._workspace._series_catalog.get_series(view.viewport_config.series_uid)
+                if series is not None and 0 <= view.sliceIndex < len(series.instances):
+                    self._tried.add(series.instances[view.sliceIndex].frame_identity)
             self.changed.emit()
 
     @Slot()

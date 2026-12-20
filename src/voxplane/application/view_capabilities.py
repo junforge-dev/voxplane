@@ -9,9 +9,11 @@ def incomplete_series(series) -> bool:
     return bool(getattr(series, "unreadable_instances", ()))
 
 
+@dataclass(frozen=True, slots=True)
 class ScanPreview(DicomSeriesRecord):
     """A provisional record shares all source frames but cannot define a grid."""
-    __slots__ = ()
+    # Also retain the conservative marker with older scanner builds.
+    unreadable_instances: tuple[tuple[str, str], ...] = ()
 
     @classmethod
     def from_record(cls, record):
@@ -20,6 +22,8 @@ class ScanPreview(DicomSeriesRecord):
 
 def original_only_reason(series) -> str:
     if incomplete_series(series):
+        if ("", "") in series.unreadable_instances:
+            return "import.unverifiedSeries"
         return "import.incompleteSeries"
     return "import.scanPreview" if isinstance(series, ScanPreview) else ""
 

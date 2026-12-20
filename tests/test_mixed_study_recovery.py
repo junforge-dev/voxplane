@@ -347,3 +347,35 @@ def test_rapid_seek_never_resurrects_changed_sources(sidebar_scene, replace_last
         assert app.exportController.canExportPng
     assert len(view._measure_controller.committed_measurements) == 1
     assert not warnings, warnings
+
+
+def test_montage_detail_recovers_a_failed_ct_tab_and_ignores_stale_results(scene, tmp_path):
+    from pydicom import dcmread
+    from test_series_sidebar import phantom_series
+    window, app, warnings = scene
+    folder = tmp_path / "ct"
+    folder.mkdir()
+    series = phantom_series(folder, 1, "A", "1.2.3.1", "20260101")
+    ds = dcmread(series.first_file)
+    ds.PixelData = bytes(2)
+    series.first_file.write_bytes(encoded(ds))
+    panel, ws = app.panelController, app.workspaceController
+    assert panel._start_import([folder])
+    wait_until(lambda: not panel.scanning)
+    key = series.series_instance_uid
+    ws.createTab(key, "CT", "2d")
+    wait_until(lambda: ws.activeLoadState.status == "error")
+    state, view = ws.activeLoadState, ws.activeViewport
+    stale = view._latest_request_id
+    assert view.sliceIndex == 0 and not view.imageSource
+    ws.openSeriesSlice(key, 1, 150, 300, False)
+    assert state.status == "loading"
+    state.accept_failure(SimpleNamespace(viewport_id=view.viewportId, request_id=stale, error=ValueError()))
+    state.accept_result(SimpleNamespace(viewport_id=view.viewportId, response_id=stale))
+    assert state.status == "loading"
+    wait_until(lambda: committed(view, 1))
+    assert state.status == "ready" and state.recovery == {}
+    assert not visible(window, "failedSourcePosition")
+    assert view.overlayInfo["sliceIndex"] == "2" and view.imageSource
+    assert view._frame_meta.instance_meta.sop_instance_uid == series.instances[1].sop_instance_uid
+    assert app.exportController.canExportPng and not warnings, warnings

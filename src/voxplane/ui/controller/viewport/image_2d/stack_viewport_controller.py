@@ -154,15 +154,18 @@ class StackViewportController(Image2DViewportController):
         new_source = meta.presentation_only and (not previous or previous is not clips.at(index))
         if not self._prepare_slice_index_change(index):
             return
-        if self.loadState == "error":
-            # A second source check can fail with the very same message.
-            # Retire the previous action immediately, even in that case.
-            self._set_load_state("loading")
         if new_source:
             # Two clips can differ in bit depth, VOI and even color type.
             self.prefer_voi_lut = True
             self._state = replace(self._state, window=None, inverted=False)
         self.request_render()
+
+    def request_render(self):
+        if self.loadState == "error":
+            # A second source check can fail with the very same message.
+            # Retire the previous action immediately, even in that case.
+            self._set_load_state("loading")
+        super().request_render()
 
     def navigate_to_slice(
         self,
@@ -196,7 +199,7 @@ class StackViewportController(Image2DViewportController):
                 inverted=bool(inverted),
             )
             self.overlayChanged.emit()
-        if slice_changed or window_changed:
+        if slice_changed or window_changed or self.loadState == "error":
             self.request_render()
 
 

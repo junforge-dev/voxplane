@@ -222,14 +222,14 @@ class PanelController(QObject):
     @Slot(object)
     def _handle_scan_process(self, result:DicomFolderScanSnapshot, *, final=False) -> None:
         if self._closing or result is None: return
-        # A late bad header can invalidate an apparently regular prefix. Only
-        # new studies are previewed. Keep other studies fully interactive.
-        if self._scan_worker and not final and self._import_progress < 1:
-            result = replace(result, series=[ScanPreview.from_record(s) for s in result.series])
-        self._last_import_snapshot = result
         try:
-            # A partial scan may not yet form a regular grid. Do not
-            # publish it or fail the whole scan until the final snapshot.
+            self._last_import_snapshot = result
+            if self._scan_worker and not final:
+                # The last progress and finished signals often share a snapshot.
+                # Publish it just once, after the outcome is known.
+                if self._import_progress >= 1:
+                    return
+                result = replace(result, series=[ScanPreview.from_record(s) for s in result.series])
             if self.update_series_session(result) is False:
                 return
             requested = result.incoming_series_uids
@@ -302,15 +302,36 @@ class PanelController(QObject):
         return True
 
 
+    def _retain_interrupted_preview(self, snapshot):
+        if snapshot is None:
+            return False
+        previews = []
+        for series in snapshot.series:
+            existing = self._series_catalog.get_series(series.series_instance_uid)
+            if existing is not None and not isinstance(existing, ScanPreview):
+                continue
+            preview = ScanPreview.from_record(series)
+            # The number and identity of unseen files are unknown. A later
+            # append cannot prove completeness from matching SOPs alone.
+            gaps = tuple(sorted(set(preview.unreadable_instances) | {("", "")}))
+            previews.append(replace(preview, unreadable_instances=gaps, phases=(), phase_source_keyword=None))
+        if not previews:
+            return False
+        self._handle_scan_process(replace(snapshot, series=previews,
+                                  incoming_series_uids=frozenset(s.series_instance_uid for s in previews)), final=True)
+        return True
+
     @Slot(object)
     def _handle_scan_finished(self, result: DicomFolderScanSnapshot | None) -> None:
         if self._closing: return
-        if result is not None and result is not self._last_import_snapshot:
+        cancelled = self._scan_thread and self._scan_thread.isInterruptionRequested()
+        interrupted = cancelled and self._retain_interrupted_preview(result or self._last_import_snapshot)
+        if not cancelled and result is not None:
             self._handle_scan_process(result, final=True)
         final = self._last_import_snapshot
         self._progress_delay.stop()
-        if self._scan_thread and self._scan_thread.isInterruptionRequested():
-            self._set_status(_msg('text.0474'))
+        if cancelled:
+            self._set_status(_msg('text.0474') + ("\n" + _msg("import.unverifiedSeries") if interrupted else ""))
             if not self._import_restored_series and (final is None or final.dicom_file_count == final.existing_file_count):
                 self._import_outcome = 'complete'
         elif self._refresh_error:
@@ -355,6 +376,8 @@ class PanelController(QObject):
             conflict = getattr(reason, "key", None) in {
                 "import.changedVersion", "import.conflictingSeries", "results.changedSource",
             }
+            if self._retain_interrupted_preview(self._last_import_snapshot):
+                reason = reason + "\n" + _msg("import.unverifiedSeries")
             self._set_status(reason, True, conflict=conflict)
 
     @_TextProperty(str, notify=_i18n_statusMessage, notify_name='_i18n_statusMessage', source_notify='statusMessageChanged')

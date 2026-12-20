@@ -252,8 +252,12 @@ class CinePlayback(QObject):
         self._waiting_swap = False
         now = self.clock()
         self._samples.append(now)
-        # Compensate for timer rounding without skipping frames after a stall.
-        self._started = max(self._deadline, now - .010)
+        # A normal swap can take a full display refresh. Keep the source
+        # timeline through that latency instead of adding it to every frame.
+        # After a stall, restart the clock here to avoid a burst of catch-up
+        # frames. The next decode still waits for this swap.
+        period = self._deadline - self._started
+        self._started = now if now - self._deadline >= 2 * period else self._deadline
         self._restart = False
         self.changed.emit()
         self._request()

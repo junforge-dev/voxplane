@@ -80,16 +80,22 @@ def pixel_notice(records) -> str:
 def source_pixel_notice(instances) -> str:
     from voxplane.i18n import message
     flags = set()
-    identifiable = derived = mask = planar = False
+    identifiable = derived = mask = planar = presentation = False
     for item in instances:
         facts = getattr(item, "image_facts", None)
         if facts:
+            presentation = True
             identifiable |= facts.recognizable
             derived |= facts.kind in ("XA", "RF") and facts.derived
             mask |= facts.has_mask_operation or facts.subtraction_requested
             planar |= facts.planar_rgb_capture
             flags.add(facts.burned_in)
-    if not flags:
+        else:
+            identifiable |= getattr(item, "recognizable_visual_features", False)
+            flags.add(getattr(item, "burned_in_annotation", ""))
+    # For ordinary stacks keep the standard review reminder, unless a source
+    # explicitly flags an export blocker. Mixed scopes must include all files.
+    if not presentation and not identifiable and "YES" not in flags:
         return ""
     notices = []
     if derived:

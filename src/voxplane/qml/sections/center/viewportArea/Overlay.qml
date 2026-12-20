@@ -80,6 +80,16 @@ Item {
     readonly property color backgroundColor: viewportController?.canvasBackgroundColor ?? Theme.imageBlack
     readonly property bool lightBackground: backgroundColor.r * 0.299 + backgroundColor.g * 0.587 + backgroundColor.b * 0.114 > 0.6
     readonly property color textColor: options.colorMode === "custom" ? options.color : lightBackground ? Theme.overlayDarkText : Theme.overlayText
+    readonly property string unitWarning: overlay.ctUnitUnknown ? qsTrId("ct.unitUnknown") : ""
+    // A configured field may be missing from the rendered rows in a small tile.
+    readonly property bool unitWarningVisible: visible && unitWarning !== ""
+        && [topLeft, topRight, bottomLeft, bottomRight].some(c => c.visible && c.rows.includes(unitWarning))
+    TextMetrics {
+        id: warningSize
+        text: root.unitWarning
+        font.pixelSize: root.textPixelSize
+        font.weight: root.overlay.compactOverlay ? Font.Normal : Font.DemiBold
+    }
     visible: technicalContext.length > 0 || !technicalOnly
 
     readonly property var occupiedRegions: {
@@ -94,7 +104,7 @@ Item {
 
     function value(key) {
         const text = String(overlay[key] ?? "").trim()
-        return (petWorkspace || overlay.presentationKind) && (text === "--" || text === "—") ? "" : text
+        return text === "--" || text === "—" ? "" : text
     }
     function label(key, title, unit = "") { const text = value(key); return text ? title + text + unit : "" }
     function windowLabels(ct) {
@@ -159,13 +169,13 @@ Item {
         case "window": {
             if (overlay.sourceColor === true) return ""
             if (overlay.ctUnitUnknown && overlay.mappingMode !== "custom")
-                return windowLabels(false).join("   ") + "\n" + qsTrId("ct.unitUnknown")
+                return windowLabels(false).join("   ") + "\n" + unitWarning
             if (overlay.derivedMapping) {
                 const mode = overlay.mappingMode === "custom" ? "Custom range" : "Source mapping"
                 const range = value("mappingLower") && value("mappingUpper")
                     ? mode + ": " + value("mappingLower") + " – " + value("mappingUpper") + " " + value("pixelUnit")
                     : mode
-                return overlay.ctUnitUnknown ? range + "\n" + qsTrId("ct.unitUnknown") : range
+                return overlay.ctUnitUnknown ? range + "\n" + unitWarning : range
             }
             if (value("modality") === "PT") {
                 const lines = [label("petDisplayUpper", petWorkspace ? "Display range: 0 – " : "PET Range: 0 – ", " " + value("pixelUnit"))]
@@ -217,7 +227,8 @@ Item {
         readonly property var windowFields: root.windowLabels(root.value("viewRole") === "fusion")
         readonly property string windowLine: windowFields.join("   ")
         readonly property var rows: {
-            const lines = text.split("\n").filter(Boolean)
+            const lines = text.split("\n").filter(line => line
+                && (line !== root.unitWarning || warningSize.advanceWidth + 2 <= width))
             const index = lines.indexOf(windowLine)
             if (index < 0 || rowLimit === 0) return lines.slice(0, rowLimit)
             const split = rowLimit >= windowFields.length && windowSize.advanceWidth > width
@@ -258,7 +269,9 @@ Item {
                     fontSizeMode: text === corner.windowLine || corner.windowFields.includes(text)
                         ? Text.HorizontalFit : Text.FixedSize
                     minimumPixelSize: 7
-                    color: root.textColor
+                    color: text === root.unitWarning
+                        ? (root.lightBackground ? Theme.overlayDarkText : Theme.warningOnCanvas)
+                        : root.textColor
                     font.pixelSize: corner.pixelSize
                     font.features: root.cprWorkspace ? ({ "tnum": 1 }) : ({})
                     font.weight: root.overlay.compactOverlay ? Font.Normal : Font.DemiBold

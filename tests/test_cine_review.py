@@ -93,6 +93,36 @@ def test_variable_intervals_are_source_relative_and_never_cross_clips(scene, tmp
     assert not warnings, warnings
 
 
+def test_cine_does_not_accumulate_presentation_latency_or_rush_after_a_stall(scene, tmp_path):
+    window, app, warnings = scene
+    levels = (21, 50, 78, 120, 168, 204)
+    view = open_images(app, tmp_path / "in", clip(levels, interval=40))
+    tab = app.workspaceController.activeTab
+    clock = Clock()
+    tab.cine.clock = clock
+    presented = []
+
+    def presentation():
+        presented.append(view.sliceIndex)
+        # Include the time until the window swaps, after the source was checked.
+        clock.now += .500 if view.sliceIndex == 3 else .019
+
+    view.imageSourceChanged.connect(presentation)
+    tab.setPlaying(True)
+    for index, ms in enumerate((40, 80, 120, 660, 700), 1):
+        wait_until(lambda: tab.cine.staged)
+        clock.now = 10 + (ms - 1) / 1000
+        tab.cine.tick()
+        assert not tab.cine._checking and view.sliceIndex == index - 1
+        clock.now = 10 + ms / 1000
+        tab.cine.tick()
+        wait_until(lambda: view.sliceIndex == index and view._frame_meta.slice_index == index)
+        assert center(window, view) == (levels[index],) * 3
+    wait_until(lambda: not tab.playing)
+    assert presented == [1, 2, 3, 4, 5]
+    assert not warnings, warnings
+
+
 def test_missing_pointer_ui_manual_speed_and_workspace(scene, tmp_path):
     window, app, warnings = scene
     first = variable()

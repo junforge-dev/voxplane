@@ -231,6 +231,8 @@ Item {
         .concat(directionOverlay.occupiedRegions)
     readonly property var labelReservedRegions: edgeLabelRegions.concat(viewportScale.occupiedRegions.map(r =>
             ({x: r.x + viewportScale.x, y: r.y + viewportScale.y, width: r.width, height: r.height})))
+        .concat(quantificationWarning.visible
+            ? [Qt.rect(quantificationWarning.x, quantificationWarning.y, quantificationWarning.width, quantificationWarning.height)] : [])
         .concat(viewportColorBar.visible
             ? [{x: viewportColorBar.x, y: viewportColorBar.y, width: viewportColorBar.width, height: viewportColorBar.height}] : [])
     readonly property real drawingInstructionInset: Math.max(32,
@@ -703,21 +705,26 @@ Item {
 
     Rectangle {
         id: quantificationWarning
+        readonly property string detail: viewportRoot.viewportController?.quantificationWarning
+            || (viewportRoot.captureParameters && !viewportRoot.anonymousExport ? metadataOverlay.unitWarning : "")
         readonly property string message: !viewportRoot.viewportController ? ""
             : viewportRoot.viewportController.errorMessage !== ""
             ? I18n.format(qsTrId("viewport.error"), {detail: viewportRoot.viewportController.errorMessage})
-            : viewportRoot.viewportController.quantificationWarning !== ""
-            ? I18n.format(qsTrId("viewport.warning"), {detail: viewportRoot.viewportController.quantificationWarning})
+            : detail && !(detail === metadataOverlay.unitWarning && metadataOverlay.unitWarningVisible)
+            ? (viewportRoot.viewportController.isPetViewport
+                ? I18n.format(qsTrId("viewport.warning"), {detail: detail}) : detail)
             : viewportRoot.viewportController.reconstructionController
             ? viewportRoot.viewportController.reconstructionController.warning : ""
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
-        anchors.topMargin: 18
+        anchors.topMargin: visible ? viewportRoot.edgeLabelRegions.reduce((top, r) =>
+            r.y < viewportRoot.height / 2 && r.x < x + width && r.x + r.width > x
+            ? Math.max(top, r.y + r.height + 6) : top, 10) : 0
         z: 29
         visible: viewportRoot.viewportController
             && viewportRoot.viewportController.loadState === "ready"
             && message !== ""
-        width: Math.min(parent.width - 48, warningText.implicitWidth + 28)
+        width: Math.max(0, Math.min(parent.width - 24, warningText.implicitWidth + 28))
         height: warningText.implicitHeight + 18
         radius: 6
         color: Theme.panelBackgroundStrong
@@ -725,9 +732,11 @@ Item {
 
         Text {
             id: warningText
+            objectName: "viewportQuantificationNotice"
             anchors.centerIn: parent
-            width: Math.min(implicitWidth, quantificationWarning.width - 28)
+            width: Math.max(0, Math.min(implicitWidth, quantificationWarning.width - 28))
             text: quantificationWarning.message
+            textFormat: Text.PlainText
             color: Theme.warningColor
             font.pixelSize: 12
             horizontalAlignment: Text.AlignHCenter

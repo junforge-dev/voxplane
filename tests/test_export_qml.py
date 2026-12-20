@@ -109,6 +109,41 @@ def test_export_settings_reset_preserves_shared_destination(scene, tmp_path):
     assert not warnings, warnings
 
 
+def test_mr_warns_about_other_slices_before_anonymous_capture_and_export(scene, tmp_path):
+    from test_mr import write_mr_series
+
+    window, app, warnings = scene
+
+    def declarations(ds, i):
+        ds.BurnedInAnnotation = " YES" if i == 3 else "NO"
+        ds.RecognizableVisualFeatures = "YES" if i == 0 else "NO"
+
+    series = write_mr_series(tmp_path / "mr", change=declarations)
+    snapshot = DicomFolderScanSnapshot(tmp_path, 4, 4, 0, [series])
+    panel, ws = app.panelController, app.workspaceController
+    panel.update_series_session(snapshot)
+    panel._update_series_record(snapshot)
+    panel.selectSeries(series.series_instance_uid)
+    ws.createTab(series.series_instance_uid, series.series_description, "2d")
+    wait_until(lambda: ws.activeViewport and ws.activeViewport.loadState == "ready")
+    assert ws.activeViewport.sliceIndex in (1, 2)
+    ws.activeTab.toolController.activateTool("export")
+    notice = find(window, "capturePixelNotice")
+    assert notice.isVisible()
+    assert "YES" in notice.property("text") and "可识别" in notice.property("text")
+    click(window, find(window, "exportPng"))
+    exporter = app.exportController
+    wait_until(lambda: not exporter.busy)
+    assert exporter.isError and not exporter.screenshotPreview.ready
+    click(window, find(window, "sidebarExport"))
+    summary = find(window, "exportPixelNotice")
+    assert summary.isVisible() and summary.property("text") == notice.property("text")
+    app.languageController.selectLanguage("en-US")
+    wait_until(lambda: "recognizable" in summary.property("text"))
+    assert "YES" in summary.property("text")
+    assert not warnings, warnings
+
+
 def test_selected_export_identity_is_frozen_and_privacy_masks_source(scene, tmp_path):
     from test_mr import write_mr_series
 

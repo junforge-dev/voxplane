@@ -101,7 +101,10 @@ class VolumeViewportController(ViewportController):
             capture = vtkWindowToImageFilter()
             capture.SetInput(window)
             capture.SetInputBufferTypeToRGB()
-            capture.ReadFrontBufferOff()
+            # Read the completed frame, including any just-applied marker and
+            # camera changes. The filter would otherwise render the volume again.
+            capture.ShouldRerenderOff()
+            capture.ReadFrontBufferOn()
             capture.Update()
             data = capture.GetOutput()
             width, height, _ = data.GetDimensions()

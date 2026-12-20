@@ -135,17 +135,12 @@ def test_capture_waits_for_the_registered_image_or_rollback(delayed_fusion, fail
     assert export.canExportPng and permission[-1]
 
 
-@pytest.mark.parametrize("modality", ["CT", "PT"])
-def test_failed_grid_refresh_cannot_save_previous_registration(delayed_fusion, tmp_path, modality):
-    import json
+def _extend_series(old, tmp_path):
     import pydicom
     from pydicom.uid import generate_uid
     from voxplane.core.dicom_scanner import _read_instance, _build_series_record
 
-    ws, tab, views, export, requests, deliver = delayed_fusion
-    old = tab.ct_series if modality == "CT" else tab.pet_series
-    key = "ctGeometry" if modality == "CT" else "petGeometry"
-    geometry = tab._document()[key]
+    modality = old.modality
     ds = pydicom.dcmread(old.instances[-1].path)
     ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = generate_uid()
     ds.ImagePositionPatient = [0, 0, 6]
@@ -154,7 +149,43 @@ def test_failed_grid_refresh_cannot_save_previous_registration(delayed_fusion, t
         ds.AcquisitionDateTime = "20240101133000"
     path = tmp_path / f"{modality}-3.dcm"
     ds.save_as(path, enforce_file_format=True)
-    new = _build_series_record([*old.instances, _read_instance(path)])
+    return _build_series_record([*old.instances, _read_instance(path)])
+
+
+@pytest.mark.parametrize("modality", ["CT", "PT"])
+def test_reset_in_flight_cannot_discard_registration_on_supplement(delayed_fusion, tmp_path, modality):
+    ws, tab, _, export, requests, deliver = delayed_fusion
+    matrix = np.eye(4)
+    matrix[0, 3] = .5
+    tab.set_registration(matrix)
+    deliver()
+    # A restored registration starts with an empty undo stack.
+    tab.historyController.reset()
+    assert not tab.historyController.canUndo and not tab.historyController.canRedo
+    before = tab._document()
+    old = tab.ct_series if modality == "CT" else tab.pet_series
+    new = _extend_series(old, tmp_path)
+    tab.resetRegistration()
+    pending = requests[-1]
+    assert tab.registration_pending and not export.canExportPng
+    with pytest.raises(ValueError):
+        ws.prepare_series_refresh([(old, new)])
+    assert requests[-1] is pending
+    ws.handleRenderFailure(RenderFailure(request_id=pending.request_id,
+        viewport_id=pending.viewport_id, error=ValueError("reset failed")))
+    assert tab.outputReady and export.canExportPng
+    assert tab._document() == before
+
+
+@pytest.mark.parametrize("modality", ["CT", "PT"])
+def test_failed_grid_refresh_cannot_save_previous_registration(delayed_fusion, tmp_path, modality):
+    import json
+
+    ws, tab, views, export, requests, deliver = delayed_fusion
+    old = tab.ct_series if modality == "CT" else tab.pet_series
+    key = "ctGeometry" if modality == "CT" else "petGeometry"
+    geometry = tab._document()[key]
+    new = _extend_series(old, tmp_path)
     apply = ws.prepare_series_refresh([(old, new)])
     before = len(requests)
     ws._series_catalog.update(DicomFolderScanSnapshot(tmp_path, 4, 4, 0, [new]))

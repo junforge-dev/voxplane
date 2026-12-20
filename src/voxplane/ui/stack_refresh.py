@@ -230,7 +230,9 @@ def _validate_volume_edits(workspace, tabs, saved):
             if tab._edit_transaction_active:
                 raise ValueError(message("import.keepReconstruction"))
         elif hasattr(tab, "pet_display"):
-            if tab._registration_dragging:
+            # Reset sets the draft matrix to identity before the linked panes
+            # accept it. The current grid still owns the previous registration.
+            if tab._registration_dragging or tab.registration_pending:
                 raise ValueError(message("import.keepReconstruction"))
         elif kind == TabType.MPR and getattr(tab, "_ct_analysis", None):
             raise ValueError(message("import.keepReconstruction"))

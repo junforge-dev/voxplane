@@ -165,12 +165,20 @@ def test_profile_splits_file_identity_cost_and_only_logs_durations(bench, tmp_pa
 
     sample = tmp_path / "private-frame.dcm"
     sample.write_bytes(b"123")
-    original = (Path.open, Path.stat, source_identity.fstat, source_identity._windows_change)
+
+    def hooks():
+        return (Path.open, Path.stat, source_identity.fstat,
+                source_identity._windows_path_stat, source_identity._windows_change)
+
+    original = hooks()
     with profile_sources() as snapshot:
         with sample.open("rb") as stream:
             revision = source_identity.file_revision(sample, stream=stream)
         groups = snapshot()
-        assert groups["open"]["calls"] == 1 and groups["stat"]["calls"] >= 1
+        assert groups["open"]["calls"] == 1
+        # On Windows an open frame uses an independent attribute-only handle.
+        path_query = "attribute_stat" if os.name == "nt" else "stat"
+        assert groups[path_query]["calls"] == 1
         assert groups.get("same_file", groups.get("fstat", {}))["calls"] == 1
         assert groups["revision"]["calls"] == 1
         if os.name == "nt":
@@ -178,7 +186,7 @@ def test_profile_splits_file_identity_cost_and_only_logs_durations(bench, tmp_pa
         assert all(set(values) == {"calls", "ms", "max_ms"} for values in groups.values())
         assert revision.path not in str(groups)
         assert snapshot() == {}
-    assert original == (Path.open, Path.stat, source_identity.fstat, source_identity._windows_change)
+    assert hooks() == original
 
 
 def test_profile_keeps_window_static_and_observes_software_resampling(bench):

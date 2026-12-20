@@ -19,6 +19,7 @@ from test_cpr_controller import cpr
 from test_mpr_layout import loaded
 from test_pet_fusion import paired_series
 from test_compare_2d import comparison
+from test_dicom_tags import wait_until
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -291,8 +292,8 @@ def test_native_rendered_reference_and_slice_pinch(loaded, trackpad, tmp_path):
     assert view.status() == QQuickView.Ready
     view.show()
     try:
-        QTest.qWait(800)
         volume = tab.mprLayout.volumeViewport
+        wait_until(lambda: volume.exportReady, timeout=15000)
         host = volume._host
         assert host and host.frame_ready and host.backend._initialized
         before = volume.snapshot_image()
@@ -305,8 +306,10 @@ def test_native_rendered_reference_and_slice_pinch(loaded, trackpad, tmp_path):
         renderer.SetDisplayPoint(*display_position)
         renderer.DisplayToWorld()
         landmark = renderer.GetWorldPoint()
+        last_draw = host._last_draw
         gesture(host.vtk_widget, trackpad, QPointF(100, 100), [.5])
-        QTest.qWait(250)
+        wait_until(lambda: volume.exportReady and host._last_draw > last_draw and not host._dirty,
+                   timeout=15000)
         assert volume.zoom == pytest.approx(1.5)
         assert tab.activeViewport is volume
         renderer.SetWorldPoint(*landmark)
@@ -315,6 +318,18 @@ def test_native_rendered_reference_and_slice_pinch(loaded, trackpad, tmp_path):
         after = volume.snapshot_image()
         assert after != before
         assert after.save(str(tmp_path / 'volume-after.png'))
+        # A temporarily hidden VTK child cannot export a stale frame. Restore
+        # the same zoom and wait for a fresh draw after the window reappears.
+        view.hide()
+        wait_until(lambda: not volume.exportReady)
+        with pytest.raises(ValueError):
+            volume.snapshot_image()
+        last_draw = host._last_draw
+        view.show()
+        wait_until(lambda: volume.exportReady and host._last_draw > last_draw and not host._dirty,
+                   timeout=15000)
+        assert volume.zoom == pytest.approx(1.5)
+        assert volume.snapshot_image() == after
         target = next(v for v in tab.viewports_by_id.values() if v.viewportType == 'coronal')
         pixels = next(x for x in _visual_children(view.rootObject())
                       if x.objectName() == 'dicomPixelLayer' and _owner(x) is target)

@@ -7,6 +7,7 @@ Run in a desktop session. Example from the repository root:
 Each route starts a new process with an empty workspace. The directory and ZIP
 hold exactly the same DICOM bytes. No clinical data, network, disk cache flush
 or time in a file chooser. Output includes individual runs and checked images.
+Use --hu for explicit CT calibration. The original fixture has unspecified units.
 """
 import argparse
 import json
@@ -25,7 +26,7 @@ import psutil
 from benchmark_study_worker import source_kind
 
 
-def make_case(root, count):
+def make_case(root, count, *, calibrated=False):
     import numpy as np
     import pydicom
     from benchmark_volume_assembly import generate_case
@@ -44,6 +45,9 @@ def make_case(root, count):
             ds.ImagePositionPatient = [0, 0, z * .75]
             ds.SliceThickness = .75
             ds.RescaleSlope, ds.RescaleIntercept = 1, -1024
+            if calibrated:
+                ds.ImageType = ["ORIGINAL", "PRIMARY", "AXIAL"]
+                ds.RescaleType = "HU"
             ds.WindowCenter, ds.WindowWidth = 128, 256
             # Seeded noise limits overcompression. The shell and two insets
             # project differently as the stack grows. Central pixels are known.
@@ -63,7 +67,8 @@ def make_case(root, count):
         assert len(src.infolist()) == count
         for path in paths:
             assert src.read(path.name) == path.read_bytes()
-    return folder, archive, dict(slices=count, dicom_bytes=raw, zip_bytes=archive.stat().st_size)
+    return folder, archive, dict(slices=count, unit="HU" if calibrated else "a.u.",
+                                 dicom_bytes=raw, zip_bytes=archive.stat().st_size)
 
 
 def worker(source, count, route, shots, profile):
@@ -182,7 +187,8 @@ def format_summary(cases, summary):
         else:
             n = case["slices"]
             for name, key in (("zip", "zip_bytes"), ("folder", "dicom_bytes")):
-                inputs[n, name] = f"{n} slices, {name} {case[key] / 1e6:.1f} MB"
+                suffix = f" ({case['unit']})" if "unit" in case else ""
+                inputs[n, name] = f"{n} slices{suffix}, {name} {case[key] / 1e6:.1f} MB"
     lines = ["Median seconds for synthetic CT. First view includes import. Arrows time only the switch."]
     for row in summary:
         label = inputs[row["slices"], row["source"]]
@@ -210,6 +216,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--slices", nargs="+", type=int, default=[100,500,1000])
     parser.add_argument("--repeats", type=int, default=6)
+    parser.add_argument("--hu", action="store_true", help="Use original axial CT with explicit HU calibration")
     parser.add_argument("--routes", nargs="+", choices=["2d-mpr-3d","2d-3d-mpr","mpr","3d","2d"],
                         default=["2d-mpr-3d","2d-3d-mpr"])
     args = parser.parse_args()
@@ -227,7 +234,7 @@ def main():
                   python=platform.python_version(), runs=[], cases=[])
     for count in args.slices:
         with TemporaryDirectory(prefix="study-data-") as root:
-            folder, archive, case = make_case(Path(root), count)
+            folder, archive, case = make_case(Path(root), count, calibrated=args.hu)
             result["cases"].append(case)
             print("Verified", case, flush=True)
             for i in range(args.repeats):
@@ -240,6 +247,7 @@ def main():
                         shots = dest / f"{count}-{src.suffix[1:] or 'folder'}-{route}" if i == 0 else None
                         with TemporaryDirectory(prefix="study-profile-") as home:
                             row = worker(src, count, route, shots, Path(home))
+                        assert all(step["unit"] == case["unit"] for step in row["steps"])
                         row["repeat"] = i+1
                         result["runs"].append(row)
                         result["summary"] = summarize(result["runs"])

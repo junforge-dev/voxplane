@@ -18,6 +18,16 @@ def report_worker_pid():
             print(os.getpid(), file=stream)
 
 
+def preload_test_graphics():
+    """Use the same explicit Windows CI OpenGL runtime as the Qt regression tests."""
+    if sys.platform != "win32" or not (folder := os.environ.get("VOXPLANE_TEST_OPENGL_DIR")):
+        return None
+    import ctypes
+
+    directory = Path(folder).resolve(strict=True)
+    return os.add_dll_directory(str(directory)), ctypes.WinDLL(str(directory / "opengl32.dll"))
+
+
 @contextmanager
 def observe_preparation(store):
     """Time path expansion and archive extraction in the worker that performs them."""
@@ -189,6 +199,7 @@ def vtk_pixels(view, count):
 
 def run(root, source, count, route, shots, *, measure=None):
     report_worker_pid()
+    _test_graphics = preload_test_graphics()  # retain both handles for the entire run
     from importlib.resources import files
     from PySide6 import __version__ as qt_version
     from PySide6.QtCore import QUrl, QTimer, Qt
@@ -370,8 +381,11 @@ def run(root, source, count, route, shots, *, measure=None):
                 current = manager.get_volume(uid)
                 assert current is not None and (volume is None or volume is current)
                 assert current.modality_pixels.shape == (count, 512, 512)
+                step["unit"] = current.pixel_value_meta.unit
                 step["reused_volume"] = volume is current
                 volume = current
+            else:
+                step["unit"] = view._frame_meta.pixel_value_meta.unit
             assert window.isExposed() and app.screenAt(window.geometry().center()) == screen
             step["image_px"] = [image.width(), image.height()]
             if shots:

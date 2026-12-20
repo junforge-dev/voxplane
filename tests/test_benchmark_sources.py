@@ -4,6 +4,26 @@ from pathlib import Path
 import pydicom
 
 
+def test_study_worker_uses_only_the_explicit_windows_test_graphics_directory(tmp_path, monkeypatch):
+    import ctypes
+    import os
+    from manual import benchmark_study_worker as worker
+
+    opened = []
+    monkeypatch.setattr(os, "add_dll_directory", lambda folder: opened.append(folder) or folder,
+                        raising=False)
+    monkeypatch.setattr(ctypes, "WinDLL", lambda dll: opened.append(dll) or dll, raising=False)
+    monkeypatch.delenv("VOXPLANE_TEST_OPENGL_DIR", raising=False)
+    monkeypatch.setattr(worker.sys, "platform", "win32")
+    assert worker.preload_test_graphics() is None
+    monkeypatch.setenv("VOXPLANE_TEST_OPENGL_DIR", str(tmp_path))
+    expected = [str(tmp_path), str(tmp_path / "opengl32.dll")]
+    assert list(worker.preload_test_graphics()) == expected
+    monkeypatch.setattr(worker.sys, "platform", "darwin")
+    assert worker.preload_test_graphics() is None
+    assert opened == expected
+
+
 def test_reader_source_indices_above_uint16_arithmetic_limit(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).parent / "manual"))
     import benchmark_volume_assembly as bench
@@ -41,7 +61,7 @@ def test_study_inputs_match_byte_for_byte_and_use_physical_order(tmp_path, monke
 
     folder, archive, sizes = benchmark_study.make_case(tmp_path, 3)
     paths = sorted(folder.glob("*.dcm"), reverse=True)
-    assert sizes == {"slices": 3, "dicom_bytes": sum(p.stat().st_size for p in paths),
+    assert sizes == {"slices": 3, "unit": "a.u.", "dicom_bytes": sum(p.stat().st_size for p in paths),
                      "zip_bytes": archive.stat().st_size}
     assert 0 < sizes["zip_bytes"] < sizes["dicom_bytes"]
     with zipfile.ZipFile(archive) as source:
@@ -83,13 +103,14 @@ def test_study_rotates_views_and_balances_input_order_for_each_route(tmp_path, m
 
     def fake_read(source, count, route, shots, profile):
         seen.append((route, source.name))
-        steps = [dict(view=view, ms=100) for view in route.split("-")]
+        steps = [dict(view=view, ms=100, unit="a.u.") for view in route.split("-")]
         steps[0]["from_drop_ms"] = 350
         return dict(slices=count, route=route, source="zip" if source.suffix else "folder",
                     import_ms=250, list_ms=200, steps=steps, sampled_rss_bytes=0)
 
-    def fake_case(root, count):
-        sizes = dict(slices=count, dicom_bytes=52_500_000, zip_bytes=30_000_000)
+    def fake_case(root, count, *, calibrated):
+        assert not calibrated
+        sizes = dict(slices=count, unit="a.u.", dicom_bytes=52_500_000, zip_bytes=30_000_000)
         return root/"folder", root/"test.zip", sizes
 
     monkeypatch.setattr(study, "make_case", fake_case)
@@ -243,3 +264,22 @@ def test_console_preserves_single_file_and_codec_sizes(monkeypatch):
               dict(name="htj2k", slices=100, bytes=26_900_000)]
     text = study.format_summary(series, study.summarize([sample("htj2k", 100), sample("jls", 100)]))
     assert "100 slices, htj2k 26.9 MB" in text and "100 slices, jls 25.2 MB" in text
+
+
+def test_study_distinguishes_declared_hu_from_legacy_units(tmp_path, monkeypatch):
+    import zipfile
+    from voxplane.core.dicom_scanner import DicomFolderScanner
+    from voxplane.core.volume_manager import VolumeManager
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "manual"))
+    from benchmark_study import make_case
+
+    for calibrated, unit in ((True, "HU"), (False, "a.u.")):
+        folder, archive, info = make_case(tmp_path / ("hu" if calibrated else "legacy"), 3, calibrated=calibrated)
+        files = sorted(folder.glob("*.dcm"))
+        with zipfile.ZipFile(archive) as zipped:
+            assert all(zipped.read(f.name) == f.read_bytes() for f in files)
+        snapshot = list(DicomFolderScanner().scan_files(files, folder=folder))[-1]
+        loaded = VolumeManager().get_or_build(snapshot.series[0])
+        assert loaded.pixel_value_meta.unit == info["unit"] == unit
+        assert loaded.modality_pixels[:, 256, 256].tolist() == [112, 112, 112]

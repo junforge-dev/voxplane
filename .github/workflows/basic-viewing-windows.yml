@@ -72,6 +72,8 @@ jobs:
           ..\..\.venv\Scripts\python.exe -I -m pytest -q --tb=short
           tests/test_spatial_capture.py tests/test_cine_timing.py tests/test_ordinary_multiframe.py
           tests/test_image_facts.py tests/test_projection_display.py tests/test_ct_domains.py
+          tests/test_large_display_frames.py tests/test_pet_timing.py tests/test_local_import.py
+          tests/test_volume_render_data.py tests/test_segmentation_source.py tests/test_source_integrity.py
           tests/test_windows_file_revision.py --junitxml=../kernel-tests.xml
       - name: Run isolated import, image, recovery and CT/MR/PET controls
         if: matrix.task == 'regression'
@@ -83,14 +85,32 @@ jobs:
           tests/test_static_ultrasound.py tests/test_benchmark_basic.py
           tests/test_color_dicom.py tests/test_dicom_scanner.py tests/test_slice_playback.py
           tests/test_classic_ct_units.py tests/test_enhanced_ct.py tests/test_enhanced_mr.py tests/test_pet_fusion.py
-          tests/test_dicom_results.py tests/test_scalar_display.py tests/test_failed_view_actions.py
+          tests/test_pet_2d.py tests/test_benchmark_sources.py tests/test_spatial_audit_acceptance.py
+          tests/test_pet_locator_performance.py tests/test_pet_workspace_qml.py
+          tests/test_measurement_qml.py tests/test_two_d_selector.py tests/manual/test_resolution_workflow.py
+          tests/test_dicom_results.py tests/test_dicom_results_controller.py
+          tests/test_scalar_display.py tests/test_failed_view_actions.py
           tests/test_four_d.py tests/test_workspace_integrity.py tests/test_workspace_results.py tests/test_series_export.py
           tests/test_startup_loading.py tests/test_window_template_scroll.py
           tests/test_manual.py tests/test_manual_tasks.py --output build/controls
+      - name: Verify Windows replacement and rollback in disposable test directories
+        if: matrix.task == 'regression'
+        run: >-
+          .venv\Scripts\python.exe -m pytest -q --tb=short
+          tests/test_update_installer.py -k windows --junitxml=build/windows-updates.xml
       - name: Prepare Mesa for native graphics tests
         if: matrix.task == 'regression' && !cancelled()
         run: |
           ./scripts/prepare_windows_test_graphics.ps1
+      - name: Verify native CT and PET mask buffers and range caching
+        if: matrix.task == 'regression' && !cancelled()
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: >-
+          .venv\Scripts\python.exe -m pytest -q --tb=short
+          tests/test_volume_texture.py tests/test_standalone_pet_volume.py
+          --deselect tests/test_volume_texture.py::test_preview_mapping_survives_until_the_last_view_is_released
+          --junitxml=build/texture-tests.xml
       - name: Verify native presentation and desktop actions
         if: matrix.task == 'regression' && !cancelled()
         env:
@@ -101,8 +121,22 @@ jobs:
           tests/test_static_ultrasound.py tests/test_multiframe_review.py
           tests/test_cine_review.py tests/test_projection_cine.py tests/test_voi_lut_qml.py
           tests/test_modality_ui.py tests/test_view_capabilities.py
+          tests/test_screenshot_presets.py tests/test_export_qml.py
           tests/test_open_view_shortcuts.py tests/test_workspace_document_qml.py
+          tests/test_window_chrome.py tests/test_windows_volume_fallback.py
+          tests/test_reading_menu_shortcuts.py tests/test_resizable_view_layout.py
+          tests/test_workspace_dialog_layout.py tests/test_annotation_export_reset_keys.py
+          tests/test_import_dialog_chrome.py tests/test_tab_windows.py
           --output build/native
+      - name: Verify pinch zoom, hide and restore, and sidebar tooltip placement
+        if: matrix.task == 'regression' && !cancelled()
+        env:
+          VOXPLANE_NATIVE_QA: '1'
+        run: >-
+          .venv\Scripts\python.exe -m pytest -q --tb=short
+          tests/test_pinch_zoom.py::test_native_rendered_reference_and_slice_pinch
+          tests/test_sidebar_style_polish.py::test_sidebar_tooltip_is_on_right_from_first_exposure
+          --junitxml=build/native-navigation.xml
       - name: Read VoxPlane 2.14.0 for same-run comparisons
         if: matrix.task == 'performance'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -137,6 +171,14 @@ jobs:
         run: |
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-spatial.jsonl --cases sc-rgb --repeats 6
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-es.jsonl --cases es --reference build/reference --repeats 6
+      - name: Prepare Mesa for the calibrated CT study
+        if: matrix.task == 'performance'
+        run: ./scripts/prepare_windows_test_graphics.ps1
+      - name: Check CT folder and ZIP through first frame, MPR and software-rendered 3D
+        if: matrix.task == 'performance'
+        run: >-
+          .venv\Scripts\python.exe tests/manual/benchmark_study.py build/hu-study.json
+          --hu --slices 100 1000 --routes 2d-mpr-3d --repeats 4
       - name: Keep results only
         if: '!cancelled()'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -148,6 +190,10 @@ jobs:
             build/controls/results.json
             build/native/results.json
             build/kernel-tests.xml
+            build/windows-updates.xml
+            build/texture-tests.xml
+            build/native-navigation.xml
+            build/hu-study.json
             build/performance.jsonl
             build/spatial.jsonl
             build/trace-spatial.jsonl

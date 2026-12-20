@@ -47,10 +47,13 @@ def profile_sources(*, display=False):
 
     with ExitStack() as stack:
         if display:
+            from isotome_core import scalar_display
             from voxplane.ui.workers import dicom_render_worker as worker
             loader = dicom_loader.DicomLoader
             for name, label in (("rescale_pixels", "rescale"), ("apply_window", "window")):
                 stack.enter_context(patch.object(loader, name, staticmethod(timer(getattr(loader, name), label))))
+            for name, label in (("pack_scalar", "pack"), ("resample_display", "resample")):
+                stack.enter_context(patch.object(scalar_display, name, timer(getattr(scalar_display, name), label)))
             stack.enter_context(patch.object(loader, "load_dataset", timer(loader.load_dataset, "presentation")))
             stack.enter_context(patch.object(worker, "pixel_fingerprint", timer(worker.pixel_fingerprint, "fingerprint")))
             stack.enter_context(patch.object(worker, "map_display", timer(worker.map_display, "map")))

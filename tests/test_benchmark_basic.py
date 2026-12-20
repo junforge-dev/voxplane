@@ -118,11 +118,14 @@ def test_profile_separates_source_checks_and_color_reads_and_restores_hooks(benc
 
 def test_profile_separates_cine_display_work_and_restores_static_methods(bench, tmp_path):
     from benchmark_image_phases import profile_sources
+    from isotome_core import scalar_display
     from isotome_core.dicom_loader import DicomLoader
+    from voxplane.model import WindowLevel
     from voxplane.ui.workers import dicom_render_worker as worker
 
     source, _, _ = bench.create_input(tmp_path, "xa", small=True)
     originals = (DicomLoader.apply_window, DicomLoader.rescale_pixels, worker.pixel_fingerprint)
+    scalar_functions = scalar_display.pack_scalar, scalar_display.resample_display
     loader = DicomLoader()
     with profile_sources(display=True) as snapshot:
         header, values = loader.read_frame(source, 1)
@@ -131,9 +134,17 @@ def test_profile_separates_cine_display_work_and_restores_static_methods(bench, 
         work = snapshot()
         for label in ("load", "decode", "rescale", "presentation", "window", "fingerprint"):
             assert work[label]["calls"] == 1 and work[label]["ms"] >= 0
+        frame = scalar_display.ScalarDisplayFrame(loaded.modality_pixel, WindowLevel(1000, 2000))
+        scalar_display.pack_scalar(frame.pixels)
+        scalar_display.resample_display(frame, 15, 19)
+        draw = snapshot()
+        for label in ("pack", "resample"):
+            assert draw[label]["calls"] == 1 and draw[label]["ms"] >= 0
+        assert draw["resample"]["ms"] >= draw["window"]["ms"]
         assert fingerprint not in str(work) and str(source) not in str(work)
         assert snapshot() == {}
     assert originals == (loader.apply_window, loader.rescale_pixels, worker.pixel_fingerprint)
+    assert scalar_functions == (scalar_display.pack_scalar, scalar_display.resample_display)
 
 
 def test_profile_reports_digest_fallback_without_recording_the_digest(bench, tmp_path, monkeypatch):

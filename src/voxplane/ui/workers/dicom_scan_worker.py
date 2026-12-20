@@ -3,12 +3,14 @@ from voxplane.i18n import message as _msg
 import logging
 import time
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 from threading import Event
 
 from PySide6.QtCore import QObject, Slot, Signal, QThread
 
 from isotome_core.errors import IsotomeValueError
+from isotome_core.source_identity import FileRevision
 from voxplane.core.dicom_scanner import DicomFolderScanner
 from voxplane.core.local_import import LocalImportStore, ImportCancelled, ImportErrorDetail
 from voxplane.core.series_import import SeriesImportIndex, merge_import_snapshot
@@ -20,25 +22,46 @@ logger = logging.getLogger(__name__)
 class _RecheckSources:
     paths: frozenset[Path]
     file_ids: frozenset[tuple[int, int]] = frozenset()
+    revisions: frozenset[FileRevision] = frozenset()
 
     @classmethod
-    def skipped(cls, paths, cancelled):
-        # A second hard link may point at the image already on screen. Only
-        # probe skipped paths, never a whole series or the GUI thread.
-        ids = set()
-        for path in paths:
+    def scanned(cls, paths, snapshot, cancelled, *, selected=()):
+        # Merge considers only the incoming studies. A readable replacement
+        # from a different patient can occupy an open frame's path without
+        # changing its old catalog row. Index only the raw incoming batch.
+        skipped = set(paths)
+        revisions = set()
+        for series in snapshot.series:
             if cancelled():
+                return ()
+            if not skipped:
                 break
+            for item in series.instances:
+                if item.path in skipped and item.source_revision is not None:
+                    revisions.add(item.source_revision)
+                    skipped.remove(item.path)
+                    if not skipped:
+                        break
+        ids = {(r.device, r.inode) for r in revisions if r.inode}
+        # Unreadable headers and discarded duplicates have no indexed
+        # revision. Probe only those paths for aliases such as hard links.
+        for path in skipped:
+            if cancelled():
+                return ()
             try:
                 info = path.stat()
             except OSError:
                 continue  # The original path still requires a revision check.
             if info.st_ino:
                 ids.add((info.st_dev, info.st_ino))
-        return cls(frozenset(paths), frozenset(ids))
+        # A directly selected file can now be an archive. Staging returns
+        # its private extracted paths, not the file that was replaced.
+        return cls(frozenset(chain(paths, selected)), frozenset(ids), frozenset(revisions))
 
     def __contains__(self, item):
         revision = item.source_revision
+        if revision in self.revisions:
+            return False
         return item.path in self.paths or (revision is not None
                                            and (revision.device, revision.inode) in self.file_ids)
 
@@ -86,8 +109,6 @@ class DicomScanWorker(QObject):
             found = set()
 
             def image_found(path):
-                if unrecognized:
-                    unrecognized.discard(path)
                 # Once every selected source yielded an image the history is
                 # complete. Avoid resolving every path again on large stacks.
                 if len(found) == len(selected):
@@ -103,11 +124,6 @@ class DicomScanWorker(QObject):
             with self.store.staged_inputs(
                 self.paths, cancelled=cancelled, progress=self.status.emit,
             ) as (files, retain):
-                # The store resolves and deduplicates these paths. A corrupt
-                # replacement may have lost every UID, including the series.
-                # image_found also runs for readable duplicates.
-                unrecognized = set(files) if self._base_series else set()
-
                 def retain_snapshot(snapshot):
                     if snapshot is not None:
                         retain(i.path for series in snapshot.series for group in (series, *series.phases)
@@ -127,7 +143,7 @@ class DicomScanWorker(QObject):
                 existing_sources = {group.instances[0].series_instance_uid
                                     for s in self._base_series.values()
                                     for group in (s, *s.phases) if group.instances}
-                deferred = None
+                deferred = result = None
                 for result in DicomFolderScanner().scan_files(
                     files, folder=Path(self.paths[0]).parent, cancelled=cancelled,
                     snapshot_interval=self.process_report_interval,
@@ -153,8 +169,8 @@ class DicomScanWorker(QObject):
                     latest = self._merge_snapshot(deferred)
                 retain_snapshot(latest)
             if not cancelled():
-                if unrecognized:
-                    self.recheck_sources = _RecheckSources.skipped(unrecognized, cancelled)
+                if self._base_series and files and result is not None:
+                    self.recheck_sources = _RecheckSources.scanned(files, result, cancelled, selected=selected)
                 accepted = [path for path in selected if path in found]
                 self.recent_paths = [str(path) for path in accepted]
                 if accepted:
@@ -167,7 +183,7 @@ class DicomScanWorker(QObject):
             # A rejected batch can contain a readable, changed version of
             # an open image. Its incoming records must never reach the catalog.
             if self._base_series and files:
-                self.recheck_sources = _RecheckSources(frozenset(files))
+                self.recheck_sources = _RecheckSources(frozenset(chain(files, selected)))
             self.failed.emit(error_message(error))
         except ImportErrorDetail as error:
             logger.exception("Local import rejected")

@@ -279,11 +279,14 @@ def test_each_screenshot_layer_switch_changes_actual_pixels(sidebar_scene,flag):
     vp=ws.activeViewport
     vp.measurementController.paste_points([ImagePoint(20,30),ImagePoint(60,65)],vp._measurement_context(3,2,kind=MeasurementKind.LENGTH))
     center=find(window,'centerPanel');wait_until(lambda:center.property('exportItem') is not None)
-    item=center.property('exportItem');QTest.qWait(60)
+    item = center.property('exportItem')
+    exporter = app.exportController
+    wait_until(lambda: exporter.canExportPng and item.isVisible() and item.width() > 0 and item.height() > 0)
     def capture(options):
-        app.exportController.previewScreenshot(item,item,dict(anonymous=False,**options))
-        wait_until(lambda:app.exportController.screenshotPreview.ready)
-        data=app.exportController.screenshotPreview._data
+        exporter.previewScreenshot(item, item, dict(anonymous=False, **options))
+        wait_until(lambda: not exporter.busy)
+        assert exporter.screenshotPreview.ready and not exporter.isError, exporter.message
+        data = exporter.screenshotPreview._data
         image=QImage.fromData(data).convertToFormat(QImage.Format_RGB32)
         assert not item.property('capturingPng')
         return bytes(image.constBits())

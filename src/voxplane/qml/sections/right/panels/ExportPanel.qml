@@ -63,7 +63,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: text !== ""
         tooltip: (Qt.platform.os === "osx" ? qsTrId("text.1014") : qsTrId("text.1015")) + "\n" + text
-        onTextChanged: if (text) revealTimer.restart()
+        onTextChanged: if (resultLink.text) revealTimer.restart()
         RevealResult { id: revealTimer; targetItem: resultLink }
     }
     component ExportOption: Components.AppCheckBox {

@@ -121,7 +121,7 @@ jobs:
           tests/test_static_ultrasound.py tests/test_multiframe_review.py
           tests/test_cine_review.py tests/test_projection_cine.py tests/test_voi_lut_qml.py
           tests/test_modality_ui.py tests/test_view_capabilities.py
-          tests/test_screenshot_presets.py tests/test_export_qml.py
+          tests/test_screenshot_presets.py tests/test_export_qml.py tests/test_anonymous_view_export.py
           tests/test_open_view_shortcuts.py tests/test_workspace_document_qml.py
           tests/test_window_chrome.py tests/test_windows_volume_fallback.py
           tests/test_reading_menu_shortcuts.py tests/test_resizable_view_layout.py

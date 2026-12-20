@@ -83,8 +83,6 @@ class _CopyJob(QRunnable):
             message, error = _msg('text.0450'), False
         except ExportError as exc:
             message, error = error_message(exc), True
-        except (OSError, ValueError) as exc:
-            message, error = (error_message(exc) if error_message(exc).startswith(_msg('text.0141')) else _msg('text.0453')), True
         except Exception:
             message, error = _msg('text.0453'), True
         self.signals.finished.emit(message, error, result_path)
@@ -118,9 +116,8 @@ class _PixelCheckJob(QRunnable):
             self.signals.finished.emit("", False, "")
         except ExportError as exc:
             self.signals.finished.emit(error_message(exc), True, "")
-        except Exception as exc:
-            self.signals.finished.emit(error_message(exc) if error_message(exc).startswith(_msg('text.0141'))
-                else _msg('text.0455'), True, "")
+        except Exception:
+            self.signals.finished.emit(_msg('text.0455'), True, "")
 
 
 class ExportController(QObject):

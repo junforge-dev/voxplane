@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 import "../components" as Components
+import "../components/ScrollFocus.js" as ScrollFocus
 import "../theme"
 
 Components.AppDialog {
@@ -27,6 +28,18 @@ Components.AppDialog {
     title: controller && controller.anonymousLocked ? qsTrId("text.0646") : qsTrId("text.0647")
     padding: 16
     onClosed: { preview.close(); if (controller) controller.closeDialog() }
+
+    // A long source description can put the outcome below the visible
+    // area. Wait for the layout to settle and preserve keyboard focus.
+    Timer {
+        id: revealOutcome
+        interval: 32
+        onTriggered: {
+            if (!dialog.visible || dialog.controller?.busy || !outcome.visible) return
+            const link = outputLink.visible && !dialog.controller?.isError
+            ScrollFocus.reveal(exportScroll.contentItem, link ? outputLink : outcome)
+        }
+    }
 
     ExportFramePreview {
         id: preview
@@ -207,16 +220,19 @@ Components.AppDialog {
                 indeterminate: dialog.controller && dialog.controller.totalCount === 0
             }
             Text {
+                id: outcome
                 objectName: "exportMessage"
                 Layout.fillWidth: true
                 visible: text !== "" && (!dialog.controller?.busy || feedback.showing)
                 text: dialog.controller ? dialog.controller.message : ""
+                onTextChanged: if (outcome.text && !dialog.controller?.busy) revealOutcome.restart()
                 textFormat: Text.PlainText
-                color: Theme.textPrimary
+                color: dialog.controller?.isError ? Theme.dangerColor : Theme.textPrimary
                 font.pixelSize: 13
                 wrapMode: Text.Wrap
             }
             Components.AppLinkButton {
+                id: outputLink
                 objectName: "exportOutputDirectory"
                 Layout.fillWidth: true
                 visible: text !== ""

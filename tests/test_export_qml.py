@@ -109,6 +109,52 @@ def test_export_settings_reset_preserves_shared_destination(scene, tmp_path):
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("language,expected", [
+    ("zh-CN", "叠加层"), ("en-US", "overlay"), ("pt-BR", "sobreposi"),
+])
+def test_small_export_dialog_reveals_anonymous_refusal_without_scrolling(scene, tmp_path, language, expected):
+    from test_mr import write_mr_series
+    from test_tag_qml import descendants
+
+    window, app, warnings = scene
+    window.resize(1000, 600)
+    app.languageController.selectLanguage(language)
+
+    def overlay(ds, i):
+        ds.PatientName = "SYNTHETIC^" + "A" * 52
+        ds.PatientID = "MR-" + "W" * 60
+        ds.StudyDescription = "Synthetic study " + "B" * 46
+        ds.SeriesDescription = "Synthetic sequence " + "M" * 44
+        if i == 3:
+            ds.add_new((0x601E, 0x0102), "US", 15)
+
+    series = write_mr_series(tmp_path / "mr", change=overlay)
+    snapshot = DicomFolderScanSnapshot(tmp_path, 4, 4, 0, [series])
+    app.panelController.update_series_session(snapshot)
+    app.panelController._update_series_record(snapshot)
+    app.panelController.selectSeries(series.series_instance_uid)
+    out = tmp_path / "exports"
+    app.settingsController.setValue("export", "directory", str(out))
+    click(window, find(window, "sidebarExport"))
+    assert find(window, "exportAnonymous").property("checked")
+    click(window, find(window, "startExport"))
+    controller = app.seriesExportController
+    wait_until(lambda: not controller.busy and controller.message)
+    message = find(window, "exportMessage")
+    QTest.qWait(100)
+    assert message.isVisible() and expected in message.property("text")
+    assert controller.isError and not controller.outputDirectory and not list(out.glob("*"))
+    assert not any(item.isVisible() and item.objectName() == "exportOutputDirectory"
+                   for item in descendants(window.contentItem()))
+    ancestor = message.parentItem()
+    while ancestor:
+        if ancestor.clip():
+            top = message.mapToItem(ancestor, QPointF()).y()
+            assert 0 <= top and top + message.height() <= ancestor.height() + 1
+        ancestor = ancestor.parentItem()
+    assert not warnings, warnings
+
+
 def test_mr_warns_about_other_slices_before_anonymous_capture_and_export(scene, tmp_path):
     from test_mr import write_mr_series
 

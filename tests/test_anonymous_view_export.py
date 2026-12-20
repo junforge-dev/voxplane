@@ -180,16 +180,20 @@ def test_write_failure_restores_anonymous_capture_state(exporter, monkeypatch):
     assert not warnings, warnings
 
 
-def test_anonymous_png_rejects_late_burned_in_instance_and_preserves_existing_output(exporter):
+@pytest.mark.parametrize("risk", ["烧录", "叠加层"])
+def test_anonymous_png_rejects_late_pixel_risk_and_preserves_existing_output(exporter, risk):
     view, controller, exporter, series, target, warnings = exporter
     source = series.instances[-1].path
     ds = pydicom.dcmread(source)
-    ds.BurnedInAnnotation = 'YES'
+    if risk == '烧录':
+        ds.BurnedInAnnotation = 'YES'
+    else:
+        ds.add_new((0x601E, 0x0102), 'US', 15)
     ds.save_as(source, enforce_file_format=True)
     target.write_bytes(b'previous output')
     exporter.exportPng(view.rootObject(), 1.0)
     wait_until(lambda: not exporter.busy)
-    assert exporter.isError and '烧录' in exporter.message
+    assert exporter.isError and risk in exporter.message
     assert target.read_bytes() == b'previous output'
     assert not view.rootObject().property('anonymousExport')
 

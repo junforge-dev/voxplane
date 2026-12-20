@@ -12,6 +12,7 @@ import tempfile
 from threading import Event
 import uuid
 
+from isotome_core.errors import error_code
 from isotome_core.source_identity import check_frame_identity, file_revision
 
 from voxplane.qt_export.export_images import frame_image
@@ -70,7 +71,15 @@ def checked_source(path, source, *, anonymous=False, full=False, revision=None):
             raise ExportError(_msg("export.sourceChanged"))
         dataset = pydicom.dcmread(stream, stop_before_pixels=not full)
         if anonymous:
-            check_pixel_identity(dataset)
+            try:
+                check_pixel_identity(dataset)
+            except ValueError as exc:
+                # Only a known privacy refusal may reach the UI. A decoder
+                # exception can contain source text in any language.
+                code = error_code(exc)
+                if code in {"text.0155", "text.0156", "text.0157", "text.0158"}:
+                    raise ExportError(_msg(code)) from exc
+                raise
         if source is not None:
             source.check_header(dataset, before)
         stream.seek(0)
@@ -173,10 +182,6 @@ def export_series(request: ExportRequest, *, cancel=None, progress=None):
                     revisions.append(revision)
             except ExportError:
                 raise
-            except ValueError as exc:
-                if error_message(exc).startswith(_msg('text.0141')):
-                    raise ExportError(error_message(exc)) from exc
-                raise ExportError(_msg('text.0142', value1=index)) from exc
             except Exception as exc:
                 raise ExportError(_msg('text.0142', value1=index)) from exc
         total = sum(frame_counts) if request.format == "png" else len(paths)

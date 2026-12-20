@@ -434,7 +434,7 @@
         "text.0154": "O tipo de SUV PET é inconsistente dentro do volume",
         "text.0155": "Exportação anônima interrompida: as imagens declaram texto gravado nelas. Remova as informações de identidade dos pixels primeiro",
         "text.0156": "Exportação anônima interrompida: as imagens declaram recursos reconhecíveis. Resolva o conteúdo de identificação dos pixels primeiro",
-        "text.0157": "Exportação anônima interrompida: as imagens contêm sobreposições incorporadas. Remova-as primeiro",
+        "text.0157": "Exportação anônima interrompida. Verifique e remova as sobreposições que possam estar nos pixels da imagem.",
         "text.0158": "A exportação anônima atualmente suporta apenas imagens DICOM padrão, não objetos privados, relatórios estruturados ou documentos encapsulados",
         "text.0159": "Paciente",
         "text.0160": "Série",

@@ -13,9 +13,8 @@ class TabLoadingController(QObject):
     changed = Signal()
     recoveryChanged = Signal()
 
-    def __init__(self, tab, workspace=None):
+    def __init__(self, tab):
         super().__init__(tab)
-        self._workspace = workspace
         self._tried = set()
         self.changed.connect(self.recoveryChanged)
         self._expected = set(tab.viewports_by_id)
@@ -95,6 +94,13 @@ class TabLoadingController(QObject):
         self._status, self._error = "loading", ""
         self._completed.clear()
         self.changed.emit()
+
+    @property
+    def _workspace(self):
+        # The workspace owns the tab and its loading controller. A strong
+        # back-reference can defer their destruction into Qt's event loop.
+        tab = self.parent()
+        return tab.parent() if tab is not None else None
 
     def _failed_stack(self):
         if (self._closed or self._status != "error" or self._snapshot_pending

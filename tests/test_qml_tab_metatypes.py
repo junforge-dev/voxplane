@@ -179,3 +179,25 @@ def test_recreated_app_tree_retains_declared_qml_interfaces(qt_app, tmp_path):
             engine.collectGarbage()
     finally:
         delete(engine)
+
+
+@pytest.mark.parametrize('kind', ['2d', 'mpr'])
+def test_retained_load_state_does_not_own_a_closed_workspace(qt_app, paired_series, kind):
+    import gc
+    import weakref
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from voxplane.ui.controller.workspace_controller import WorkspaceController
+    from voxplane.ui.dicom_image_provider import DicomImageProvider
+
+    catalog, ct, _ = paired_series
+    workspace = WorkspaceController(catalog, DicomImageProvider())
+    workspace.createTab(ct.series_instance_uid, "Reading", kind)
+    # A UI binding can still hold the wrapper through the next event cycle.
+    state = workspace.activeLoadState
+    owner = weakref.ref(workspace)
+    assert workspace.closeTab(workspace.activeTabId)
+    workspace.shutdown()
+    del workspace
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    gc.collect()
+    assert state is not None and owner() is None

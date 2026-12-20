@@ -320,7 +320,8 @@ def _validate_region_summaries(summaries):
 
 
 def _validate_tab(tab):
-    from voxplane.model import ViewportState, MprState, MprProjectionSettings, WindowLevelChange
+    from math import isfinite
+    from voxplane.model import ViewportState, MprState, MprProjectionSettings, WindowLevel, WindowLevelChange
     from voxplane.model.measure import LengthMeasurement, AngleMeasurement, RoiMeasurement
     from voxplane.ui.controller.viewport.controller.text_annotation_controller import TextAnnotation
     if "closedId" in tab and (not isinstance(tab["closedId"], str)
@@ -351,7 +352,6 @@ def _validate_tab(tab):
                 or any(type(record.get(key)) is not bool for key in ("positionLinked", "rotationLinked"))
                 or not isinstance(record.get("groups"), list) or len(record["groups"]) != 2):
             raise ValueError(_msg('text.0222'))
-        from math import isfinite
         scales = record.get("zoomScales", {})
         if (any(type(record.get(key, False)) is not bool for key in ("windowLinked", "zoomLinked"))
                 or not isinstance(scales, dict)
@@ -420,6 +420,16 @@ def _validate_tab(tab):
         if image is not None and (not isinstance(image, ViewportState) or image.zoom <= 0
                                   or image.slice_index is not None and image.slice_index < 0):
             raise ValueError(_msg('text.0223'))
+        if "stackReset" in state:
+            reset = state["stackReset"]
+            if (tab["type"] != "2d" or image is None or not isinstance(reset, dict)
+                    or type(reset.get("index")) is not int or type(image.slice_count) is not int
+                    or not 0 <= reset["index"] < image.slice_count
+                    or type(reset.get("preferVoiLut")) is not bool
+                    or not isinstance(window := reset.get("window"), WindowLevel)
+                    or any(type(v) not in (int, float) or not isfinite(v) for v in (window.center, window.width))
+                    or window.width <= 0):
+                raise ValueError(_msg("text.0223"))
     edits = tab["edits"]
     if not isinstance(edits.get("views"), dict): raise ValueError(_msg('text.0224'))
     for state in edits["views"].values():

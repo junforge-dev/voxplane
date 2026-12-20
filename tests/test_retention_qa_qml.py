@@ -98,7 +98,8 @@ def test_qa_actual_buttons_keyboard_and_noop_drag(sidebar_scene, tmp_path, theme
     assert not warnings, warnings
 
 
-def test_reopened_tab_keeps_slice_slider_and_image_in_sync(sidebar_scene, monkeypatch):
+@pytest.mark.parametrize("initial_position", ["saved", "default"])
+def test_reopened_tab_keeps_slice_slider_and_image_in_sync(sidebar_scene, monkeypatch, initial_position):
     window, app, records, warnings = sidebar_scene
     ws, doc = app.workspaceController, app.workspaceDocumentController
     doc._autosave.stop()
@@ -109,8 +110,16 @@ def test_reopened_tab_keeps_slice_slider_and_image_in_sync(sidebar_scene, monkey
     draw_length(ws.activeViewport)
     wait_until(lambda: find(window, 'sliceControl').property('value') == 3)
     assert ws.closeTab(ws.activeTabId)
-    # The installed app can display the new view before its saved state arrives.
-    # Ensure that ordering rather than relying on the fixture's fast rendering.
+    # The saved position also bootstraps decoding. Exercise both that first
+    # paint and a late restore into a view created at the default position.
+    if initial_position == "default":
+        create = ws.createTab
+
+        def start_at_default(*args, **kwargs):
+            kwargs.pop("restore_views", None)
+            return create(*args, **kwargs)
+
+        monkeypatch.setattr(ws, "createTab", start_at_default)
     from voxplane.ui.controller import workspace_document_controller as module
     apply_snapshot = module.apply_tab_snapshot
     def restore_after_slider_is_visible(tab, record):
@@ -118,7 +127,9 @@ def test_reopened_tab_keeps_slice_slider_and_image_in_sync(sidebar_scene, monkey
         try:
             wait_until(lambda: find(window, 'sliceControl') is not None)
             QTest.qWait(60)
-            assert find(window, 'sliceControl').property('value') == 1
+            expected = 2 if initial_position == "saved" else 0
+            assert ws.activeViewport.sliceIndex == ws.activeViewport._frame_meta.slice_index == expected
+            assert find(window, 'sliceControl').property('value') == expected + 1
             apply_snapshot(tab, record)
         finally:
             doc._restore_timer.start()

@@ -415,9 +415,13 @@ class WorkspaceController(QObject):
                 # Bootstrap from the saved stack position. Its default image
                 # may be exactly the corrupt one the reader recovered from.
                 view = tab.activeViewport
-                saved = restore_views.get(view_key(view), {}).get("image")
+                state = restore_views.get(view_key(view), {})
+                saved = state.get("image")
                 index = getattr(saved, "slice_index", None)
-                if (type(index) is int and 0 <= index < view.viewport_config.series_meta.slice_count
+                # Legacy scalar stacks derive their reset window from the first
+                # render. Preserve that order if the workspace lacks a baseline.
+                if (("stackReset" in state or view.viewport_config.series_meta.presentation_only)
+                        and type(index) is int and 0 <= index < view.viewport_config.series_meta.slice_count
                         and index != view.sliceIndex):
                     view.apply_slice_index(index)
                 else:
@@ -554,7 +558,7 @@ class WorkspaceController(QObject):
                 view.enable_scalar_display()
         from voxplane.ui.controller.edit_history_controller import EditHistoryController
         tab._edit_history = EditHistoryController(tab)
-        state = TabLoadingController(tab, self)
+        state = TabLoadingController(tab)
         panel = getattr(self.parent(), "panelController", None)
         if panel is not None and tab.tab_config.tab_type == TabType.TWO_D:
             panel.seriesItemsChanged.connect(state.recoveryChanged)

@@ -468,10 +468,11 @@ class MprVoiController(QObject):
         return True
 
     def begin(self, viewport, column, row, tolerance):
+        if getattr(viewport, "render_pending", False):
+            return
         if self.tools.activePanel == "segmentation" and self._edit_mode != "threshold":
             if (self._phase_ready and self._enabled and viewport._plane_geometry is not None
                     and viewport._voi_volume is not None
-                    and not getattr(viewport, "render_pending", False)
                     and getattr(viewport, "_voi_phase", self.phaseIndex) == self.phaseIndex):
                 self.cancel()
                 self._begin_refine(viewport, column, row)

@@ -41,6 +41,29 @@ def delayed_fusion(qt_app, paired_series):
         ws.shutdown()
 
 
+@pytest.mark.parametrize("role", ["ct", "pet", "fusion", "mip"])
+def test_linked_cursor_waits_for_the_committed_plane(delayed_fusion, role):
+    _, tab, views, _, _, deliver = delayed_fusion
+    view = views[role]
+    cursor = view.cursorController
+    view.updateCursorPosition(1, 1, 2, 1, 2, 1, True, .1, .1)
+    assert cursor.cursorInfo["inside"]
+    if role == "fusion":
+        assert view.secondaryCursorText
+    tab.setPlane("coronal")
+    assert not tab.outputReady
+    if role == "fusion":
+        assert not view.secondaryCursorText
+    assert not cursor.cursorInfo["inside"]
+    view.updateCursorPosition(1, 1, 2, 1, 2, 1, True, .1, .1)
+    assert not cursor.cursorInfo["inside"]
+    deliver()
+    view.updateCursorPosition(1, 1, 2, 1, 2, 1, True, .1, .1)
+    assert cursor.cursorInfo["inside"]
+    if role == "fusion":
+        assert view.secondaryCursorText
+
+
 @pytest.mark.parametrize("gesture", ["click", "drag", "pressed"])
 def test_old_mip_peak_is_not_a_locator_for_a_new_registration(delayed_fusion, gesture):
     _, tab, views, _, requests, deliver = delayed_fusion

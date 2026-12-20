@@ -36,6 +36,8 @@ class MeasurementResultsController(QObject):
                 view._measure_controller.measurementsChanged.disconnect(self._changed)
                 view._measure_controller.selectionChanged.disconnect(self.changed.emit)
                 view.imageSourceChanged.disconnect(self._select_pending)
+                if hasattr(view, "reconstructionPending"):
+                    view.exportReadinessChanged.disconnect(self._select_pending)
                 view.loadStateChanged.disconnect(self._check_failure)
             except RuntimeError:  # The view may already have been destroyed by Qt.
                 pass
@@ -48,6 +50,8 @@ class MeasurementResultsController(QObject):
             measure.measurementsChanged.connect(self._changed)
             measure.selectionChanged.connect(self.changed.emit)
             view.imageSourceChanged.connect(self._select_pending)
+            if hasattr(view, "reconstructionPending"):
+                view.exportReadinessChanged.connect(self._select_pending)
             view.loadStateChanged.connect(self._check_failure)
         self.changed.emit()
 

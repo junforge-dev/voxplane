@@ -8,6 +8,35 @@ from voxplane.model import RenderFailure
 from test_mtf_controller import capture_tasks, deliver_frame, draw, finish, mtf_viewport, qt_app
 
 
+def test_cursor_waits_for_the_requested_pixels_even_without_mouse_motion(mtf_viewport):
+    view, first = mtf_viewport
+    cursor = view.cursorController
+    view.updateCursorPosition(1, 1, 2, 1, 2, 1, True, .1, .1)
+    info = cursor.cursorInfo
+    assert info["inside"]
+    seen = []
+    cursor.cursorInfoChanged.connect(lambda: seen.append(cursor.cursorInfo))
+    second = _request_second(view, first)
+    assert not cursor.cursorInfo["inside"] and not seen[-1]["inside"]
+    view.updateCursorPosition(1, 1, 2, 1, 2, 1, True, .1, .1)
+    assert not cursor.cursorInfo["inside"]
+    view.handleRenderResult(second)
+    assert cursor.cursorInfo["inside"] and seen[-1]["inside"]
+    assert float(cursor.cursorInfo["value"]) == pytest.approx(float(info["value"]) + 100, abs=.1)
+    assert all(readout["value"] != info["value"] for readout in seen)
+
+
+@pytest.mark.parametrize("column,row", [
+    (-1, 1), (1, -1), (500, 1), (1, 500), (float("nan"), 1), (1, float("inf")),
+])
+def test_stale_cursor_coordinate_cannot_wrap_or_overrun_pixels(mtf_viewport, column, row):
+    view, _ = mtf_viewport
+    view.updateCursorPosition(1, 1, 2, 1, 2, 1, True, .1, .1)
+    assert view.cursorController.cursorInfo["inside"]
+    view.updateCursorPosition(1, 1, column, row, column, row, True, .1, .1)
+    assert not view.cursorController.cursorInfo["inside"]
+
+
 def _request_second(view, first):
     view.setSliceIndex(1)
     assert view.render_pending and view.sliceIndex == 1 and view._frame_meta.slice_index == 0

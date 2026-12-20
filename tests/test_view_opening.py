@@ -8,10 +8,11 @@ from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtTest import QTest
 from shiboken6 import delete
 
-from voxplane.model import DicomFolderScanSnapshot, RenderFailure, TabConfig, TabType, MprFrame
+from voxplane.model import DicomFolderScanSnapshot, MeasurementKind, RenderFailure, TabConfig, TabType, MprFrame
 from voxplane.core.volume_manager import VolumeManager
 from voxplane.service.render_serivce import RenderService
 from voxplane.ui.controller.workspace_controller import WorkspaceController
+from voxplane.ui.controller.export_controller import ExportController
 from voxplane.ui.controller.panel_controller import PanelController
 from voxplane.ui.controller.tab.tab_controller import TabController
 from voxplane.ui.controller.tab.tool_controller import ToolController
@@ -70,6 +71,119 @@ def drain(requests, worker):
 
 def visible(window, name):
     return any(i.objectName() == name and i.isVisible() for i in descendants(window.contentItem()))
+
+
+@pytest.fixture
+def delayed_plane(opening_scene, request):
+    window, ws, ct, _, requests, worker, warnings = opening_scene
+    export = ExportController(ws, ws._series_catalog, image_provider=ws._image_provider)
+    try:
+        ws.createTab(ct.series_instance_uid, "CT", request.param)
+        drain(requests, worker)
+        tab = ws.activeTab
+        if request.param == "2d":
+            tab.twoDLayout.setMode(0, "axial")
+            drain(requests, worker)
+        view = ws.activeViewport
+        assert view.viewportType == "axial"
+        wait_until(lambda: visible(window, "imageViewport-" + view.viewportId))
+        assert view.imageSource and export.canExportPng
+        assert view._measurement_context(2., 1., kind=MeasurementKind.LENGTH) is not None
+        initial = view._plane_geometry.image_origin_patient
+
+        def move(z):
+            center = view.slice_frame if request.param == "2d" else tab._target_mpr_state.frame
+            view.crosshairCenterChangeRequested.emit((*center.center_patient[:2], z))
+            return next(r for r in requests if r.viewport_id == view.viewportId)
+
+        yield window, ws, view, initial, export, move, requests, worker
+        assert not warnings, warnings
+    finally:
+        export.shutdown()
+
+
+@pytest.mark.parametrize("delayed_plane", ["mpr", "2d"], indirect=True)
+def test_cursor_resamples_only_the_settled_plane(delayed_plane):
+    _, _, view, _, _, move, requests, worker = delayed_plane
+    cursor = view.cursorController
+    view.updateCursorPosition(1, 1, 2, 1, 2, 1, True, .1, .1)
+    first = cursor.cursorInfo
+    assert first["inside"]
+    move(4.)
+    assert not cursor.cursorInfo["inside"]
+    view.updateCursorPosition(1, 1, 2, 1, 2, 1, True, .1, .1)
+    assert not cursor.cursorInfo["inside"]
+    drain(requests, worker)
+    final = cursor.cursorInfo
+    assert final["inside"] and float(final["value"]) == pytest.approx(view._modality_pixel[1, 2], abs=.1)
+    assert first["value"] != final["value"]
+
+
+@pytest.mark.parametrize("delayed_plane", ["mpr", "2d"], indirect=True)
+def test_plane_navigation_disallows_stale_annotations_and_capture(delayed_plane):
+    window, ws, view, initial, export, move, requests, worker = delayed_plane
+    canvas = find(window, "imageViewport-" + view.viewportId)
+    notice, = [v for v in descendants(canvas) if v.objectName() == "viewportQuantificationNotice"]
+    original = notice.property("text")
+    permission = []
+    export.changed.connect(lambda: permission.append(export.canExportPng))
+    text = view.textAnnotationController
+    text.setAnnotationText("At the current location")
+    assert initial[2] != 4.
+    first = move(4.)
+    text.addAnnotation(0, 0, 2, 1)
+    assert not text._annotations and not text.beginAnnotation(0, 0)
+    assert view._measurement_context(2., 1., kind=MeasurementKind.LENGTH) is None
+    assert not export.canExportPng and permission[-1] is False
+    # Fast frames should not flash a message. A slow plane needs a cue
+    # that the previous pixels are still on screen.
+    assert notice.property("text") == original
+    wait_until(lambda: notice.isVisible() and notice.property("text") != original)
+    assert not notice.property("truncated")
+    move(0.)
+    requests.remove(first)
+    worker.handleRenderRequest(first)
+    assert not export.canExportPng
+    assert not text.beginAnnotation(0, 0)
+    assert view._measurement_context(2., 1., kind=MeasurementKind.LENGTH) is None
+    drain(requests, worker)
+    assert view._plane_geometry.image_origin_patient[2] == pytest.approx(0.)
+    assert export.canExportPng and permission[-1] is True
+    wait_until(lambda: notice.property("text") == original)
+    assert view._measurement_context(2., 1., kind=MeasurementKind.LENGTH)
+    text.addAnnotation(0, 0, 2, 1)
+    assert len(text.annotationItems) == 1
+    ws.handleRenderFailure(RenderFailure(request_id=first.request_id, viewport_id=view.viewportId,
+                                         error=OSError("old failure")))
+    assert view.loadState == "ready" and view.imageSource and export.canExportPng
+
+
+@pytest.mark.parametrize("delayed_plane", ["mpr", "2d"], indirect=True)
+def test_failed_plane_navigation_retires_pixels_and_can_retry(delayed_plane):
+    window, ws, view, initial, export, move, requests, worker = delayed_plane
+    assert initial[2] != 4.
+    failed = move(4.)
+    requests.remove(failed)
+    ws.handleRenderFailure(RenderFailure(request_id=failed.request_id, viewport_id=view.viewportId,
+                                         error=OSError("private-path")))
+    drain(requests, worker)
+    assert view.loadState == "error" and "private-path" not in view.errorMessage
+    assert not view.imageSource and view._modality_pixel is None
+    assert view.viewportId not in ws._image_provider._images
+    assert view._plane_geometry is None and view._voi_volume is None
+    assert view._measurement_context(2., 1., kind=MeasurementKind.LENGTH) is None
+    assert not view.textAnnotationController.beginAnnotation(0, 0)
+    assert not export.canExportPng
+    assert ws.activeLoadState.status == "ready"
+    click(window, find(window, "retryFailedReconstruction"))
+    assert len(requests) == 1 and requests[0].request_id != failed.request_id
+    assert not export.canExportPng
+    drain(requests, worker)
+    wait_until(lambda: not visible(window, "retryFailedReconstruction"))
+    assert view.loadState == "ready" and view.imageSource and view._modality_pixel is not None
+    assert view._plane_geometry.image_origin_patient[2] == pytest.approx(4.)
+    assert view._measurement_context(2., 1., kind=MeasurementKind.LENGTH)
+    assert export.canExportPng
 
 
 def test_loading_surface_blocks_immediately_but_feedback_waits(opening_scene):

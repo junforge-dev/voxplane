@@ -373,16 +373,17 @@ def prepare_refresh(workspace, replacements, *, recheck_sources=()):
                          if v.viewport_config.series_uid == change.uid and hasattr(v, "refresh_stack")]
                 planes = [v for v in tab.viewports_by_id.values()
                           if v.viewport_config.series_uid == change.uid and hasattr(v, "slice_frame")]
+                referenced = set()
                 if (planes or views and change.moved) and tab.historyController is not None:
                     for view in views:
                         view.qaController.index_history_frames(change)
-                    tab.historyController.reindex_stack(change)
+                    referenced = tab.historyController.reindex_stack(change)
                 for view in views:
                     view.refresh_stack(meta, change)
                     refreshed.add(view)
                 if change.completeness_changed and hasattr(tab, "twoDLayout"):
                     tab.twoDLayout.cellsChanged.emit()
                 for view in planes:
-                    reconstruction.refresh_plane(view, meta)
+                    reconstruction.refresh_plane(view, meta, referenced)
         recheck_stack_sources(workspace, recheck_sources, refreshed)
     return apply

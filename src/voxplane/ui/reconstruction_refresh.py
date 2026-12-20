@@ -69,10 +69,10 @@ class ReconstructionRefresh:
         grids = self.reslicer.create_view_grids(self.extended, frame)
         return MprState(frame=frame, view_grids=grids, view_anchors=MprViewAnchors.centered(grids))
 
-    def _marked_planes(self, edits):
+    def _marked_planes(self, edits, referenced=()):
         return {MprPlane(key.split("|", 2)[1]) for key, view in edits["views"].items()
-                if key.startswith(self.uid + "|") and (view.get("measurements") or view.get("annotations"))
-                and key.split("|", 2)[1] in MprPlane}
+                if key.startswith(self.uid + "|") and key.split("|", 2)[1] in MprPlane
+                and (key in referenced or view.get("measurements") or view.get("annotations"))}
 
     def _voxel_offset(self, matches):
         # Only translate a mask when the original lattice is an exact
@@ -146,10 +146,10 @@ class ReconstructionRefresh:
             if uid == self.uid and kind in MprPlane:
                 self._view(record, MprPlane(kind))
 
-    def _cell_grid(self, frame, plane, edited):
+    def _cell_grid(self, frame, plane, edited, referenced=False):
         # Unedited cells can take the whole new field of view. A referenced
         # plane needs its original rows/columns for pixel-based coordinates.
-        if frame is not None and (edited.get("measurements") or edited.get("annotations")):
+        if frame is not None and (referenced or edited.get("measurements") or edited.get("annotations")):
             return self.reslicer.create_view_grids(self.original, frame).for_plane(plane)
         return None
 
@@ -179,18 +179,18 @@ class ReconstructionRefresh:
         snapshot.pop("regionResults", None)
         return True
 
-    def refresh(self, tab, meta):
+    def refresh(self, tab, meta, referenced=frozenset()):
         if tab.historyController is not None:
-            tab.historyController.reindex_stack(self)
+            referenced = referenced | tab.historyController.reindex_stack(self)
         if tab.tab_config.tab_type == TabType.COMPARE_MPR:
             for group in tab.groups:
                 if group.tab_config.series_metas[0].series_uid == self.uid:
-                    self.refresh(group, meta)
+                    self.refresh(group, meta, referenced)
             return
         tab._tab_config = replace(tab.tab_config, series_metas=(meta,))
         if self.grew and tab._target_mpr_state is not None:
             from voxplane.ui.workspace_snapshot import editable_state
-            pinned = self._marked_planes(editable_state(tab))
+            pinned = self._marked_planes(editable_state(tab), referenced)
             tab._initial_mpr_state = self.initial_state()
             tab._mpr_3d_reset_state = self.expanded_state(tab._mpr_3d_reset_state, pinned)
             tab._set_target_mpr_state(self.expanded_state(tab._target_mpr_state, pinned))
@@ -208,7 +208,7 @@ class ReconstructionRefresh:
         tab._dirty_mpr_viewport_ids.update(tab._mpr_viewport_ids())
         tab._try_start_next_mpr_render()
 
-    def refresh_plane(self, view, meta):
+    def refresh_plane(self, view, meta, referenced=()):
         view.viewport_config = replace(view.viewport_config, series_meta=meta)
         measure, notes = view._measure_controller, view._text_annotation_controller
         view.cancelMeasurement()
@@ -220,5 +220,6 @@ class ReconstructionRefresh:
         notes.restore_state(state)
         if hasattr(view, "slice_frame"):
             if view.slice_grid is None:
-                view.slice_grid = self._cell_grid(view.slice_frame, plane, state)
+                from voxplane.ui.workspace_snapshot import view_key
+                view.slice_grid = self._cell_grid(view.slice_frame, plane, state, view_key(view) in referenced)
             view.request_render()

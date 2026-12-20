@@ -61,7 +61,6 @@ class LinkedPetViewport(MprViewportController):
     _i18n_secondaryCursorText = Signal()
 
     linkedOverlayChanged = Signal()
-    exportReadinessChanged = Signal()
 
     def __init__(self, config, tools, owner):
         self.owner = owner
@@ -91,14 +90,8 @@ class LinkedPetViewport(MprViewportController):
         owner.settingsChanged.connect(self.overlayChanged.emit)
         owner.settingsChanged.connect(self.preferencesChanged.emit)
 
-    @Property(bool, notify=exportReadinessChanged)
-    def exportReady(self):
+    def _output_ready(self):
         return self.owner.outputReady
-
-    def _measurement_context(self, *args, **kwargs):
-        if not self.owner.outputReady:
-            return None
-        return super()._measurement_context(*args, **kwargs)
 
     def _apply_specific_render_result(self, result):
         super()._apply_specific_render_result(result)
@@ -214,7 +207,7 @@ class LinkedPetViewport(MprViewportController):
 
     @_TextProperty(str, notify=_i18n_secondaryCursorText, notify_name='_i18n_secondaryCursorText', source_notify='linkedOverlayChanged')
     def secondaryCursorText(self):
-        p = self.cursorController._pointer_meta
+        p = self.cursorController.visible_pointer
         if self.viewportRole != "fusion" or self._ct_pixels is None or p is None:
             return ""
         row, col = int(p.pointer_y), int(p.pointer_x)

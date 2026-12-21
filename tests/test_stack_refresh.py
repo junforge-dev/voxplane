@@ -671,9 +671,6 @@ def test_qa_anonymous_images_check_the_frozen_ct_header(partial_stack, tmp_path,
     assert not qa.export_to(target, frozen=frozen)
     assert qa.reportError and qa.reportMessage == message(code)
     assert target.read_bytes() == prior
-    qa.previewReport(None, {"includeImages": True}, {})
-    assert not qa.previewController.ready and not qa.reportBusy
-    assert qa.reportError and qa.reportMessage == message(code)
     assert qa.export_to(target, frozen=frozen, options={"anonymous": False})
     assert target.read_bytes() != prior
 

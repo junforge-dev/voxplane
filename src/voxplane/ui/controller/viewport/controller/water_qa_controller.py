@@ -6,6 +6,7 @@ from voxplane.i18n import message as _msg
 from voxplane.i18n.qt import translated_property as _TextProperty
 from collections import OrderedDict
 from dataclasses import asdict, replace
+from threading import Event
 import hashlib
 import math
 
@@ -73,6 +74,46 @@ class _QaTask(QRunnable):
             self.signals.completed.emit(self.token, self.key, None, error_message(exc) or _msg('text.0591'))
         else:
             self.signals.completed.emit(self.token, self.key, result, "")
+
+
+def _check_report_revision(revision):
+    """Apply the anonymous pixel policy to the frozen source, even after changing slices."""
+    from pathlib import Path
+    from voxplane.core.series_export import ExportError, checked_source
+
+    if revision is None:
+        raise ValueError(_msg("text.0455"))
+    try:
+        with checked_source(Path(revision.path), None, anonymous=True, revision=revision):
+            pass
+    except ExportError:
+        raise
+    except Exception as exc:
+        raise ValueError(_msg("text.0455")) from exc
+
+
+class _ReportCheckSignals(QObject):
+    finished = Signal(object, object)
+
+
+class _ReportCheck(QRunnable):
+    """A deflated CT can require inflating the entire dataset to read the header."""
+
+    def __init__(self, revision, cancelled):
+        super().__init__()
+        self.revision, self.cancelled = revision, cancelled
+        self.signals = _ReportCheckSignals()
+
+    def run(self):
+        if self.cancelled.is_set():
+            return
+        error = None
+        try:
+            _check_report_revision(self.revision)
+        except Exception as exc:
+            error = report_error(exc)
+        if not self.cancelled.is_set():
+            self.signals.finished.emit(self.cancelled, error)
 
 
 class WaterQaController(QObject):
@@ -928,27 +969,6 @@ class WaterQaController(QObject):
         self._preview.clear()
         self.reportChanged.emit()
 
-    @staticmethod
-    def _check_report_image(frozen):
-        """Apply the DICOM pixel policy to the captured frame, even after changing slices."""
-        from pathlib import Path
-        from voxplane.core.report_options import validate_options
-        from voxplane.core.series_export import ExportError, checked_source
-
-        options = validate_options(frozen.get("options", {}))
-        if not options["anonymous"] or not options["includeImages"]:
-            return
-        revision = frozen.get("_source_revision")
-        if revision is None:
-            raise ValueError(_msg("text.0455"))
-        try:
-            with checked_source(Path(revision.path), None, anonymous=True, revision=revision):
-                pass
-        except ExportError:
-            raise
-        except Exception as exc:
-            raise ValueError(_msg("text.0455")) from exc
-
     @Slot(QObject)
     def exportReport(self, item):
         if self._report_busy or self._closed:
@@ -964,11 +984,6 @@ class WaterQaController(QObject):
                 self._finish_preview(frozen)
                 self.reportChanged.emit()
                 return
-        try:
-            self._check_report_image(frozen)
-        except Exception as exc:
-            self._report_capture_failed(report_error(exc))
-            return
         view = self.parent()
         if (not isinstance(item, QQuickItem) or not isValid(item) or not item.isVisible()
                 or item.width() <= 0 or item.height() <= 0
@@ -978,17 +993,45 @@ class WaterQaController(QObject):
             self._report_capture_failed(_msg('qa.reportCaptureFailed'))
             return
         self._report_busy = True
-        self._report_capture = dict(item=item, view=view, state=view.viewport_state,
-                                    overlays=view.captureOverlayRevision,
+        token = Event()
+        self._report_capture = dict(item=item, view=view, state=view.viewport_state, token=token,
+                                    overlays=view.captureOverlayRevision, size=item.size(),
                                     frame=self._key, frozen=frozen, properties=[],
-                                    group=self._active_group)
+                                    group=self._active_group, privacy=item.property("anonymousExport"))
         self.reportChanged.emit()
+        if token.is_set():
+            return
+        if not frozen.get("options", {}).get("anonymous", True):
+            self._report_checked(token, None)
+            return
+        try:
+            job = _ReportCheck(frozen["_source_revision"], token)
+            job.signals.finished.connect(self._report_checked, Qt.QueuedConnection)
+            QThreadPool.globalInstance().start(job)
+        except (MemoryError, RuntimeError):
+            self._report_capture_failed(_msg("qa.reportCaptureFailed"))
+
+    @Slot(object, object)
+    def _report_checked(self, token, error):
+        context = self._report_capture
+        if context is None or context['token'] is not token:
+            return
+        if error is not None:
+            self._report_capture_failed(error)
+            return
+        item, frozen = context['item'], context['frozen']
+        if (not self._report_capture_current(context) or item.property("capturingPng")
+                or item.property("anonymousExport") != context["privacy"]):
+            self._report_capture_failed(_msg('qa.reportSourceChanged'))
+            return
         try:
             for name in ("anonymousExport", "capturingPng"):
                 if item.metaObject().indexOfProperty(name) < 0:
                     raise ValueError(_msg('qa.reportCaptureFailed'))
-                self._report_capture['properties'].append((name, item.property(name)))
+                context['properties'].append((name, item.property(name)))
                 item.setProperty(name, frozen.get("options", {}).get("anonymous", True) if name == "anonymousExport" else True)
+                if token.is_set():
+                    return
             self._report_grab = item.grabToImage()
             if self._report_grab is None:
                 raise ValueError(_msg('qa.reportCaptureFailed'))
@@ -1002,6 +1045,7 @@ class WaterQaController(QObject):
         if self._report_grab is not None:
             self._report_grab.ready.disconnect(self._report_capture_ready)
         if self._report_capture is not None:
+            self._report_capture['token'].set()
             item = self._report_capture['item']
             if isValid(item):
                 for name, previous in self._report_capture['properties']:
@@ -1014,20 +1058,24 @@ class WaterQaController(QObject):
         self._report_busy, self._report_error, self._report_message = False, True, message
         self.reportChanged.emit()
 
+    def _report_capture_current(self, context):
+        item, view = context['item'], context['view']
+        return (not self._closed and self._key == context['frame'] and not self.dragging
+                and self._source_revision == context['frozen']['_source_revision']
+                and self._active_group == context['group']
+                and self._status == 'ready' and self._result is context['frozen']['result']
+                and isValid(view) and view.viewport_state == context['state'] and view.loadState == 'ready'
+                and not view.render_pending and view.captureOverlayRevision == context['overlays']
+                and isValid(item) and item.isVisible() and item.size() == context['size']
+                and item.property('viewportController') is view)
+
     def _report_capture_ready(self):
         context = self._report_capture
-        if context is None:
+        if context is None or self._report_grab is None:
             return
-        item, view = context['item'], context['view']
-        if (self._closed or self._key != context['frame'] or self.dragging
-                or self._source_revision != context['frozen']['_source_revision']
-                or self._active_group != context['group']
-                or self._status != 'ready' or self._result is not context['frozen']['result']
-                or not isValid(view) or view.viewport_state != context['state']
-                or view.render_pending or view.captureOverlayRevision != context['overlays']
-                or not isValid(item) or not item.isVisible() or not item.property('capturingPng')
-                or item.property('anonymousExport') != context['frozen'].get('options', {}).get('anonymous', True)
-                or item.property('viewportController') is not view):
+        item = context['item']
+        if (not self._report_capture_current(context) or not item.property('capturingPng')
+                or item.property('anonymousExport') != context['frozen'].get('options', {}).get('anonymous', True)):
             self._report_capture_failed(_msg('qa.reportSourceChanged'))
             return
         frozen = dict(context['frozen'], screenshot=self._report_grab.image().copy())
@@ -1039,7 +1087,7 @@ class WaterQaController(QObject):
             if self._preview_request is not None:
                 self._finish_preview(frozen)
             else:
-                self._save_report_snapshot(frozen)
+                self._save_report_snapshot(frozen, checked_revision=frozen["_source_revision"])
         finally:
             self._report_busy = False
             self.reportChanged.emit()
@@ -1071,7 +1119,7 @@ class WaterQaController(QObject):
         original.verify()
         return self._preview.set_pdf(data, suggested_path=path, source_guard=original.verify)
 
-    def _save_report_snapshot(self, frozen):
+    def _save_report_snapshot(self, frozen, *, checked_revision=None):
         from voxplane.i18n.widgets import QFileDialog
         if self._closed:
             return
@@ -1083,23 +1131,32 @@ class WaterQaController(QObject):
         if path:
             if not path.lower().endswith(".pdf"):
                 path += ".pdf"
-            self.export_to(path, frozen=frozen)
+            self._write_report(path, dict(frozen), checked_revision=checked_revision)
         else:
             self._report_message, self._report_error = "", False
             self.reportChanged.emit()
 
     def export_to(self, path, *, frozen=None, screenshot=None, options=None, content=None):
-        from voxplane.qt_export.water_qa_report import pdf_bytes
-        from voxplane.core.workspace_state import atomic_write
-        from pathlib import Path
         frozen = self._report_snapshot(screenshot) if frozen is None else frozen
         if frozen is None:
             return False
         frozen = dict(frozen)
         if options is not None: frozen["options"] = options
         if content is not None: frozen["content"] = content
+        return self._write_report(path, frozen)
+
+    def _write_report(self, path, frozen, *, checked_revision=None):
+        from voxplane.core.report_options import validate_options
+        from voxplane.qt_export.water_qa_report import pdf_bytes
+        from voxplane.core.workspace_state import atomic_write
+        from pathlib import Path
         try:
-            self._check_report_image(frozen)
+            options = validate_options(frozen.get("options", {}))
+            revision = frozen.get("_source_revision")
+            if (options["anonymous"] and options["includeImages"]
+                    and (checked_revision is None or checked_revision != revision)):
+                _check_report_revision(revision)
+            # Also recheck file identity after the dialog and before replacing the destination.
             original = self._report_sources(frozen)
             atomic_write(Path(path), pdf_bytes(**frozen), before_replace=lambda: original.verify(path))
         except Exception as exc:

@@ -713,7 +713,12 @@ def test_single_noise_diameter_field_updates_after_resize(qa_workspace, qt_app):
     assert not warnings, warnings
 
 
-def test_anonymous_qa_stops_before_capture_of_an_embedded_overlay(qa_workspace, qt_app, tmp_path):
+@pytest.mark.parametrize("flag, code", [
+    ("BurnedInAnnotation", "text.0155"),
+    ("RecognizableVisualFeatures", "text.0156"),
+    ("embedded", "text.0157"),
+])
+def test_anonymous_qa_stops_before_capture_of_an_embedded_overlay(qa_workspace, qt_app, tmp_path, flag, code):
     import pydicom
     from isotome_core.source_identity import file_revision
     from test_source_integrity import scanned_ct
@@ -724,17 +729,112 @@ def test_anonymous_qa_stops_before_capture_of_an_embedded_overlay(qa_workspace, 
     item = _find(window, "testViewport")
     path = scanned_ct(tmp_path).instances[0].path
     header = pydicom.dcmread(path)
-    header.add_new((0x6000, 0x0102), "US", 15)
+    if flag == "embedded":
+        header.add_new((0x6000, 0x0102), "US", 15)
+    else:
+        setattr(header, flag, "YES")
     header.save_as(path, enforce_file_format=True)
     qa.set_frame(view.viewport_config.series_uid, qa._frame, qa._pixels, source_revision=file_revision(path))
     view._tool_controller.selectService("service:qa")
     wait_qa(qt_app, qa)
+    captures = []
+    item.capturingPngChanged.connect(lambda: captures.append(item.property("capturingPng")))
     qa.previewReport(item, {"includeImages": True}, {})
-    assert qa.reportError and qa.reportMessage == message("text.0157")
+    wait_until(lambda: not qa.reportBusy)
+    assert not captures
+    assert qa.reportError and qa.reportMessage == message(code)
     assert not qa.reportBusy and not qa.previewController.ready
     assert not item.property("capturingPng") and not item.property("anonymousExport")
     qa.previewReport(item, {"includeImages": False}, {})
     assert qa.previewController.ready and not qa.reportError
+    assert not warnings, warnings
+
+
+def test_qa_slow_header_does_not_block_the_view_or_poison_a_new_preview(qa_workspace, qt_app, monkeypatch):
+    from contextlib import contextmanager
+    from threading import Event, get_ident
+    from PySide6.QtCore import QTimer
+    from voxplane.core import series_export
+
+    window, view, warnings = qa_workspace
+    qa = view.qaController
+    view._tool_controller.selectService("service:qa")
+    wait_qa(qt_app, qa)
+    item = _find(window, "testViewport")
+    ui, entered, release, finished = get_ident(), Event(), Event(), Event()
+    original = series_export.checked_source
+    calls, ticks = [], []
+
+    @contextmanager
+    def slow_header(*args, **kwargs):
+        calls.append(get_ident())
+        if len(calls) == 1:
+            entered.set()
+            if calls[0] != ui:
+                release.wait(10)
+            finished.set()
+            raise OSError("PRIVATE")
+        with original(*args, **kwargs) as value:
+            yield value
+
+    monkeypatch.setattr(series_export, "checked_source", slow_header)
+    try:
+        qa.previewReport(item, {"includeImages": True}, {})
+        QTimer.singleShot(0, lambda: ticks.append(qa.reportBusy))
+        wait_until(lambda: entered.is_set() and ticks)
+        assert ticks == [True] and calls[0] != ui
+        assert not item.property("capturingPng") and not item.property("anonymousExport")
+        qa.cancelPreview()
+        assert not qa.reportBusy and not qa.previewController.ready
+        qa.previewReport(item, {"includeImages": True}, {})
+        assert qa.reportBusy
+    finally:
+        release.set()
+    wait_until(lambda: finished.is_set() and not qa.reportBusy)
+    assert len(calls) == 2 and ui not in calls
+    assert qa.previewController.ready and not qa.reportError and not qa.reportMessage
+    assert not item.property("capturingPng") and not item.property("anonymousExport")
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("replace_source", [False, True])
+def test_qa_dialog_reuses_the_verified_header_but_rechecks_the_file(
+        qa_workspace, qt_app, tmp_path, monkeypatch, replace_source):
+    from threading import get_ident
+    from voxplane.core import series_export
+    from voxplane.i18n.widgets import QFileDialog
+
+    window, view, warnings = qa_workspace
+    qa = view.qaController
+    view._tool_controller.selectService("service:qa")
+    wait_qa(qt_app, qa)
+    item = _find(window, "testViewport")
+    target = tmp_path / "report.pdf"
+    target.write_bytes(b"existing")
+    ui, checks, choices = get_ident(), [], []
+    original = series_export.checked_source
+
+    def checked(*args, **kwargs):
+        checks.append(get_ident())
+        return original(*args, **kwargs)
+
+    def choose(*args):
+        choices.append(get_ident())
+        assert not item.property("capturingPng") and not item.property("anonymousExport")
+        if replace_source:
+            Path(qa._source_revision.path).write_bytes(b"PRIVATE")
+        return str(target), "PDF (*.pdf)"
+
+    monkeypatch.setattr(series_export, "checked_source", checked)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", choose)
+    qa.exportReport(item)
+    wait_until(lambda: not qa.reportBusy)
+    assert choices == [ui] and len(checks) == 1 and ui not in checks
+    if replace_source:
+        assert qa.reportError and "PRIVATE" not in qa.reportMessage and str(tmp_path) not in qa.reportMessage
+        assert target.read_bytes() == b"existing"
+    else:
+        assert not qa.reportError and target.read_bytes().startswith(b"%PDF")
     assert not warnings, warnings
 
 
@@ -766,13 +866,17 @@ def test_qa_report_excludes_custom_names_and_rejects_changed_captures(qa_workspa
     qa.previewReport(item, options, {})
     assert qa.reportError and not qa.reportBusy and item.property("capturingPng")
     item.setProperty("capturingPng", False)
+    def change_privacy():
+        if item.property("capturingPng"):
+            item.setProperty("anonymousExport", False)
+
     for change in ("name", "privacy"):
+        if change == "privacy":
+            item.capturingPngChanged.connect(change_privacy)
         qa.previewReport(item, options, {})
         assert qa.reportBusy
         if change == "name":
             measure.update_presentation(mid, name="changed")
-        else:
-            item.setProperty("anonymousExport", False)
         wait_until(lambda: not qa.reportBusy)
         assert qa.reportError and len(images) == 4
         assert not item.property("anonymousExport") and not item.property("capturingPng")

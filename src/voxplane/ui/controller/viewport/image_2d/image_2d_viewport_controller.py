@@ -5,7 +5,7 @@ from isotome_core.errors import error_code
 import logging
 from voxplane.core.dicom_loader import DicomLoader
 from dataclasses import replace
-from math import isfinite
+from math import cos, isfinite, radians, sin
 from voxplane.core.zoom_anchor import anchored_pan
 
 import numpy as np
@@ -159,6 +159,8 @@ class Image2DViewportController(PaletteViewportController):
         super().__init__(viewport_config=viewport_config, parent=parent)
         self.viewportSettingsChanged.connect(self.scaleVisibilityChanged)
         self.imageDimensionChanged.connect(self.scaleVisibilityChanged)
+        self._located_image_point: tuple[float, float] | None = None
+        self.transformChanged.connect(self._release_located_point)
         self._square_viewport = False
         self._sampling_reduced = False
         self._coverage_limited = False
@@ -446,6 +448,9 @@ class Image2DViewportController(PaletteViewportController):
         )
         if initial_pixel:
             self._initial_pixel_state = self._state
+        if self._located_image_point is not None and self.fitToWindow:
+            # Entering the editor can change the side panel width after Locate.
+            self.center_image_point(*self._located_image_point)
 
     @property
     def render_pending(self) -> bool:
@@ -1551,6 +1556,31 @@ class Image2DViewportController(PaletteViewportController):
     @Property(bool, notify=transformChanged)
     def verticalFlip(self) -> bool:
         return self._state.vertical_flip
+
+    @Slot()
+    def _release_located_point(self) -> None:
+        self._located_image_point = None
+
+    def center_image_point(self, column: float, row: float) -> None:
+        """Pan for explicit result navigation. Keep zoom, flips and rotation."""
+        width, height = self.viewport_size
+        cols, rows = self.imageColumns, self.imageRows
+        if min(width, height, cols, rows) <= 0 or not (isfinite(column) and isfinite(row)):
+            return
+        dx, dy = self.imageColumnSpacing, self.imageRowSpacing
+        # Match ImageCanvas: pixel centers, reflections, physical spacing, scale and rotation.
+        x = (column + .5 - cols / 2) * dx * (-1 if self.horizontalFlip else 1)
+        y = (row + .5 - rows / 2) * dy * (-1 if self.verticalFlip else 1)
+        scale = self.zoom
+        if self.fitToWindow:
+            scale *= min(width / (cols * dx), height / (rows * dy))
+        angle = radians(self.rotationDegrees)
+        pan = (scale * (y * sin(angle) - x * cos(angle)),
+               -scale * (x * sin(angle) + y * cos(angle)))
+        if pan != (self.panX, self.panY):
+            self.apply_pan(*pan)
+        # A later manual pan, zoom, reflection or rotation releases this position.
+        self._located_image_point = (column, row)
 
     def apply_pan(self, x, y):
         self._state = replace(self._state,

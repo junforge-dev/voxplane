@@ -713,7 +713,7 @@ class CtAnalysisController(QObject):
                 tab.voiController.setEnabled(True)
             selected_run(group, 'nodules')['lesionIndex'] = index
             group['selectedCandidate'] = index
-            tab._handle_crosshair_center_change_requested(tuple(rows[index]['center_lps_mm']))
+            tab.locate_mpr_point(tuple(rows[index]['center_lps_mm']))
             self._updated(tab)
 
     @Slot(QObject, int, result=bool)
@@ -772,7 +772,7 @@ class CtAnalysisController(QObject):
                 self._updated(tab)
             self.hideBox(tab)
             self.setLesionVisible(tab, task, index, True)
-            tab._handle_crosshair_center_change_requested(tuple(row['center_lps_mm']))
+            tab.locate_mpr_point(tuple(row['center_lps_mm']))
 
     @Slot(QObject, str, int, bool)
     def setLesionVisible(self, tab, task, index, visible):

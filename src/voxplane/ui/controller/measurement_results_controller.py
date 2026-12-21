@@ -160,6 +160,15 @@ class MeasurementResultsController(QObject):
         if found:
             found[1].delete_measurement(found[2].measurement_id)
 
+    @staticmethod
+    def _select_located(view, measure, mid):
+        measure.select_completed(mid)
+        item = measure.selected_committed_measurement
+        if item is not None and item.measurement_id == mid and item.points:
+            x = [point.column for point in item.points]
+            y = [point.row for point in item.points]
+            view.center_image_point((min(x) + max(x)) / 2, (min(y) + max(y)) / 2)
+
     @Slot(str)
     def locate(self, key):
         self._pending = None
@@ -181,7 +190,7 @@ class MeasurementResultsController(QObject):
             and source.get("parameters", {}).get("phase_identifier") == owner._phase_identifier_for_render())
         if measure.frame_for(item.measurement_id) == measure.frame_key and not view.render_pending and settled_phase:
             if measure.matches_frame_pixels(item.measurement_id):
-                measure.select_completed(item.measurement_id)
+                self._select_located(view, measure, item.measurement_id)
                 self._message = ""
             else:
                 self._message = _msg("results.changedPlane")
@@ -219,7 +228,7 @@ class MeasurementResultsController(QObject):
         self._pending = None
         if measure.frame_for(mid) == measure.frame_key:
             if measure.matches_frame_pixels(mid):
-                measure.select_completed(mid)
+                self._select_located(view, measure, mid)
             else:
                 self._message = _msg("results.changedPlane")
         else:

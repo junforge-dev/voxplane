@@ -328,7 +328,7 @@ class WorkspaceResultsController(QObject):
             voi.select(record["id"])
             if not record["visible"]:
                 voi.toggleVisible(record["id"])
-            tab._handle_crosshair_center_change_requested(record["region"].center)
+            tab.locate_mpr_point(record["region"].center)
             if record["id"] not in voi.evaluations:
                 voi._schedule()
         self._target = None

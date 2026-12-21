@@ -362,10 +362,141 @@ def test_saved_renal_mask_visibility_and_deleted_mask_actions(sidebar_scene):
     panel_click(window, "ctAiShowMask")
     assert voi.enabled and voi.items[0]["visible"] and visible.property("checked")
     assert find(window, "ctAiEditCandidate").isEnabled() and find(window, "ctAiLesionRadiomics").isEnabled()
+    tab.activeViewport.apply_pan(850, -420)
+    panel_click(window, "ctAiLocate")
+    _assert_centered(window, tab, center)
     voi.remove(record["id"])
     assert not find(window, "ctAiEditCandidate").isEnabled() and not find(window, "ctAiLesionRadiomics").isEnabled()
     assert "removed" in find(window, "ctAiLesionNotice").property("text")
     assert find(window, "ctAiLocate").isEnabled() and find(window, "ctAiReview").isEnabled()
+    assert not warnings, warnings
+
+
+def _assert_centered(window, tab, center):
+    """Check the physical point on all displayed images, not just the MPR state."""
+    views = [v for v in tab.viewports_by_id.values() if v.viewportType in ("axial", "sagittal", "coronal")]
+    assert len(views) == 3
+
+    def ready():
+        for view in views:
+            g = view._plane_geometry
+            if view.render_pending or not g or abs((center - g.image_origin_patient) @ g.navigation_direction_patient) > 1e-5:
+                return False
+        return True
+
+    wait_until(ready, timeout=10000)
+    layers = [item for item in descendants(window.contentItem()) if item.objectName() == "dicomPixelLayer"]
+    for view in views:
+        pixel = next(item for item in layers if _owner(item) is view)
+        g = view._plane_geometry
+        offset = center - g.image_origin_patient
+        col = np.dot(offset, g.column_direction_patient) / g.column_spacing + .5
+        row = np.dot(offset, g.row_direction_patient) / g.row_spacing + .5
+        assert 0 <= col <= pixel.width() and 0 <= row <= pixel.height()
+        canvas = next(item for item in descendants(window.contentItem())
+                      if item.objectName() == "mprVoiOverlay" and _owner(item) is view)
+        point = pixel.mapToItem(canvas, QPointF(col, row))
+        np.testing.assert_allclose((point.x(), point.y()), (canvas.width()/2, canvas.height()/2),
+                                   rtol=0, atol=.5, err_msg=view.viewportType)
+
+
+@pytest.mark.parametrize("oblique", [False, True])
+def test_locate_ct_candidate_after_zoom_pan_and_rotation(sidebar_scene, oblique):
+    window, app, records, warnings = sidebar_scene
+    window.resize(1280, 800)
+    ws = app.workspaceController
+    ws.createTab(records[0].series_instance_uid, "CT findings", "mpr")
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    tab = ws.activeTab
+    _add_nodule_history(tab)
+    ctrl = app.ctAnalysisController
+    panel_click(window, "ctAiOpen")
+    ctrl.selectRun(tab, "nodules", "old")
+    rows = ctrl.resultFor(tab, "nodules")["candidates"]
+    views = [v for v in tab.viewports_by_id.values() if v.viewportType in ("axial", "sagittal", "coronal")]
+
+    def transforms():
+        return [(v.zoom, v.rotationDegrees, v.horizontalFlip, v.verticalFlip) for v in views]
+
+    for i, view in enumerate(views):
+        view.setZoom(3.5+i)
+        view.apply_rotation(33+i*90)
+        view.applyTransformAction("rotate:mirror-h" if i else "rotate:mirror-v")
+        view.apply_pan(-600, 850)
+    if oblique:
+        tab._handle_mpr_3d_rotation_requested((0., 1., 0.), np.deg2rad(65))
+        wait_until(lambda: all(not v.render_pending for v in views))
+    initial = transforms()
+    for action, index in (("ctAiLocate", 0), ("ctAiNext", 1), ("ctAiLocate", 1)):
+        # Repeating Locate after panning must also work without a reslice.
+        panel_click(window, action)
+        _assert_centered(window, tab, np.array(rows[index]["center_lps_mm"]))
+        assert transforms() == initial
+        wait_until(lambda: amber_pixels(window) > 30)
+        for view in views:
+            view.apply_pan(570, -620)
+    window.resize(1160, 770)
+    QTest.qWait(50)
+    # Ordinary crosshair movement still leaves the image under the pointer.
+    tab._handle_crosshair_center_change_requested(tuple(rows[0]["center_lps_mm"]))
+    wait_until(lambda: all(not v.render_pending for v in views))
+    assert all((v.panX, v.panY) == (570, -620) for v in views)
+    assert not warnings, warnings
+
+
+def test_workspace_mask_result_pan_after_selection(sidebar_scene):
+    from test_ct_radiomics_qml import add_mask
+
+    window, app, records, warnings = sidebar_scene
+    window.resize(1280, 800)
+    ws = app.workspaceController
+    ws.createTab(records[0].series_instance_uid, "Saved mask", "mpr")
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    tab = ws.activeTab
+    record = add_mask(tab, (0, 28, 21), "Saved mask")
+    tab.activeViewport.apply_pan(690, 535)
+    inventory = app.workspaceResults
+    inventory.refresh("workspace")
+    entry, = inventory.rows
+    assert inventory.locate(entry["key"])
+    assert tab.voiController.selectedId == record["id"]
+    _assert_centered(window, tab, np.array(record["region"].center))
+    assert not warnings, warnings
+
+
+def test_locate_same_candidate_after_independent_measurement(sidebar_scene):
+    from test_workspace_persistence import draw_length
+
+    window, app, records, warnings = sidebar_scene
+    window.resize(1280, 800)
+    ws = app.workspaceController
+    ws.createTab(records[0].series_instance_uid, "CT planes", "mpr")
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    tab = ws.activeTab
+    _add_nodule_history(tab)
+    ctrl = app.ctAnalysisController
+    axial = next(v for v in tab.viewports_by_id.values() if v.viewportType == "axial")
+    volume = axial._voi_volume
+    other = (volume.geometry.voxel_to_patient @ [0, 45, 40, 1])[:3]
+    tab._handle_crosshair_center_change_requested(tuple(other))
+    wait_until(lambda: not tab._active_mpr_requests)
+    mid = draw_length(axial)
+    panel_click(window, "ctAiOpen")
+    ctrl.selectRun(tab, "nodules", "old")
+    center = np.array(ctrl.resultFor(tab, "nodules")["candidates"][0]["center_lps_mm"])
+    panel_click(window, "ctAiLocate")
+    _assert_centered(window, tab, center)
+    # Recalling a measurement changes only its plane. The tab's shared
+    # target still equals the candidate, but the axial pixels no longer do.
+    tab.measurementResults.locate(axial.viewportId + ":" + mid)
+    wait_until(lambda: not tab._active_mpr_requests and axial.measurementController.selectedMeasurementId == mid)
+    assert axial._independent_measurement_source
+    np.testing.assert_allclose(tab._target_mpr_state.frame.center_patient, center)
+    panel_click(window, "ctAiLocate")
+    wait_until(lambda: not tab._active_mpr_requests)
+    assert not axial._independent_measurement_source
+    _assert_centered(window, tab, center)
+    assert not axial.measurementController.measurementItems
     assert not warnings, warnings
 
 
@@ -466,6 +597,9 @@ def test_return_to_saved_run_and_candidate_after_edit_and_radiomics(sidebar_scen
     assert find(window, "ctAnalysisRows").property("currentIndex") == 0
     ctrl.selectRun(tab, "nodules", "old")
     assert find(window, "ctAnalysisRows").property("currentIndex") == 1
+    center = np.array(ctrl.resultFor(tab, "nodules")["candidates"][1]["center_lps_mm"])
+    for view in tab.viewports_by_id.values():
+        view.setZoom(4.)
     panel_click(window, "ctAiEditCandidate")
     voi = tab.voiController
     record = voi._record()
@@ -476,10 +610,12 @@ def test_return_to_saved_run_and_candidate_after_edit_and_radiomics(sidebar_scen
         wait_until(lambda: popup.property("opened"))
         wait_until(lambda: popup.findChild(QObject, "mprVoiPanel") is not None)
         target_window = popup.findChild(QObject, "mprVoiPanel").window()
+    _assert_centered(window, tab, center)
     assert find(target_window, "ctAiLesionSpan").property("text").endswith("0 × 0 × 0")
     panel_click(target_window, "ctAiUseSphere")
     assert voi.brushSphere and not record["mask"].any()
     panel_click(target_window, "ctAiReturnToLesion")
+    _assert_centered(window, tab, center)
     assert find(window, "ctAnalysisRows").property("currentIndex") == 1
     assert ctrl.resultFor(tab, "nodules")["runId"] == "old"
     panel_click(window, "ctAiLesionRadiomics")

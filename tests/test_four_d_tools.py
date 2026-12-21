@@ -107,6 +107,47 @@ def test_measurement_location_switches_phase_before_exposing_regions(temporal):
     assert controller.evaluations[second_region].metrics['mean'] == 20
 
 
+@pytest.mark.parametrize("late_count", [0, 1, 2, 3])
+def test_locating_result_rejoins_recalled_4d_plane_before_another_jump(temporal, late_count):
+    from test_workspace_persistence import draw_length
+
+    tab, requests, (worker, workspace) = temporal
+    axial = next(v for v in tab.viewports_by_id.values() if v.viewportType == "axial")
+    matrix = axial._voi_volume.geometry.voxel_to_patient
+    first, second = [(matrix @ [z, 1, 1, 1])[:3] for z in (0, 1)]
+    tab._handle_crosshair_center_change_requested(tuple(first))
+    mid = draw_length(axial)
+    tab._handle_crosshair_center_change_requested(tuple(second))
+    tab.setPhaseIndex(1)
+    tab.measurementResults.locate(axial.viewportId + ":" + mid)
+    assert tab.currentPhaseIndex == 0 and axial._independent_measurement_source
+    assert axial.measurementController.selectedMeasurementId == mid
+    workspace.renderRequested.disconnect(worker.handleRenderRequest)
+    start = len(requests)
+    tab.locate_mpr_point(tuple(second))
+    rejoin = requests[start:]
+    assert len(rejoin) == 3
+    for request in rejoin[:3-late_count]:
+        worker.handleRenderRequest(request)
+    if late_count:
+        assert all(v.render_pending for v in tab.viewports_by_id.values())
+    final = (first + second) / 2
+    tab.locate_mpr_point(tuple(final))
+    for request in reversed(rejoin[3-late_count:]):
+        worker.handleRenderRequest(request)
+    assert len(requests) == start + 6
+    for request in reversed(requests[-3:]):
+        worker.handleRenderRequest(request)
+    assert not tab._active_mpr_requests and not tab._dirty_mpr_viewport_ids
+    assert tab.currentPhaseIndex == tab.voiController.phaseIndex == 0
+    for view in tab.viewports_by_id.values():
+        assert not view.render_pending and not view._independent_measurement_source
+        assert np.all(view._voi_volume.modality_pixels == 10)
+        g = view._plane_geometry
+        assert abs(np.dot(final - g.image_origin_patient, g.navigation_direction_patient)) < 1e-6
+    assert not axial.measurementController.measurementItems
+
+
 def test_failed_measurement_phase_location_restores_current_region_source(temporal):
     from test_workspace_persistence import draw_length
 

@@ -186,6 +186,11 @@ jobs:
           tests/test_ct_radiomics_qml.py::test_radiomics_save_dialog_rechecks_the_reviewed_result
           tests/test_nodule_detection_qml.py::test_ct_panel_opt_in_queue_cancel_retry_and_zero
           tests/test_nodule_detection_qml.py::test_changing_ct_results_cancels_an_unfinished_review
+          tests/test_nodule_detection_qml.py::test_saved_renal_mask_visibility_and_deleted_mask_actions
+          tests/test_nodule_detection_qml.py::test_locate_ct_candidate_after_zoom_pan_and_rotation
+          tests/test_nodule_detection_qml.py::test_workspace_mask_result_pan_after_selection
+          tests/test_nodule_detection_qml.py::test_locate_same_candidate_after_independent_measurement
+          tests/test_nodule_detection_qml.py::test_return_to_saved_run_and_candidate_after_edit_and_radiomics
           tests/test_loading_responsiveness.py::test_native_main_window_switches_during_preparation
           tests/test_mpr_layout.py::test_reference_outline_does_not_reuse_a_retired_grid_address
           tests/test_mpr_layout.py::test_partial_reference_update_is_rebuilt_on_retry

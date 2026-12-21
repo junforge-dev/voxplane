@@ -562,6 +562,10 @@ class MprViewportController(Image2DViewportController):
         self.crosshairImagePositionChanged.emit()
         self.mprSlabGuidesChanged.emit()
 
+    def center_crosshair_in_view(self) -> None:
+        if point := self._crosshair_image_position:
+            self.center_image_point(point.column, point.row)
+
     def _apply_crosshair_move(self, position: ImagePoint) -> None:
         geometry = self._plane_geometry
         if geometry is None:

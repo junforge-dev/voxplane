@@ -1,6 +1,7 @@
 from voxplane.i18n.qt import translated_property as _TextProperty
 import logging
 import uuid
+from dataclasses import replace
 from math import isfinite
 from time import monotonic
 from types import MappingProxyType
@@ -29,6 +30,7 @@ from voxplane.core.mpr_rotation import (
     rotate_mpr_state_3d,
 )
 from voxplane.model.dicom_core import (
+    MprGridAnchor,
     MprState,
     MprViewAnchors,
     Vector3,
@@ -53,6 +55,29 @@ from voxplane.model.dicom_models import VolumeViewType
 from voxplane.model.render_models import VolumeLoadResult
 
 logger = logging.getLogger(__name__)
+
+
+def _located_mpr_state(state: MprState, center: Vector3) -> MprState:
+    """Bring the selected point into a finite oblique grid without changing its resolution."""
+    moved = move_mpr_state_center(state, center)
+    grids, anchors = moved.view_grids, moved.view_anchors
+    if grids is None or anchors is None:
+        return moved
+
+    def inside(value, count):
+        # Keep the original sample lattice whenever it already covers the target.
+        if -1e-7 <= value <= count - 1 + 1e-7:
+            return value
+        return float(count // 2)
+
+    def anchor(plane):
+        grid, point = grids.for_plane(plane), anchors.for_plane(plane)
+        return MprGridAnchor(column=inside(point.column, grid.columns), row=inside(point.row, grid.rows))
+
+    return replace(moved, view_anchors=MprViewAnchors(
+        axial=anchor(MprPlane.AXIAL), coronal=anchor(MprPlane.CORONAL), sagittal=anchor(MprPlane.SAGITTAL)))
+
+
 class TabController(QObject):
     _i18n_phaseItems = Signal()
 
@@ -449,8 +474,7 @@ class TabController(QObject):
             self._pending_phase_index = index
             self.playbackAvailabilityChanged.emit()
             return
-        if index == self._current_phase_index and not any(
-                getattr(v, "_independent_measurement_source", None) for v in self._viewport_dict.values()):
+        if index == self._current_phase_index and not self._has_independent_mpr():
             return
         self._start_phase_render(index)
 
@@ -918,25 +942,36 @@ class TabController(QObject):
         self._dirty_mpr_viewport_ids.add(viewport_id)
         self._try_start_next_mpr_render()
 
+    def _has_independent_mpr(self) -> bool:
+        return any(getattr(v, "_independent_measurement_source", None) for v in self._viewport_dict.values())
+
+    def locate_mpr_point(self, center_patient: Vector3) -> None:
+        self._move_mpr_center(center_patient, locate=True)
+        for view in self._viewport_dict.values():
+            if isinstance(view, MprViewportController):
+                view.center_crosshair_in_view()
+
     @Slot(object)
     def _handle_crosshair_center_change_requested(
             self,
             center_patient: Vector3,
     ) -> None:
+        self._move_mpr_center(center_patient, locate=False)
+
+    def _move_mpr_center(self, center_patient: Vector3, *, locate: bool) -> None:
         state = self._target_mpr_state
         if state is None:
             return
-
-        next_state = move_mpr_state_center(
-            state,
-            center_patient,
-        )
-        if next_state.frame == state.frame:
+        move = _located_mpr_state if locate else move_mpr_state_center
+        next_state = move(state, center_patient)
+        # Looking up a saved measurement can restore just one plane without
+        # changing the shared center. A repeated Locate must bring it back.
+        if next_state == state and not (locate and self._has_independent_mpr()):
             return
 
         self._set_target_mpr_state(next_state)
         if self._mpr_3d_reset_state is not None:
-            self._mpr_3d_reset_state = move_mpr_state_center(
+            self._mpr_3d_reset_state = move(
                 self._mpr_3d_reset_state,
                 center_patient,
             )

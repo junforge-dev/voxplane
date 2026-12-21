@@ -8,6 +8,43 @@ from test_dicom_tags import qt_app, wait_until
 from test_workspace_persistence import draw_length
 
 
+@pytest.mark.parametrize("different_slice", [False, True])
+def test_locate_measurement_outside_visible_image(sidebar_scene, different_slice):
+    window, app, records, warnings = sidebar_scene
+    window.resize(1050, 760)
+    ws = app.workspaceController
+    ws.createTab(records[0].series_instance_uid, "CT", "2d")
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    view = ws.activeViewport
+    mid = draw_length(view)
+    measure = view.measurementController
+    original = measure.committed_measurements[0]
+    ws.activeTab.toolController.activateTool("measure")
+    if different_slice:
+        other = (original.slice_index + 1) % 3
+        view.setSliceIndex(other)
+        wait_until(lambda: view._frame_meta.slice_index == other and not view.render_pending)
+    view.setZoom(2.5)
+    view.applyTransformAction("rotate:mirror-h")
+    view.apply_rotation(32.)
+    view.apply_pan(-620, 910)
+    measure.clear_selection()
+    click(window, find(window, "locateMeasurement-0"))
+    wait_until(lambda: not view.render_pending and measure.selectedMeasurementId == mid)
+    assert view._frame_meta.slice_index == original.slice_index
+    assert measure.committed_measurements[0] == original
+    assert (view.zoom, view.rotationDegrees, view.horizontalFlip) == (2.5, 32., True)
+    pixel = find(window, "dicomPixelLayer")
+    canvas = find(window, "mprVoiOverlay")
+    for point in original.points:
+        p = pixel.mapToItem(canvas, QPointF(point.column+.5, point.row+.5))
+        assert 0 < p.x() < canvas.width() and 0 < p.y() < canvas.height()
+    mid_point = pixel.mapToItem(canvas, QPointF(5.5, .5))
+    assert abs(mid_point.x() - canvas.width()/2) < .5
+    assert abs(mid_point.y() - canvas.height()/2) < .5
+    assert not warnings, warnings
+
+
 @pytest.mark.parametrize('locale,theme', [('zh-CN','dark'), ('en-US','dark'), ('zh-CN','light'), ('en-US','light')])
 def test_result_list_actions_and_narrow_panel(sidebar_scene, locale, theme):
     window, app, records, warnings = sidebar_scene

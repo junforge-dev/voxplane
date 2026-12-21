@@ -928,6 +928,27 @@ class WaterQaController(QObject):
         self._preview.clear()
         self.reportChanged.emit()
 
+    @staticmethod
+    def _check_report_image(frozen):
+        """Apply the DICOM pixel policy to the captured frame, even after changing slices."""
+        from pathlib import Path
+        from voxplane.core.report_options import validate_options
+        from voxplane.core.series_export import ExportError, checked_source
+
+        options = validate_options(frozen.get("options", {}))
+        if not options["anonymous"] or not options["includeImages"]:
+            return
+        revision = frozen.get("_source_revision")
+        if revision is None:
+            raise ValueError(_msg("text.0455"))
+        try:
+            with checked_source(Path(revision.path), None, anonymous=True, revision=revision):
+                pass
+        except ExportError:
+            raise
+        except Exception as exc:
+            raise ValueError(_msg("text.0455")) from exc
+
     @Slot(QObject)
     def exportReport(self, item):
         if self._report_busy or self._closed:
@@ -943,6 +964,11 @@ class WaterQaController(QObject):
                 self._finish_preview(frozen)
                 self.reportChanged.emit()
                 return
+        try:
+            self._check_report_image(frozen)
+        except Exception as exc:
+            self._report_capture_failed(report_error(exc))
+            return
         view = self.parent()
         if (not isinstance(item, QQuickItem) or not isValid(item) or not item.isVisible()
                 or item.width() <= 0 or item.height() <= 0
@@ -994,6 +1020,7 @@ class WaterQaController(QObject):
             return
         item, view = context['item'], context['view']
         if (self._closed or self._key != context['frame'] or self.dragging
+                or self._source_revision != context['frozen']['_source_revision']
                 or self._active_group != context['group']
                 or self._status != 'ready' or self._result is not context['frozen']['result']
                 or not isValid(view) or view.viewport_state != context['state']
@@ -1072,6 +1099,7 @@ class WaterQaController(QObject):
         if options is not None: frozen["options"] = options
         if content is not None: frozen["content"] = content
         try:
+            self._check_report_image(frozen)
             original = self._report_sources(frozen)
             atomic_write(Path(path), pdf_bytes(**frozen), before_replace=lambda: original.verify(path))
         except Exception as exc:

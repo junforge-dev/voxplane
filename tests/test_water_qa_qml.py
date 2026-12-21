@@ -107,10 +107,10 @@ def test_selected_circle_four_handles_resize_in_actual_view(qa_workspace, qt_app
 
 @pytest.fixture
 def qa_workspace(qt_app, qa_view, request):
-    controller, _ = qa_view
+    controller, initial = qa_view
     pixels = water_image(shape=(400, 512), spacing=(.7, .5), center=(265, 196))
     frame = water_render(controller, spacing=(.7, .5), pixels=pixels)
-    controller.handleRenderResult(frame)
+    controller.handleRenderResult(replace(frame, source_revision=initial.source_revision))
     controller._tool_controller.resetRequested.connect(lambda tool: controller.reset_tool_state(ToolType(tool)))
     window = QQuickView()
     from voxplane.ui.svg_icon_provider import SvgIconProvider
@@ -562,7 +562,7 @@ def test_qa_cancel_capture_clears_progress_and_does_not_offer_previous_file(
     assert not opened and not warnings
 
 
-@pytest.mark.parametrize('change', ['roi', 'slice', 'display', 'group', 'shutdown'])
+@pytest.mark.parametrize('change', ['roi', 'slice', 'display', 'group', 'revision', 'shutdown'])
 def test_qa_capture_rejects_changed_roi_and_restores_view(qa_workspace, qt_app, monkeypatch, change):
     from voxplane.i18n.widgets import QFileDialog
     window, view, warnings = qa_workspace
@@ -582,6 +582,9 @@ def test_qa_capture_rejects_changed_roi_and_restores_view(qa_workspace, qt_app, 
         view.apply_pan(15, -10)
     elif change == 'group':
         qa.setActiveGroup('noise')
+    elif change == 'revision':
+        # The file identity can change without affecting the HU fingerprint.
+        qa.set_frame(view.viewport_config.series_uid, qa._frame, qa._pixels)
     else:
         qa.shutdown()
     wait_until(lambda: not qa.reportBusy)
@@ -707,6 +710,31 @@ def test_single_noise_diameter_field_updates_after_resize(qa_workspace, qt_app):
     QTest.qWait(20)
     assert not qa.activeDiameterMixed
     assert float(field.property('text')) == pytest.approx(2*(roi.radius_mm-4), abs=.05)
+    assert not warnings, warnings
+
+
+def test_anonymous_qa_stops_before_capture_of_an_embedded_overlay(qa_workspace, qt_app, tmp_path):
+    import pydicom
+    from isotome_core.source_identity import file_revision
+    from test_source_integrity import scanned_ct
+    from voxplane.i18n import message
+
+    window, view, warnings = qa_workspace
+    qa = view.qaController
+    item = _find(window, "testViewport")
+    path = scanned_ct(tmp_path).instances[0].path
+    header = pydicom.dcmread(path)
+    header.add_new((0x6000, 0x0102), "US", 15)
+    header.save_as(path, enforce_file_format=True)
+    qa.set_frame(view.viewport_config.series_uid, qa._frame, qa._pixels, source_revision=file_revision(path))
+    view._tool_controller.selectService("service:qa")
+    wait_qa(qt_app, qa)
+    qa.previewReport(item, {"includeImages": True}, {})
+    assert qa.reportError and qa.reportMessage == message("text.0157")
+    assert not qa.reportBusy and not qa.previewController.ready
+    assert not item.property("capturingPng") and not item.property("anonymousExport")
+    qa.previewReport(item, {"includeImages": False}, {})
+    assert qa.previewController.ready and not qa.reportError
     assert not warnings, warnings
 
 

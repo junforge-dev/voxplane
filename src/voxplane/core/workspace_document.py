@@ -5,6 +5,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import file_digest, sha256
 from itertools import groupby, zip_longest
+from isotome_core.header_recovery import coalesce_observations, matches_header, valid_observation
 from isotome_core.source_identity import check_source_revision, file_revision
 from pathlib import Path
 from sys import float_info
@@ -158,6 +159,12 @@ def source_manifest(series, store, document_path, *, digests=None):
     result = {"uid": series.series_instance_uid, "sources": sources,
               "instances": [dict(instance_signature(i), content_digest=digests.digest(i))
                             for i in instances.values()]}
+    # A retained archive can still contain the original damaged member. Bind
+    # its observation to the digest-checked replacement, not just to SOP UIDs.
+    repairs = [[index, item.repaired_observation] for index, item in enumerate(instances.values())
+               if item.repaired_observation and matches_header(item, item.repaired_observation)]
+    if repairs:
+        result["repairedHeaders"] = repairs
     if gaps := series.unreadable_instances:
         # Broken siblings are not loadable sources. Retain their identities so
         # reopening just the good files cannot silently authorize reconstruction.
@@ -206,10 +213,30 @@ def _unreadable_instances(record):
         raise ValueError(_msg("text.0215"))
     known = set(identities)
     for item in observations:
-        if (not isinstance(item, list) or len(item) != 3 or not _valid_digest(item[2])
+        if (not isinstance(item, list) or len(item) != 3 or not valid_observation(item[2])
                 or not all(isinstance(uid, str) for uid in item[:2]) or tuple(item[:2]) not in known):
             raise ValueError(_msg("text.0215"))
+    # A v3 document without a failure digest cannot distinguish the original
+    # gap from another damaged object seen during relocation under the same UIDs.
+    if ("", "") not in known and known.difference(tuple(item[:2]) for item in observations):
+        return (*identities, ("", ""))
     return identities
+
+
+def _repair_proofs(record):
+    entries = record.get("repairedHeaders", [])
+    signatures = record["instances"]
+    if not isinstance(entries, list) or len(entries) > len(signatures):
+        raise ValueError(_msg("text.0215"))
+    proofs = {}
+    for entry in entries:
+        if (not isinstance(entry, list) or len(entry) != 2 or type(entry[0]) is not int
+                or not 0 <= entry[0] < len(signatures) or entry[0] in proofs
+                or not _valid_digest(signatures[entry[0]].get("content_digest"))
+                or not valid_observation(entry[1], require_header=True)):
+            raise ValueError(_msg("text.0215"))
+        proofs[entry[0]] = entry[1]
+    return proofs
 
 
 def _gap_group(record, resolved):
@@ -249,11 +276,13 @@ def _pending_gaps(document):
         known.add(tuple(item))
     observations = set()
     for item in evidence:
-        if (not isinstance(item, list) or len(item) != 5 or not _valid_digest(item[4])
+        if (not isinstance(item, list) or len(item) != 5 or not valid_observation(item[4])
                 or not all(isinstance(uid, str) for uid in item[:4])
                 or tuple(item[:4]) not in known or tuple(item) in observations):
             raise ValueError(_msg("text.0215"))
         observations.add(tuple(item))
+    for source in known.difference(item[:4] for item in observations):
+        known.add((*source[:2], "", ""))
     return frozenset(known), frozenset(observations)
 
 
@@ -271,7 +300,7 @@ def _rescan_pending(pending, observations, latest, skipped_groups):
     matched = frozenset(entry for entry in latest.unreadable_sources
                         if entry[:2] in groups or entry[1] in unknown)
     stamps = frozenset(entry for entry in latest.unreadable_evidence if entry[:4] in matched)
-    return pending | matched, observations | stamps
+    return pending | matched, coalesce_observations(observations | stamps)
 
 
 def _validate_phase_manifest(record):
@@ -352,6 +381,7 @@ def validate_document(document):
             raise ValueError(_msg('text.0215'))
         instances_by_uid[record["uid"]] = signatures
         count += len(signatures) + len(_unreadable_instances(record))
+        _repair_proofs(record)
         _validate_phase_manifest(record)
     if count > 100000:
         raise ValueError(_msg('text.0216'))
@@ -643,6 +673,7 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         pass
     available = {s.series_instance_uid: s for s in latest.series} if latest else {}
     missing, verified_frames, legacy_groups, saved_phases = [], set(), {}, {}
+    repaired_frames = {}
     skipped, skipped_evidence, skipped_groups = set(), set(), set()
     saved_order = {}
     unreadable = defaultdict(set)
@@ -662,7 +693,8 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             evidence[study, uid].add((sop, media, observation))
 
     def gaps_for(instance):
-        return series_gaps((instance.study_instance_uid, instance.series_instance_uid), unreadable, evidence)
+        group = instance.study_instance_uid, instance.series_instance_uid
+        return series_gaps(group, unreadable, evidence, groups[group])
     # Older workspaces could link CT series by timestamps alone. Look up
     # peers within this study only for an explicitly saved, digest-bound
     # partition. Actual grouping is rechecked after all signatures resolve.
@@ -734,6 +766,13 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         verified = {_scanned_frame(i) for i in resolved}
         if len(verified) != len(resolved):
             raise ValueError(_msg("results.changedSource"))
+        for index, stamp in _repair_proofs(record).items():
+            item = resolved[index]
+            key = _scanned_frame(item)
+            if (not matches_header(item, stamp) or (key in repaired_frames
+                    and repaired_frames[key].repaired_observation != stamp)):
+                raise ValueError(_msg("results.changedSource"))
+            resolved[index] = repaired_frames[key] = replace(item, repaired_observation=stamp)
         verified_frames.update(verified)
         saved_order[record["uid"]] = tuple(resolved)
         if record["uid"] in legacy_groups:
@@ -750,7 +789,9 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
     groups = {}
     for source in available.values():
         for instance in source.instances:
-            if _scanned_frame(instance) in verified_frames:
+            key = _scanned_frame(instance)
+            if key in verified_frames:
+                instance = repaired_frames.get(key, instance)
                 groups.setdefault((instance.study_instance_uid, instance.series_instance_uid), []).append(instance)
     previous = (saved_phases[uid] for uid in saved_ct if uid in saved_phases)
     series = [s for s in _build_series_from_map(groups, saved_ct_phases=previous, unreadable=unreadable, evidence=evidence)

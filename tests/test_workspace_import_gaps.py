@@ -46,6 +46,204 @@ def _document(manifest):
     return dict(format=FORMAT, version=VERSION, series=[manifest], tabs=[])
 
 
+@pytest.mark.parametrize("invalid", ["mask", "hash", "legacy", "duplicate", "unbound", "no-digest", "wrong-frame"])
+def test_repair_proof_needs_a_real_matching_header_and_verified_file(tmp_path, invalid):
+    from hashlib import sha256
+
+    original = _source(tmp_path, 1, "CT")
+    broken = tmp_path / "broken.dcm"
+    broken.write_bytes(original.read_bytes().replace(b"\x28\x00\x10\x00US", b"\x28\x00\x10\x00XX"))
+    valid = _scan([_source(tmp_path, 0, "CT"), original], tmp_path).series[0]
+    store = LocalImportStore()
+    try:
+        doc = tmp_path / "tampered.voxworkspace"
+        record = source_manifest(valid, store, doc)
+        digest = sha256(broken.read_bytes()).hexdigest()
+        proof = next(iter(_scan([broken], tmp_path).unreadable_evidence))[-1]
+        entry = [1, proof]
+        record["repairedHeaders"] = [entry]
+        if invalid == "mask":
+            entry[1] = f"{digest}:1:ffff:{digest}"
+        elif invalid == "hash":
+            entry[1] = f"{digest}:1:0001:{'?' * 64}"
+        elif invalid == "legacy":
+            entry[1] = digest
+        elif invalid == "duplicate":
+            record["repairedHeaders"].append(entry)
+        elif invalid == "no-digest":
+            record["instances"][1].pop("content_digest")
+        elif invalid == "unbound":
+            entry[0] = 2
+        else:
+            entry[0] = 0
+        with pytest.raises(ValueError):
+            load_referenced_series(validate_document(_document(record)), doc, store)
+    finally:
+        store.cleanup()
+
+
+def _save_gap_with_evidence(store, doc, files, *, legacy=None):
+    from hashlib import sha256
+    from isotome_core.series_import import SeriesImportIndex
+
+    index = SeriesImportIndex()
+    index.accept(_scan(files, doc.parent))
+    if index:
+        manifest = source_manifest(index["2.25.30"], store, doc)
+        document = _document(manifest)
+        entries = manifest["unreadableEvidence"]
+    else:
+        entries = list(map(list, index.pending_evidence))
+        document = dict(format=FORMAT, version=VERSION, series=[], tabs=[],
+                        pendingSources=list(map(list, index.pending_sources)), pendingEvidence=entries)
+    if legacy == "absent":
+        entries.clear()
+    elif legacy:
+        entries[0][-1] = sha256(files[-1].read_bytes()).hexdigest() if legacy == "matching" else "a" * 64
+    doc.write_bytes(dumps(validate_document(document)))
+    return read_document(doc)
+
+
+@pytest.mark.parametrize("row", [True, False])
+@pytest.mark.parametrize("legacy", [None, "matching"])
+def test_workspace_gap_cannot_be_repaired_by_a_different_position(tmp_path, row, legacy):
+    from isotome_core.series_import import SeriesImportIndex
+    from pydicom import dcmread
+
+    files = [_source(tmp_path, z, "CT") for z in range(5)]
+    actual = dcmread(files[1])
+    broken = files[1].read_bytes().replace(b"\x28\x00\x10\x00US", b"\x28\x00\x10\x00XX")
+    files[1].write_bytes(broken)
+    other = dcmread(files[2])
+    other.SOPInstanceUID = other.file_meta.MediaStorageSOPInstanceUID = actual.SOPInstanceUID
+    other.InstanceNumber = actual.InstanceNumber
+    other.save_as(files[2], enforce_file_format=True)
+    doc = tmp_path / "position.voxworkspace"
+    store = LocalImportStore()
+    try:
+        saved = _save_gap_with_evidence(store, doc, files[:2] if row else [files[1]], legacy=legacy)
+        assert saved["version"] == 3 and files[1].name.encode() not in doc.read_bytes()
+        restored, missing = load_referenced_series(saved, doc, store)
+        assert not missing
+        index = SeriesImportIndex()
+        index.accept(restored)
+        index.accept(merge_import_snapshot(_scan(files[::2], tmp_path), index))
+        current = index["2.25.30"]
+        assert current.unreadable_instances
+        with pytest.raises(VolumeBuildError):
+            VolumeManager().get_or_build(current)
+    finally:
+        store.cleanup()
+
+
+@pytest.mark.parametrize("change", [
+    "unchanged", "other-bytes", "two-failures", "altered-repair", "legacy", "unrelated-copy",
+])
+def test_repaired_zip_member_must_match_both_failed_and_verified_source_after_reopen(tmp_path, change):
+    from hashlib import sha256
+    from isotome_core.series_import import SeriesImportIndex
+    from pydicom import dcmread
+
+    files = [_source(tmp_path, z, "CT") for z in range(3)]
+    doc = tmp_path / "repaired.voxworkspace"
+    archive = tmp_path / "study.zip"
+    broken = files[1].read_bytes().replace(b"\x28\x00\x10\x00US", b"\x28\x00\x10\x00XX")
+
+    def pack(*members):
+        with ZipFile(archive, "w") as out:
+            out.write(files[0], "healthy.dcm")
+            for n, member in enumerate(members):
+                out.writestr(f"bad-{n}.dcm", member)
+
+    pack(broken)
+    store = LocalImportStore()
+    try:
+        base, = _scan(store.prepare([archive]), tmp_path).series
+        manifest = source_manifest(base, store, doc)
+        if change == "legacy":
+            manifest["unreadableEvidence"][0][-1] = sha256(broken).hexdigest()
+        doc.write_bytes(dumps(validate_document(_document(manifest))))
+        restored, missing = load_referenced_series(read_document(doc), doc, store)
+        assert not missing
+        index = SeriesImportIndex()
+        index.accept(restored)
+        index.accept(merge_import_snapshot(_scan(files[1:], tmp_path), index))
+        current = index["2.25.30"]
+        assert not current.unreadable_instances
+        # A subsequent unrelated merge must keep the proof for the same healthy file.
+        index.accept(merge_import_snapshot(_scan([files[2]], tmp_path), index))
+        current = index["2.25.30"]
+        doc.write_bytes(dumps(validate_document(_document(source_manifest(current, store, doc)))))
+    finally:
+        store.cleanup()
+    extra = []
+    if change == "other-bytes":
+        pack(broken + b"\x00\x00")
+    elif change == "two-failures":
+        pack(broken, broken + b"\x00\x00")
+    elif change == "altered-repair":
+        ds = dcmread(files[1])
+        ds.PixelData = bytes(len(ds.PixelData))
+        ds.SeriesDescription = "changed"
+        ds.save_as(files[1], enforce_file_format=True)
+    elif change == "unrelated-copy":
+        # Relocation can find another readable object reusing the same UIDs.
+        # Only the digest-confirmed replacement belongs in this workspace.
+        extra = [tmp_path / "extra.dcm"]
+        ds = dcmread(files[1])
+        ds.ImagePositionPatient = [0, 0, 7]
+        ds.save_as(extra[0], enforce_file_format=True)
+
+    for _ in range(2):
+        store = LocalImportStore()
+        try:
+            saved = read_document(doc)
+            loaded, missing = load_referenced_series(saved, doc, store, extra_paths=extra)
+            if change == "altered-repair":
+                assert missing == ["2.25.30"] and not loaded.series
+                assert loaded.unreadable_sources
+                return
+            assert not missing
+            current, = loaded.series
+            if change in ("unchanged", "legacy", "unrelated-copy"):
+                assert not current.unreadable_instances
+                assert VolumeManager().get_or_build(current).modality_pixels.shape[0] == 3
+                again = merge_import_snapshot(_scan(store.prepare([archive]), tmp_path),
+                                              {current.series_instance_uid: current})
+                current, = again.series
+                assert not current.unreadable_instances
+            else:
+                assert current.unreadable_instances
+                with pytest.raises(VolumeBuildError):
+                    VolumeManager.plan_reconstruction(current)
+            doc.write_bytes(dumps(validate_document(_document(source_manifest(current, store, doc)))))
+        finally:
+            store.cleanup()
+
+
+@pytest.mark.parametrize("row", [True, False])
+@pytest.mark.parametrize("legacy", ["matching", "absent", "different"])
+def test_old_workspace_needs_matching_bad_digest_to_add_new_header_evidence(tmp_path, row, legacy):
+    from isotome_core.series_import import SeriesImportIndex
+
+    files = [_source(tmp_path, z, "CT") for z in range(3)]
+    broken = tmp_path / "bad.dcm"
+    broken.write_bytes(files[1].read_bytes().replace(b"\x28\x00\x10\x00US", b"\x28\x00\x10\x00XX"))
+    store = LocalImportStore()
+    try:
+        doc = tmp_path / "legacy.voxworkspace"
+        saved = _save_gap_with_evidence(store, doc, [files[0], broken] if row else [broken], legacy=legacy)
+        restored, missing = load_referenced_series(saved, doc, store, extra_paths=[broken])
+        assert not missing
+        index = SeriesImportIndex()
+        index.accept(restored)
+        index.accept(merge_import_snapshot(_scan(files, tmp_path), index))
+        current = index["2.25.30"]
+        assert bool(current.unreadable_instances) == (legacy != "matching")
+    finally:
+        store.cleanup()
+
+
 def _incomplete_row(root, modality, *, original_uid="2.25.30", unknown=False):
     from pydicom import dcmread
     from test_mr import mr_dataset

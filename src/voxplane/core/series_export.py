@@ -101,7 +101,14 @@ def write_dicom(path, output, source, anonymizer, *, revision=None):
     with checked_source(path, source, anonymous=anonymizer is not None,
                         full=anonymizer is not None, revision=revision) as (dataset, stream, observed):
         if anonymizer is not None:
-            anonymizer.apply(dataset)
+            try:
+                anonymizer.apply(dataset)
+            except ValueError as exc:
+                if error_code(exc) == "export.compressedMetadata":
+                    raise ExportError(_msg("export.compressedMetadata")) from None
+                if error_code(exc) == "import.conflictingSeries":
+                    raise ExportError(_msg("export.patientConflict")) from None
+                raise
             dataset.save_as(output, enforce_file_format=True)
         else:
             with output.open("xb") as destination:

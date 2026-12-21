@@ -217,6 +217,21 @@ def _validate_phases(previous, current, tabs, saved):
                 raise ValueError(message("import.keepReconstruction"))
 
 
+def _uses_fusion(tabs, saved):
+    def paired(kind, series):
+        return kind == TabType.PETCT_FUSION or (kind == TabType.THREE_D and len(series) > 1)
+
+    return (any(paired(t.tab_config.tab_type, t.tab_config.series_metas) for t in tabs)
+            or any(paired(r["type"], r["series"]) for r in saved.values()))
+
+
+def _fusion_owners(series):
+    # The summary is ambiguous both before and after a partial import. Check
+    # every header so that a late issuer or spelling change cannot be hidden.
+    return {(i.patient_id, i.patient_id_issuer, i.patient_id_scope, i.patient_name)
+            for i in series.instances}
+
+
 def _validate_volume_edits(workspace, tabs, saved):
     """Do not apply a different voxel grid to path, crop or registration history."""
     for tab in tabs:
@@ -312,6 +327,10 @@ def prepare_refresh(workspace, replacements, *, recheck_sources=()):
         if (same_instances and original_only_reason(previous) == restriction
                 and getattr(previous, "unreadable_instances", ()) == getattr(current, "unreadable_instances", ())):
             continue
+        if not same_instances and _uses_fusion(tabs, saved) and _fusion_owners(previous) != _fusion_owners(current):
+            # Approval belongs to the pair seen by the user, including any
+            # linked volume. Do not replace either half of the catalog.
+            raise ValueError(message("import.fusionIdentityChanged"))
         document = getattr(workspace.parent(), "workspaceDocumentController", None)
         change = StackRefresh(previous, current, status_only=same_instances,
                               source_hashes=getattr(document, "_source_hashes", None), recheck_sources=recheck_sources)

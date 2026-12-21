@@ -670,6 +670,7 @@ class PanelController(QObject):
     @staticmethod
     def _same_patient(a, b):
         return bool(a.patient_id and b.patient_id and
+                    a.patient_name == b.patient_name and
                     a.patient_id_scope is not None and a.patient_id_scope == b.patient_id_scope and
                     (a.patient_id, a.patient_id_issuer) == (b.patient_id, b.patient_id_issuer))
 
@@ -929,8 +930,7 @@ class PanelController(QObject):
     @classmethod
     def _same_study(cls, first, other):
         return (bool(first.study_instance_uid) and first.study_instance_uid == other.study_instance_uid
-                and cls._same_patient(first, other)
-                and (not first.patient_name or not other.patient_name or first.patient_name == other.patient_name))
+                and cls._same_patient(first, other))
 
     def _first_imported_series(self, requested):
         # The sidebar already sorts patients, studies and series. Folded groups

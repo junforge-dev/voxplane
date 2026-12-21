@@ -85,6 +85,41 @@ def test_views_for_presentations_even_if_slice_geometry_looks_spatial(tmp_path, 
     assert not any(allowed.permits(key) for key in ("mpr", "3d", "cpr", "4d", "fusion", "comparempr"))
 
 
+@pytest.mark.parametrize("qualifier", ["absent", "malformed", "complete"])
+def test_late_unverifiable_authority_keeps_original_frames_and_tags(scene, tmp_path, qualifier):
+    from pydicom import Dataset
+    from voxplane.i18n import message
+
+    window, app, warnings = scene
+    study, series, reference = (uid.generate_uid() for _ in range(3))
+    sources = []
+    for z in range(3):
+        ds = image(uid.CTImageStorage, "CT")
+        ds.StudyInstanceUID, ds.SeriesInstanceUID, ds.FrameOfReferenceUID = study, series, reference
+        ds.InstanceNumber, ds.PixelSpacing, ds.ImagePositionPatient = z + 1, [1, 1], [0, 0, z]
+        ds.ImageOrientationPatient = [1, 0, 0, 0, 1, 0]
+        ds.RescaleSlope, ds.RescaleIntercept, ds.RescaleType = 1, -1024, "HU"
+        if z != 2 or qualifier != "absent":
+            item = Dataset()
+            item.UniversalEntityID = "2.25.81"
+            if z != 2 or qualifier != "malformed":
+                item.UniversalEntityIDType = "ISO"
+            ds.IssuerOfPatientIDQualifiersSequence = [item]
+        sources.append(ds)
+    view = open_images(app, tmp_path, *sources)
+    panel, workspace = app.panelController, app.workspaceController
+    panel.selectSeries(series)
+    assert view.imageSource and workspace.activeTabType == "2d"
+    assert all(panel.canOpenSeriesView(series, kind) for kind in ("2d", "tag"))
+    for kind in ("mpr", "3d"):
+        button = find(window, "openView-" + kind)
+        assert button.isEnabled() == panel.canOpenSeriesView(series, kind) == (qualifier != "malformed")
+        if qualifier == "malformed":
+            assert panel.seriesViewError(series, kind) == message("import.invalidPatientAuthority")
+            workspace.createTab(series, "", kind)
+    assert len(workspace.tabs) == 1 and not window.grabWindow().isNull() and not warnings
+
+
 @pytest.mark.parametrize("modality", ["CT", "PT", "MR"])
 def test_sc_render_tools_and_programmatic_open(scene, tmp_path, modality):
     window, app, warnings = scene

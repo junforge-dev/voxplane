@@ -536,6 +536,56 @@ def test_new_incomplete_phase_cannot_remove_an_existing_temporal_grid(qt_app, tm
         app.shutdown()
 
 
+@pytest.mark.parametrize("source,field", [
+    ("CT", "IssuerOfPatientID"), ("PT", "universal"), ("CT", "TypeOfPatientID"), ("PT", "PatientName"),
+])
+@pytest.mark.parametrize("pacs", [False, True])
+def test_changed_fusion_identity_keeps_both_original_volumes(qt_app, paired_series, source, field, pacs):
+    import pydicom
+    from voxplane.core.dicom_scanner import DicomFolderScanner
+    from voxplane.core.series_import import merge_import_snapshot
+
+    _, ct, pet = paired_series
+    changed, other = (ct, pet) if source == "CT" else (pet, ct)
+    path = changed.instances[0].path
+    ds = pydicom.dcmread(path)
+    if field == "universal":
+        site = pydicom.Dataset()
+        site.UniversalEntityID, site.UniversalEntityIDType = "2.25.8123", "ISO"
+        ds.IssuerOfPatientIDQualifiersSequence = [site]
+    else:
+        setattr(ds, field, "RFID" if field == "TypeOfPatientID" else "Other")
+    ds.save_as(path, enforce_file_format=True)
+    app = AppController(DicomImageProvider(), settings_path=False)
+    try:
+        panel, ws = app.panelController, app.workspaceController
+        initial = [*changed.instances[1:], *other.instances]
+        assert panel.importUrls([QUrl.fromLocalFile(str(i.path)) for i in initial])
+        wait_until(lambda: not panel.scanning)
+        if panel.importTaskOpen:
+            panel.closeImportTask()
+        pair = ct.series_instance_uid, pet.series_instance_uid
+        before = {uid: app._series_catalog.get_series(uid) for uid in pair}
+        ws.createFusionTab(*pair)
+        tab = ws.activeTab
+        wait_until(lambda: tab.ready and tab.outputReady)
+        old = tab._last_result
+        ws.createFusionVolumeTab(tab)
+        linked = ws.activeViewport
+        if pacs:
+            update = list(DicomFolderScanner().scan_files([path], folder=path.parent, can_publish=lambda: False))[-1]
+            panel.acceptPacsImport(merge_import_snapshot(update, before))
+        else:
+            assert panel.importUrls([QUrl.fromLocalFile(str(path))])
+            wait_until(lambda: not panel.scanning)
+        assert panel.importError and panel.importTaskOpen
+        assert str(path) not in panel.statusMessage and "2.25.8123" not in panel.statusMessage
+        assert all(app._series_catalog.get_series(uid) is before[uid] for uid in pair)
+        assert tab.outputReady and tab._last_result is linked.scene is old
+    finally:
+        app.shutdown()
+
+
 @pytest.mark.parametrize("kind,source", [("mpr", "PT"), ("fusion", "CT"), ("fusion", "PT"), ("3d", "PT")])
 def test_unedited_pet_views_load_new_volume_and_keep_display(qt_app, paired_series, kind, source):
     _, ct, pet = paired_series

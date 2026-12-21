@@ -19,6 +19,9 @@ def patient_key(series: DicomSeriesRecord) -> str:
     else:
         identity = ("study", series.study_instance_uid or series.series_instance_uid,
                     series.patient_id_issuer, series.patient_id_scope)
+    # A name cannot establish a match. It can contradict a reused local ID.
+    if series.patient_name:
+        identity += (("name", series.patient_name),)
     return "patient-" + sha1(repr(identity).encode()).hexdigest()
 
 

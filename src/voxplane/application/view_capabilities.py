@@ -25,6 +25,11 @@ def original_only_reason(series) -> str:
         if ("", "") in series.unreadable_instances:
             return "import.unverifiedSeries"
         return "import.incompleteSeries"
+    # A partial record may still have readable, mutually consistent headers.
+    # A malformed qualifier on an individual image cannot authorize a volume.
+    if (getattr(series, "patient_id_scope", ()) is None
+            and any(i.patient_id_scope is None for i in series.instances)):
+        return "import.invalidPatientAuthority"
     return "import.scanPreview" if isinstance(series, ScanPreview) else ""
 
 

@@ -10,6 +10,7 @@ import pytest
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
+from isotome_core.errors import error_code
 
 from basic_images import image, open_images, scan
 from test_dicom_tags import qt_app, wait_until
@@ -35,6 +36,98 @@ def photo(sop=uid.VLEndoscopicImageStorage, modality="ES", flag=None):
     if flag:
         ds.BurnedInAnnotation = flag
     return ds, data
+
+
+def _compressed_sc(sidecar):
+    # Three motion frames. Put side metadata only on the last frame, with
+    # multiple fragments per frame and no Basic Offset Table.
+    rgb = np.zeros((3, 64, 96, 3), "u1")
+    for i in range(3):
+        rgb[i, 10:50, :48, i] = 190
+    ds = image(uid.MultiFrameTrueColorSecondaryCaptureImageStorage, "SC", rgb, frames=True)
+    ds.file_meta.TransferSyntaxUID = uid.JPEGBaseline8Bit
+    ds.PhotometricInterpretation = "YBR_FULL_422"
+    ds.LossyImageCompression = "01"
+    ds.BurnedInAnnotation = ds.RecognizableVisualFeatures = "NO"
+    frames = []
+    for pixels in rgb:
+        buf = BytesIO()
+        Image.fromarray(pixels).save(buf, "JPEG", subsampling=1)
+        frames.append(buf.getvalue())
+    if sidecar:
+        private = b"TEST-IDENTITY-123"
+        if sidecar == "exif":
+            info = Image.Exif()
+            info[270] = private.decode()
+            buf = BytesIO()
+            Image.fromarray(rgb[2]).save(buf, "JPEG", exif=info, subsampling=1)
+            frames[-1] = buf.getvalue()
+        else:
+            tag, payload, pos = {
+                "xmp": (0xE1, b"http://ns.adobe.com/xap/1.0/\0" + private, 2),
+                "iptc": (0xED, b"Photoshop 3.0\0" + private, 2),
+                "comment": (0xFE, private, -2),
+                "thumbnail": (0xE0, b"JFIF\0\x01\x01\0\0\1\0\1\1\1abc", 2),
+            }[sidecar]
+            segment = bytes([0xFF, tag]) + (len(payload) + 2).to_bytes(2, "big") + payload
+            frames[-1] = frames[-1][:pos] + segment + frames[-1][pos:]
+        with Image.open(BytesIO(frames[-1])) as decoded:
+            decoded.load()
+            if sidecar == "exif":
+                assert decoded.getexif()[270] == private.decode()
+    ds.PixelData = encapsulate(frames, fragments_per_frame=3, has_bot=False)
+    return ds
+
+
+@pytest.mark.parametrize("entry", ["tab", "paths", "sidebar"])
+@pytest.mark.parametrize("sidecar", ["exif", "xmp", "iptc", "comment", "thumbnail", None])
+def test_anonymous_export_checks_every_encoded_frame(tmp_path, entry, sidecar):
+    from voxplane.ui.controller.export_controller import copy_dicom_series
+
+    clean, last = _compressed_sc(None), _compressed_sc(sidecar)
+    last.StudyInstanceUID, last.SeriesInstanceUID = clean.StudyInstanceUID, clean.SeriesInstanceUID
+    last.InstanceNumber = 2
+    row, = scan(tmp_path / "in", clean, last).series
+    paths = tuple(dict.fromkeys(i.path for i in row.instances))
+    raw = [p.read_bytes() for p in paths]
+    target = tmp_path / "out"
+    target.mkdir()
+    keep = target / "existing.dcm"
+    keep.write_bytes(b"keep")
+
+    def export():
+        if entry == "tab":
+            return copy_dicom_series([row], target, anonymous=True)[0]
+        request = (ExportRequest(paths, target) if entry == "paths" else
+                   ExportRequest.from_sources(export_sources(row.instances), target, "dicom", True))
+        return export_series(request).directory
+
+    if sidecar:
+        with pytest.raises(ExportError) as caught:
+            export()
+        assert error_code(caught.value) == "export.compressedMetadata"
+        assert "TEST-IDENTITY" not in str(caught.value) and str(tmp_path) not in str(caught.value)
+        assert list(target.iterdir()) == [keep]
+    else:
+        results = [pydicom.dcmread(p) for p in export().rglob("*.dcm")]
+        assert len(results) == 2
+        assert all(ds.PatientIdentityRemoved == "YES" and ds.PixelData == clean.PixelData for ds in results)
+    assert keep.read_bytes() == b"keep" and raw == [p.read_bytes() for p in paths]
+
+
+def test_render_does_not_copy_exif_and_identified_copy_is_lossless(qt_app, tmp_path):
+    row, = scan(tmp_path / "in", _compressed_sc("exif")).series
+    path = row.first_file
+    result = export_series(ExportRequest((path,), tmp_path / "out", format="png"))
+    files = list(result.directory.rglob("*.png"))
+    assert len(files) == 3
+    for file in files:
+        assert b"TEST-IDENTITY" not in file.read_bytes()
+        with Image.open(file) as rendered:
+            assert rendered.size == (96, 64) and not rendered.getexif() and np.std(np.asarray(rendered)) > 0
+    result = export_series(ExportRequest((path,), tmp_path / "out", anonymous=False))
+    original, = result.directory.rglob("*.dcm")
+    assert original.read_bytes() == path.read_bytes()
 
 
 def assert_render_paths(tmp_path, ds, rgb):

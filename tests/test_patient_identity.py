@@ -31,12 +31,14 @@ def stamp(ds, site):
     ds.IssuerOfPatientIDQualifiersSequence = [item]
 
 
-def rescan(*records, other=False, missing=None):
+def rescan(*records, other=False, missing=None, name_change=None):
     paths = []
     for number, record in enumerate(records):
         for index, instance in enumerate(record.instances):
             ds = pydicom.dcmread(instance.path)
             stamp(ds, "2.25.82" if number and other else "2.25.81")
+            if number and name_change in ("all", index):
+                ds.PatientName = "Different^Name"
             if missing and index == missing[1]:
                 delattr(ds, missing[0])
             ds.save_as(instance.path, enforce_file_format=True)
@@ -72,27 +74,32 @@ def test_result_preserves_issuer_and_rejects_foreign_authority(tmp_path, source,
         assert read_segmentation(path, volume, series.instances)[0]
     else:
         assert read_document(path, series)
-    stamp(ds, "2.25.82")
-    ds.save_as(path, enforce_file_format=True)
-    if kind == "SEG":
-        with pytest.raises(ValueError):
-            read_segmentation(path, volume, series.instances)
-    else:
-        with pytest.raises(DocumentReviewError):
-            read_document(path, series)
+    name = ds.PatientName
+    for mismatch in ("name", "issuer"):
+        ds.PatientName = "Different^Name" if mismatch == "name" else name
+        if mismatch == "issuer":
+            stamp(ds, "2.25.82")
+        ds.save_as(path, enforce_file_format=True)
+        if kind == "SEG":
+            with pytest.raises(ValueError):
+                read_segmentation(path, volume, series.instances)
+        else:
+            with pytest.raises(DocumentReviewError):
+                read_document(path, series)
 
 
-@pytest.mark.parametrize("other,missing", [
-    (False, None), (True, None), (True, ("IssuerOfPatientIDQualifiersSequence", 0)),
-    (False, ("IssuerOfPatientID", 1)), (False, ("PatientID", 2)),
+@pytest.mark.parametrize("change", [
+    {}, {"other": True}, {"other": True, "missing": ("IssuerOfPatientIDQualifiersSequence", 0)},
+    {"missing": ("IssuerOfPatientID", 1)}, {"missing": ("PatientID", 2)},
+    {"missing": ("TypeOfPatientID", 1)}, {"name_change": "all"}, {"name_change": 2},
 ])
-def test_patient_groups_comparison_and_fusion_share_one_decision(qt_app, paired_series, other, missing):
-    snapshot = rescan(*paired_series[1:], other=other, missing=missing)
+def test_patient_groups_comparison_and_fusion_share_one_decision(qt_app, paired_series, change):
+    snapshot = rescan(*paired_series[1:], **change)
     catalog = SeriesCatalog()
     catalog.update(snapshot)
     left, right = sorted(snapshot.series, key=lambda row: row.modality)
     a, b = left.series_instance_uid, right.series_instance_uid
-    certain = not other and not missing
+    certain = not change
     assert (patient_key(left) == patient_key(right)) == certain
     assert (study_owner(left) == study_owner(right)) == certain
     assert compatible_patient_space(catalog.get_series_display_meta(a), catalog.get_series_display_meta(b)) == certain

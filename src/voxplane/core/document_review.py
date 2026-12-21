@@ -193,8 +193,10 @@ def read_document(path, series, *, ambiguous=(), cancelled=lambda: False):
         raise DocumentReviewError(_msg("review.tooLarge"))
     ds = pydicom.dcmread(path, stop_before_pixels=True)
     scope = patient_id_scope(ds)
+    name = str(ds.get("PatientName") or "")
     if (not ds.get("StudyInstanceUID") or ds.StudyInstanceUID != series.study_instance_uid
             or scope is None or scope != series.patient_id_scope
+            or (name and series.patient_name and name != series.patient_name)
             or (ds.get("PatientID") and series.patient_id and ds.PatientID != series.patient_id)
             or (ds.get("IssuerOfPatientID") and series.patient_id_issuer
                 and ds.IssuerOfPatientID != series.patient_id_issuer)):
@@ -202,6 +204,7 @@ def read_document(path, series, *, ambiguous=(), cancelled=lambda: False):
     # A series can contain inconsistent headers. Check the referenced slice
     # against both sources, even when one of them has no ID or issuer.
     patient_id = ds.get("PatientID") or series.patient_id
+    name = name or series.patient_name
     issuer = ds.get("IssuerOfPatientID") or series.patient_id_issuer
     counts = Counter(item.sop_instance_uid for item in series.instances)
     sources = {
@@ -211,6 +214,7 @@ def read_document(path, series, *, ambiguous=(), cancelled=lambda: False):
         and item.number_of_frames == 1 and item.frame_index is None and item.rows and item.columns
         and item.study_instance_uid == ds.StudyInstanceUID
         and item.patient_id_scope == scope
+        and (not name or not item.patient_name or name == item.patient_name)
         and (not patient_id or not item.patient_id or item.patient_id == patient_id)
         and (not issuer or not item.patient_id_issuer or item.patient_id_issuer == issuer)
     }

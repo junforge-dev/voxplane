@@ -46,15 +46,16 @@ def prepare_screenshot(image, options):
         clean.fill(Qt.black if opaque else Qt.transparent)
         with QPainter(clean) as painter:
             painter.drawImage(clean.rect(), image)
-        if opaque and options["size"] == "longEdge":
-            # Qt's RGB32 and ARGB32 smooth scalers use different filters.
-            # Convert the owned raster after compositing to set alpha to 255
-            # and retain the original interpolation without another full copy.
-            clean.convertTo(QImage.Format_ARGB32)
-            if clean.isNull() or clean.format() != QImage.Format_ARGB32:
-                raise MemoryError()
         image = clean
+    elif options["size"] == "longEdge":
+        # Give convertTo its own implicitly shared handle to protect the caller.
+        image = QImage(image)
     if options["size"] == "longEdge":
+        # Qt uses different smooth filters for RGB32 and ARGB32. Normalize
+        # after compositing so privacy settings cannot change interpolation.
+        image.convertTo(QImage.Format_ARGB32)
+        if image.isNull() or image.format() != QImage.Format_ARGB32:
+            raise MemoryError()
         edge = options["longEdge"]
         image = image.scaled(edge, edge, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         if image.isNull():

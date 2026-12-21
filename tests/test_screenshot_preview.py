@@ -464,7 +464,8 @@ def test_anonymous_rgb_capture_does_not_promote_unused_bytes_to_alpha(qt_app, tm
 @pytest.mark.parametrize("fmt", ["png", "jpeg"])
 @pytest.mark.parametrize("native_rgb", [False, True])
 @pytest.mark.parametrize("width", [128, 768])
-def test_scaled_opaque_capture_preserves_interpolated_levels(qt_app, tmp_path, fmt, native_rgb, width):
+@pytest.mark.parametrize("anonymous", [True, False])
+def test_scaled_opaque_capture_preserves_interpolated_levels(qt_app, tmp_path, fmt, native_rgb, width, anonymous):
     import numpy as np
 
     height = width * 3 // 4
@@ -480,7 +481,8 @@ def test_scaled_opaque_capture_preserves_interpolated_levels(qt_app, tmp_path, f
         np.frombuffer(image.bits(), dtype=np.uint32)[::2] &= 0x00ffffff
     image.setText("PatientName", "SYNTHETIC")
     image.setDevicePixelRatio(2)
-    options = validate_options(dict(size="longEdge", longEdge=512, format=fmt))
+    original = image.copy()
+    options = validate_options(dict(size="longEdge", longEdge=512, format=fmt, anonymous=anonymous))
     expected = tmp_path / "expected"
     assert reference.save(str(expected), fmt.upper(), options["jpegQuality"] if fmt == "jpeg" else -1)
     preview = ScreenshotPreviewController(image_provider=DicomImageProvider())
@@ -488,8 +490,11 @@ def test_scaled_opaque_capture_preserves_interpolated_levels(qt_app, tmp_path, f
     target = tmp_path / "saved"
     assert preview.save_to(target)
     saved = QImage.fromData(target.read_bytes())
-    assert not saved.isNull() and not saved.textKeys()
+    assert not saved.isNull()
+    if anonymous:
+        assert not saved.textKeys()
     assert saved.convertToFormat(QImage.Format_ARGB32) == (
         QImage(str(expected)).convertToFormat(QImage.Format_ARGB32))
+    assert image.format() == original.format() and bytes(image.constBits()) == bytes(original.constBits())
     assert image.text("PatientName") == "SYNTHETIC" and image.devicePixelRatio() == 2
     preview.clear()

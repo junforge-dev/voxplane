@@ -708,3 +708,44 @@ def test_single_noise_diameter_field_updates_after_resize(qa_workspace, qt_app):
     assert not qa.activeDiameterMixed
     assert float(field.property('text')) == pytest.approx(2*(roi.radius_mm-4), abs=.05)
     assert not warnings, warnings
+
+
+def test_qa_report_excludes_custom_names_and_rejects_changed_captures(qa_workspace, qt_app, monkeypatch):
+    from voxplane.model import MeasurementKind, ImagePoint
+
+    window, view, warnings = qa_workspace
+    qa = view.qaController
+    view._tool_controller.selectService("service:qa")
+    wait_qa(qt_app, qa)
+    item = _find(window, "testViewport")
+    measure = view.measurementController
+    context = view._measurement_context(24, 17, kind=MeasurementKind.RECT)
+    mid = measure.paste_points([ImagePoint(56, 126), ImagePoint(154, 197)], context)
+    measure.clear_selection()
+    images = []
+    monkeypatch.setattr(qa, "_show_report_preview", lambda data: images.append(data["screenshot"]) or True)
+    options = {"anonymous": True, "includeImages": True}
+    for name in ("SYNTHETIC AAAAA", "SYNTHETIC WWWWW"):
+        measure.update_presentation(mid, name=name)
+        for anonymous in (False, True):
+            qa.previewReport(item, dict(options, anonymous=anonymous), {})
+            wait_until(lambda: not qa.reportBusy)
+            assert not qa.reportError and not item.property("capturingPng")
+            assert name in _find(window, "roiCompactLabel").property("text")
+    assert images[0] != images[2] and images[1] == images[3]
+
+    item.setProperty("capturingPng", True)
+    qa.previewReport(item, options, {})
+    assert qa.reportError and not qa.reportBusy and item.property("capturingPng")
+    item.setProperty("capturingPng", False)
+    for change in ("name", "privacy"):
+        qa.previewReport(item, options, {})
+        assert qa.reportBusy
+        if change == "name":
+            measure.update_presentation(mid, name="changed")
+        else:
+            item.setProperty("anonymousExport", False)
+        wait_until(lambda: not qa.reportBusy)
+        assert qa.reportError and len(images) == 4
+        assert not item.property("anonymousExport") and not item.property("capturingPng")
+    assert not warnings, warnings

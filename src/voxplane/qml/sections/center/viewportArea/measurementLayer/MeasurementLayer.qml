@@ -12,6 +12,7 @@ Item {
     property var preferences: ({})
     property bool showRoiMetrics: true
     property bool capturingPng: false
+    property bool redactNames: false
     property var roiLabels: ({})
     property var avoidanceRegions: []
     property var reservedRegions: []
@@ -89,7 +90,10 @@ Item {
                 : false
             width: measurementLayer.width
             height: measurementLayer.height
-            measurement: modelData
+            // A user-entered ROI name may itself identify the patient.
+            measurement: measurementLayer.redactNames && modelData.name
+                ? Object.assign({}, modelData, {name: "ROI " + (modelData.ordinal ?? (index + 1))})
+                : modelData
             coordinateMapper: measurementLayer.coordinateMapper
             transformState: measurementLayer.transformState
         }

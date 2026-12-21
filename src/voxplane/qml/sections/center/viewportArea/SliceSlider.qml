@@ -8,6 +8,8 @@ import "../../../theme"
 
 Item {
     id: root
+    property bool capturingPng: false
+    opacity: capturingPng ? 0 : 1
 
     required property var viewportController
     readonly property int sliceCount: viewportController?.sliceCount ?? 0

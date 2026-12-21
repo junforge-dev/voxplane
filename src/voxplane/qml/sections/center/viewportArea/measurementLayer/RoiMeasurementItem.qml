@@ -156,6 +156,7 @@ Item {
             objectName: "mtfRoiLabel"
             anchors.centerIn: parent
             text: compactLabel.text
+            textFormat: Text.PlainText
             color: Theme.overlayText
             font.pixelSize: root.styleSettings.fontSize ?? 13
             font.weight: Font.DemiBold

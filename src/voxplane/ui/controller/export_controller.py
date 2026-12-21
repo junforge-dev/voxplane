@@ -382,12 +382,7 @@ class ExportController(QObject):
         # The save dialog runs a nested event loop. Bind the destination to
         # the visible frames before it opens, including every pane of a tab.
         revision = self._capture_revision(viewport)
-        revisions = []
-        if isinstance(item, QQuickItem):
-            for child in self._capture_items(item):
-                controller = child.property('viewportController')
-                if isinstance(controller, QObject):
-                    revisions.append((controller, self._capture_revision(controller)))
+        revisions = list(self._visible_frames(item))
         extension = 'jpg' if options['format'] == 'jpeg' else 'png'
         path = self.screenshot_path(options)
         if not preview:
@@ -490,20 +485,50 @@ class ExportController(QObject):
             if child.isVisible():
                 yield from self._capture_items(child)
 
+    def _visible_frames(self, root):
+        """Record each displayed pane, including its position in a whole-tab capture."""
+        if not isinstance(root, QQuickItem) or not isValid(root):
+            return
+        pending = [root]
+        while pending:
+            item = pending.pop()
+            if not item.isVisible():
+                continue
+            if (item.objectName() == 'volumeViewport' or
+                    (item.metaObject().indexOfProperty('anonymousExport') >= 0 and
+                     item.metaObject().indexOfProperty('capturingPng') >= 0)):
+                view = item.property('viewportController')
+                if isinstance(view, QObject):
+                    yield (view, self._capture_revision(view), item, item.mapToItem(root, QPointF()),
+                           item.width(), item.height(), item.property('captureOffsetY'))
+                    # Overlays and individual measurement delegates share this viewport.
+                    continue
+            pending.extend(item.childItems())
+
     def _capture_revision(self, view):
         # Most 2D controllers predate exportRevision; include their rendered
         # frame identity and transforms so queued grabs cannot mix states.
         names = ('exportRevision', 'imageSource', 'sliceIndex', 'windowWidth', 'windowCenter',
-                 'zoom', 'rotationDegrees', 'horizontalFlip', 'verticalFlip', 'centerX', 'centerY')
+                 'zoom', 'rotationDegrees', 'horizontalFlip', 'verticalFlip', 'centerX', 'centerY',
+                 'panX', 'panY', 'inverted', 'activeColorMap', 'hideSensitiveInfo', 'showWindowAnnotations')
         if self._screenshot_options.get("measurements", True):
             names += ('captureOverlayRevision',)
         return tuple(getattr(view, name, None) for name in names)
 
     def _capture_sources_ready(self):
-        return all(isValid(view) and self._capture_revision(view) == revision
-                   and getattr(view, 'loadState', 'ready') == 'ready'
+        item = self._png_context[1]
+        if isinstance(item, QQuickItem) and not isValid(item):
+            return False
+        # Focusing/unfocusing a pane can change the set of visible sources
+        # without changing the active viewport or any of its pixels.
+        if list(self._visible_frames(item)) != self._capture_revisions:
+            return False
+        if any(not isValid(node) or node.property(name) != value
+               for node, name, _, value in self._capture_properties):
+            return False
+        return all(isValid(view) and getattr(view, 'loadState', 'ready') == 'ready'
                    and getattr(view, 'exportReady', True)
-                   for view, revision in self._capture_revisions)
+                   for view, *_ in self._capture_revisions)
 
     def _capture_current(self):
         if self._png_context is None:
@@ -517,6 +542,9 @@ class ExportController(QObject):
         supported = False
         changes = []
         for child in self._capture_items(item):
+            # A QA report can also be capturing this pane asynchronously.
+            if child.property("capturingPng"):
+                raise ValueError(_msg('text.0464'))
             if child.objectName() == 'volumeViewport':
                 supported = True
                 controller = child.property('viewportController')
@@ -535,7 +563,7 @@ class ExportController(QObject):
                                 *[("capture" + key.title(), self._screenshot_options[key])
                                   for key in ('measurements','directions','scale','parameters')]]:
                 if props.indexOfProperty(name) >= 0:
-                    self._capture_properties.append((child, name, child.property(name)))
+                    self._capture_properties.append((child, name, child.property(name), value))
                     changes.append((child, name, value))
         if not supported:
             raise ValueError(_msg('text.0465'))
@@ -543,7 +571,7 @@ class ExportController(QObject):
             child.setProperty(name, value)
 
     def _restore_capture(self):
-        for item, name, previous in self._capture_properties:
+        for item, name, previous, _ in self._capture_properties:
             if isValid(item):
                 item.setProperty(name, previous)
         self._capture_properties.clear()

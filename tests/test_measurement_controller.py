@@ -107,6 +107,31 @@ def test_length_accepts_a_full_image_pixel_or_a_millimetre_but_not_jitter(pitch,
         assert controller.measurementItems[0]["label"] == label
 
 
+def test_saved_names_and_ordinals_do_not_rescan_the_measurement_list():
+    from voxplane.i18n import localize
+
+    controller = MeasurementController()
+    key = _create_length(controller)
+    item = controller._measurements[key]
+
+    class Watched(dict):
+        scans = 0
+
+        def __iter__(self):
+            self.scans += 1
+            return super().__iter__()
+
+    old = replace(item, measurement_id="older")
+    measurements = controller._measurements = Watched({"older": old, key: item})
+    controller._presentation[key]["ordinal"] = 89
+    assert localize(controller.measurement_name(item)).endswith(" 89")
+    controller._presentation[key] = dict(name="Custom label")
+    assert controller.measurement_name(item) == "Custom label"
+    assert not measurements.scans
+    controller._presentation[key] = dict(name="")
+    assert localize(controller.measurement_name(item)).endswith(" 2")
+
+
 def test_create_transaction_commits_and_remains_selected() -> None:
     controller = MeasurementController()
 

@@ -17,6 +17,7 @@ Rectangle {
     property real instructionBottomMargin: 32
     property bool capturingPng: false
     property bool captureMeasurements: true
+    property bool redactNames: false
     readonly property var measurementLabelRegions: measurementOverlay.labelHitRegions(imageCanvasRoot).concat(mtfOverlay.labelHitRegions(imageCanvasRoot))
     readonly property var instructionRegions: measurementOverlay.instructionRegions.concat(mtfOverlay.instructionRegions)
     anchors.fill: parent
@@ -332,6 +333,7 @@ Rectangle {
                     delegate: SegmentationMaskImage {
                         required property int index
                         objectName: "mprSegmentationMask"
+                        visible: imageCanvasRoot.captureMeasurements
                         anchors.fill: parent
                         mask: maskLayers.masks[index]
                     }
@@ -364,6 +366,7 @@ Rectangle {
         capturingPng: imageCanvasRoot.capturingPng
         visible: imageCanvasRoot.captureMeasurements
         id: measurementOverlay
+        redactNames: imageCanvasRoot.redactNames
         reservedRegions: imageCanvasRoot.reservedRegions
         instructionBottomMargin: imageCanvasRoot.instructionBottomMargin
         preferences: imageCanvasRoot.viewportController?.settingsController.canvasPreferences ?? ({})

@@ -156,6 +156,7 @@ Item {
     ImageCanvas {
         capturingPng: viewportRoot.capturingPng
         captureMeasurements: viewportRoot.captureMeasurements
+        redactNames: viewportRoot.anonymousExport
         reservedRegions: viewportRoot.labelReservedRegions
         instructionBottomMargin: viewportRoot.drawingInstructionInset
         id: imageCanvas

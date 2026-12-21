@@ -49,6 +49,10 @@ class StackViewportController(Image2DViewportController):
         self._qa_controller = WaterQaController(
             viewport_config.series_meta.modality, self,
             supports_ct_analysis=viewport_config.series_meta.supports_ct_analysis)
+        for signal in (self._mtf_controller.roiController.measurementsChanged,
+                       self._fwhm_controller.roiController.measurementsChanged,
+                       self._qa_controller.stateChanged):
+            signal.connect(self._capture_overlay_changed)
         for signal in (self.renderRequested, self.loadStateChanged, self.imageDimensionChanged,
                        self.activeInteractionChanged, self._measure_controller.activeTransactionChanged,
                        self._mtf_controller.roiController.activeTransactionChanged,

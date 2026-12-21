@@ -95,6 +95,8 @@ class MprViewportController(Image2DViewportController):
         if self._voi_controller is not None:
             self._voi_controller.overlaysChanged.connect(self.voiChanged.emit)
             self._voi_controller.masksChanged.connect(self.voiMasksChanged.emit)
+        self.voiChanged.connect(self._capture_overlay_changed)
+        self.voiMasksChanged.connect(self._capture_overlay_changed)
         self._plane_geometry: MprImageGeometry | None = None
         self._mpr_state: MprState | None = None
         self._crosshair_image_position: ImagePoint | None = None

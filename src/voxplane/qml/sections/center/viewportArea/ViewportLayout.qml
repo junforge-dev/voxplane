@@ -8,6 +8,8 @@ import "../../../theme"
 
 Item {
     id: viewportLayout
+    property bool anonymousExport: false
+    property bool captureParameters: true
 
     required property var viewportController
     required property var currentTabAllViewports
@@ -111,6 +113,7 @@ Item {
 
     RowLayout {
         id: petNavigation
+        property bool capturingPng: false
         visible: viewportLayout.fusionWorkspace || (viewportLayout.petController?.warning ?? "") !== ""
         anchors.top: parent.top
         anchors.left: parent.left
@@ -123,6 +126,7 @@ Item {
             delegate: Components.AppButton {
                 required property var modelData
                 objectName: "fusionPlane-" + modelData.value
+                opacity: petNavigation.capturingPng ? 0 : 1
                 compact: true
                 text: modelData.name
                 checkable: true
@@ -132,6 +136,7 @@ Item {
         }
         Components.AppButton {
             objectName: "openFusion3D"
+            opacity: petNavigation.capturingPng ? 0 : 1
             visible: viewportLayout.petController?.isFusion === true
             enabled: viewportLayout.petController?.ready === true
             text: qsTrId("text.1001")
@@ -201,6 +206,7 @@ Item {
                 objectName: "viewportCell-" + modelData.viewportId
                 readonly property alias exportItem: imageViewport
 
+                required property int index
                 required property var modelData
                 readonly property string viewportType:
                     viewportCell.modelData
@@ -236,7 +242,11 @@ Item {
                     anchors.leftMargin: 8
                     height: visible ? 28 : 0
                     verticalAlignment: Text.AlignVCenter
-                    text: viewportLayout.compareWorkspace ? (viewportCell.modelData.compareLabel ?? "") : ""
+                    text: !viewportLayout.compareWorkspace ? ""
+                        : viewportLayout.anonymousExport || !viewportLayout.captureParameters
+                          || viewportCell.modelData.hideSensitiveInfo
+                        ? String.fromCharCode(65 + viewportCell.index)
+                        : viewportCell.modelData.compareLabel
                     textFormat: Text.PlainText
                     font.pixelSize: 12
                     font.bold: viewportCell.isActive

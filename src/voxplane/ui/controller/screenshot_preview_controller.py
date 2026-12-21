@@ -109,6 +109,8 @@ class ScreenshotPreviewController(QObject):
     def source(self): return self._source
     @Property(str, notify=changed)
     def dimensions(self): return self._dimensions
+    @Property(bool, notify=changed)
+    def anonymous(self): return self._options.get("anonymous", True)
     @Property(str, notify=changed)
     def pixelNotice(self): return self._pixel_notice
     @Property(str, notify=changed)

@@ -1,0 +1,206 @@
+"""Verify final screenshot pixels and the identity of the reviewed view."""
+import pytest
+from PySide6.QtCore import QPointF
+from PySide6.QtGui import QImage
+
+from test_dicom_tags import wait_until
+from test_measurement_qml import _visual_children, qt_app
+from test_mpr_voi_qml import settle
+from test_series_sidebar import sidebar_scene
+from test_tag_qml import find
+from voxplane.model import ImagePoint, MeasurementKind
+
+
+def _open(scene, kind):
+    window, app, records, _ = scene
+    ws, export = app.workspaceController, app.exportController
+    if kind in ("compare2d", "comparempr"):
+        create = ws.createCompareTab if kind == "compare2d" else ws.createMprCompareTab
+        create(*(r.series_instance_uid for r in records[:2]))
+    else:
+        ws.createTab(records[0].series_instance_uid, "Test", kind)
+    center = find(window, "centerPanel")
+    wait_until(lambda: ws.activeLoadState.status == "ready" and export.canExportPng
+               and center.property("exportItem") and center.property("tabExportItem"))
+    return ws.activeTab, ws.activeViewport, center, export
+
+
+def _preview(center, export, **options):
+    export.previewScreenshot(center.property("exportItem"), center.property("tabExportItem"), options)
+    wait_until(lambda: not export.busy, timeout=20000)
+    preview = export.screenshotPreview
+    assert not export.isError and preview.ready, export.message
+    image = QImage.fromData(preview._data)
+    assert not image.isNull()
+    preview.clear()
+    return image
+
+
+@pytest.mark.parametrize("kind", ["compare2d", "comparempr"])
+def test_compare_headings_exclude_patient_and_free_text(sidebar_scene, kind, tmp_path, monkeypatch):
+    window, _, records, warnings = sidebar_scene
+    _, view, center, export = _open(sidebar_scene, kind)
+    root = center.property("tabExportItem")
+    prefix = "compareHeading-" if kind == "compare2d" else "compareMprHeading-"
+    headings = [i for i in _visual_children(root) if i.isVisible() and i.objectName().startswith(prefix)]
+    headings.sort(key=lambda i: (i.mapToItem(root, QPointF()).y(), i.mapToItem(root, QPointF()).x()))
+    assert len(headings) == 2
+    if kind == "compare2d":
+        # Slice count arrives with the first frame. Wait for the polished grid
+        # to leave room for the shared slider before freezing its pane bounds.
+        slider = find(window, "compareSliceSlider")
+        last = headings[-1]
+        wait_until(lambda: slider.isVisible() and last.width() > 0
+                   and last.mapToItem(slider, QPointF(last.width(), 0)).x() <= 0)
+    initial = [h.property("text") for h in headings]
+    assert all(r.series_description in label for r, label in zip(records, initial))
+    view.setViewportSetting("hide-sensitive-info", True)
+    assert headings[0].property("text") == "A"
+    view.setViewportSetting("hide-sensitive-info", False)
+    target = tmp_path / "compared.png"
+    monkeypatch.setattr("voxplane.ui.controller.export_controller.QFileDialog.getSaveFileName",
+                        lambda *args: (str(target), "PNG"))
+
+    def save(anonymous, parameters=True):
+        export.exportScreenshot(center.property("exportItem"), root,
+                                dict(scope="tab", anonymous=anonymous, parameters=parameters))
+        wait_until(lambda: not export.busy, timeout=20000)
+        assert not export.isError, export.message
+        image = QImage(str(target))
+        assert not image.isNull()
+        return image
+
+    original = save(False)
+    anonymous = save(True)
+    no_params = save(False, False)
+    assert [h.property("text") for h in headings] == initial
+    # Use the same scene with explicitly neutral headings as a pixel reference.
+    prepare = export._prepare_capture
+
+    def neutral_headings(item):
+        prepare(item)
+        for heading, letter in zip(headings, "AB"):
+            heading.setProperty("text", letter)
+
+    monkeypatch.setattr(export, "_prepare_capture", neutral_headings)
+    assert save(False) != original
+    assert save(True) == anonymous
+    assert save(False, False) == no_params
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("scope", ["viewport", "tab"])
+def test_custom_roi_name_never_changes_anonymous_pixels(sidebar_scene, scope):
+    window, _, _, warnings = sidebar_scene
+    _, view, center, export = _open(sidebar_scene, "2d")
+    mid = _add_roi(view)
+    measure = view.measurementController
+    measure.clear_selection()
+
+    def pair(name):
+        measure.update_presentation(mid, name=name)
+        assert name in find(window, "roiCompactLabel").property("text")
+        ordinary = _preview(center, export, anonymous=False, scope=scope)
+        anonymous = _preview(center, export, anonymous=True, scope=scope)
+        assert name in find(window, "roiCompactLabel").property("text")
+        return ordinary, anonymous
+
+    before, first = pair("SYNTHETIC AAAAA")
+    after, second = pair("SYNTHETIC WWWWW")
+    assert before != after and first == second
+    assert not warnings, warnings
+
+
+def _add_roi(view):
+    context = view._measurement_context(3, 2, kind=MeasurementKind.RECT)
+    return view.measurementController.paste_points([ImagePoint(33, 36), ImagePoint(52, 55)], context)
+
+
+def _segment(tab, view):
+    tab.toolController.activateTool("segmentation")
+    c = tab.voiController
+    c.begin(view, 30., 34., .1)
+    c.finish(view, 64., 66.)
+    c.setThreshold(-100)
+    c.setFillOpacity(80)
+    c.setDisplayMode("fill")
+    settle(c)
+    assert c.selectedId in c.evaluations and view.voiMasks
+    return c
+
+
+def test_disabling_marks_removes_the_segmentation_fill(sidebar_scene):
+    tab, view, center, export = _open(sidebar_scene, "mpr")
+    c = _segment(tab, view)
+    visible = _preview(center, export, measurements=True)
+    disabled = _preview(center, export, measurements=False)
+    c.toggleVisible(c.selectedId)
+    assert not view.voiMasks
+    hidden = _preview(center, export, measurements=False)
+    assert visible != hidden and disabled == hidden
+    assert not sidebar_scene[-1]
+
+
+@pytest.mark.parametrize("change", ["pan", "mask", "omittedMask", "layout", "columns", "details", "current"])
+def test_save_dialog_keeps_the_reviewed_frames(sidebar_scene, tmp_path, monkeypatch, change):
+    kind = "montage" if change in ("columns", "details", "current") else "mpr"
+    tab, view, center, export = _open(sidebar_scene, kind)
+    if change in ("mask", "omittedMask"):
+        c = _segment(tab, view)
+    if change == "layout":
+        tab.focusSingleViewport(view.viewportId)
+        wait_until(lambda: len(list(export._visible_frames(center.property("tabExportItem")))) == 1)
+    target = tmp_path / "existing.png"
+    target.write_bytes(b"previous")
+
+    def choose(*args):
+        if change == "pan":
+            view.apply_pan(view.panX + 80, view.panY - 30)
+        elif change in ("mask", "omittedMask"):
+            c.toggleVisible(c.selectedId)
+            assert not view.voiMasks
+        elif change == "layout":
+            tab.focusSingleViewport("")
+            assert not tab.focusedViewportId
+            wait_until(lambda: len(list(export._visible_frames(center.property("tabExportItem")))) == 3)
+        elif change == "columns":
+            view.setColumnCount(2 if view.columnCount != 2 else 4)
+        elif change == "details":
+            view.toggleDetails()
+        return str(target), "PNG"
+
+    monkeypatch.setattr("voxplane.ui.controller.export_controller.QFileDialog.getSaveFileName", choose)
+    export.exportScreenshot(center.property("exportItem"), center.property("tabExportItem"),
+                            dict(scope="tab" if change == "layout" else "viewport", anonymous=False,
+                                 measurements=change != "omittedMask"))
+    wait_until(lambda: not export.busy)
+    if change in ("omittedMask", "current"):
+        assert not export.isError and not QImage(str(target)).isNull()
+    else:
+        assert export.isError and target.read_bytes() == b"previous"
+    assert not sidebar_scene[-1]
+
+
+@pytest.mark.parametrize("kind", ["2d", "comparempr"])
+def test_whole_tab_capture_excludes_navigation_without_moving_the_images(sidebar_scene, kind, monkeypatch):
+    window, _, _, warnings = sidebar_scene
+    _, _, center, export = _open(sidebar_scene, kind)
+    if kind == "2d":
+        controls = [find(window, "twoDPlane-0"), find(window, "sliceControl").parentItem()]
+    else:
+        controls = [find(window, "compareMprStatus-position").parentItem()]
+    positions = [item.mapToScene(QPointF()) for item in controls]
+    assert all(item.isVisible() and item.opacity() == 1 for item in controls)
+    before = _preview(center, export, scope="tab")
+    prepare = export._prepare_capture
+
+    def no_controls(item):
+        prepare(item)
+        for control in controls:
+            control.setOpacity(0)
+
+    monkeypatch.setattr(export, "_prepare_capture", no_controls)
+    assert before == _preview(center, export, scope="tab")
+    assert [item.mapToScene(QPointF()) for item in controls] == positions
+    assert all(item.opacity() == 1 for item in controls)
+    assert not warnings, warnings

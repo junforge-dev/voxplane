@@ -180,6 +180,11 @@ class MontageSliceModel(QAbstractListModel):
 class MontageViewportController(PaletteViewportController):
     exportReadinessChanged = Signal()
 
+    @property
+    def exportRevision(self):
+        return (self._display_revision, self.columnCount, self.detailsExpanded,
+                tuple((i, self._image_revisions.get(i)) for i in sorted(self._visible_indices)))
+
     @Property(bool, notify=exportReadinessChanged)
     def exportReady(self):
         return bool(self._visible_indices) and all(

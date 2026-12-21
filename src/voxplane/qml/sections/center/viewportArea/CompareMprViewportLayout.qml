@@ -6,6 +6,8 @@ import "../../../theme"
 
 Item {
     id: root
+    property bool anonymousExport: false
+    property bool captureParameters: true
     required property var tabController
     readonly property string pair: tabController?.pairPlane ?? ""
     readonly property var planes: ["axial", "coronal", "sagittal"]
@@ -18,6 +20,8 @@ Item {
     }
     RowLayout {
         id: links
+        property bool capturingPng: false
+        opacity: capturingPng ? 0 : 1
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
@@ -72,12 +76,17 @@ Item {
                 Layout.column: root.pair ? index : 0
                 Layout.columnSpan: root.pair ? 1 : 3
                 Layout.fillWidth: true
+                // Redacting a spanning title must not resize the images below it.
+                Layout.preferredWidth: 0
                 Layout.minimumWidth: 0
                 Layout.leftMargin: 6
                 Layout.preferredHeight: 24
                 Layout.minimumHeight: 24
                 Layout.maximumHeight: 24
-                text: (index === 0 ? "A · " : "B · ") + (root.tabController?.groupLabels[index] ?? "")
+                readonly property bool privateHeading: root.anonymousExport || !root.captureParameters
+                    || !!root.tabController?.comparisonViews.some(view => view.viewportRole === heading.role && view.hideSensitiveInfo)
+                text: privateHeading ? role.toUpperCase()
+                    : role.toUpperCase() + " · " + (root.tabController?.groupLabels[index] ?? "")
                 textFormat: Text.PlainText
                 color: active ? Theme.primaryColor : Theme.textSecondary
                 font.bold: active
@@ -103,6 +112,7 @@ Item {
                 Layout.column: root.pair ? groupIndex : root.planes.indexOf(modelData.viewportType)
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.preferredWidth: 1
                 Layout.minimumWidth: 0
                 Layout.minimumHeight: 0
                 Viewport {

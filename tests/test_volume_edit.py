@@ -287,3 +287,38 @@ def test_binary_mask_preserves_geometry_is_cached_and_can_be_removed(volume):
         assert backend.mapper.GetMaskInput() is None
     finally:
         backend.dispose()
+
+
+@pytest.mark.parametrize("face,ray,horizontal,sign", [
+    ("A", 1, 2, 1), ("P", 1, 2, -1), ("L", 2, 1, 1),
+    ("R", 2, 1, -1), ("S", 0, 2, -1), ("I", 0, 2, 1),
+])
+@pytest.mark.parametrize("side", [-1, 1])
+def test_crop_through_centre_includes_boundary_after_redo(
+        qt_app, loaded_tab, face, ray, horizontal, sign, side):
+    from voxplane.ui.controller.edit_history_controller import EditHistoryController
+
+    view = loaded_tab.activeViewport
+    shape = (33, 33, 33)
+    geometry = VolumeGeometry(*shape, .65, .64, .68, (-130.9, -139.7, -199.1),
+                              (0, 0, 1), (0, 1, 0), (1, 0, 0))
+    view.volume = replace(view.volume, geometry=geometry, modality_pixels=np.zeros(shape, np.float32))
+    view.setViewFace(face)
+    history = EditHistoryController(loaded_tab)
+    try:
+        x = 640 if side > 0 else 0
+        draw(view, [(320, 0), (x, 0), (x, 480), (320, 480)], "outside")
+        wait_edit(qt_app, view)
+        # Expected patient coordinates are independent of the camera transform.
+        index = np.ogrid[:33, :33, :33][horizontal]
+        expected = np.broadcast_to((index - 16) * sign * side >= 0, shape)
+        np.testing.assert_array_equal(view.crop_mask, expected)
+        assert view.crop_mask.strides[ray] == 0 and not view.crop_mask.flags.writeable
+        assert history.capture() and history.canUndo
+        history.undo()
+        assert view.crop_mask is None and history.canRedo
+        history.redo()
+        np.testing.assert_array_equal(view.crop_mask, expected)
+        assert view.crop_mask.strides[ray] == 0 and not view.crop_mask.flags.writeable
+    finally:
+        history.dispose()

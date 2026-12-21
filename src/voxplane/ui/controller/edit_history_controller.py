@@ -1,12 +1,54 @@
 """Bounded per-tab undo history of completed edits, never of render jobs."""
+from dataclasses import dataclass
+
 from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer
 from PySide6.QtGui import QKeySequence
 
-from voxplane.core.workspace_state import dumps, loads
+from voxplane.core.volume_edit_storage import PackedEditMask, StoredEditMask
+from voxplane.core.workspace_state import MAX_DOCUMENT_BYTES, dumps, loads
 from voxplane.ui.workspace_snapshot import editable_state, edit_signature, apply_edits
 from voxplane.i18n import message as _msg
 from voxplane.i18n.messages import error_message
 from voxplane.i18n.qt import translated_property
+
+
+@dataclass(frozen=True)
+class _VolumeSnapshot:
+    data: bytes
+    masks: tuple[tuple[str, str, StoredEditMask], ...]
+
+    def __len__(self):
+        return len(self.data) + sum(len(record.encoded) for _, _, record in self.masks)
+
+
+def _snapshot(state):
+    # The editable state is a fresh dictionary. Separate immutable compressed
+    # layers from its JSON so Undo never unpacks them on the GUI thread.
+    masks = []
+    reserved = 0
+    for key, view in state["views"].items():
+        for name in ("crop", "bed"):
+            mask = view.get(name)
+            if isinstance(mask, PackedEditMask):
+                masks.append((key, name, mask.stored))
+                reserved += mask.nbytes
+                view[name] = None
+    if not masks:
+        return dumps(state)
+    data = dumps(state, reserved_mask_bytes=reserved)
+    snapshot = _VolumeSnapshot(data, tuple(masks))
+    if len(snapshot) > MAX_DOCUMENT_BYTES:
+        raise ValueError(_msg('text.0126'))
+    return snapshot
+
+
+def _restore(snapshot):
+    if isinstance(snapshot, _VolumeSnapshot):
+        state = loads(snapshot.data)
+        for key, name, stored in snapshot.masks:
+            state["views"][key][name] = PackedEditMask(stored)
+        return state
+    return loads(snapshot)
 
 
 class EditHistoryController(QObject):
@@ -88,9 +130,9 @@ class EditHistoryController(QObject):
                 or getattr(self.tab, "_edit_transaction_active", False)):
             return False
         try:
-            state = editable_state(self.tab)
+            state = editable_state(self.tab, history=True)
             signature = edit_signature(state)
-            snapshot = dumps(state) if signature != self._signature else self._current
+            snapshot = _snapshot(state) if signature != self._signature else self._current
         except Exception as error:
             self._error = _msg('history.recordFailed', reason=error_message(error))
             self.changed.emit()
@@ -117,18 +159,18 @@ class EditHistoryController(QObject):
             return referenced
 
         def remap(raw):
-            record = loads(raw)
+            record = _restore(raw)
             change.edits(record)
             # A deleted mark can still be restored. Its coordinates belong
             # to the original sampling grid, even if the live view is empty.
             referenced.update(key for key, view in record["views"].items()
                               if view.get("measurements") or view.get("annotations"))
-            return dumps(record)
+            return _snapshot(record)
 
         self._undo = [remap(raw) for raw in self._undo]
         self._redo = [remap(raw) for raw in self._redo]
         self._current = remap(self._current)
-        self._signature = edit_signature(loads(self._current))
+        self._signature = edit_signature(_restore(self._current))
         return referenced
 
     def _apply(self, source, destination):
@@ -139,7 +181,7 @@ class EditHistoryController(QObject):
         before, target = self._current, source[-1]
         self._restoring = True
         try:
-            state = loads(target)
+            state = _restore(target)
             apply_edits(self.tab, state, previous_signature=self._signature)
             source.pop()
             destination.append(before)

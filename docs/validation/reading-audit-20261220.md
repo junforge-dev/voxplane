@@ -118,7 +118,17 @@ Slicer 5.12.4 的 GDCM 和 DCMTK 各读取 503,120 个体素，与体模逐点�
 - **跨午夜 PET**。合成输入给药 23:50，次日 00:10 采集，实际间隔 1,200 秒。VoxPlane 的最大 SUVbw 为 0.771990，Slicer 此版本 CLI 返回 0.00008682，比例与差一天的衰变因子吻合。两组同日数据匹配。依据 [DICOM PET 模块](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.9.2.html) 和 [QIBA 换算说明](https://qibawiki.rsna.org/images/6/62/SUV_vendorneutral_pseudocode_happypathonly_20180626_DAC.pdf) 独立复算。要求明确到秒是产品自动换算的保守条件，[DICOM 时间格式](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_6.2.html) 允许降低精度。
 - **平面 SR**。dcmqi 核实数值与引用，已安装的 Slicer TID 1500 插件在缺少可选 Finding 时读取失败。遵循 [TID 1410](https://dicom.nema.org/medical/dicom/current/output/chtml/part16/chapter_A.html#sect_TID_1410)，不补造临床发现。若需在该版本查看，另导出 PDF 或 CSV。仅在导出了平面测量时提示这一限制。
 
-## 3D 交互的独立计时
+## 读图与 3D 交互的独立计时
+
+[文件夹与 ZIP 读图](../../tests/manual/benchmark_study.py)可分别测从导入到第一张 2D 图、切到 MPR 和直接打开 MPR 的时间。以下命令只测这三项。每次启动独立进程，交替先读文件夹和 ZIP。两个输入包含相同的 DICOM 字节。计时不含应用启动、文件选择和输出截图，未清空操作系统文件缓存。
+
+```sh
+VOXPLANE_TEST_SCREEN=T27qs-20 QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1 \
+  uv run --locked --group dev python tests/manual/benchmark_study.py build/ct-read.json \
+  --hu --slices 100 1000 3600 --repeats 4 --routes 2d-mpr mpr
+```
+
+输出目录内可核对每个入口的首轮图片、灰度读数、三面网格、窗口尺寸和实际像素倍率。`2d-mpr` 的第二项从请求切换时开始计时，`mpr` 的首项包含整个导入过程。
 
 Windows 的软件 OpenGL 在 3,600 层 CT 上报告纹理最长边为 2,048，但拒绝分配 512 × 512 × 2,048 的单通道浮点纹理。现在按 [VTK 的体纹理检查](https://github.com/Kitware/VTK/blob/v9.5.2/Rendering/VolumeOpenGL2/vtkVolumeTexture.cxx)在当前视图查询实际尺寸。超限时查找通过检查的最大边长，分别处理 CT 和 PET 两层。预览标明原始和实际分辨率，测量、MPR 与导出原始影像继续读取完整网格。容量检查不能保证后续显存分配一定成功，绘制失败时仍报告错误。
 
@@ -127,6 +137,19 @@ Windows 的软件 OpenGL 在 3,600 层 CT 上报告纹理最长边为 2,048，�
 MR 计时从收到已建好的体数据开始，分别记录控制器返回、准备好窗值、界面事件间隔和每次预设调用耗时。预览测试模拟首次绘制时获知显卡只容纳 512 层，记录 768 层带填充值的 CT 缩小前后进程峰值常驻内存。两项均不包含文件导入和 GPU 出图时间。
 
 在 [Windows 第 50603552086 次运行](https://github.com/junforge-dev/voxplane/actions/runs/50603552086) 中，100、1,000 和 3,600 层 CT 的文件夹及 ZIP 共完成 72 次独立进程测试。3,600 层 CT 的 16 次 3D 预览均为 512 × 512 × 1,791。相同上下文下再试 1,792 层被拒绝。MPR 保留 3,600 行，100 和 1,000 层 CT 的 3D 均使用原网格。这组上限只适用于该次运行的图形环境。
+
+### 3D 裁剪、融合预览与截图
+
+- [六面裁剪](../../tests/test_volume_edit.py)验证左右半幅选区、撤销与重做。中心恰好落在边界上的体素应包含在选区内。独立构造的 576 组中央边界中，修复前 256 组有遗漏，修复后均与解析结果一致。额外 2,592 组多边形与独立几何计算逐点一致。
+- [显示掩膜](../../tests/test_volume_texture.py)以参与插值的全部源体素为准。去床板与裁剪保持独立，按目标切片计算交集，再叠加无效区。PET 与 CT 预览各自使用本层的有效区和填充值。只有深度超限时，逐层生成融合预览，避免复制两套全分辨率数据。
+- [界面响应](../../tests/test_loading_responsiveness.py)用可控延迟验证后台计算、重置、切换数据、隐藏、销毁和失败重试。裁剪计算期间禁用截图。大型掩膜在后台生成，交回界面线程绑定 VTK，显示新帧后恢复导出。如果直接截图时显卡要求重建纹理，暂停本次导出。另在[原生窗口](../../tests/test_mpr_refresh.py)核对 CT 和 PET 的导出按钮、VTK 掩膜和重置前后的实际图片。
+- [工作区与撤销](../../tests/test_workspace_persistence.py)覆盖 3,600 × 512 × 512 的合成裁剪。沿整条投影线检查首尾漂移，仅在屏幕浮点误差范围内复用裁剪平面。原先能保存的文件沿用完整掩膜。原先因体素预算超限而无法保存的重复平面可用单平面和 `cropGrid` 记录，旧版无法恢复这种新记录。重开时用当前影像校验三轴尺寸与唯一可展开方向。
+- [斜向裁剪与去床板](../../tests/test_volume_edit_storage.py)对至少 16,777,216 个体素的连续三维布尔数组，在计算线程中每八个体素打包成一个字节。撤销记录只引用压缩数据，重做时在准备显示的线程按需恢复。验证覆盖首尾非整字节切片、取消后重试、双层交集、损坏数据以及原生 CT 和 PET 的延迟重做。工作区仍限制为 64 MiB，掩膜的总还原预算为 512 MiB。旧格式容量足够时继续写入原格式，超出后才将这类立体掩膜存为 `$volumeMask`。旧版无法打开含这种记录的工作区。保存前仍会检查合计容量，复杂的掩膜可能超限。
+- 保存和自动恢复时，后台任务按合计容量读取已关闭页签。保存开始后的新测量保持未保存状态。重新打开大页签时会再次核对影像来源与快照，取消、失败或来源变化均保留原记录。[结果列表](../../tests/test_workspace_results.py)只核验相关的分割掩膜，跳过裁剪和去床板的显示层。
+
+### 斜向体绘制的已知风险
+
+一次 macOS 原生测试在反复打开斜向合成 CT 后因图形驱动报告 GPU 超时而退出。独立在 Mesa 软件渲染器中定位到部分边缘像素的射线参数为非有限值，可能让 [VTK 9.5.2 采样循环](https://github.com/Kitware/VTK/blob/v9.5.2/Rendering/VolumeOpenGL2/shaders/raycasterfs.glsl#L270-L310)无法正常终止。现在先丢弃这些无效射线，保留正常射线的采样距离和窗值。[复现测试](../../tests/manual/check_volume_rays.py)仅在隔离的软件渲染器运行。尚未确认这两次现象同因，也未在物理显卡上重复触发超时。
 
 ## 4D 重复播放与内存
 
@@ -151,6 +174,10 @@ MR 计时从收到已建好的体数据开始，分别记录控制器返回、�
 [截图测试](../../tests/test_screenshot_preview.py)核对预览与保存、JPEG 质量、失败重试和失效的后台结果。用 `QT_QPA_PLATFORM=offscreen .venv/bin/python tests/manual/benchmark_screenshot_preview.py png 4096` 测量固定输入，另测 `jpeg 4096` 与 `png 8192`。每次独立启动进程，检查同版本 Qt 的输出哈希。计时从取得栅格到 QML 图像就绪，记录 5 ms 定时器最大事件间隔，不含窗口抓图、GPU 呈现或写盘。
 
 本地分割在长临时目录下可能只显示退出码 1。真实模型日志与最小用例均指向进程通信地址过长。[Python 多进程监听器](https://github.com/python/cpython/blob/3.12/Lib/multiprocessing/connection.py#L65-L74)会在临时目录下追加文件名，[macOS 的套接字路径](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/un.h#L77)受字节数限制。Isotome 只给受影响的 POSIX 任务创建短链接，实际数据放在所选临时目录中的私有子目录，进程组结束后清理。[回归用例](https://github.com/junforge-dev/isotome/blob/e1db900bb37da6ac083d47221f1fdd8a650bf2c1/tests/test_inference_tempdir.py)覆盖多字节路径、短路径及异常退出。
+
+### 报告和定位线
+
+对比匿名开关下重采样后的截图，校验同层号不同切面、时相和序列的测量与参考图。质控报告包含影像时，在后台读取压缩文件的来源标记，用户切换检查或修改测量后拒绝使用旧结果。直接导出 MPR 参考视图前刷新定位线。长表格检查末页正文和页脚，覆盖三种界面语言及横、竖版式。相关回归见[质控报告](../../tests/test_water_qa_qml.py)、[测量报告](../../tests/test_measurement_report_phases.py)和[参考视图](../../tests/test_mpr_layout.py)。
 
 ## 如何复验
 

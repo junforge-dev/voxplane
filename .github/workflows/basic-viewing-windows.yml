@@ -2,7 +2,7 @@ name: Basic DICOM viewing on Windows
 
 on:
   push:
-    branches: ['codex/basic-dicom-viewing', 'codex/phase1-voxplane', 'codex/phase1-voxplane-integrated']
+    branches: ['codex/basic-dicom-viewing', 'codex/phase1-voxplane', 'codex/phase1-voxplane-integrated', 'codex/phase1-voxplane-reviewed']
 
 permissions:
   contents: read
@@ -105,7 +105,7 @@ jobs:
           tests/test_save_scope.py tests/test_draft_integrity.py
           tests/test_four_d.py tests/test_linked_ct_window.py tests/test_workspace_integrity.py
           tests/test_workspace_results.py tests/test_series_export.py
-          tests/test_mixed_study_recovery.py tests/test_incomplete_studies.py tests/test_workspace_import_gaps.py
+          tests/test_mixed_study_recovery.py tests/test_incomplete_studies.py tests/test_workspace_import_gaps.py tests/test_workspace_mixed_edits.py
           tests/test_stack_refresh.py tests/test_workspace_stack_order.py
           tests/test_pending_stack_display.py tests/test_pending_stack_edits.py
           tests/test_scan_source_rechecks.py
@@ -129,10 +129,15 @@ jobs:
         run: >-
           .venv\Scripts\python.exe -m pytest -q --tb=short
           tests/test_volume_texture.py tests/test_standalone_pet_volume.py tests/test_volume_display.py
-          tests/test_volume_gpu_failures.py
+          tests/test_volume_gpu_failures.py tests/test_volume_edit.py tests/test_volume_edit_storage.py
           tests/manual/check_volume_rays.py
           tests/test_loading_responsiveness.py::test_initial_texture_probe_waits_for_active_surface_and_uses_current_input
           tests/test_loading_responsiveness.py::test_fusion_retries_capacity_on_same_host_before_preparing_new_snapshot
+          tests/test_loading_responsiveness.py::test_mask_worker_keeps_ui_free_and_only_enables_capture_after_draw
+          tests/test_loading_responsiveness.py::test_cancelled_mask_cannot_install_after_source_change
+          tests/test_loading_responsiveness.py::test_failed_mask_worker_does_not_export_old_frame_and_allows_retry
+          tests/test_loading_responsiveness.py::test_crop_calculation_itself_disables_capture_until_complete
+          tests/test_loading_responsiveness.py::test_capture_rejects_deferred_draw_before_reading_old_buffer
           tests/test_pet_projection.py tests/test_pet_volume.py
           tests/test_pet_render_transactions.py tests/test_pet_navigation.py
           --deselect tests/test_volume_texture.py::test_preview_mapping_survives_until_the_last_view_is_released

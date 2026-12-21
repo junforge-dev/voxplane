@@ -217,7 +217,7 @@ def main():
     parser.add_argument("--slices", nargs="+", type=int, default=[100,500,1000])
     parser.add_argument("--repeats", type=int, default=6)
     parser.add_argument("--hu", action="store_true", help="Use original axial CT with explicit HU calibration")
-    parser.add_argument("--routes", nargs="+", choices=["2d-mpr-3d","2d-3d-mpr","mpr","3d","2d"],
+    parser.add_argument("--routes", nargs="+", choices=["2d-mpr-3d","2d-3d-mpr","2d-mpr","mpr","3d","2d"],
                         default=["2d-mpr-3d","2d-3d-mpr"])
     args = parser.parse_args()
     if not __debug__ or min(args.slices) < 32 or max(args.slices) > 4096 or args.repeats < 1:

@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 from PySide6.QtCore import QSignalBlocker
 
+from voxplane.core.volume_edit_storage import PackedEditMask
 from voxplane.model import TabType, TwoDViewType
 from voxplane.model.measure import RoiMeasurement
 
@@ -43,7 +44,52 @@ def _saved_cell_grid(view, state, edits):
     return None
 
 
-def editable_state(tab, *, include_qa=True):
+def _volume_edits(view, *, history):
+    from voxplane.core.workspace_state import MAX_MASK_VOXELS
+
+    crop, bed = view.crop_mask, view._bed_mask
+    state = dict(crop=crop, bed=bed, bedEnabled=view._bed_enabled)
+    if crop is None or isinstance(crop, PackedEditMask):
+        return state
+    # Keep the legacy file layout whenever these masks fit. For a larger
+    # extrusion only the shared plane needs storage. History stays compact
+    # even for small volumes so a UI edit never expands a broadcast crop.
+    if history or crop.size + (bed.size if bed is not None else 0) > MAX_MASK_VOXELS:
+        axes = [i for i, (n, stride) in enumerate(zip(crop.shape, crop.strides)) if n > 1 and stride == 0]
+        if len(axes) == 1:
+            state["cropGrid"] = crop.shape
+            state["crop"] = crop[tuple(slice(1) if i == axes[0] else slice(None) for i in range(3))]
+    return state
+
+
+def _volume_masks(view, record):
+    crop, bed = record.get("crop"), record.get("bed")
+    enabled = record.get("bedEnabled", False)
+    if type(enabled) is not bool or (enabled and bed is None):
+        raise ValueError(_msg('workspace.invalidBedRemoval'))
+    grid = view.volume.modality_pixels.shape if view.volume is not None else None
+    for mask in (crop, bed):
+        if isinstance(mask, PackedEditMask):
+            if mask.shape != grid:
+                raise ValueError(_msg('text.0020'))
+            continue
+        if mask is not None and (not isinstance(mask, np.ndarray) or mask.dtype != np.bool_
+                                 or mask.ndim != 3 or grid is None):
+            raise ValueError(_msg('text.0020'))
+    if "cropGrid" in record:
+        saved = record["cropGrid"]
+        # Only the verified live volume can determine the restored extent.
+        # Never allocate a grid or interpret arbitrary saved dimensions here.
+        if (not isinstance(crop, np.ndarray) or not isinstance(saved, tuple) or not all(type(n) is int for n in saved)
+                or saved != grid or [n for n, full in zip(crop.shape, grid) if n != full] != [1]):
+            raise ValueError(_msg('text.0020'))
+        crop = np.broadcast_to(crop, grid)
+    if any(mask is not None and mask.shape != grid for mask in (crop, bed)):
+        raise ValueError(_msg('text.0020'))
+    return crop, bed
+
+
+def editable_state(tab, *, include_qa=True, history=False):
     result = {"views": {}}
     for view in tab.viewports_by_id.values():
         state = {}
@@ -57,9 +103,7 @@ def editable_state(tab, *, include_qa=True):
         if annotations is not None:
             state.update(annotations.persistent_state())
         if hasattr(view, "crop_mask"):
-            state["crop"] = view.crop_mask
-            state["bed"] = view._bed_mask
-            state["bedEnabled"] = view._bed_enabled
+            state.update(_volume_edits(view, history=history))
         result["views"][view_key(view)] = state
     voi = getattr(tab, "_voi_controller", None)
     if voi is not None:
@@ -138,14 +182,11 @@ def apply_edits(tab, state, *, restore_qa=True, previous_signature=None):
         if annotations is not None:
             annotations.restore_state(record)
         if hasattr(view, "crop_mask"):
-            for name in ("crop", "bed"):
-                mask = record.get(name)
-                if mask is not None and (view.volume is None or mask.shape != view.volume.modality_pixels.shape):
-                    raise ValueError(_msg('text.0020'))
+            crop, bed = _volume_masks(view, record)
             view._cancel_edit()
             view._clear_crop_selection()
-            view.crop_mask, view._bed_mask = record.get("crop"), record.get("bed")
-            view._bed_enabled = bool(record.get("bedEnabled", False)) and view.bedRemovalAvailable
+            view.crop_mask, view._bed_mask = crop, bed
+            view._bed_enabled = record.get("bedEnabled", False) and view.bedRemovalAvailable
             view._update_mask()
     voi = getattr(tab, "_voi_controller", None)
     if voi is not None:

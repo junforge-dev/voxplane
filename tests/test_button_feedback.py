@@ -1,12 +1,24 @@
 """Mouse feedback on real navigation and viewport controls, without layout shifts."""
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtQml import QQmlProperty
 from PySide6.QtTest import QTest
 from test_dicom_tags import qt_app, wait_until
 from test_tag_qml import scene as navigation_scene, find, click
 from test_display_tools_qml import display_panel, _find, _click, _visual_children
 from test_series_sidebar import sidebar_scene
 from qt_pointer import move_pointer
+
+
+def _wait_for_feedback(button, *, hovered, down=False):
+    """Wait for both the input and the rendered colour, including delayed frames."""
+    background = button.property("background")
+    # Disabled navigation actions use their enclosing ToolbarAction's HoverHandler.
+    hover_owner = button if button.isEnabled() else button.parentItem()
+    wait_until(lambda: hover_owner.property("hovered") == hovered
+               and button.property("down") == down
+               and background.property("color") == background.property("fillTarget"))
+    return background.property("color")
 
 
 @pytest.mark.parametrize('theme', ['light', 'dark'])
@@ -36,13 +48,15 @@ def test_hover_fade_has_no_intermediate_flash(sidebar_scene, theme):
             return color.red(), color.green(), color.blue()
 
         move_pointer(window, outside)
-        QTest.qWait(150)
+        _wait_for_feedback(button, hovered=False)
         idle = pixel()
         move_pointer(window, center)
         samples = []
         for _ in range(16):
             QTest.qWait(8)
             samples.append(pixel())
+        _wait_for_feedback(button, hovered=True)
+        samples.append(pixel())
         hovered = samples[-1]
         assert button.property("hovered")
         if not selected:
@@ -51,6 +65,8 @@ def test_hover_fade_has_no_intermediate_flash(sidebar_scene, theme):
         for _ in range(16):
             QTest.qWait(8)
             samples.append(pixel())
+        _wait_for_feedback(button, hovered=False)
+        samples.append(pixel())
         assert samples[-1] == idle
         # Reversing direction during the fade must also stay between the two states.
         for target in (center, outside, center, outside):
@@ -69,16 +85,12 @@ def feedback(window, button, *, disabled=False):
     outside = QPoint(2, window.height() - 2)
     point = button.mapToScene(QPointF(button.width() / 2, button.height() / 2)).toPoint()
     bounds = (button.mapToScene(QPointF()), button.width(), button.height())
-    background = button.property("background")
     move_pointer(window, outside)
-    QTest.qWait(120)
-    idle = background.property("color")
+    idle = _wait_for_feedback(button, hovered=False)
     move_pointer(window, point)
-    QTest.qWait(120)
-    hover = background.property("color")
+    hover = _wait_for_feedback(button, hovered=True)
     QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, point)
-    QTest.qWait(120)
-    pressed = background.property("color")
+    pressed = _wait_for_feedback(button, hovered=True, down=not disabled)
     if disabled:
         assert idle != hover and hover == pressed
         assert not button.property("down")
@@ -88,9 +100,7 @@ def feedback(window, button, *, disabled=False):
     # Release outside cancels the command; it must restore the previous state.
     move_pointer(window, outside)
     QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, outside)
-    QTest.qWait(120)
-    assert not button.property("down")
-    assert background.property("color") == idle
+    assert _wait_for_feedback(button, hovered=False) == idle
     assert bounds == (button.mapToScene(QPointF()), button.width(), button.height())
 
 
@@ -131,7 +141,6 @@ def test_primary_and_secondary_tools_feedback(display_panel, tmp_path):
 
 
 def test_grouped_source_actions_have_no_nested_hover_outline(navigation_scene, tmp_path):
-    from PySide6.QtQml import QQmlProperty
     window, workspace, series, warnings = navigation_scene
     from PySide6.QtCore import QObject, Property
     class Sources(QObject):
@@ -144,15 +153,19 @@ def test_grouped_source_actions_have_no_nested_hover_outline(navigation_scene, t
         button = find(window, name)
         feedback(window, button)
         point = button.mapToScene(QPointF(button.width() / 2, button.height() / 2)).toPoint()
-        QTest.mouseMove(window, point)
-        QTest.qWait(120)
+        move_pointer(window, point)
+        _wait_for_feedback(button, hovered=True)
         background = button.property("background")
+        wait_until(lambda: QQmlProperty.read(background, "border.color")
+                   == background.property("borderTarget"))
         assert QQmlProperty.read(background, "border.width") == 0 or QQmlProperty.read(
             background, "border.color").alpha() == 0
         assert window.grabWindow().save(str(tmp_path / (name + "-hover.png")))
     # Keyboard focus still has an explicit, visible focus indication.
     button.forceActiveFocus(Qt.TabFocusReason)
-    QTest.qWait(120)
+    wait_until(lambda: button.hasActiveFocus()
+               and QQmlProperty.read(background, "border.color")
+               == background.property("borderTarget"))
     assert QQmlProperty.read(background, "border.width") == 2
     assert QQmlProperty.read(background, "border.color").alpha() > 0
     assert not warnings, "\n".join(warnings)

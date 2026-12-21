@@ -10,8 +10,12 @@ from weakref import ReferenceType, ref
 import numpy as np
 
 from isotome_core.volume_storage import empty_voxel_grid
+from voxplane.i18n import message as _msg
 from voxplane.core.render_cancellation import check_render_cancelled
-from voxplane.core.volume_render_data import PreparedVolumeData, masked_padding_parameters
+from voxplane.core.volume_edit_storage import PackedEditMask
+from voxplane.core.volume_render_data import (
+    PreparedVolumeData, fusion_padding_parameters, masked_padding_parameters, validate_render_grid,
+)
 
 
 def _texture_range(pixels):
@@ -97,9 +101,29 @@ def masked_depth_preview(volume, padding, shape):
     """Reduce a padded stack directly, without three full-size display copies."""
     source = volume.modality_pixels
     low, high, fill = masked_padding_parameters(volume, source, padding)
+    pixels, valid, mask = _depth_preview(source, shape, fill, masked=True)
+    return PreparedVolumeData(pixels, valid, mask, valid_range=(low, high))
+
+
+def fusion_depth_preview(volume, padding, shape):
+    """Resample one fusion layer without creating a padded native texture."""
+    source = volume.modality_pixels
+    validate_render_grid(volume.geometry, source.shape)
+    bounds, fill = fusion_padding_parameters(source, padding)
+    if fill is None:
+        pixels = resize_grid(source, shape)
+    else:
+        pixels, _, _ = _depth_preview(source, shape, fill, masked=False)
+    span = (ref(source), bounds[1] - bounds[0]) if bounds is not None else None
+    return DisplayTexture(pixels, valid_range=bounds if fill is not None else None, window_span=span)
+
+
+def _depth_preview(source, shape, fill, *, masked):
+    """Use exactly the two source neighbours and their validity per target plane."""
     pixels = empty_voxel_grid(shape)
-    valid = empty_voxel_grid(shape, dtype=np.bool_)
-    mask = empty_voxel_grid(shape, dtype=np.uint8)
+    valid = empty_voxel_grid(shape, dtype=np.bool_) if masked else None
+    mask = empty_voxel_grid(shape, dtype=np.uint8) if masked else None
+    scratch = None if masked else np.empty(shape[1:], dtype=np.bool_)
     other = np.empty(shape[1:], dtype=np.float32)
     visible = np.empty(shape[1:], dtype=np.bool_)
 
@@ -111,15 +135,21 @@ def masked_depth_preview(volume, padding, shape):
     for j, plane in enumerate(pixels):
         check_render_cancelled()
         i, weight = _sample_position(j, source.shape[0], shape[0])
-        read(i, plane, valid[j])
+        current = valid[j] if masked else scratch
+        read(i, plane, current)
         if weight:
             # Substitute before blending, matching the full texture even at
             # masked neighbours that contribute to GPU linear interpolation.
             read(i + 1, other, visible)
             _blend_planes(plane, other, weight, plane, other)
-            np.logical_and(valid[j], visible, out=valid[j])
-        np.multiply(valid[j], np.uint8(255), out=mask[j])
-    return PreparedVolumeData(pixels, valid, mask, valid_range=(low, high))
+            np.logical_and(current, visible, out=current)
+        if masked:
+            np.multiply(current, np.uint8(255), out=mask[j])
+        elif weight:
+            # Fusion has no per-layer VTK mask. A single missing neighbour
+            # invalidates the sample, not just its contribution to the blend.
+            np.copyto(plane, fill, where=~current)
+    return pixels, valid, mask
 
 
 def resize_grid(values, shape):
@@ -160,6 +190,71 @@ def resize_grid(values, shape):
                 _blend_planes(source[i], source[i+1], weight, plane, temp)
         values = result
     return values
+
+
+def prepare_edit_mask(mask, source_shape, shape, validity):
+    """Intersect crop, bed and padding into a C-order VTK 0/255 mask.
+
+    Source masks may be read-only, flipped or broadcast. Reduce along depth
+    first so a long stack never needs another full-size combined mask.
+    """
+    layers = mask if isinstance(mask, tuple) else (mask,)
+    if any(layer.shape != source_shape for layer in layers):
+        raise ValueError(_msg('text.0018'))
+    check_render_cancelled()
+    depth, rows, cols = source_shape
+    # Only byte-aligned planes can be intersected directly in packed form.
+    # Select source neighbours before unpacking, just like the dense path.
+    packed = all(isinstance(layer, PackedEditMask) for layer in layers)
+    if packed:
+        planes = tuple(layer.byte_planes() for layer in layers)
+        packed = all(plane is not None for plane in planes)
+        if packed:
+            layers = planes
+    target = empty_voxel_grid((shape[0], rows, cols), dtype=np.uint8)
+    in_plane = (rows, cols) == shape[1:]
+
+    def write(index, inputs):
+        out = target[index]
+        factor = validity[index] if in_plane and validity is not None else np.uint8(255)
+        if packed:
+            merged = inputs[0]
+            if len(inputs) > 1:
+                merged = np.bitwise_and(merged, inputs[1])
+                for extra in inputs[2:]:
+                    np.bitwise_and(merged, extra, out=merged)
+            bits = np.unpackbits(merged).reshape(out.shape)
+        elif len(inputs) == 1:
+            bits = inputs[0] if inputs[0].dtype == np.bool_ else np.not_equal(inputs[0], 0)
+        else:
+            # Keep a bounded Boolean slab separate from the output. Rewriting
+            # the whole VTK buffer in place serializes two large memory passes.
+            bits = np.logical_and(inputs[0], inputs[1])
+            for extra in inputs[2:]:
+                np.logical_and(bits, extra, out=bits)
+        np.multiply(bits, factor, out=out, dtype=np.uint8)
+
+    if depth == shape[0]:
+        # Limit the temporary intersection to 1 MiB or one source plane.
+        count = max(1, (1 << 20) // (rows * cols))
+        for start in range(0, depth, count):
+            check_render_cancelled()
+            sl = slice(start, start + count)
+            write(sl, [layer[sl] for layer in layers])
+    else:
+        for j in range(shape[0]):
+            check_render_cancelled()
+            i, weight = _sample_position(j, depth, shape[0])
+            inputs = [layer[i] for layer in layers]
+            if weight:
+                inputs.extend(layer[i+1] for layer in layers
+                              if not isinstance(layer, np.ndarray) or layer.strides[0])
+            write(j, inputs)
+    if not in_plane:
+        target = resize_grid(target, shape)
+        if validity is not None:
+            np.minimum(target, validity, out=target)
+    return target
 
 
 def fit_texture(prepared, limit, *, fusion_source=None, window_source=None):

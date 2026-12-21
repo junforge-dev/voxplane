@@ -36,7 +36,7 @@ from voxplane.volume_presets import VOLUME_PRESET_BY_ID
 from .volume_ray import guard_volume_rays
 from .volume_texture import (
     DisplayTexture, display_steps, fit_texture, masked_depth_preview, preview_ray_step, projection_window,
-    resize_grid, supported_texture_edge, texture_shape,
+    prepare_edit_mask, supported_texture_edge, texture_shape,
 )
 
 logger = logging.getLogger(__name__)
@@ -157,6 +157,7 @@ class VolumeRenderBackend:
     _texture_probe_complete = False
     # Pay for a separate surface activation only if a full-grid copy could be large.
     _PROBE_MIN_BYTES = 256 * 1024 * 1024
+    _ASYNC_MASK_VOXELS = 16 * 1024 * 1024
     _preview_grids = ()
     _preview_overlay = None
 
@@ -390,22 +391,23 @@ class VolumeRenderBackend:
         self._mask_image = self._mask_pixels = None
         self.apply_mask(None)
 
+    def mask_preparation_request(self, mask):
+        """Only the immutable arrays and grid extents may enter the worker."""
+        if (mask is None or mask is self._mask_source or self._pixels is None
+                or self.volume.modality_pixels.size < self._ASYNC_MASK_VOXELS):
+            return None
+        return prepare_edit_mask, (mask, self.volume.modality_pixels.shape, self._pixels.shape,
+                                   self._source_validity_pixels)
+
     def apply_mask(self, mask):
         if mask is self._mask_source:
             return
-        source_mask = mask
-        if mask is not None:
-            if mask.shape != self.volume.modality_pixels.shape:
-                raise ValueError(_msg('text.0018'))
-            if mask.shape != self._pixels.shape:
-                mask = resize_grid(np.asarray(mask, dtype=bool), self._pixels.shape)
         pixels = getattr(self, "_source_validity_pixels", None)
         if mask is not None:
-            # Normalize 0/1 and 0/255 masks before intersecting them with padding.
-            # Request C order so VTK can borrow the result even for a flipped crop.
-            pixels = np.multiply(np.asarray(mask, dtype=bool),
-                                 pixels if pixels is not None else np.uint8(255),
-                                 dtype=np.uint8, order="C")
+            pixels = prepare_edit_mask(mask, self.volume.modality_pixels.shape, self._pixels.shape, pixels)
+        self.install_edit_mask(mask, pixels)
+
+    def install_edit_mask(self, source_mask, pixels):
         if pixels is None:
             self.mapper.SetMaskInput(None)
             self._mask_image = self._mask_pixels = None

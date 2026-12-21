@@ -3006,6 +3006,8 @@
         "manual.tutorial.language-pack.caption": "Após adicionar um pacote de idioma, recarregue os pacotes e selecione o novo idioma.",
         "workspace.invalidActiveTab": "O índice da aba ativa no espaço de trabalho é inválido.",
         "workspace.relocateIncomplete": "Este espaço de trabalho antigo não identifica a série original com imagens ausentes. Localize os arquivos de origem para continuar. Não é possível ignorar esta série.",
+        "workspace.invalidBedRemoval": "A configuração de remoção da mesa é inválida ou falta a máscara correspondente no espaço de trabalho.",
+        "workspace.reopenMissingSource": "As imagens originais desta aba não foram localizadas. As edições foram mantidas. Reabra o espaço de trabalho e localize os arquivos originais.",
         "qa.regenerate": "Regenerar grupo atual",
         "hint.annotate": "Adicione uma seta ou um texto à imagem.",
         "hint.export": "Escolha o formato e o escopo da exportação de imagens ou resultados.",

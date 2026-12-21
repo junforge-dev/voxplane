@@ -614,6 +614,7 @@ def test_host_never_publishes_or_exports_the_oversized_first_frame():
     from voxplane.ui.volume_viewport_host import VolumeViewportHost
     host = Mock(_disposed=False, _active=True, _dirty=True, _rendering=False,
                 _prepared_key="full", _presented_key=None)
+    host._prepare_mask.return_value = False
     host.controller.loadState = "ready"
     host.controller._layout_owner = None
     host.backend.preparation_key.return_value = "full"
@@ -906,3 +907,152 @@ def test_padded_preview_validates_skipped_planes_and_whole_geometry(volume, bad)
     result = _prepare_texture(study, "ct", 2)
     assert result.mask_pixels.shape == (2, 2, 2) and np.all(result.mask_pixels == 255)
     assert np.all(result.pixels == 10)
+
+
+@pytest.mark.parametrize("ct_depth, pet_depth", [(2, 3), (4, 8), (7, 5), (12, 6)])
+@pytest.mark.parametrize("padded", [False, True])
+def test_fusion_depth_preview_needs_only_output_and_neighboring_planes(
+        volume, monkeypatch, ct_depth, pet_depth, padded):
+    from isotome_core import volume_render_data as core
+    from voxplane.ui.pet_volume_render_backend import _prepare_fusion_textures
+    from voxplane.ui.volume_texture import fit_texture
+
+    def make_layer(length, ct):
+        source = np.arange(length * 4, dtype=np.float32).reshape(length, 2, 2)
+        if ct:
+            source -= 1024
+            source[1, 0, 0] = -50000000.
+            source[-2, 0, 1] = 5000.
+            source[0, 1, 0] = -4096.
+        if padded:
+            source[0, 1, 1] = np.nan
+            source[-3, 1, 1] = np.inf
+            source[3, 0, 1] = -np.inf
+            source[-1, 0, 1] = np.nan
+        source.flags.writeable = False
+        return replace(volume, modality_pixels=source,
+                       geometry=replace(volume.geometry, slice_count=length, rows=2, columns=2))
+
+    ct, pet = make_layer(13, True), make_layer(11, False)
+    targets = ct, pet
+    inputs = [v.modality_pixels.copy() for v in targets]
+    expected = [fit_texture(layer, depth, fusion_source=v.modality_pixels,
+                            window_source=v.modality_pixels if v is ct else None)
+                for layer, v, depth in zip(core.prepare_fusion_data(ct, pet), targets,
+                                           (ct_depth, pet_depth), strict=True)]
+    monkeypatch.setattr(core, "_finite_mask",
+                        lambda *_: pytest.fail("allocated a complete mask before reducing a fusion layer"))
+    actual = _prepare_fusion_textures(ct, pet, ct_depth, pet_depth)
+    for old, new, v, original in zip(expected, actual, targets, inputs, strict=True):
+        assert new.pixels.flags.c_contiguous and new.pixels.dtype == np.float32
+        assert old.pixels.shape == new.pixels.shape and old.pixels.tobytes() == new.pixels.tobytes()
+        assert old.finite_range == new.finite_range and old.valid_range == new.valid_range
+        assert new.validity is None and new.mask_pixels is None
+        assert new.span_for(v.modality_pixels) == old.span_for(v.modality_pixels)
+        np.testing.assert_array_equal(v.modality_pixels, original)
+    assert actual[0].pixels[0, 1, 0] == -4096.
+    assert actual[0].span_for(ct.modality_pixels) == 50005000.
+    if padded:
+        assert actual[0].pixels[0, 1, 1] < -50000000.
+        assert actual[1].pixels[-1, 0, 1] == 0.
+
+
+@pytest.mark.parametrize("ct_limit, pet_limit", [(None, 5), (6, 30), (4, 3)])
+def test_fusion_layers_accept_independent_shapes_and_refuse_empty_grids(volume, ct_limit, pet_limit):
+    from voxplane.ui.pet_volume_render_backend import _prepare_fusion_textures
+
+    ct = replace(volume, modality_pixels=np.full((9, 4, 5), 50., np.float32),
+                 geometry=replace(volume.geometry, slice_count=9))
+    pet = replace(volume, modality_pixels=np.zeros((13, 4, 5), np.float32),
+                  geometry=replace(volume.geometry, slice_count=13))
+    c, p = _prepare_fusion_textures(ct, pet, ct_limit, pet_limit)
+    assert c.pixels.shape == texture_shape((9, 4, 5), ct_limit)
+    assert p.pixels.shape == texture_shape((13, 4, 5), pet_limit)
+    assert np.allclose(c.pixels, 50) and np.all(p.pixels == 0)
+    if ct_limit is None:
+        assert c.pixels is ct.modality_pixels
+    with pytest.raises(ValueError):
+        _prepare_fusion_textures(ct, replace(pet, modality_pixels=np.full_like(pet.modality_pixels, np.nan)),
+                                 ct_limit, pet_limit)
+    with pytest.raises(ValueError):
+        _prepare_fusion_textures(replace(ct, geometry=replace(ct.geometry, slice_spacing=0)),
+                                 pet, ct_limit, pet_limit)
+
+
+@pytest.mark.parametrize("shape", [(13, 7, 11), (7, 7, 11), (6, 4, 5), (13, 4, 8)])
+@pytest.mark.parametrize("bed", [False, True])
+@pytest.mark.parametrize("encoded", [False, True])
+def test_prepared_edit_masks_preserve_all_contributors(shape, bed, encoded):
+    from voxplane.ui.volume_texture import prepare_edit_mask
+
+    rng = np.random.default_rng(34)
+    original = (13, 7, 11)
+    crop = rng.random(original) > .11
+    if encoded:
+        crop = np.where(crop, np.uint8(255), np.uint8(0))
+    crop = crop[:, :, ::-1]
+    crop.flags.writeable = False
+    body = np.broadcast_to(rng.random((13, 1, 11)) > .08, original)
+    layers = (body, crop) if bed else crop
+    padding = np.where(rng.random(shape) > .05, np.uint8(255), np.uint8(0))
+    before = crop.copy(), body.copy(), padding.copy()
+    for valid in (None, padding):
+        mask = prepare_edit_mask(layers, original, shape, valid)
+        reference = resize_grid(np.logical_and(crop, body if bed else True), shape)
+        assert mask.flags.c_contiguous and mask.dtype == np.uint8
+        np.testing.assert_array_equal(mask, np.where(reference, valid if valid is not None else 255, 0))
+    for data, expected in zip((crop, body, padding), before, strict=True):
+        np.testing.assert_array_equal(data, expected)
+    with pytest.raises(ValueError):
+        prepare_edit_mask((crop, body[1:]), original, shape, padding)
+
+
+@pytest.mark.parametrize("shape", [(15, 9, 18), (7, 9, 18), (8, 5, 13)])
+def test_edit_mask_truth_does_not_depend_on_bool_bit_patterns(shape):
+    from voxplane.ui.volume_texture import prepare_edit_mask
+
+    grid = (15, 9, 18)
+    raw = np.resize(np.array([0, 2, 4, 3, 1, 255, 16], dtype=np.uint8), grid)
+    flipped = raw[:, ::-1, ::-1]
+    pad = np.resize(np.array([0, 35, 128, 255], dtype=np.uint8), shape)
+    for x in (raw, flipped, pad):
+        x.flags.writeable = False
+    for layers in (raw.view(bool), (raw.view(bool), flipped.view(bool)), (raw, flipped.view(bool))):
+        expected = raw != 0
+        if isinstance(layers, tuple):
+            expected &= flipped != 0
+        expected = resize_grid(expected, shape)
+        result = prepare_edit_mask(layers, grid, shape, pad)
+        assert result.dtype == np.uint8 and result.flags.c_contiguous
+        np.testing.assert_array_equal(result, np.where(expected, pad, 0))
+
+
+def test_depth_mask_intersection_does_not_materialize_the_full_source(volume, monkeypatch):
+    from voxplane.ui import volume_texture
+    from test_volume_view import make_tab
+
+    tab = make_tab()
+    view = tab.activeViewport
+    shape = (117, 14, 12)
+    bed = np.ones(shape, dtype=bool)
+    bed[:, 2:6] = False
+    crop = np.broadcast_to(np.arange(12) % 3 != 1, shape)
+    view._bed_enabled, view._bed_mask, view.crop_mask = True, bed, crop
+    view._update_mask()
+    assert view.render_mask[0] is bed and view.render_mask[1] is crop
+    old = volume_texture.empty_voxel_grid
+    allocated = []
+
+    def allocate(dim, *args, **kwargs):
+        allocated.append(dim)
+        return old(dim, *args, **kwargs)
+
+    monkeypatch.setattr(volume_texture, "empty_voxel_grid", allocate)
+    ready = volume_texture.prepare_edit_mask(view.render_mask, shape, (53, *shape[1:]), None)
+    assert allocated == [ready.shape]
+    np.testing.assert_array_equal(ready[16], (bed[0] & crop[0]) * 255)
+    np.testing.assert_array_equal(view.visible_mask, bed & crop)
+    view.resetCrop()
+    assert view.render_mask is bed
+    view.dispose()
+    assert view.render_mask is None

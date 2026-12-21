@@ -6,6 +6,7 @@ report number, live tab ID or the order of iteration is not an object identity.
 from collections import Counter
 from dataclasses import replace
 from hashlib import sha256
+from sys import float_info
 import math
 
 import numpy as np
@@ -127,6 +128,59 @@ def _ai_reviews(groups, records):
                         mask_id = next((r["id"] for r in records if r.get("nodule_candidate") == source
                                         and r["series"] == run["series"] and r.get("phase") == run.get("phase")), "")
                     yield task, run, index, lesion, mask_id
+
+
+def report_frame_details(frame, source=None):
+    """Read a saved pose and resolve the phase without trusting either record."""
+    if not isinstance(frame, tuple) or len(frame) not in (6, 7):
+        return None
+    uid, sop, index, rows, columns, pose = frame[:6]
+    context = frame[6] if len(frame) == 7 else ()
+    if (not isinstance(uid, str) or (sop is not None and not isinstance(sop, str))
+            or type(index) is not int or index < 0
+            or any(type(n) is not int or n < 1 for n in (rows, columns))
+            or not isinstance(pose, tuple) or len(pose) < 2 or not isinstance(context, tuple)):
+        return None
+    if len(pose) >= 11 and not all(type(v) in (int, float) and abs(v) <= float_info.max for v in pose[2:11]):
+        return None
+    phase = context[-1] if len(context) >= 2 and context[-2] == "phase" else None
+    if phase is not None and type(phase) is not int:
+        return None
+    if source:
+        params = source.get("parameters", {})
+        if not isinstance(params, dict):
+            return None
+        requested = params.get("phase_identifier")
+        if requested is not None:
+            if type(requested) is not int or (phase is not None and phase != requested):
+                return None
+            phase = requested
+    return phase, pose
+
+
+def matches_report_sampling(row, frame, source):
+    """Bind the saved frame and rendering request to the result's own source.
+
+    A different, internally consistent frame/request pair can still pass pixel
+    verification. Older table-only results may have no saved request.
+    """
+    uid, phase = row["_series_uid"], row["_phase_identifier"]
+    kind = source.get("kind")
+    if frame is None:
+        return not kind
+    details = report_frame_details(frame, source)
+    if (details is None or frame[0] != uid or (row["_sop_uid"] and frame[1] != row["_sop_uid"])
+            or frame[2] != row["slice"] - 1 or (details[0] is not None and details[0] != phase)):
+        return False
+    if not kind:
+        return True
+    params = source.get("parameters", {})
+    if params.get("series_uid") != uid:
+        return False
+    index = row["_stack_index"]
+    if index is not None:
+        return kind == "stack" and params.get("slice_index") == index
+    return kind == "mpr" and params.get("phase_identifier") == phase
 
 
 def _historical_hu_is_stale(row, series):
@@ -304,22 +358,24 @@ class _Inventory:
             return
         frame = state.get("frames", {}).get(mid)
         source = state.get("sources", {}).get(mid, {})
-        params = source.get("parameters", {})
+        identifier, pose = report_frame_details(frame, source) or (None, ())
         info = state.get("presentation", {}).get(mid, {})
         name = info.get("name", "")
         version = info.get("version", "")
         plane = key.split("|")[1]
         row = self.add(item.series_uid, kind, (mid,), (key, item, frame, source, name, version),
-                       identifier=params.get("phase_identifier"), slice=item.slice_index + 1,
+                       identifier=identifier, slice=item.slice_index + 1,
+                       _stack_index=item.slice_index if plane == "stack" else None,
                        _sop_uid=item.sop_instance_uid, _view_key=key, _measurement_id=mid,
                        _frame=frame, _source=source, _item=item, view=plane,
                        status="draft" if state.get("editing") == mid else "ready",
                        name=name, algorithm="VoxPlane", version=version)
-        if frame and len(frame) > 5 and len(frame[5]) >= 11:
-            row["origin"] = " / ".join(f"{v:.7g}" for v in frame[5][2:5])
-            row["orientation"] = " / ".join(f"{v:.7g}" for v in frame[5][5:11])
+        if len(pose) >= 11:
+            row["origin"] = " / ".join(f"{v:.7g}" for v in pose[2:5])
+            row["orientation"] = " / ".join(f"{v:.7g}" for v in pose[5:11])
         series = self.catalog.get_series(item.series_uid)
-        if mid in state.get("stale", ()) and row["status"] == "ready":
+        if row["status"] == "ready" and (mid in state.get("stale", ())
+                                         or not matches_report_sampling(row, frame, source)):
             row["status"] = "stale"
         if plane == "stack" and series and row["status"] == "ready":
             if not 0 <= item.slice_index < len(series.instances):

@@ -19,7 +19,9 @@ from voxplane.core.mtf_quality import actual_method_text
 from voxplane.core.ramp_fwhm import ramp_slice_thickness
 from voxplane.ui.controller.settings_controller import resolve_settings
 from voxplane.core.workspace_state import atomic_write, fingerprint
-from voxplane.ui.workspace_results import evaluate_region, region_metrics, result_id, study_owner
+from voxplane.ui.workspace_results import (
+    evaluate_region, matches_report_sampling, region_metrics, report_frame_details, result_id, study_owner,
+)
 from voxplane.model.measure import LengthMeasurement, AngleMeasurement, RoiMeasurement
 from voxplane.ui.file_location import reveal_path
 from voxplane.i18n.widgets import QFileDialog
@@ -37,7 +39,7 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
     picture_groups = {}
     patients, series_names = {}, {}
 
-    def base(uid, view, kind, slice_index=None, frame=None, sop=None, *, stack=False):
+    def base(uid, view, kind, slice_index=None, frame=None, sop=None, *, stack=False, source=None):
         series = catalog.get_series(uid)
         if series is None:
             raise ValueError(_msg('text.0380'))
@@ -47,20 +49,19 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
         label = series_names.setdefault(uid, _msg('text.0382', value1=len(series_names) + 1))
         phase = next((i+1 for i, p in enumerate(series.phases)
                       if any(instance.sop_instance_uid == sop for instance in p.instances)), None)
-        context = frame[6] if frame and len(frame) > 6 else ()
-        identifier = context[-1] if len(context) >= 2 and context[-2] == "phase" else None
+        identifier, pose = report_frame_details(frame, source) or (None, ())
         if identifier in series.phase_identifiers:
             phase = series.phase_identifiers.index(identifier) + 1
-        row = dict(_series_uid=uid, _stack_index=slice_index if stack else None, _phase_identifier=identifier,
+        row = dict(_series_uid=uid, _sop_uid=sop, _stack_index=slice_index if stack else None, _phase_identifier=identifier,
                    _study_owner=owner, _patient_key=patient_key, _source=(uid, sop, repr(frame)),
                    patient=patient if anonymous else series.patient_name,
                    patient_id="" if anonymous else series.patient_id,
                    series=label if anonymous else series.series_description,
                    modality=series.modality, view=view, id=f"M{len(rows)+1:03}",
                    kind=KINDS.get(kind, kind), slice=slice_index+1 if slice_index is not None else None, phase=phase)
-        if frame and len(frame) > 5 and len(frame[5]) >= 11:
-            row["origin"] = " / ".join(f"{v:.7g}" for v in frame[5][2:5])
-            row["orientation"] = " / ".join(f"{v:.7g}" for v in frame[5][5:11])
+        if len(pose) >= 11:
+            row["origin"] = " / ".join(f"{v:.7g}" for v in pose[2:5])
+            row["orientation"] = " / ".join(f"{v:.7g}" for v in pose[5:11])
         return row
 
     def add_reference(view, row, item, frame, source, *, analysis=False, annotation=False):
@@ -120,27 +121,24 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                             # Keep the historic item in the workspace, without
                             # issuing a new length from an unverified image scale.
                             continue
-                row = base(item.series_uid, role, kind, item.slice_index,
-                           measure.frame_for(mid), item.sop_instance_uid, stack=stack)
+                frame, source = measure.frame_for(mid), measure.source(mid)
+                row = base(item.series_uid, role, kind, item.slice_index, frame, item.sop_instance_uid,
+                           stack=stack, source=source)
                 row["result_id"] = result_id(kind, mid)
-                row["revision"] = fingerprint((item, measure.source(mid), measure.presentation(mid))).hex()
+                row["revision"] = fingerprint((item, source, measure.presentation(mid))).hex()
                 if isinstance(item, LengthMeasurement) and kind in ("length", "curve"):
                     row["length_mm"] = item.length_mm
                 elif isinstance(item, AngleMeasurement): row["angle_deg"] = item.angle
                 elif isinstance(item, RoiMeasurement):
                     for key in ("width_mm", "height_mm", "area_mm2", "perimeter_mm", "pixel_count", "mean", "std", "minimum", "maximum", "unit"):
                         row[key] = getattr(item.metrics, key)
-                phase_identifier = measure.source(mid).get("parameters", {}).get("phase_identifier")
-                identifiers = catalog.get_series(item.series_uid).phase_identifiers
-                if phase_identifier is not None:
-                    row["_phase_identifier"] = phase_identifier
-                if phase_identifier in identifiers:
-                    row["phase"] = identifiers.index(phase_identifier) + 1
                 # User-entered names may contain identity, like text annotations.
                 row["name"] = "" if anonymous else measure.measurement_name(item)
                 rows.append(row)
-                if include_images or (verify_analyses and (stack or measure.source(mid).get("checkPlane"))):
-                    add_reference(view, row, item, measure.frame_for(mid), measure.source(mid))
+                if not matches_report_sampling(row, frame, source):
+                    row["_invalid_sampling"] = True
+                elif include_images or (verify_analyses and (stack or source.get("checkPlane"))):
+                    add_reference(view, row, item, frame, source)
             for kind, controller in (("MTF", getattr(view, "mtfController", None)),
                                      ("FWHM", getattr(view, "fwhmController", None))):
                 if controller is None or view.viewport_config.series_meta.presentation_only:
@@ -178,7 +176,9 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                 row["revision"] = fingerprint((item, pixels, plane) if plane else (item, pixels)).hex()
                 row["text"] = "" if anonymous else item.text
                 rows.append(row)
-                if verify_analyses and view.viewport_config.viewport_type.value == "stack":
+                if not matches_report_sampling(row, item.frame_key, plane):
+                    row["_invalid_sampling"] = True
+                elif verify_analyses and view.viewport_config.viewport_type.value == "stack":
                     add_reference(view, row, item, item.frame_key, {"annotationPixels": pixels}, annotation=True)
                 elif verify_analyses and plane.get("checkPlane"):
                     add_reference(view, row, item, item.frame_key, plane, annotation=True)
@@ -546,6 +546,11 @@ class MeasurementReportController(QObject):
         self.changed.emit()
         def write():
             from voxplane.core.report_sources import ReportSources
+            # Only selected results can block a report. A table-only MPR
+            # has no reference rendering step to verify its sampling request.
+            for row in rows:
+                if row.get("_invalid_sampling"):
+                    raise ValueError(_msg("report.analysisUnavailable", id=row["id"]))
             original = ReportSources.capture(rows, catalog, self._cancel, check_output)
             evaluate_report_regions(region_jobs, catalog, self._cancel)
             if anonymous and sources:

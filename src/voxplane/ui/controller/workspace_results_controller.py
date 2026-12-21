@@ -215,8 +215,6 @@ class WorkspaceResultsController(QObject):
             pictures, sources = [], set()
             for index, row in enumerate(rows, 1):
                 row.update(id=f"M{index:03}", kind=KINDS[row["type"]], name="", research=True)
-                if row.get("view") == "stack" and row["slice"] is not None:
-                    row["_stack_index"] = row["slice"] - 1
                 if include_images:
                     from voxplane.core.report_sources import report_instances
                     sources.update(i.path for i in report_instances(self.catalog, row))

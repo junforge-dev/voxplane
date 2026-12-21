@@ -92,6 +92,227 @@ def test_research_and_pdf(results, tmp_path):
     assert not c.export_to(tmp_path / 'stale.csv')
 
 
+def _mixed_stack_measurement(comparison, *, same_series=False):
+    from test_compare_2d import open_pair
+
+    app, records = comparison
+    _, (left, right) = open_pair(app, records)
+    first = draw_length(left)
+    if same_series:
+        right = left
+        right.setSliceIndex(2)
+        wait_until(lambda: right._frame_meta.slice_index == 2 and not right.render_pending)
+    measure = right.measurementController
+    previous = set(measure._measurements)
+    draw_length(right)
+    other, = set(measure._measurements) - previous
+    # Both sampled frames are genuine. Only their association with the first
+    # result is wrong, so re-rendering the second frame alone will succeed.
+    left.measurementController._measurement_frames[first] = measure.frame_for(other)
+    left.measurementController._sources[first] = measure.source(other)
+    return first, other
+
+
+@pytest.mark.parametrize("same_series", [False, True])
+def test_retained_result_rejects_another_measurements_sampling_plane(comparison, tmp_path, same_series):
+    app, _ = comparison
+    first, other = _mixed_stack_measurement(comparison, same_series=same_series)
+    ws, doc = app.workspaceController, app.workspaceDocumentController
+    assert ws.closeTab(ws.activeTabId)
+    path = tmp_path / "mixed.voxworkspace"
+    assert doc.save_to(path)
+    wait_until(lambda: not doc.busy)
+    assert not doc.isError, doc.message
+    assert doc.restore_from(path)
+    wait_until(lambda: not doc.busy)
+    assert not doc.isError and doc.closedTabCount == 1, doc.message
+    inventory = app.workspaceResults
+    inventory.refresh("workspace")
+    rows = {r["_measurement_id"]: r for r in inventory._rows}
+    assert rows[other]["status"] == "ready"
+    assert rows[first]["status"] == "stale"
+    inventory.select([rows[first]["result_id"]])
+    assert not inventory.selectedIds and not inventory.preview(True)
+    inventory.select([rows[other]["result_id"]])
+    assert inventory.preview(True)
+    wait_until(lambda: not inventory.report.busy)
+    assert inventory.report.previewController.ready, inventory.report.message
+
+
+@pytest.mark.parametrize("same_series, format", [(False, "pdf"), (True, "csv")])
+def test_live_report_rejects_another_measurements_sampling_plane(comparison, tmp_path, same_series, format):
+    app, _ = comparison
+    _mixed_stack_measurement(comparison, same_series=same_series)
+    report = app.exportController.measurementReport
+    path = tmp_path / ("results." + format)
+    path.write_bytes(b"previous")
+    assert report.export_to(path, format=format, include_images=format == "pdf")
+    wait_until(lambda: not report.busy)
+    assert report.isError and "M001" in report.message
+    assert not any(str(record.series_instance_uid) in report.message for record in comparison[1])
+    assert str(tmp_path) not in report.message
+    assert path.read_bytes() == b"previous"
+
+
+@pytest.mark.parametrize("problem", ["wrong_series", "truncated", "bad_pose", "bad_context", "missing_frame",
+                                     "bad_parameters", "bad_phase"])
+def test_table_only_mpr_rejects_inconsistent_sampling_but_keeps_valid_rows(results, tmp_path, problem):
+    app, _ = results
+    ws = app.workspaceController
+    measure = ws.activeViewport.measurementController
+    mid = draw_length(ws.activeViewport)
+    draw_length(ws.activeViewport)
+    source, frame = measure.source(mid), measure.frame_for(mid)
+    assert source["kind"] == "mpr" and not source.get("checkPlane")
+    if problem == "wrong_series":
+        measure._sources[mid] = dict(source, parameters=dict(source["parameters"], series_uid="1.2.999.777"))
+    elif problem == "bad_parameters":
+        measure._sources[mid] = dict(source, parameters=None)
+    elif problem == "bad_phase":
+        measure._sources[mid] = dict(source, parameters=dict(source["parameters"], phase_identifier=[]))
+    else:
+        measure._measurement_frames[mid] = {
+            "truncated": frame[:3], "bad_pose": (*frame[:5], None),
+            "bad_context": (*frame[:6], 5), "missing_frame": None,
+        }[problem]
+    inventory = {r["_measurement_id"]: r for r in collect_results(ws, app._series_catalog, "tab")
+                 if r["type"] == "length"}
+    assert inventory[mid]["status"] == "stale"
+    report = app.exportController.measurementReport
+    destination = tmp_path / "mpr.csv"
+    destination.write_bytes(b"original")
+    report.export_to(destination)
+    wait_until(lambda: not report.busy)
+    assert report.isError and "M001" in report.message
+    assert "1.2.999.777" not in report.message and destination.read_bytes() == b"original"
+    assert report.availableResults(False)
+    assert report.export_to(destination, selected_ids=["M002"]), report.message
+    wait_until(lambda: not report.busy)
+    assert not report.isError and b"M002" in destination.read_bytes()
+
+
+def test_retained_legacy_measurement_without_a_request_is_table_only(results):
+    app, _ = results
+    ws, inventory = app.workspaceController, app.workspaceResults
+    assert ws.closeTab(ws.activeTabId)
+    ws.activeViewport.measurementController._sources.clear()
+    assert ws.closeTab(ws.activeTabId)
+    inventory.refresh("workspace")
+    row, = (r for r in inventory._rows if r["type"] == "length")
+    assert row["status"] == "ready" and row["_closed_key"] and not row["_source"]
+    inventory.select([row["result_id"]])
+    assert inventory.preview(False)
+    wait_until(lambda: not inventory.report.busy)
+    assert inventory.report.previewController.ready, inventory.report.message
+    assert not inventory.preview(True)
+    assert inventory.error and not inventory.report.previewController.ready
+
+
+@pytest.mark.parametrize("mode", ["multiframe", "phase"])
+def test_research_sampling_binds_each_enhanced_frame_or_temporal_plane(qt_app, tmp_path, mode):
+    from test_enhanced_ct import save_and_scan
+    from test_four_d import _cross_series_four_d
+    from voxplane.model import DicomFolderScanSnapshot
+    from voxplane.ui.app_controller import AppController
+    from voxplane.ui.dicom_image_provider import DicomImageProvider
+
+    app = AppController(DicomImageProvider(), settings_path=False)
+    try:
+        ws, inventory = app.workspaceController, app.workspaceResults
+        if mode == "multiframe":
+            _, snapshot = save_and_scan(tmp_path)
+        else:
+            snapshot = DicomFolderScanSnapshot(tmp_path, 6, 6, 0, _cross_series_four_d(tmp_path))
+        app.panelController.update_series_session(snapshot)
+        ws.createTab(snapshot.series[0].series_instance_uid, "CT", "2d" if mode == "multiframe" else "4d")
+        wait_until(lambda: ws.activeLoadState.status == "ready")
+        view = ws.activeViewport
+        measure = view.measurementController
+        first = draw_length(view)
+        if mode == "multiframe":
+            view.setSliceIndex(2)
+            wait_until(lambda: view._frame_meta.slice_index == 2 and not view.render_pending)
+        else:
+            ws.activeTab.setPhaseIndex(1)
+            wait_until(lambda: ws.activeTab.currentPhaseIndex == 1 and not ws.activeTab._active_mpr_requests)
+        draw_length(view)
+        other, = set(measure._measurements) - {first}
+        inventory.refresh("tab")
+        inventory.select([row["key"] for row in inventory.rows])
+        selected = inventory.selected_results()
+        assert len(selected) == 2
+        if mode == "multiframe":
+            assert len({r["_sop_uid"] for r in selected}) == 1
+            assert len({r["_frame_index"] for r in selected}) == 2
+        else:
+            assert {r["phase"] for r in selected} == {1, 2}
+        assert inventory.preview(True)
+        wait_until(lambda: not inventory.report.busy)
+        assert len(inventory.report.previewController.pages) == 3, inventory.report.message
+        if mode == "phase":
+            # Older records may identify the phase only in the frame key.
+            original = measure._sources.pop(first)
+            legacy = collect_results(ws, app._series_catalog, "tab")
+            assert [(r["phase"], r["status"]) for r in legacy] == [(1, "ready"), (2, "ready")]
+            measure._sources[first] = original
+        # Keep each original frame key. Replacing just its request must not
+        # redirect a result, even on legacy records without a frameIndex.
+        swapped = measure.source(other)
+        swapped.pop("frameIndex", None)
+        measure._sources[first] = swapped
+        assert ws.closeTab(ws.activeTabId)
+        inventory.refresh("workspace")
+        statuses = {r["_measurement_id"]: r["status"] for r in inventory._rows}
+        assert statuses == {first: "stale", other: "ready"}
+    finally:
+        app.shutdown()
+
+
+def test_retained_research_pdf_filters_untrusted_versions_without_images(results, tmp_path):
+    from PySide6.QtPdf import QPdfDocument
+    from voxplane.core.workspace_document import read_document
+    from voxplane.core.workspace_state import dumps
+
+    app, _ = results
+    app.languageController.selectLanguage("en-US")
+    ws, doc = app.workspaceController, app.workspaceDocumentController
+    assert ws.closeTab(ws.activeTabId)
+    assert ws.closeTab(ws.activeTabId)
+    saved = tmp_path / "retained.voxworkspace"
+    assert doc.save_to(saved)
+    wait_until(lambda: not doc.busy)
+    assert not doc.isError, doc.message
+    document = read_document(saved)
+    for tab in document["tabs"]:
+        for view in tab["edits"]["views"].values():
+            for presentation in view.get("presentation", {}).values():
+                presentation["version"] = "PRIVATEVERSION"
+        for summary in tab.get("regionResults", {}).values():
+            summary["version"] = "3.2.1"
+    saved.write_bytes(dumps(document))
+    assert doc.restore_from(saved)
+    wait_until(lambda: not doc.busy)
+    assert not doc.isError and doc.closedTabCount == 2, doc.message
+    inventory = app.workspaceResults
+    inventory.refresh("workspace")
+    inventory.select([r["key"] for r in inventory.rows])
+    assert {r["version"] for r in inventory.selected_results()} == {"PRIVATEVERSION", "3.2.1"}
+    assert inventory.preview(False)
+    wait_until(lambda: not inventory.report.busy)
+    preview = inventory.report.previewController
+    path = tmp_path / "research.pdf"
+    assert preview.save_to(path), inventory.report.message
+    pdf = QPdfDocument()
+    try:
+        assert pdf.load(str(path)) == QPdfDocument.Error.None_
+        text = "".join(pdf.getAllText(i).text() for i in range(pdf.pageCount()))
+        assert all(key in text for key in inventory.selectedIds)
+        assert "3.2.1" in text
+        assert "PRIVATEVERSION" not in text
+    finally:
+        pdf.close()
+
+
 def test_locate_retained(results):
     app, _ = results
     ws = app.workspaceController

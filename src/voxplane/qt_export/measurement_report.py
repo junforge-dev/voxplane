@@ -107,9 +107,11 @@ def _anonymous_pdf_labels(rows, images):
     patient = aliases("patient", "text.0381")
     series = aliases("series", "text.0382")
     for row in rows:
-        if (row.get("research") and re.fullmatch(r"P[0-9]{3,}", row["patient"])
-                and re.fullmatch(r"S[0-9]{3,}", row["series"])):
-            continue
+        if row.get("research"):
+            from voxplane.qt_export.workspace_results import research_provenance
+            row["algorithm"], row["version"] = research_provenance(row)
+            if re.fullmatch(r"P[0-9]{3,}", row["patient"]) and re.fullmatch(r"S[0-9]{3,}", row["series"]):
+                continue
         row["patient"] = patient(row["patient"])
         row["series"] = series(row["series"])
     for i, (caption, image) in enumerate(images):

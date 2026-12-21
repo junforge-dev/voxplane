@@ -2209,7 +2209,7 @@
         "results.invalidSource": "As referências DICOM de origem estão ausentes ou têm UIDs inválidos.",
         "import.changedVersion": "O arquivo original mudou ou não pôde ser comparado com o novo. A importação foi interrompida. Abra o novo arquivo em outro espaço de trabalho.",
         "pet.sourceUnit": "Origem ({unit})",
-        "import.conflictingSeries": "A importação foi interrompida por dados conflitantes de paciente ou estudo na mesma série. Verifique as origens e importe-as separadamente.",
+        "import.conflictingSeries": "A importação foi interrompida porque arquivos da mesma série divergem quanto ao paciente, estudo ou modalidade. Confira as origens e importe-as separadamente.",
         "results.changedSource": "As imagens mudaram ou a fase selecionada está indisponível. Confira a origem. Para reimportar, use um novo espaço de trabalho.",
         "results.invalidReferenceUID": "Uma imagem DICOM de origem não tem um UID de sistema de referência válido (FrameOfReferenceUID). Use a série original com esse identificador. Máscaras de segmentação também podem ser exportadas em NRRD.",
         "results.mixedReferenceUID": "As imagens DICOM de origem têm UIDs de sistema de referência diferentes (FrameOfReferenceUID). Selecione uma série original com um único sistema de referência. Máscaras de segmentação também podem ser exportadas em NRRD.",

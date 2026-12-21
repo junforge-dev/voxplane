@@ -485,6 +485,20 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
                                                 cancelled=cancelled, can_publish=lambda: False):
         pass
     available = {s.series_instance_uid: s for s in latest.series} if latest else {}
+    # In older mixed scans, an enhanced peer changed a classic CT stack's
+    # display ID. Keep that ID only for a matching manifest. File signatures,
+    # digests and phase membership are still checked below.
+    classic_aliases = {}
+    wanted = {record["uid"] for record in document["series"]}
+    if wanted - available.keys():
+        from voxplane.core.ct import legacy_classic_ct_uid
+        for uid, series in list(available.items()):
+            if uid in wanted:
+                continue
+            old = legacy_classic_ct_uid(series)
+            if old in wanted and old not in available:
+                classic_aliases[uid] = old
+                available[old] = available.pop(uid)
     missing, selected, all_instances, legacy_groups, saved_phases = [], [], {}, {}, {}
     saved_presentations = {}
     # Older workspaces could link CT series by timestamps alone. Look up
@@ -540,8 +554,12 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
     for instance in all_instances.values():
         groups.setdefault((instance.study_instance_uid, instance.series_instance_uid), []).append(instance)
     previous = (saved_phases[uid] for uid in saved_ct if uid in saved_phases)
-    series = [s for s in _build_series_from_map(groups, saved_ct_phases=previous)
-              if s.series_instance_uid in selected]
+    series = []
+    for rebuilt in _build_series_from_map(groups, saved_ct_phases=previous):
+        if rebuilt.series_instance_uid in classic_aliases:
+            rebuilt = replace(rebuilt, series_instance_uid=classic_aliases[rebuilt.series_instance_uid])
+        if rebuilt.series_instance_uid in selected:
+            series.append(rebuilt)
     for uid, instances in legacy_groups.items():
         if uid in selected:
             series.append(_build_series_record(instances))

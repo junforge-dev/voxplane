@@ -54,11 +54,16 @@ def test_stale_slice_never_rendered_with_old_geometry(tmp_path, kind, cached, pa
     assert error_code(bad[0].error) == 'results.changedSource'
 
 
-def test_conflicting_import_explains_why_it_was_stopped(tmp_path):
+@pytest.mark.parametrize("field", ["patient", "modality"])
+def test_conflicting_import_explains_why_it_was_stopped(tmp_path, field):
     series = scanned_ct(tmp_path)
     path = series.instances[1].path
     ds = pydicom.dcmread(path)
-    ds.PatientID = 'OTHER'
+    if field == "patient":
+        ds.PatientID = 'OTHER'
+    else:
+        ds.SOPClassUID = ds.file_meta.MediaStorageSOPClassUID = pydicom.uid.MRImageStorage
+        ds.Modality = 'MR'
     ds.save_as(path, enforce_file_format=True)
     worker = DicomScanWorker([tmp_path])
     failures, results = [], []

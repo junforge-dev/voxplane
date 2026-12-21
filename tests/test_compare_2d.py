@@ -75,6 +75,49 @@ def test_relative_slice_mapping(counts, expected):
     assert relative_slice(999, *counts) == (counts[1] - 1 if counts[0] > 1 else 0)
 
 
+@pytest.mark.parametrize("replacement", ["1.2.55", "1.2.56", ""])
+def test_spatial_scroll_rechecks_the_whole_target_stack_after_a_supplement(qt_app, tmp_path, replacement):
+    import pydicom
+    from PySide6.QtCore import QUrl
+    from voxplane.i18n import localize, message
+
+    records = [phantom_series(tmp_path, i, "DEMO", "1.2.3.1", "20260914") for i in (1, 2)]
+    urls = []
+    for record in records:
+        for instance in record.instances:
+            header = pydicom.dcmread(instance.path)
+            later = instance == records[1].instances[1]
+            header.FrameOfReferenceUID = replacement if later else "1.2.55"
+            header.save_as(instance.path, enforce_file_format=True)
+            url = QUrl.fromLocalFile(str(instance.path))
+            if later:
+                supplement = url
+            else:
+                urls.append(url)
+    app = AppController(DicomImageProvider(), settings_path=False)
+    panel = app.panelController
+    try:
+        assert panel.importUrls(urls)
+        wait_until(lambda: not panel.scanning)
+        tab, (left, right) = open_pair(app, records)
+        tab.activateViewport(left.viewportId)
+        tab.setScrollMode("spatial")
+        assert tab.navigationNotice == localize(message("compare.spatialNotice"))
+        assert panel.importUrls([supplement])
+        wait_until(lambda: not panel.scanning and not left.render_pending and not right.render_pending)
+        assert not panel.importError and right.sliceCount == 3 and right.sliceIndex == 0
+        left.setSliceIndex(1)
+        wait_until(lambda: not left.render_pending and not right.render_pending)
+        linked = replacement == "1.2.55"
+        assert right.sliceIndex == right._frame_meta.slice_index == (1 if linked else 0)
+        assert tab.navigationNotice == localize(message("compare.spatialNotice" if linked else "compare.unlinkedSpace"))
+        right.setSliceIndex(2)
+        wait_until(lambda: not left.render_pending and not right.render_pending)
+        assert (right._frame_meta.slice_index, left._frame_meta.slice_index) == (2, 2 if linked else 1)
+    finally:
+        app.shutdown()
+
+
 def test_shared_scroll_links_both_directions_and_can_unlink(comparison):
     app, records = comparison
     tab, (left, right) = open_pair(app, records)

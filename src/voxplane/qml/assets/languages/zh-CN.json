@@ -2314,7 +2314,7 @@
         "results.invalidSource": "原始 DICOM 引用缺失或 UID 无效，无法导出。",
         "import.changedVersion": "工作区中的原文件已改变，或无法核对新旧文件。已停止合并。请在新工作区打开新文件。",
         "pet.sourceUnit": "原始单位 ({unit})",
-        "import.conflictingSeries": "同一序列中存在相互冲突的患者或检查信息，已停止导入。请核对来源后分开导入。",
+        "import.conflictingSeries": "同一序列的患者、检查或影像模态不一致，已停止导入。请核对来源后分开导入。",
         "results.changedSource": "原始影像已改变或对应时相不可用。请核对来源，如需重新导入，请使用新工作区。",
         "results.invalidReferenceUID": "源 DICOM 影像缺少有效的参考坐标系 UID（FrameOfReferenceUID）。请使用包含此标识的原始序列。分割掩膜也可导出为 NRRD。",
         "results.mixedReferenceUID": "源 DICOM 影像的参考坐标系 UID（FrameOfReferenceUID）不一致。请选择同一参考坐标系内的原始序列。分割掩膜也可导出为 NRRD。",

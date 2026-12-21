@@ -23,6 +23,8 @@ from typing import Any, Union, get_args, get_origin, get_type_hints
 
 import numpy as np
 
+from voxplane.core.volume_edit_storage import PackedEditMask, decode_bits, use_packed_edits
+
 MAX_DOCUMENT_BYTES = 64 * 1024**2
 from isotome_core.utils import MAX_MASK_VOXELS, atomic_write
 
@@ -51,13 +53,23 @@ def _types():
             if hasattr(module, name)}
 
 
-def encode(value):
-    return _encode(value, fingerprint_masks=False, mask_budget=[MAX_MASK_VOXELS])
+def encode(value, *, reserved_mask_bytes=0):
+    if not 0 <= reserved_mask_bytes <= MAX_MASK_VOXELS:
+        raise ValueError(_msg('text.0123'))
+    budget = [MAX_MASK_VOXELS - reserved_mask_bytes]
+    packed = []
+    result = _encode(value, fingerprint_masks=False, mask_budget=budget, packed_masks=packed)
+    # Prefer the old byte-for-byte representation whenever every mask in
+    # the document fits in memory fully unpacked.
+    if sum(extra for _, extra in packed) > budget[0]:
+        for record, _ in packed:
+            record["$volumeMask"] = record.pop("$mask")
+    return result
 
 
-def _encode(value, *, fingerprint_masks, mask_budget=None):
+def _encode(value, *, fingerprint_masks, mask_budget=None, packed_masks=None):
     descend = lambda child: _encode(child, fingerprint_masks=fingerprint_masks,
-                                   mask_budget=mask_budget)
+                                   mask_budget=mask_budget, packed_masks=packed_masks)
     from voxplane.i18n.messages import Message, JoinedMessage
     if isinstance(value, Message):
         return {"$message": value.key, "args": descend(value.args), "values": descend(value.values)}
@@ -73,6 +85,15 @@ def _encode(value, *, fingerprint_masks, mask_budget=None):
         return float(value) if math.isfinite(value) else None
     if isinstance(value, np.integer):
         return int(value)
+    if isinstance(value, PackedEditMask):
+        if fingerprint_masks:
+            return {"$maskDigest": value.stored.digest, "shape": list(value.shape)}
+        mask_budget[0] -= value.nbytes
+        if mask_budget[0] < 0:
+            raise ValueError(_msg('text.0123'))
+        record = {"$mask": value.stored.encoded, "shape": list(value.shape)}
+        packed_masks.append((record, value.size - value.nbytes))
+        return record
     if is_dataclass(value):
         if type(value).__name__ not in _types():
             raise ValueError(_msg('text.0112', value1=type(value).__name__))
@@ -107,7 +128,7 @@ def _encode(value, *, fingerprint_masks, mask_budget=None):
     raise ValueError(_msg('text.0112', value1=type(value).__name__))
 
 
-def decode(value, depth=0, *, budget=None):
+def decode(value, depth=0, *, budget=None, volume_edit=False):
     if budget is None:
         budget = [MAX_MASK_VOXELS]
     if depth > 40:
@@ -198,25 +219,40 @@ def decode(value, depth=0, *, budget=None):
         if array.size > 32 or not np.isfinite(array).all():
             raise ValueError(_msg('text.0120'))
         return array
-    if "$mask" in value and set(value) == {"$mask", "shape"}:
+    if set(value) in ({"$mask", "shape"}, {"$volumeMask", "shape"}):
+        packed = "$volumeMask" in value
         shape = value["shape"]
         if (not isinstance(shape, list) or len(shape) != 3
                 or any(type(n) is not int or n <= 0 for n in shape)):
             raise ValueError(_msg('text.0121'))
         count = math.prod(shape)
-        if count > MAX_MASK_VOXELS:
+        length = (count + 7) // 8
+        required = length if packed else count
+        if required > MAX_MASK_VOXELS:
             raise ValueError(_msg('text.0122'))
-        budget[0] -= count
+        budget[0] -= required
         if budget[0] < 0:
             raise ValueError(_msg('text.0123'))
-        length = (count + 7) // 8
-        decompressor = zlib.decompressobj()
-        data = decompressor.decompress(base64.b64decode(value["$mask"], validate=True), length + 1)
-        if len(data) != length or not decompressor.eof or decompressor.unused_data:
+        encoded = value["$volumeMask" if packed else "$mask"]
+        if not isinstance(encoded, str):
             raise ValueError(_msg('text.0124'))
-        return np.unpackbits(np.frombuffer(data, dtype=np.uint8), count=count).reshape(shape).astype(bool)
+        try:
+            data = decode_bits(encoded, length)
+            if packed or (volume_edit and use_packed_edits(count)):
+                return PackedEditMask.validated(tuple(shape), data, encoded)
+        except (ValueError, zlib.error) as exc:
+            raise ValueError(_msg('text.0124')) from exc
+        # unpackbits already returned a fresh 0/1 byte for each bit.
+        return np.unpackbits(np.frombuffer(data, dtype=np.uint8), count=count).view(np.bool_).reshape(shape)
     if any(k.startswith("$") for k in value):
         raise ValueError(_msg('text.0125'))
+    if "bedEnabled" in value and "crop" in value and "bed" in value:
+        # A legacy 3D edit is already packed on disk. Charge it at the old
+        # full cost above, but do not unpack and recompress it on reopening.
+        # A shared crop plane still needs NumPy strides for broadcasting.
+        return {k: decode(v, depth + 1, budget=budget,
+                          volume_edit=k == "bed" or (k == "crop" and "cropGrid" not in value))
+                for k, v in value.items()}
     return {k: descend(v) for k, v in value.items()}
 
 
@@ -244,8 +280,8 @@ def _matches(value, hint):
     return isinstance(value, hint)
 
 
-def dumps(value):
-    data = json.dumps(encode(value), ensure_ascii=False, allow_nan=False,
+def dumps(value, *, reserved_mask_bytes=0):
+    data = json.dumps(encode(value, reserved_mask_bytes=reserved_mask_bytes), ensure_ascii=False, allow_nan=False,
                       separators=(",", ":")).encode("utf-8")
     if len(data) > MAX_DOCUMENT_BYTES:
         raise ValueError(_msg('text.0126'))

@@ -26,6 +26,9 @@ class VolumeEditTask(QRunnable):
             with render_cancellation(self._cancelled):
                 check_render_cancelled()
                 result = self.function(*self.args)
+                if self.kind in ("crop", "bed"):
+                    from voxplane.core.volume_edit_storage import prepare_edit_storage
+                    result = prepare_edit_storage(result)
         except Exception as error:
             if not self._cancelled.is_set():
                 self.signals.finished.emit(self.token, self.kind, None, error_message(error))

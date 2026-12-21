@@ -1304,3 +1304,75 @@ def test_native_crop_waits_for_new_mask_before_export(scene, paired_series, tmp_
     view.resetCrop()
     wait_until(lambda: host.backend.mapper.GetMaskInput() is None and view.exportReady)
     assert view.snapshot_image() == before and not warnings
+
+
+@pytest.mark.skipif(os.environ.get("VOXPLANE_NATIVE_QA") != "1", reason="Requires native desktop OpenGL")
+@pytest.mark.parametrize("modality", ["CT", "PT"])
+def test_native_dense_crop_redo_decompresses_off_thread_and_rejects_cancelled_draw(
+        scene, paired_series, tmp_path, monkeypatch, modality):
+    import numpy as np
+    from threading import get_ident
+    from PySide6.QtCore import QTimer
+    from vtkmodules.util.numpy_support import vtk_to_numpy
+    from voxplane.core import volume_edit_storage as storage
+    from voxplane.model import DicomFolderScanSnapshot
+
+    _, app, warnings = scene
+    _, ct, pet = paired_series
+    series = ct if modality == "CT" else pet
+    scan = DicomFolderScanSnapshot(tmp_path, 6, 6, 0, [ct, pet])
+    app._series_catalog.update(scan)
+    app.panelController._update_series_record(scan)
+    ws, export = app.workspaceController, app.exportController
+    ws.createTab(series.series_instance_uid, modality, "3d")
+    view = ws.activeViewport
+    wait_until(lambda: view.exportReady and export.canExportPng, timeout=30000)
+    backend = view._host.backend
+    monkeypatch.setattr(backend, "_ASYNC_MASK_VOXELS", 1)
+    monkeypatch.setattr(storage, "_PACK_THRESHOLD", 1)
+    before = view.snapshot_image()
+    history = ws.activeTab.historyController
+    expected = np.indices(view.volume.modality_pixels.shape).sum(axis=0) < 3
+    view._start_edit("crop", lambda: expected)
+    wait_until(lambda: view.exportReady and history.canUndo)
+    cropped = view.snapshot_image()
+    assert cropped != before
+    history.undo()
+    wait_until(lambda: view.exportReady and backend.mapper.GetMaskInput() is None)
+    assert view.snapshot_image() == before
+
+    gui = get_ident()
+    entered, release, tick, done = Event(), Event(), Event(), Event()
+    original = storage.decode_bits
+    calls = []
+
+    def delayed(*args):
+        calls.append(get_ident())
+        entered.set()
+        assert get_ident() != gui and release.wait(8)
+        try:
+            return original(*args)
+        finally:
+            done.set()
+
+    monkeypatch.setattr(storage, "decode_bits", delayed)
+    try:
+        history.redo()
+        wait_until(entered.is_set)
+        QTimer.singleShot(0, tick.set)
+        wait_until(tick.is_set)
+        assert view.editBusy and not view.exportReady and not export.canExportPng
+        with pytest.raises(ValueError):
+            view.snapshot_image()
+        history.undo()
+    finally:
+        release.set()
+    wait_until(lambda: done.is_set() and view.exportReady and export.canExportPng)
+    assert not view.hasCrop and backend.mapper.GetMaskInput() is None
+    assert view.snapshot_image() == before
+    history.redo()
+    wait_until(lambda: view.exportReady and export.canExportPng)
+    assert len(calls) == 2 and gui not in calls
+    pixels = backend.mapper.GetMaskInput().GetPointData().GetScalars()
+    np.testing.assert_array_equal(vtk_to_numpy(pixels), expected.ravel() * np.uint8(255))
+    assert view.snapshot_image() == cropped and not warnings

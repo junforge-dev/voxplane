@@ -233,7 +233,8 @@ def prepare_edit_mask(mask, source_shape, shape, validity):
             i, weight = _sample_position(j, depth, shape[0])
             inputs = [layer[i] for layer in layers]
             if weight:
-                inputs.extend(layer[i+1] for layer in layers if layer.strides[0])
+                inputs.extend(layer[i+1] for layer in layers
+                              if not isinstance(layer, np.ndarray) or layer.strides[0])
             write(j, inputs)
     if not in_plane:
         target = resize_grid(target, shape)

@@ -8,6 +8,7 @@ import uuid
 import logging
 import numpy as np
 from voxplane.core.zoom_anchor import anchored_pan
+from voxplane.core.volume_edit_storage import PackedEditMask
 
 from PySide6.QtCore import QObject, Property, Signal, Slot, QThreadPool, QTimer, Qt
 
@@ -374,7 +375,15 @@ class VolumeViewportController(ViewportController):
     def visible_mask(self):
         """Materialize a full-resolution intersection only on an explicit array request."""
         if isinstance(self._render_mask, tuple):
-            return np.logical_and(*self._render_mask)
+            bed, crop = self._render_mask
+            if isinstance(bed, PackedEditMask) or isinstance(crop, PackedEditMask):
+                visible = np.empty(bed.shape, dtype=np.bool_)
+                for k, plane in enumerate(visible):
+                    np.logical_and(bed[k], crop[k], out=plane)
+                return visible
+            return np.logical_and(bed, crop)
+        if isinstance(self._render_mask, PackedEditMask):
+            return self._render_mask[:]
         return self._render_mask
 
     def _update_mask(self):
@@ -719,7 +728,10 @@ class VolumeViewportController(ViewportController):
                     and polygon_area(polygon) >= 9):
                 # Commit once on release. Workers retain the drawing camera,
                 # geometry and mode even if the user subsequently changes tools.
-                self._start_edit("crop", partial(crop_keep_mask, compact=True), self.volume.geometry,
+                # A previous dense mask can vary along any viewing ray. It
+                # supplies whole slabs instead of exposing NumPy strides.
+                compact = not isinstance(self.crop_mask, PackedEditMask)
+                self._start_edit("crop", partial(crop_keep_mask, compact=compact), self.volume.geometry,
                                  state, size, polygon, self._crop_mode, self.crop_mask)
         self._drag = None
         if self._host is not None:

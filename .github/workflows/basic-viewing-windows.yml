@@ -120,7 +120,7 @@ jobs:
         run: >-
           .venv\Scripts\python.exe -m pytest -q --tb=short
           tests/test_volume_texture.py tests/test_standalone_pet_volume.py tests/test_volume_display.py
-          tests/test_volume_gpu_failures.py tests/test_volume_edit.py
+          tests/test_volume_gpu_failures.py tests/test_volume_edit.py tests/test_volume_edit_storage.py
           tests/manual/check_volume_rays.py
           tests/test_mpr_layout.py::test_reference_outline_does_not_reuse_a_retired_grid_address
           tests/test_mpr_layout.py::test_partial_reference_update_is_rebuilt_on_retry

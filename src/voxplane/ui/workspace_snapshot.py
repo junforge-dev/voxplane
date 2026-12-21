@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 from PySide6.QtCore import QSignalBlocker
 
+from voxplane.core.volume_edit_storage import PackedEditMask
 from voxplane.model import TabType
 from voxplane.model.measure import RoiMeasurement
 
@@ -48,7 +49,7 @@ def _volume_edits(view, *, history):
 
     crop, bed = view.crop_mask, view._bed_mask
     state = dict(crop=crop, bed=bed, bedEnabled=view._bed_enabled)
-    if crop is None:
+    if crop is None or isinstance(crop, PackedEditMask):
         return state
     # Keep the legacy file layout whenever these masks fit. For a larger
     # extrusion only the shared plane needs storage. History stays compact
@@ -63,8 +64,15 @@ def _volume_edits(view, *, history):
 
 def _volume_masks(view, record):
     crop, bed = record.get("crop"), record.get("bed")
+    enabled = record.get("bedEnabled", False)
+    if type(enabled) is not bool or (enabled and bed is None):
+        raise ValueError(_msg('workspace.invalidBedRemoval'))
     grid = view.volume.modality_pixels.shape if view.volume is not None else None
     for mask in (crop, bed):
+        if isinstance(mask, PackedEditMask):
+            if mask.shape != grid:
+                raise ValueError(_msg('text.0020'))
+            continue
         if mask is not None and (not isinstance(mask, np.ndarray) or mask.dtype != np.bool_
                                  or mask.ndim != 3 or grid is None):
             raise ValueError(_msg('text.0020'))
@@ -72,7 +80,7 @@ def _volume_masks(view, record):
         saved = record["cropGrid"]
         # Only the verified live volume can determine the restored extent.
         # Never allocate a grid or interpret arbitrary saved dimensions here.
-        if (crop is None or not isinstance(saved, tuple) or not all(type(n) is int for n in saved)
+        if (not isinstance(crop, np.ndarray) or not isinstance(saved, tuple) or not all(type(n) is int for n in saved)
                 or saved != grid or [n for n, full in zip(crop.shape, grid) if n != full] != [1]):
             raise ValueError(_msg('text.0020'))
         crop = np.broadcast_to(crop, grid)
@@ -178,7 +186,7 @@ def apply_edits(tab, state, *, restore_qa=True, previous_signature=None):
             view._cancel_edit()
             view._clear_crop_selection()
             view.crop_mask, view._bed_mask = crop, bed
-            view._bed_enabled = bool(record.get("bedEnabled", False)) and view.bedRemovalAvailable
+            view._bed_enabled = record.get("bedEnabled", False) and view.bedRemovalAvailable
             view._update_mask()
     voi = getattr(tab, "_voi_controller", None)
     if voi is not None:

@@ -455,6 +455,8 @@ class PanelController(QObject):
         if self._scan_thread:
             self._set_status(_msg('text.0478'))
             self._scan_thread.requestInterruption()
+            if self._scan_worker:
+                self._scan_worker.resume_scan()
 
     @Slot("QVariantList", result=bool)
     def canImportUrls(self, urls):
@@ -868,6 +870,8 @@ class PanelController(QObject):
             self._thumbnail_service.shutdown()
         if self._scan_thread is not None:
             self._scan_thread.requestInterruption()
+            if self._scan_worker:
+                self._scan_worker.resume_scan()
             self._scan_thread.quit()
             self._scan_thread.wait()
 
@@ -1020,12 +1024,21 @@ class PanelController(QObject):
         from voxplane.application.view_capabilities import view_capabilities
         if tab_type == "2d" and not view_capabilities(self._series_catalog.get_series(active_series_uid)).permits_tab("2d"):
             tab_type = "tag"
+        resume = None
         if self._scanning and not self._import_error:
             # Opening a view is an explicit request to read while import runs.
             # Keep progress and cancellation in the sidebar, clear of the image.
             self._progress_delay.stop()
             self.closeImportTask()
-        self.tabCreateRequested.emit(active_series_uid, tab_type)
+            if tab_type == "2d" and self._scan_worker:
+                resume = self._scan_worker.prioritize_first_view()
+        try:
+            self.tabCreateRequested.emit(active_series_uid, tab_type)
+        finally:
+            # Give the queued workspace Loader one event turn. Only the
+            # thread-safe event needs to survive until this callback.
+            if resume is not None:
+                QTimer.singleShot(0, resume.set)
 
     @Slot(str, result=bool)
     def openSeriesDirectory(self, series_uid: str) -> bool:

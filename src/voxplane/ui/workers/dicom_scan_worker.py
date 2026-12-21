@@ -100,6 +100,7 @@ class DicomScanWorker(QObject):
     progress = Signal(int, int, int, int)
     first_preview_interval = 0.12
     process_report_interval = 0.75
+    first_view_timeout = 0.25
 
     def __init__(self, paths, store=None, *, base_series=None, excluded_recent_roots=(), displayed_revisions=()):
         super().__init__()
@@ -108,6 +109,7 @@ class DicomScanWorker(QObject):
         self._base_series = SeriesImportIndex(base_series if base_series is not None else ())
         self._phase_reference_series = dict(self._base_series)
         self._process_pending = Event()
+        self._preview_resume: Event | None = None
         self._excluded_recent_roots = excluded_recent_roots
         self._displayed_revisions = displayed_revisions
         self.recent_paths = []
@@ -116,6 +118,17 @@ class DicomScanWorker(QObject):
 
     def acknowledge_process(self):
         self._process_pending.clear()
+
+    def prioritize_first_view(self) -> Event | None:
+        """Give the first 2D page a single turn without competing for Python callbacks."""
+        if self._preview_resume is not None:
+            return None
+        self._preview_resume = Event()
+        return self._preview_resume
+
+    def resume_scan(self) -> None:
+        if self._preview_resume is not None:
+            self._preview_resume.set()
 
     def _merge_snapshot(self, result):
         # All sorting, duplicate merging and phase linking happen off the GUI thread.
@@ -193,6 +206,12 @@ class DicomScanWorker(QObject):
 
                 def report(processed, dicom, skipped):
                     nonlocal last_progress, preview_due
+                    gate = self._preview_resume
+                    if gate is not None and not gate.is_set() and processed < len(files):
+                        # Yield only the worker and only once. A delayed UI
+                        # event or a closed window cannot stall the scan.
+                        gate.wait(self.first_view_timeout)
+                        gate.set()
                     now = time.monotonic()
                     # Offer a useful first row early only in an empty workspace
                     # with most of the scan still ahead. The final snapshot is

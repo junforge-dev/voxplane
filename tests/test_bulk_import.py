@@ -186,6 +186,31 @@ def test_worker_fast_first_preview_only_for_long_new_imports(tmp_path, monkeypat
     assert previews == expected
 
 
+@pytest.mark.parametrize("resume", ["timeout", "page", "cancel"])
+def test_scanner_gives_first_view_one_bounded_turn(tmp_path, monkeypatch, resume):
+    files = [i.path for i in make_series(tmp_path, 4).instances]
+    worker = DicomScanWorker(files)
+    gate = worker.prioritize_first_view()
+    assert gate is not None and not gate.is_set()
+    assert worker.prioritize_first_view() is None
+    waits = []
+    monkeypatch.setattr(gate, "wait", lambda timeout: waits.append(timeout))
+    if resume == "page":
+        gate.set()
+    if resume == "cancel":
+        worker.resume_scan()
+    finished = []
+    worker.finished.connect(finished.append)
+    try:
+        worker.run()
+        assert len(finished) == 1 and finished[0].dicom_file_count == 4
+        assert len(waits) == int(resume == "timeout")
+        assert all(0 < value <= .25 for value in waits)
+        assert gate.is_set() and worker.prioritize_first_view() is None
+    finally:
+        worker.store.cleanup()
+
+
 def test_worker_only_queues_one_preview_and_logs_unexpected_failures(tmp_path, monkeypatch, caplog):
     instance = make_series(tmp_path, 1).instances[0]
     monkeypatch.setattr(scanner, "_read_frames", lambda p: [replace(instance, path=p, sop_instance_uid=f"1.2.3.{int(p.stem) + 1}")])
@@ -325,8 +350,20 @@ def test_reading_while_scanning_keeps_progress_off_the_image(scene, tmp_path, mo
             task_dialog(window)
         uid = panel.seriesItems[0]["seriesInstanceUid"]
         row = find(window, "series-" + uid)
+        worker = panel._scan_worker
+        turns = []
+        grant = worker.prioritize_first_view
+
+        def opening():
+            gate = grant()
+            turns.append(gate)
+            return gate
+
+        monkeypatch.setattr(worker, "prioritize_first_view", opening)
         assert row.isEnabled() and QMetaObject.invokeMethod(row, "activate")
         wait_until(lambda: ws.activeViewport and ws.activeViewport.loadState == "ready")
+        assert len(turns) == 1
+        wait_until(turns[0].is_set)
         assert ws.activeTabType == "2d"
         view = ws.activeViewport
         assert view.sliceCount == 1 and view.sliceIndex == 0

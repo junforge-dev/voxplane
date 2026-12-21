@@ -137,11 +137,16 @@ def verify_primary_render(window, button, palette, tmp_path):
             QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, center)
         if state == "disabled":
             button.setProperty("enabled", False)
-        QTest.qWait(120)
-        background = button.property("background").property("color")
+        # The first animation tick can arrive late on a busy render thread.
+        # Sample the final palette and rendered pixels together.
+        surface = button.property("background")
+        text_token = "textDisabled" if state == "disabled" else "textOnPrimary"
+        wait_until(lambda: surface.property("color").name() == palette[token]
+                   and label.property("color").name() == palette[text_token], timeout=1000)
+        background = surface.property("color")
         foreground = label.property("color")
         assert background.name() == palette[token], (button.objectName(), state, background.name())
-        assert foreground.name() == palette["textDisabled" if state == "disabled" else "textOnPrimary"]
+        assert foreground.name() == palette[text_token]
         if state != "disabled":
             assert contrast(foreground, background) >= 4.5
         image = window.grabWindow()

@@ -41,6 +41,8 @@ class DimsePeer:
         self.releasing = Event()
         self.entered = Event()
         self.requests = []
+        self.study_issuer = ""
+        self.image_patient_id = ""
         self.destination = free_port()
         self.ae = AE(ae_title='LABPACS')
         self.ae.require_called_aet = True
@@ -76,6 +78,8 @@ class DimsePeer:
         if q.QueryRetrieveLevel == 'STUDY':
             row = Dataset()
             row.StudyInstanceUID, row.PatientID, row.PatientName = STUDY, 'PACS-DEMO', '测试^患者'
+            if self.study_issuer:
+                row.IssuerOfPatientID = self.study_issuer
             row.SpecificCharacterSet = 'ISO_IR 192'
             row.StudyDate, row.ModalitiesInStudy = '20260906', ['CT']
             row.NumberOfStudyRelatedSeries = 1
@@ -92,6 +96,8 @@ class DimsePeer:
                 row = Dataset()
                 row.StudyInstanceUID, row.SeriesInstanceUID = STUDY, SERIES
                 row.SOPInstanceUID, row.SOPClassUID = ds.SOPInstanceUID, ds.SOPClassUID
+                if self.image_patient_id:
+                    row.PatientID = self.image_patient_id
                 yield 0xFF00, row
         yield 0x0000, None
 

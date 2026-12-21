@@ -15,6 +15,14 @@ from voxplane.pacs.config import PacsConfigStore, PacsProfile
 from voxplane.pacs.importer import PacsImportResult, import_series
 
 
+def _display_study(row):
+    study = dict(row)
+    scope = dict(study.pop("patientIdScope", ()) or ())
+    universal = " ".join(scope.get("UniversalEntityID", ()))
+    study["issuerDisplay"] = " · ".join(filter(None, (study.get("patientIdIssuer"), universal)))
+    return study
+
+
 class _Signals(QObject):
     finished = Signal(int, object, object)
     progress = Signal(int, float, object)
@@ -170,7 +178,7 @@ class PacsController(QObject):
 
     @_TextProperty('QVariantList', notify=_i18n_studies, notify_name='_i18n_studies', source_notify='studiesChanged')
     def studies(self):
-        return self._studies
+        return [_display_study(row) for row in self._studies]
 
     @_TextProperty('QVariantList', notify=_i18n_series, notify_name='_i18n_series', source_notify='seriesChanged')
     def series(self):
@@ -487,6 +495,10 @@ class PacsController(QObject):
             return
         profile = self._profile(self._selected_profile)
         rows = [row for row in self._series if row["uid"] in self._selected]
+        study = next((dict(row) for row in self._studies if row["uid"] == self._study_uid), None)
+        if self._study_uid and study is None:
+            self._notify(_msg("dimse.invalidResponse"), True)
+            return
         # The app serializes catalog writers before this GUI-thread snapshot.
         # Downloading, sorting and rebuilding temporal groups stay in the worker.
         base_series = self._series_catalog.snapshot() if self._series_catalog is not None else {}
@@ -503,7 +515,7 @@ class PacsController(QObject):
             self._selected.clear()
         self._start("import", lambda cancel, progress: import_series(
             create_client(profile, cancel), rows, self._import_root, progress,
-            base_series=base_series), done)
+            base_series=base_series, selected_study=study), done)
 
     @Slot()
     def cancel(self):

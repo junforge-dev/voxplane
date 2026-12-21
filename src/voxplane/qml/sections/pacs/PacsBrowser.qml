@@ -31,6 +31,7 @@ Rectangle {
     component Caption: Text {
         color: Theme.textMuted
         font.pixelSize: 11
+        textFormat: Text.PlainText
     }
 
     ColumnLayout {
@@ -340,8 +341,8 @@ Rectangle {
                             checked: browser.pacsController.selectedStudyUid === modelData.uid
                             enabled: !browser.pacsController.busy
                             activeFocusOnTab: index === studiesList.currentIndex
-                            Accessible.name: [studyPatient.text, studyPatientId.text, studyDescription.text,
-                                studyDate.text, studyAccession.text].join(", ")
+                            Accessible.name: [studyPatient.text, studyPatientId.text, studyIssuer.text,
+                                studyDescription.text, studyDate.text, studyAccession.text].filter(s => s !== "").join(", ")
                             onActiveFocusChanged: {
                                 if (activeFocus) {
                                     studiesList.currentIndex = index;
@@ -366,6 +367,7 @@ Rectangle {
                                     Layout.fillWidth: true
                                     id: studyPatient
                                     text: studyRow.modelData.patientName || qsTrId("text.0258")
+                                    textFormat: Text.PlainText
                                     color: Theme.textPrimary
                                     font.pixelSize: 14
                                     font.bold: true
@@ -375,12 +377,27 @@ Rectangle {
                                     Layout.fillWidth: true
                                     id: studyPatientId
                                     text: "ID  " + (studyRow.modelData.patientId || "—")
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 4
+                                    elide: Text.ElideRight
+                                }
+                                Caption {
+                                    id: studyIssuer
+                                    objectName: "pacsIssuer-" + studyRow.modelData.uid
+                                    Layout.fillWidth: true
+                                    visible: text !== ""
+                                    text: studyRow.modelData.issuerDisplay
+                                        ? I18n.format(qsTrId("pacs.patientIssuer"), {value: studyRow.modelData.issuerDisplay})
+                                        : ""
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 4
                                     elide: Text.ElideRight
                                 }
                                 Text {
                                     Layout.fillWidth: true
                                     id: studyDescription
                                     text: studyRow.modelData.description || qsTrId("text.0979")
+                                    textFormat: Text.PlainText
                                     color: Theme.textSecondary
                                     font.pixelSize: 12
                                     wrapMode: Text.Wrap
@@ -501,6 +518,7 @@ Rectangle {
                                     Text {
                                         Layout.fillWidth: true
                                         text: seriesRow.modelData.description || qsTrId("text.0661")
+                                        textFormat: Text.PlainText
                                         color: Theme.textPrimary
                                         font.pixelSize: 13
                                         wrapMode: Text.Wrap

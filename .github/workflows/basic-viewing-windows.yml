@@ -75,7 +75,7 @@ jobs:
           tests/test_windows_file_revision.py tests/test_large_color_reads.py tests/test_scalar_resampling.py
           tests/test_source_integrity.py tests/test_pet_rwvm_decode.py tests/test_pet_grid.py tests/test_scan_recovery.py
           tests/test_large_display_frames.py
-          tests/test_pacs_completed_scan.py tests/test_pacs_pixel_transport.py
+          tests/test_pacs_completed_scan.py tests/test_pacs_pixel_transport.py tests/test_pacs_query_identity.py
           tests/test_pet_timing.py tests/test_local_import.py tests/test_mpr_sampling.py tests/test_mr_window.py
           tests/test_pet_mip.py tests/test_planar_sampling.py tests/test_temporal_cache.py
           tests/test_volume_render_data.py tests/test_segmentation_source.py tests/test_patient_identity.py
@@ -113,7 +113,7 @@ jobs:
           tests/test_scan_source_rechecks.py
           tests/test_dicom_tags.py tests/test_qml_tab_metatypes.py tests/test_display_completion.py
           tests/test_startup_loading.py tests/test_window_template_scroll.py
-          tests/test_right_toolbar_groups.py tests/test_pacs_accessibility_qml.py
+          tests/test_right_toolbar_groups.py tests/test_pacs_accessibility_qml.py tests/test_pacs_query_identity.py
           tests/test_manual.py tests/test_manual_tasks.py tests/test_button_feedback.py --output build/controls
       - name: Verify Windows replacement and rollback in disposable test directories
         if: matrix.task == 'regression'

@@ -73,6 +73,7 @@ class FakePacs:
                             "00081030": element("LO", "PACS synthetic study"), "00080061": element("CS", "CT")}]
         self.series_rows = [{"0020000E": element("UI", SERIES), "0008103E": element("LO", "Axial CT"),
                              "00080060": element("CS", "CT"), "00200011": element("IS", 1), "00201209": element("IS", 3)}]
+        self.instance_rows = [{"00080018": element("UI", SERIES + f".{i}")} for i in range(1, 4)]
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -106,7 +107,7 @@ class FakePacs:
                 elif parts.path.endswith("/series"):
                     rows = outer.series_rows
                 elif parts.path.endswith("/instances"):
-                    rows = [{"00080018": element("UI", SERIES + f".{i}")} for i in range(1, 4)]
+                    rows = outer.instance_rows
                 else:
                     index = int(parts.path.rsplit(".", 1)[-1])
                     accept = self.headers["Accept"]

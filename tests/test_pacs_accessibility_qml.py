@@ -22,7 +22,7 @@ def all_controls_keyboard_navigation(qt_app):
 
 
 def query_studies(window, app, server, count=1):
-    if count > 1:
+    if count > 1 and len(server.study_rows) == 1:
         server.study_rows = [
             {**server.study_rows[0], "0020000D": element("UI", STUDY + f".{i}"),
              "00081030": element("LO", f"Synthetic study {i}")}
@@ -37,6 +37,61 @@ def query_studies(window, app, server, count=1):
     QTest.keyClick(window, Qt.Key_Tab)
     QTest.qWait(50)
     return pacs
+
+
+def test_same_number_from_two_issuers_is_distinguishable_in_the_list_and_by_voice(scene, pacs_server):
+    window, app, warnings = scene
+    window.resize(1000, 600)
+    template = pacs_server.study_rows[0]
+    pacs_server.study_rows = [
+        {**template, "0020000D": element("UI", f"{STUDY}.{i}"),
+         "00100021": element("LO", f"R&D <lab> {i}"),
+         "00100024": element("SQ", {
+             "00400032": element("UT", f"2.25.98765{i}"), "00400033": element("CS", "ISO")})}
+        for i in (1, 2)
+    ]
+    query_studies(window, app, pacs_server, count=2)
+    for i in (1, 2):
+        uid = f"{STUDY}.{i}"
+        row = find(window, "pacsStudy-" + uid)
+        name = QAccessible.queryAccessibleInterface(row).text(QAccessible.Name)
+        assert "PACS-DEMO" in name and f"R&D <lab> {i}" in name and f"ISO 2.25.98765{i}" in name
+        issuer = find(window, "pacsIssuer-" + uid)
+        assert issuer.property("text") in name and not issuer.property("truncated")
+        assert issuer.property("paintedWidth") <= issuer.width() + 1
+    assert not warnings, warnings
+
+
+def test_patient_conflict_stays_in_browser_until_a_corrected_search(scene, pacs_server):
+    from voxplane.i18n import message
+
+    window, app, warnings = scene
+    pacs_server.study_rows[0]["00100020"] = element("LO", "OTHER-RECORD")
+    pacs = query_studies(window, app, pacs_server)
+
+    def select_and_import():
+        wait_until(lambda: not pacs.busy and len(pacs.studies) == 1)
+        click(window, find(window, "pacsStudy-" + STUDY))
+        wait_until(lambda: not pacs.busy and len(pacs.series) == 1)
+        click(window, find(window, "pacsSeries-" + SERIES))
+        assert pacs.selectedCount == 1
+        click(window, find(window, "pacsImportSelected"))
+        wait_until(lambda: not pacs.busy, 15000)
+
+    select_and_import()
+    assert pacs.isError and app.workspaceController.activeTabType == "pacs"
+    notice = find(window, "pacsBrowserMessage")
+    assert notice.property("text") == str(message("pacs.patientConflict"))
+    assert "OTHER-RECORD" not in notice.property("text") and "PACS-DEMO" not in notice.property("text")
+    assert not app.panelController.seriesItems and not app._series_catalog.get_series(SERIES)
+    assert not list(pacs._import_root.glob("*"))
+    pacs_server.study_rows[0]["00100020"] = element("LO", "PACS-DEMO")
+    click(window, find(window, "pacsQueryStudies"))
+    select_and_import()
+    wait_until(lambda: app.workspaceController.activeTabType == "2d")
+    assert not pacs.isError and app.panelController.activeSeriesUid == SERIES
+    assert app._series_catalog.get_series(SERIES).dicom_file_count == 3
+    assert not warnings, warnings
 
 
 @pytest.mark.parametrize("activation", [Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space])

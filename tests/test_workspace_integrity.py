@@ -108,6 +108,74 @@ def test_original_digest_and_legacy_manifest_survive_relocation(tmp_path):
         store.cleanup()
 
 
+@pytest.mark.parametrize("source", ["MR", "enhanced-ct"])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_capture_with_scanner_modality_restores_only_its_own_frames(tmp_path, source, legacy):
+    from basic_images import image, scan
+    from test_enhanced_ct import enhanced_ct_dataset
+    from test_mr import mr_dataset
+    from voxplane.application.view_capabilities import view_capabilities
+    from voxplane.core.dicom_scanner import _build_series_record
+    from voxplane.core.series_import import merge_import_snapshot
+
+    native = mr_dataset() if source == "MR" else enhanced_ct_dataset()
+    def capture():
+        result = image(pydicom.uid.SecondaryCaptureImageStorage, native.Modality)
+        for key in ("StudyInstanceUID", "SeriesInstanceUID", "PatientID", "PatientName"):
+            setattr(result, key, getattr(native, key))
+        return result
+
+    snapshot = scan(tmp_path / "study", native, capture())
+    groups = snapshot.series
+    assert len(groups) == (2 if source == "MR" else 3)
+    if source != "MR":
+        assert all(s.phase_identifiers == (1, 2) for s in groups if not s.instances[0].image_facts)
+    if legacy:
+        # Older builds used a single, spatially sorted presentation stack.
+        # Feed the original file/frame order to the old stable sort.
+        values = [item for group in groups for item in group.instances]
+        values.sort(key=lambda item: (item.path, item.frame_index or 0))
+        groups = [_build_series_record(values)]
+    store = LocalImportStore(tmp_path / "store")
+    try:
+        path = tmp_path / "mixed.vxp"
+        doc = {"series": [source_manifest(s, store, path) for s in groups]}
+        loaded, missing = load_referenced_series(doc, path, store)
+        assert not missing
+        current = {s.series_instance_uid: s for s in loaded.series}
+        assert current == {s.series_instance_uid: s for s in groups}
+        raw = native.SeriesInstanceUID
+        caps = view_capabilities(current[raw])
+        assert caps.presentation_only and not caps.permits("mpr") and caps.partial == legacy
+        # Supplement the restored workspace and check the exact file/frame
+        # identities. The incoming capture must never replace any stored slice.
+        old = {item.frame_identity for group in groups for item in group.instances}
+        supplement = scan(tmp_path / "later", capture())
+        update = merge_import_snapshot(supplement, current)
+        current.update({s.series_instance_uid: s for s in update.series})
+        assert set(current) == {s.series_instance_uid for s in groups}
+        actual = [i.frame_identity for s in current.values() for i in s.instances]
+        assert len(actual) == len(old) + 1
+        assert set(actual) == old | {supplement.series[0].instances[0].frame_identity}
+        if legacy:
+            signatures = doc["series"][0]["instances"]
+            signatures[0], signatures[1] = signatures[1], signatures[0]
+            with pytest.raises(ValueError):
+                load_referenced_series(doc, path, store)
+            signatures[0], signatures[1] = signatures[1], signatures[0]
+            if source == "enhanced-ct":
+                first = signatures.pop(0)
+                with pytest.raises(ValueError):
+                    load_referenced_series(doc, path, store)
+                signatures.insert(0, first)
+        # Same identifiers, changed pixels. No legacy fallback may accept it.
+        replace_value(tmp_path / "study" / "image-0.dcm", "pixels")
+        _, missing = load_referenced_series(doc, path, store)
+        assert missing and (raw in missing) == legacy
+    finally:
+        store.cleanup()
+
+
 def finish(doc):
     wait_until(lambda: not doc.busy, timeout=6000)
     assert not doc.isError, doc.message

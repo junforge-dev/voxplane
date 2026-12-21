@@ -9,7 +9,9 @@ from pathlib import Path
 from sys import float_info
 from dataclasses import replace
 
-from voxplane.core.dicom_scanner import DicomFolderScanner, _build_series_from_map, _build_series_record
+from voxplane.core.dicom_scanner import (
+    DicomFolderScanner, _build_series_from_map, _build_series_record, is_legacy_capture_stack,
+)
 from voxplane.core.workspace_state import loads, MAX_DOCUMENT_BYTES
 from voxplane.model import DicomFolderScanSnapshot, DicomPhaseRecord
 
@@ -465,6 +467,16 @@ def _validate_presentation_order(resolved):
             raise ValueError(_msg('results.changedSource'))
 
 
+def _validate_legacy_capture_order(resolved):
+    # Spatial sorting in old mixed stacks could interleave the frames of
+    # enhanced CT/MR. Verify the complete physical files and reproduce that
+    # sorting, without relaxing the ordering rule for normal captures.
+    original = sorted(resolved, key=lambda item: (str(item.path), item.frame_index or 0))
+    _validate_presentation_order(original)
+    if tuple(resolved) != _build_series_record(original).instances:
+        raise ValueError(_msg('results.changedSource'))
+
+
 def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=lambda: False,
                            progress=lambda text: None, digests=None):
     if digests is None:
@@ -501,6 +513,11 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
                 available[old] = available.pop(uid)
     missing, selected, all_instances, legacy_groups, saved_phases = [], [], {}, {}, {}
     saved_presentations = {}
+    legacy_captures = set()
+    grouped = defaultdict(list)
+    for peer in available.values():
+        if peer.instances and peer.series_instance_uid != peer.instances[0].series_instance_uid:
+            grouped[peer.instances[0].series_instance_uid].append(peer)
     # Older workspaces could link CT series by timestamps alone. Look up
     # peers within this study only for an explicitly saved, digest-bound
     # partition. Actual grouping is rechecked after all signatures resolve.
@@ -518,6 +535,14 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
                 legacy_groups[record["uid"]] = record["instances"]
         current = {i.frame_identity: i for group in (series, *series.phases)
                    for i in group.instances} if series else {}
+        # A previous scanner could combine MR or enhanced CT with a screen
+        # capture under the raw UID. Only extend the lookup for a digest-bound
+        # manifest, never borrowing from another series or a selected group.
+        peers = grouped.get(record["uid"])
+        if (series and peers and any(i.image_facts for i in series.instances)
+                and all(_valid_digest(sig.get("content_digest")) for sig in record["instances"])
+                and all(peer.series_instance_uid not in wanted for peer in peers)):
+            current.update((i.frame_identity, i) for peer in peers for i in peer.instances)
         if (series and series.modality.upper() == "CT" and record.get("phases")
                 and all(_valid_digest(sig.get("content_digest")) for sig in record["instances"])):
             saved_ct.add(record["uid"])
@@ -541,7 +566,11 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         if record["uid"] in legacy_groups:
             legacy_groups[record["uid"]] = resolved
         if any(item.image_facts for item in resolved):
-            _validate_presentation_order(resolved)
+            if is_legacy_capture_stack(resolved):
+                _validate_legacy_capture_order(resolved)
+                legacy_captures.add(record["uid"])
+            else:
+                _validate_presentation_order(resolved)
             saved_presentations[record["uid"]] = resolved
         _validate_phase_manifest(record)
         if "phases" in record:
@@ -555,7 +584,8 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         groups.setdefault((instance.study_instance_uid, instance.series_instance_uid), []).append(instance)
     previous = (saved_phases[uid] for uid in saved_ct if uid in saved_phases)
     series = []
-    for rebuilt in _build_series_from_map(groups, saved_ct_phases=previous):
+    for rebuilt in _build_series_from_map(groups, saved_ct_phases=previous,
+                                          legacy_capture_uids=legacy_captures):
         if rebuilt.series_instance_uid in classic_aliases:
             rebuilt = replace(rebuilt, series_instance_uid=classic_aliases[rebuilt.series_instance_uid])
         if rebuilt.series_instance_uid in selected:

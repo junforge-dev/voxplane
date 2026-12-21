@@ -85,23 +85,43 @@ def test_stale_window_results_cannot_publish_pixels_or_overwrite_latest_values(l
     provider = DicomImageProvider()
     workspace = WorkspaceController(SeriesCatalog(), provider)
     workspace._tab_dict[tab.tab_config.tab_id] = tab
+    # Four-dimensional tabs publish images through the same signal as a
+    # committed phase. Register it just as when a tab is opened by the user.
+    workspace.connect_signal(tab)
     source = tab.activeViewport
     source.applyWindowPreset(10, 80)
     old_requests = requests[:]
+    assert {req.viewport_id for req in old_requests} == set(tab.viewports_by_id)
     requests.clear()
     source.apply_window_level(WindowLevelChange(WindowLevel(-250, 650), True))
     source.applyWindowPreset(12.5, 1250)
     expected = WindowLevelChange(WindowLevel(12.5, 1250), True)
+
+    # A live preview may already exist. Late responses cannot replace it.
+    def images():
+        return {key: image.cacheKey() for key, image in provider._images.items()}
+
+    preview = images()
     for request in old_requests:
         result = replace(result_for(tab, request, frame), image=np.full((3, 4), 255, dtype=np.uint8))
         workspace.handleRenderResult(result)
-        assert request.viewport_id not in provider._images
+        assert images() == preview
         assert_window(tab, expected)
-    assert len(requests) == 3
-    finish(tab, requests, frame, workspace.handleRenderResult)
+    markers = {key: index + 1 for index, key in enumerate(tab.viewports_by_id)}
+    assert len(requests) == len(markers) == 3
+
+    def deliver(result):
+        image = np.full((3, 4), markers[result.viewport_id], dtype=np.uint8)
+        workspace.handleRenderResult(replace(result, image=image))
+
+    finish(tab, requests, frame, deliver)
     assert_window(tab, expected)
     assert not tab._active_mpr_requests and not tab._dirty_mpr_viewport_ids
-    assert len(provider._images) == 3
+    for key, marker in markers.items():
+        image = provider._images[key]
+        assert (image.width(), image.height()) == (4, 3)
+        assert image.pixelColor(0, 0).red() == marker
+    workspace.shutdown()
 
 
 def test_rapid_phase_and_window_updates_keep_latest_target(linked_tab):

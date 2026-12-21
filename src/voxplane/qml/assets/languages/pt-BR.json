@@ -851,6 +851,7 @@
         "pet.registrationSaveFailed": "Não foi possível salvar o arquivo de registro. Verifique a permissão de gravação e o espaço disponível.",
         "pet.registrationInvalid": "Arquivo de registro inválido. Selecione um arquivo JSON de registro de PET/CT válido.",
         "pet.renderFailed": "Não foi possível atualizar a imagem PET. Verifique as imagens de origem e tente novamente.",
+        "pet.displayRetained": "Falha na atualização do PET. A imagem e as unidades anteriores continuam visíveis.",
         "text.0564": "Salvar registro PET/CT",
         "text.0565": "Carregar registro PET/CT",
         "text.0566": "Todos os voxels válidos",

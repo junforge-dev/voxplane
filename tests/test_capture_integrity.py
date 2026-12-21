@@ -247,3 +247,41 @@ def test_whole_tab_capture_excludes_navigation_without_moving_the_images(sidebar
     assert [item.mapToScene(QPointF()) for item in controls] == positions
     assert all(item.opacity() == 1 for item in controls)
     assert not warnings, warnings
+
+
+@pytest.mark.parametrize("scope", ["viewport", "tab"])
+def test_rejected_pet_unit_never_captures_decoder_input(scene, paired_series, scope, tmp_path, monkeypatch):
+    from voxplane.i18n import message
+    from voxplane.model import DicomFolderScanSnapshot, RenderFailure
+
+    window, app, warnings = scene
+    _, ct, pet = paired_series
+    app._series_catalog.update(DicomFolderScanSnapshot(tmp_path, 6, 6, 0, [ct, pet]))
+    ws, export = app.workspaceController, app.exportController
+    ws.createTab(pet.series_instance_uid, "PET", "2d")
+    center = find(window, "centerPanel")
+    wait_until(lambda: export.canExportPng and center.property("exportItem") and center.property("tabExportItem"))
+    view = ws.activeViewport
+    original = view._modality_pixel
+    assert view.petActiveUnitId == "suvbw"
+    worker = app.render_service._worker
+
+    def reject(request):
+        worker.render_failed.emit(RenderFailure(request_id=request.request_id, viewport_id=request.viewport_id,
+                                                error=ValueError(f"metadata in {filename}")))
+
+    images = []
+    with monkeypatch.context() as patch:
+        patch.setattr(worker, "_handle_stack_request", reject)
+        for filename in ("PRIVATE-AAAA.dcm", "PRIVATE-WWWW.dcm"):
+            view.setPetUnit("kbqml")
+            wait_until(lambda: not view.petUnitPending and not view.render_pending and bool(view.errorMessage))
+            assert view.loadState == "ready" and view.petActiveUnitId == "suvbw"
+            assert view._modality_pixel is original and export.canExportPng
+            images.append(_preview(center, export, anonymous=True, scope=scope))
+    assert images[0] == images[1]
+    assert view.errorMessage == message("pet.displayRetained")
+    view.setPetUnit("kbqml")
+    wait_until(lambda: not view.petUnitPending and view.petActiveUnitId == "kbqml" and export.canExportPng)
+    assert not view.errorMessage and _preview(center, export, anonymous=True, scope=scope) != images[0]
+    assert not warnings, warnings

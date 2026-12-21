@@ -940,6 +940,7 @@
         "pet.registrationSaveFailed": "Cannot save the registration file. Check write permissions and available space.",
         "pet.registrationInvalid": "Invalid registration file. Select a valid PET/CT registration JSON file.",
         "pet.renderFailed": "Cannot update the PET image. Check the source images and try again.",
+        "pet.displayRetained": "PET update failed. The previous image and units are still shown.",
         "text.0564": "Save PET/CT registration",
         "text.0565": "Load PET/CT registration",
         "text.0566": "All valid voxels",

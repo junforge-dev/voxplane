@@ -396,7 +396,10 @@ ApplicationWindow {
         id: jobFooter
         readonly property var analysis: appController.ctAnalysisController ?? null
         readonly property var organ: appController.localSegmentationController ?? null
+        // The open analysis page shows the active source even while the displayed
+        // phase changes. Keep the window layout independent of playback ticks.
         readonly property bool ctJob: !!analysis?.activeTool && !analysis.installationTool
+            && !rightPanel.hasAnalysisControls
         readonly property bool organJob: organ?.runningSegmentation ?? false
         readonly property bool historyError: (window.editHistory?.error ?? "") !== ""
         visible: ctJob || organJob || historyError
@@ -407,32 +410,10 @@ ApplicationWindow {
             id: footerLayout
             anchors.fill: parent
             anchors.margins: 6
-            RowLayout {
-                id: jobRow
+            Components.AnalysisJobRow {
                 visible: jobFooter.ctJob || jobFooter.organJob
-                Layout.fillWidth: true
-                Text {
-                    objectName: "globalAnalysisJob"
-                    Layout.fillWidth: true
-                    text: {
-                        if (jobFooter.organJob)
-                            return qsTrId("autoSeg.title") + " · " + jobFooter.organ.activeSourceTitle
-                        if (!jobFooter.ctJob) return ""
-                        const tool = jobFooter.analysis.activeTool
-                        return qsTrId(tool === "radiomics" ? "ctAi.radiomics" : "ai.task." + tool)
-                            + " · " + jobFooter.analysis.activeSourceTitle
-                    }
-                    textFormat: Text.PlainText
-                    elide: Text.ElideRight
-                    color: Theme.textPrimary
-                    font.pixelSize: 12
-                }
-                Components.AppButton {
-                    objectName: "cancelGlobalAnalysis"
-                    text: qsTrId("autoSeg.cancel")
-                    compact: true
-                    onClicked: jobFooter.organJob ? jobFooter.organ.cancel() : jobFooter.analysis?.cancel()
-                }
+                analysis: jobFooter.analysis
+                organ: jobFooter.organ
             }
             RowLayout {
                 id: historyErrorRow

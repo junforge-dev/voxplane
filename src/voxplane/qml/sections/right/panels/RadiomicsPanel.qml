@@ -14,9 +14,10 @@ ColumnLayout {
     required property var tab
     readonly property var voi: tab?.voiController ?? null
     readonly property var selection: voi?.selected ?? ({})
+    readonly property bool playingPhases: !!tab?.playing && tab.playbackMode === "phase"
     readonly property bool volumetricMask: {
         const dependencies = [selection, tab?.analysisSourceRevision, analysis?.revision]
-        return selection.kind === "segmentation" && !!analysis && !!tab && analysis.canAnalyzeNow(tab)
+        return selection.kind === "segmentation" && !playingPhases && !!analysis && !!tab && analysis.canAnalyzeNow(tab)
             && analysis.hasVolumetricMask(tab)
     }
     readonly property var report: {
@@ -25,10 +26,11 @@ ColumnLayout {
     }
     readonly property bool ownsJob: {
         const dependencies = [analysis?.revision, analysis?.messageTool, analysis?.activeTool, voi?.phaseIndex, selection, tab?.analysisSourceRevision]
-        return !!analysis && !!tab && analysis.ownsMessage(tab, "radiomics")
+        return !playingPhases && !!analysis && !!tab && analysis.ownsMessage(tab, "radiomics")
     }
+    readonly property string activeTool: analysis?.activeTool ?? ""
     readonly property string installation: {
-        const dependency = analysis?.activeTool
+        const dependency = activeTool
         return analysis?.installationState("radiomics") ?? ""
     }
     readonly property string maskTarget: (selection.id ?? "") + "/" + (voi?.phaseIndex ?? -1)
@@ -53,8 +55,9 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.minimumHeight: 0
         Layout.preferredHeight: Math.min(contentHeight, availableHeight)
-        readonly property real availableHeight: Math.max(0, panel.height -
-            (panel.report.completed ? Math.min(110, panel.height * 0.55) + panel.spacing : 0))
+        readonly property real availableHeight: Math.max(0, panel.height - actions.implicitHeight - panel.spacing
+            - (job.visible ? Math.max(job.implicitHeight, job.Layout.minimumHeight) + panel.spacing : 0)
+            - (panel.report.completed ? Math.min(110, panel.height * 0.55) + panel.spacing : 0))
         clip: true
         contentHeight: controlsColumn.implicitHeight
         contentWidth: width
@@ -121,32 +124,6 @@ ColumnLayout {
                 text: panel.report.stale ? qsTrId("ctAi.stale") : qsTrId("ctAi.presetHelp")
                 color: panel.report.stale ? Theme.warningColor : Theme.textSecondary
             }
-            RowLayout {
-                Layout.fillWidth: true
-                Components.AppButton {
-                    objectName: "ctAiAnalyze"
-                    Layout.fillWidth: true
-                    compact: true
-                    text: panel.ownsJob && panel.analysis?.activeTool ? qsTrId("autoSeg.cancel")
-                        : panel.installation === "unsupported" ? qsTrId("ctAi.unsupported")
-                        : qsTrId(panel.installation === "ready" ? "ctAi.run" : "ctAi.installRun")
-                    enabled: !!panel.analysis && (panel.analysis.activeTool
-                        ? panel.ownsJob && panel.analysis.activeTool === "radiomics"
-                        : !panel.organSegmentationBusy && confirm.enabled && confirm.checked && panel.installation !== "unsupported")
-                    onClicked: {
-                        if (panel.analysis.activeTool) panel.analysis.cancel()
-                        else panel.analysis.analyze("radiomics", panel.tab)
-                    }
-                }
-                Components.AppButton {
-                    objectName: "ctAiExportCsv"
-                    visible: !!panel.report.completed
-                    text: qsTrId("ctAi.export")
-                    enabled: !panel.report.stale
-                    compact: true
-                    onClicked: panel.analysis.exportResults(panel.tab)
-                }
-            }
             Components.AppProgressBar {
                 Layout.fillWidth: true
                 visible: !!panel.analysis?.activeTool && panel.ownsJob
@@ -178,4 +155,40 @@ ColumnLayout {
         features: panel.report.features ?? []
     }
     Item { Layout.fillHeight: true; visible: !panel.report.completed }
+    Components.AnalysisJobRow {
+        id: job
+        inPanel: true
+        analysis: panel.analysis
+        visible: !!analysis?.activeTool && !analysis.installationTool
+        hasLocalCancel: panel.ownsJob && analysis?.activeTool === "radiomics"
+    }
+    RowLayout {
+        id: actions
+        Layout.fillWidth: true
+        Components.AppButton {
+            objectName: "ctAiAnalyze"
+            hintText: job.hasLocalCancel ? job.title : ""
+            Accessible.description: hintText
+            Layout.fillWidth: true
+            compact: true
+            text: panel.ownsJob && panel.analysis?.activeTool ? qsTrId("autoSeg.cancel")
+                : panel.installation === "unsupported" ? qsTrId("ctAi.unsupported")
+                : qsTrId(panel.installation === "ready" ? "ctAi.run" : "ctAi.installRun")
+            enabled: !!panel.analysis && (panel.analysis.activeTool
+                ? panel.ownsJob && panel.analysis.activeTool === "radiomics"
+                : !panel.organSegmentationBusy && confirm.enabled && confirm.checked && panel.installation !== "unsupported")
+            onClicked: {
+                if (panel.analysis.activeTool) panel.analysis.cancel()
+                else panel.analysis.analyze("radiomics", panel.tab)
+            }
+        }
+        Components.AppButton {
+            objectName: "ctAiExportCsv"
+            visible: !!panel.report.completed
+            text: qsTrId("ctAi.export")
+            enabled: !panel.report.stale
+            compact: true
+            onClicked: panel.analysis.exportResults(panel.tab)
+        }
+    }
 }

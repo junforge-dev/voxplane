@@ -47,19 +47,28 @@ ColumnLayout {
         ? (tab?.voiController?.items ?? []).find(r => r.id === lesion.id) : null
     readonly property bool missingMask: task === "renalCysts" && !!lesion.id && !renalMask
     property string notice: ""
-    readonly property bool busy: !!analysis?.activeTool
-    readonly property bool ownsJob: busy && Object.values(states).some(s => ["queued", "installing", "running"].includes(s.state))
+    readonly property string activeTool: analysis?.activeTool ?? ""
+    readonly property bool busy: activeTool !== ""
+    // Installation checks touch the filesystem. Refresh on task changes and
+    // opt-in, independently of viewport, phase and progress notifications.
+    readonly property var installations: {
+        const tool = activeTool
+        const state = {}
+        if (aiEnabled)
+            for (const entry of catalog) state[entry.tool] = analysis.installationState(entry.tool)
+        return state
+    }
+    readonly property bool playingPhases: !!tab?.playing && tab.playbackMode === "phase"
+    readonly property bool ownsJob: busy && !playingPhases
+        && Object.values(states).some(s => ["queued", "installing", "running"].includes(s.state))
     readonly property bool canStart: {
         const dep = [context, tab?.voiController?.selected, tab?.activeViewport?.loadState]
-        return !busy && !appController.localSegmentationController?.busy && !!tab && analysis.canAnalyzeNow(tab)
+        return !busy && !playingPhases && !appController.localSegmentationController?.busy && !!tab && analysis.canAnalyzeNow(tab)
     }
     readonly property var retryTasks: selected.filter(id => ["failed", "cancelled"].includes(states[id]?.state))
     readonly property var nextTasks: retryTasks.length ? retryTasks : selected
     readonly property bool rerun: selected.length > 0 && selected.every(id => states[id]?.state === "completed")
-    readonly property var pendingModels: {
-        const dep = [context, analysis?.activeTool]
-        return catalog.filter(t => nextTasks.includes(t.id) && analysis.installationState(t.tool) !== "ready")
-    }
+    readonly property var pendingModels: catalog.filter(t => nextTasks.includes(t.id) && installations[t.tool] !== "ready")
     function runCaption(run) {
         const stamp = new Date(run.completed)
         const time = isNaN(stamp.getTime()) ? run.completed : Qt.formatDateTime(stamp, "yyyy-MM-dd HH:mm:ss")
@@ -98,6 +107,7 @@ ColumnLayout {
         id: scroll
         objectName: "ctAiTaskScroll"
         Layout.fillWidth: true
+        Layout.minimumHeight: 0
         Layout.fillHeight: true
         clip: true
         contentWidth: width
@@ -138,11 +148,8 @@ ColumnLayout {
                 delegate: ColumnLayout {
                     id: card
                     required property var modelData
-                    readonly property var status: panel.states[modelData.id] ?? ({})
-                    readonly property string installation: {
-                        const dep = [panel.context, panel.analysis.activeTool]
-                        return panel.analysis.installationState(modelData.tool)
-                    }
+                    readonly property var status: panel.playingPhases ? ({}) : panel.states[modelData.id] ?? ({})
+                    readonly property string installation: panel.installations[modelData.tool] ?? ""
                     Layout.fillWidth: true
                     spacing: 1
                     Components.AppCheckBox {
@@ -168,41 +175,18 @@ ColumnLayout {
                     Note {
                         objectName: "ctAiState_" + card.modelData.id
                         Layout.leftMargin: 4
-                        text: [card.status.state ? qsTrId("ctAi.state." + card.status.state) : "",
-                               card.installation === "unsupported" ? qsTrId("ctAi.unsupported") : "",
+                        text: [card.status.state ? qsTrId("ctAi.state." + card.status.state)
+                                   : qsTrId(card.installation === "ready" ? "ctAi.installed"
+                                       : card.installation === "unsupported" ? "ctAi.unsupported" : "ai.notInstalled"),
                                card.status.state === "failed" ? card.status.message : ""].filter(Boolean).join(" · ")
-                        visible: !!text
                     }
-                }
-            }
-            Note {
-                visible: panel.aiEnabled && panel.selected.length > 0
-                text: qsTrId("ctAi.selectionCount").replace("{count}", String(panel.selected.length))
-            }
-            Note {
-                visible: panel.aiEnabled && panel.pendingModels.length > 0
-                objectName: "ctAiDownloadSummary"
-                text: panel.pendingModels.map(t => qsTrId("ctAi.model." + t.id) + " · " + qsTrId("ctAi.space").replace("{size}",
-                    String(panel.analysis.requirements(t.tool).min_free_gib ?? ""))).join("\n")
-            }
-            Button {
-                objectName: "ctAiAnalyze"
-                visible: panel.aiEnabled || panel.ownsJob
-                enabled: panel.busy ? panel.ownsJob : panel.canStart && panel.selected.length > 0
-                actionRole: "primary"
-                text: panel.ownsJob ? qsTrId("autoSeg.cancel") : qsTrId(panel.retryTasks.length ? "ctAi.retry" : panel.rerun ? "ctAi.rerun"
-                    : panel.pendingModels.length > 0 ? "ctAi.installRun" : "ctAi.run")
-                onClicked: {
-                    panel.notice = ""
-                    if (panel.ownsJob) panel.analysis.cancel()
-                    else if (panel.aiEnabled) panel.analysis.runTasks(panel.tab, panel.nextTasks)
                 }
             }
             Note {
                 objectName: "ctAnalysisStatus"
                 readonly property bool ownsMessage: {
                     const dep = [panel.context, panel.analysis?.messageTool, panel.analysis?.statusMessage]
-                    return panel.catalog.some(t => panel.analysis.ownsMessage(panel.tab, t.id))
+                    return !panel.playingPhases && panel.catalog.some(t => panel.analysis.ownsMessage(panel.tab, t.id))
                 }
                 visible: !!text
                 text: ownsMessage ? panel.analysis.statusMessage : panel.busy ? qsTrId("ctAi.otherJob") : ""
@@ -340,6 +324,40 @@ ColumnLayout {
                     text: panel.missingMask ? qsTrId("ctAi.missingRenalMask") : panel.notice
                 }
             }
+        }
+    }
+    // Keep the action and any installation requirements in view when the
+    // result list grows or the reader scrolls through a previous run.
+    Note {
+        visible: panel.aiEnabled && !job.visible && panel.selected.length > 0
+        text: qsTrId("ctAi.selectionCount").replace("{count}", String(panel.selected.length))
+    }
+    Note {
+        visible: panel.aiEnabled && !job.visible && panel.pendingModels.length > 0
+        objectName: "ctAiDownloadSummary"
+        text: panel.pendingModels.map(t => qsTrId("ctAi.model." + t.id) + " · " + qsTrId("ctAi.space").replace("{size}",
+            String(panel.analysis.requirements(t.tool).min_free_gib ?? ""))).join("\n")
+    }
+    Components.AnalysisJobRow {
+        id: job
+        inPanel: true
+        analysis: panel.analysis
+        visible: panel.busy && !analysis.installationTool
+        hasLocalCancel: panel.ownsJob
+    }
+    Button {
+        objectName: "ctAiAnalyze"
+        hintText: panel.ownsJob ? job.title : ""
+        Accessible.description: hintText
+        visible: panel.aiEnabled || panel.ownsJob
+        enabled: panel.busy ? panel.ownsJob : panel.canStart && panel.selected.length > 0
+        actionRole: "primary"
+        text: panel.ownsJob ? qsTrId("autoSeg.cancel") : qsTrId(panel.retryTasks.length ? "ctAi.retry" : panel.rerun ? "ctAi.rerun"
+            : panel.pendingModels.length > 0 ? "ctAi.installRun" : "ctAi.run")
+        onClicked: {
+            panel.notice = ""
+            if (panel.ownsJob) panel.analysis.cancel()
+            else if (panel.aiEnabled) panel.analysis.runTasks(panel.tab, panel.nextTasks)
         }
     }
 }

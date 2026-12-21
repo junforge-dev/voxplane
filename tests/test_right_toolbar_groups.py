@@ -1,6 +1,6 @@
 """Grouped tools remain reachable while keeping the reading panel compact."""
 import pytest
-from PySide6.QtCore import QPointF
+from PySide6.QtCore import QObject, QPointF, Qt
 from PySide6.QtTest import QTest
 from test_series_sidebar import sidebar_scene
 from test_tag_qml import find, click, descendants
@@ -94,13 +94,93 @@ def test_ct_entry_stays_dimmed_until_phase_playback_stops(sidebar_scene, tmp_pat
     before = play.mapToScene(QPointF())
     click(window, play)
     try:
-        wait_until(lambda: tab.currentPhaseIndex == 1 and app.ctAnalysisController.canAnalyzeNow(tab))
+        wait_until(lambda: tab.currentPhaseIndex == 1 and app.ctAnalysisController.supportsAnalysis(tab))
         assert tab.playing and entry.isVisible() and not entry.isEnabled()
+        assert not app.ctAnalysisController.canAnalyzeNow(tab)
         assert play.mapToScene(QPointF()) == before
     finally:
         tab.pausePlayback()
     wait_until(entry.isEnabled)
     assert play.mapToScene(QPointF()) == before
+    assert not warnings, warnings
+
+
+def test_open_analysis_page_rejects_playing_phase_and_keeps_the_active_job_still(
+        sidebar_scene, tmp_path, monkeypatch):
+    from threading import Event
+    from types import SimpleNamespace
+    from voxplane.infrastructure import managed_ai
+    from voxplane.ui.controller import ct_analysis_controller
+
+    window, app, _, tab, warnings = _open_ct_phases(sidebar_scene, tmp_path)
+    app.settingsController.setValue("services", "aiEnabled", True)
+    ai = app.ctAnalysisController
+    entered, release = Event(), Event()
+    checked_models = []
+
+    def analyze(tool, paths, volume, phase, mask, cancel):
+        entered.set()
+        assert release.wait(12)
+        return {"candidates": []}
+
+    def status(tool, **kwargs):
+        checked_models.append(tool)
+        return "ready"
+
+    monkeypatch.setattr(managed_ai, "status", status)
+    monkeypatch.setattr(managed_ai, "install", lambda *args, **kwargs: SimpleNamespace())
+    monkeypatch.setattr(ct_analysis_controller, "_analyze", analyze)
+    click(window, find(window, "ctAiOpen"))
+    click(window, find(window, "ctAiTask_nodules"))
+    run = find(window, "ctAiAnalyze")
+    reading = find(window, "workspaceLoader")
+    panel = find(window, "rightPanel")
+    footer = window.findChild(QObject, "cancelGlobalAnalysis")
+    tab.setFps(3)
+    reading.forceActiveFocus()
+    assert set(checked_models) == {"nodules", "totalseg"}
+    checked_models.clear()
+    QTest.keyClick(window, Qt.Key_Space)
+    try:
+        wait_until(lambda: tab.currentPhaseIndex == 1 and ai.supportsAnalysis(tab))
+        assert tab.playing and not run.isEnabled() and not ai.canAnalyzeNow(tab)
+        assert len(checked_models) == 0, checked_models
+        ai.runTasks(tab, ["nodules"])
+        assert not ai.activeTool and not entered.is_set()
+        assert not app.localSegmentationController.prepare(tab)
+        tab.pausePlayback()
+        wait_until(run.isEnabled)
+        heights = []
+
+        def record():
+            heights.append((panel.height(), reading.height()))
+
+        panel.heightChanged.connect(record)
+        reading.heightChanged.connect(record)
+        click(window, run)
+        wait_until(entered.is_set)
+        title = ai.activeSourceTitle
+        assert title and run.property("hintText").endswith(title)
+        checked_models.clear()
+        reading.forceActiveFocus()
+        QTest.keyClick(window, Qt.Key_Space)
+        for phase in (2, 0, 1, 2):
+            wait_until(lambda: tab.currentPhaseIndex == phase and ai.supportsAnalysis(tab))
+            assert tab.playing and not footer.isVisible() and not run.isEnabled()
+            cancel = find(window, "cancelPanelAnalysis")
+            assert cancel.isEnabled() and cancel.property("hintText").endswith(title)
+        assert len(checked_models) == 0, checked_models
+        tab.pausePlayback()
+        assert not heights, heights
+        panel.heightChanged.disconnect(record)
+        reading.heightChanged.disconnect(record)
+        click(window, cancel)
+        assert ai._cancel.is_set()
+    finally:
+        tab.pausePlayback()
+        ai.cancel()
+        release.set()
+        wait_until(lambda: not ai.activeTool)
     assert not warnings, warnings
 
 

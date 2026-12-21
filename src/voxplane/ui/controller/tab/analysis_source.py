@@ -9,6 +9,13 @@ def same_source(left, right):
                              and (bool(left.fingerprint) or left.modality_pixels is right.modality_pixels))
 
 
+def analysis_start_source(tab):
+    """A settled frame between playback ticks is not a selected analysis phase."""
+    if getattr(tab, "playing", False) and getattr(tab, "playbackMode", "") == "phase":
+        return None
+    return analysis_source(tab)
+
+
 def analysis_source(tab, *, require_ready=True):
     voi = getattr(tab, '_voi_controller', None)
     if (voi is None or str(tab.tab_config.tab_type) not in ('mpr', '4d')

@@ -21,7 +21,7 @@ from voxplane.core.workspace_state import dumps, MAX_MASK_VOXELS
 from voxplane.infrastructure.local_inference_process import run_process
 from voxplane.infrastructure.local_segmentation_environment import discover_python, discover_weights, normalize_weights
 from voxplane.ui.reading_identity import job_source_label
-from .tab.analysis_source import analysis_source, same_source
+from .tab.analysis_source import analysis_start_source, same_source
 from .tab.disposal import disconnect_disposal, watch_disposal
 
 
@@ -225,7 +225,7 @@ class LocalSegmentationController(QObject):
     def prepare(self,tab):
         if self.busy:return self._target is not None
         try:
-            source = analysis_source(tab)
+            source = analysis_start_source(tab)
             if source is None:
                 raise ValueError(_msg('autoSeg.noTarget'))
             voi, volume = source
@@ -291,7 +291,7 @@ class LocalSegmentationController(QObject):
         organs=self.settings.values['services']['segmentationOrgans']
         if not organs:self._fail(_msg('autoSeg.selection'));return
         if not set(organs)<=set(self._environment['organs']):self._fail(_msg('autoSeg.selection'));return
-        source = analysis_source(self._target[0]())
+        source = analysis_start_source(self._target[0]())
         if self._target_status() != 'ready' or source is None or not same_source(source[1], self._target[2]):
             self._fail(_msg('autoSeg.changed'))
             return

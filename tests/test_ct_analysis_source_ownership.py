@@ -6,6 +6,8 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from PySide6.QtCore import QObject, QPointF
+from PySide6.QtTest import QTest
 
 from test_dicom_tags import qt_app, wait_until
 from test_dicom_results import source
@@ -153,6 +155,88 @@ def test_owner_disposal_cancels_running_job_and_remaining_batch(exchange, tmp_pa
 
 
 @pytest.mark.parametrize("task", ["nodules", "radiomics"])
+def test_analysis_cancel_stays_in_place_and_follows_the_visible_owner(sidebar_scene, monkeypatch, task):
+    from test_ct_radiomics_qml import add_mask
+
+    window, app, records, warnings = sidebar_scene
+    window.resize(1280, 800)
+    app.languageController.selectLanguage("en-US")
+    app.settingsController.setValue("services", "aiEnabled", True)
+    workspace, analysis = app.workspaceController, app.ctAnalysisController
+    workspace.createTab(records[0].series_instance_uid, "Local analysis", "mpr")
+    tab = workspace.activeTab
+    wait_until(lambda: analysis.canAnalyzeNow(tab))
+    entered, release = Event(), Event()
+
+    def analyze(tool, paths, volume, phase, mask, cancel):
+        entered.set()
+        assert release.wait(10)
+        return {}
+
+    monkeypatch.setattr(managed_ai, "status", lambda *args, **kwargs: "ready")
+    monkeypatch.setattr(managed_ai, "install", lambda *args, **kwargs: SimpleNamespace())
+    monkeypatch.setattr(analysis_module, "_analyze", analyze)
+    if task == "radiomics":
+        click(window, find(window, "primaryTool-segmentation"))
+        add_mask(tab, (0, 42, 39), "Target")
+        click(window, find(window, "ctAiOpen_radiomics"))
+        click(window, find(window, "ctAiConfirmMask"))
+    else:
+        click(window, find(window, "ctAiOpen"))
+        click(window, find(window, "ctAiTask_nodules"))
+    panel, reading, run = [find(window, name) for name in ("rightPanel", "workspaceLoader", "ctAiAnalyze")]
+    global_cancel = window.findChild(QObject, "cancelGlobalAnalysis")
+
+    def geometry():
+        return [(item.mapToScene(QPointF()), item.width(), item.height()) for item in (panel, reading, run)]
+
+    QTest.qWait(50)
+    initial = geometry()
+    heights = []
+
+    def record_height():
+        heights.append(panel.height())
+
+    panel.heightChanged.connect(record_height)
+    try:
+        click(window, run)
+        wait_until(entered.is_set)
+        QTest.qWait(80)
+        assert geometry() == initial
+        assert all(height == initial[0][2] for height in heights), heights
+        assert run.isEnabled() and run.property("text") == "Cancel task"
+        assert not global_cancel.isVisible()
+        title = find(window, "panelAnalysisJob")
+        assert run.property("hintText") == title.property("text")
+        app.settingsController.setValue('privacy', 'hideIdentity', True)
+        assert records[0].series_description not in title.property("text")
+        assert "Target" not in run.property("hintText")
+        assert run.property("hintText") == title.property("text")
+        app.settingsController.setValue('privacy', 'hideIdentity', False)
+        if task == "radiomics":
+            add_mask(tab, (0, 48, 51), "Another target")
+            cancel = find(window, "cancelPanelAnalysis")
+            assert not global_cancel.isVisible() and cancel.property("hintText").endswith("Target")
+            assert not run.isEnabled()
+        else:
+            click(window, find(window, "ctAiBack"))
+            wait_until(global_cancel.isVisible)
+            click(window, find(window, "ctAiOpen"))
+            wait_until(lambda: not global_cancel.isVisible())
+            assert find(window, "ctAiAnalyze").isEnabled()
+            click(window, find(window, "ctAiBack"))
+            cancel = find(window, "cancelGlobalAnalysis")
+        click(window, cancel)
+        assert analysis._cancel.is_set()
+    finally:
+        panel.heightChanged.disconnect(record_height)
+        analysis.cancel()
+        release.set()
+        wait_until(lambda: not analysis.activeTool and not global_cancel.isVisible())
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("task", ["nodules", "radiomics"])
 def test_global_cancel_names_job_and_source_across_tabs(sidebar_scene, monkeypatch, task):
     window, app, records, warnings = sidebar_scene
     workspace, analysis = app.workspaceController, app.ctAnalysisController
@@ -193,6 +277,7 @@ def test_global_cancel_names_job_and_source_across_tabs(sidebar_scene, monkeypat
             assert (code in text) == (global_hide or local_hide)
             assert (record.series_description in text) != (global_hide or local_hide)
             assert (mask_name in text) == (task == 'radiomics' and not (global_hide or local_hide))
+            assert find(window, 'cancelGlobalAnalysis').property('hintText') == text
         click(window, find(window, 'cancelGlobalAnalysis'))
         assert analysis._cancel.is_set()
         workspace.closeTab(tab.tab_config.tab_id)

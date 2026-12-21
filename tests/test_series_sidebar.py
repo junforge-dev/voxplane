@@ -359,6 +359,29 @@ def test_context_fusion_uses_clicked_study_outside_the_selection(sidebar_scene, 
     assert not warnings
 
 
+def test_open_context_menu_follows_same_uid_view_changes(sidebar_scene):
+    window, app, records, warnings = sidebar_scene
+    panel = app.panelController
+    first, second = records[:2]
+    uid = first.series_instance_uid
+    panel.selectSeries(second.series_instance_uid)
+    panel._set_scanning(True)
+    try:
+        right_click(window, find(window, "series-" + uid))
+        assert not find(window, "seriesContextAction-montage").isEnabled()
+        assert find(window, "seriesContextAction-mpr").isEnabled()
+        assert panel.activeSeriesUid == second.series_instance_uid
+    finally:
+        panel._set_scanning(False)
+    montage = find(window, "seriesContextAction-montage")
+    assert montage.isEnabled()
+    click(window, montage)
+    ws = app.workspaceController
+    wait_until(lambda: ws.activeTabType == "montage")
+    assert ws.activeTab.tab_config.series_metas[0].series_uid == uid
+    assert not warnings
+
+
 def test_split_toolbar_and_series_context_menu(sidebar_scene, tmp_path):
     window, app, records, warnings = sidebar_scene
     panel = app.panelController

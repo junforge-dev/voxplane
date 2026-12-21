@@ -699,23 +699,21 @@ Rectangle {
 
         required property string actionCode
         required property string iconName
-        property bool actionEnabled: true
+        readonly property var viewSupport: seriesContextMenu.views[actionCode]
+        property bool actionEnabled: viewSupport?.enabled ?? true
         property bool danger: false
 
         objectName: "seriesContextAction-" + actionCode
         readonly property string shortcutHint: (leftPanel.Window.window?.shortcutCaptions
             ?? (typeof appController !== "undefined" ? appController.shortcutController?.bindingSnapshot : null) ?? [])
             .find(binding => binding.viewType === actionCode)?.display ?? ""
-        readonly property string viewError: leftPanel.panelController.seriesViewError(seriesContextMenu.contextSeriesUid, actionCode)
+        readonly property string viewError: viewSupport?.error ?? ""
         Components.AppToolTip {
             text: seriesMenuItem.viewError
             requested: seriesMenuItem.viewError !== "" && reasonHover.hovered
         }
         HoverHandler { id: reasonHover }
-        enabled: actionEnabled && (!["2d", "mpr", "cpr", "tag", "3d", "4d", "montage", "fusion"].includes(actionCode)
-            || leftPanel.panelController.canOpenSeriesView(seriesContextMenu.contextSeriesUid, actionCode === "fusion" ? "mpr" : actionCode))
-            && (leftPanel.panelController.seriesModality(seriesContextMenu.contextSeriesUid) !== "PT"
-            || !["montage", "4d"].includes(actionCode))
+        enabled: actionEnabled
         implicitWidth: 244
         implicitHeight: 30
         leftPadding: 9
@@ -774,7 +772,7 @@ Rectangle {
         onTriggered: seriesContextMenu.triggerAction(actionCode)
 
         Components.AppToolTip {
-            requested: (parent?.hovered ?? false) && !parent.actionEnabled
+            requested: (parent?.hovered ?? false) && !parent.actionEnabled && !seriesMenuItem.viewError
             delay: 350
             text: ["montage", "4d"].includes(parent.actionCode)
                 ? qsTrId("text.0695") : qsTrId("text.0697")
@@ -797,6 +795,30 @@ Rectangle {
         objectName: "seriesContextMenu"
         parent: Basic.Overlay.overlay
         property string contextSeriesUid: ""
+        property var views: ({})
+
+        // Invokable results are not reactive. A scan can finish with the
+        // same UID while this menu is still on screen.
+        function refreshViews() {
+            const panel = leftPanel.panelController
+            const uid = contextSeriesUid
+            const next = {}
+            for (const action of ["2d", "tag", "mpr", "cpr", "3d", "4d", "montage", "fusion", "compare2d", "comparempr"]) {
+                const allowed = action === "compare2d" ? panel.compareController.supportsSeries(uid)
+                    : action === "comparempr" ? panel.compareController.supportsMprSeries(uid)
+                    : panel.canOpenSeriesView(uid, action === "fusion" ? "mpr" : action)
+                next[action] = {enabled: allowed, error: panel.seriesViewError(uid, action)}
+            }
+            views = next
+        }
+        onAboutToShow: refreshViews()
+        Connections {
+            target: leftPanel.panelController
+            enabled: seriesContextMenu.visible
+            function onViewSupportChanged() { seriesContextMenu.refreshViews() }
+            function onScanningChanged() { seriesContextMenu.refreshViews() }
+        }
+
         property real requestedSceneX: 0
         property real requestedSceneY: 0
         width: Math.min(252, parent.width - 16)
@@ -874,19 +896,16 @@ Rectangle {
             actionCode: "compare2d"
             iconName: "nav-compare-2d"
             text: qsTrId("compare.title")
-            actionEnabled: leftPanel.panelController.compareController.supportsSeries(seriesContextMenu.contextSeriesUid)
         }
         SeriesMenuItem {
             actionCode: "comparempr"
             iconName: "nav-compare-mpr"
             text: qsTrId("compare.mpr.title")
-            actionEnabled: leftPanel.panelController.compareController.supportsMprSeries(seriesContextMenu.contextSeriesUid)
         }
         SeriesMenuItem {
             actionCode: "montage"
             iconName: "nav-view-tile"
             text: qsTrId("text.0699")
-            actionEnabled: !leftPanel.panelController.scanning
         }
         SeriesMenuItem {
             actionCode: "mpr"
@@ -897,7 +916,6 @@ Rectangle {
             actionCode: "cpr"
             iconName: "nav-view-mpr"
             text: qsTrId("cpr.title")
-            actionEnabled: ["CT", "MR"].includes(leftPanel.panelController.seriesModality(seriesContextMenu.contextSeriesUid))
         }
         SeriesMenuItem {
             actionCode: "fusion"
@@ -913,9 +931,6 @@ Rectangle {
             actionCode: "4d"
             iconName: "nav-view-4d"
             text: qsTrId("text.0702")
-            actionEnabled: leftPanel.panelController.seriesSupportsFourD(
-                seriesContextMenu.contextSeriesUid
-            )
         }
         SeriesMenuItem {
             actionCode: "tag"

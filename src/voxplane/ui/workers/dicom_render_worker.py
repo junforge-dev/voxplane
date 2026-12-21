@@ -356,17 +356,11 @@ class DicomRenderWorker(QObject):
         try:
             series = self.series_catalog.get_series(request.series_uid)
             if series is None:
-                raise LookupError(
-                    "Series not found: "
-                    f"series_uid={request.series_uid}"
-                )
+                raise LookupError(_msg("text.0548"))
             instances = series.instances
             slice_count = len(instances)
             if slice_count == 0:
-                raise LookupError(
-                    "Series has no renderable instances: "
-                    f"series_uid={request.series_uid}"
-                )
+                raise LookupError(_msg("text.0440"))
             actual_slice_index = min(
                 max(0, request.slice_index),
                 slice_count - 1,
@@ -384,9 +378,7 @@ class DicomRenderWorker(QObject):
             )
             check_render_cancelled()
             if dicom_load_result is None:
-                raise ValueError(
-                    _msg('text.0550', value1=instance.path.name)
-                )
+                raise ValueError(_msg("viewer.sourceUnavailable"))
             image = map_display(dicom_load_result.image, dicom_load_result.modality_pixel,
                 dicom_load_result.pixel_value_meta, dicom_load_result.supplemental_overlay,
                 dicom_load_result.source_palette, request.display_mapping, request.color_map)
@@ -436,12 +428,11 @@ class DicomRenderWorker(QObject):
             )
             self.render_finished.emit(result)
         except Exception as error:
-            logger.exception(
-                "Render failed: request_id=%s "
-                "viewport_id=%s",
-                request.request_id,
-                request.viewport_id,
-            )
+            if not isinstance(error, InterruptedError):
+                logger.exception(
+                    "Render failed: request_id=%s viewport_id=%s",
+                    request.request_id, request.viewport_id,
+                )
             self.render_failed.emit(
                 RenderFailure(
                     request_id=request.request_id,

@@ -47,6 +47,35 @@ def test_window_preview_keeps_a_verified_sample_but_cannot_release_a_pending_sli
     assert cursor.cursorInfo == initial
 
 
+def test_window_adjustment_after_read_failure_hides_unverified_pixels_until_retry(mtf_viewport):
+    view, first = mtf_viewport
+    cursor = view.cursorController
+    view.updateCursorPosition(1, 1, 2, 1, 2, 1, True, .1, .1)
+    initial = cursor.cursorInfo
+    assert initial["inside"]
+
+    def adjust(center):
+        view.apply_window_level(WindowLevelChange(WindowLevel(center, 385), False))
+        return view._latest_request_id
+
+    request = adjust(17)
+    assert cursor.cursorInfo == initial
+    for center in (31, 49):
+        view.handleRenderFailure(RenderFailure(
+            request_id=request, viewport_id=first.viewport_id, error=OSError("unavailable")))
+        assert view.loadState == "error" and not cursor.cursorInfo["inside"]
+        previous, request = request, adjust(center)
+        assert request != previous and view.loadState == "loading" and view.render_pending
+        view.handleRenderResult(replace(first, response_id=previous))
+        assert not view.imageSource and not cursor.cursorInfo["inside"]
+    window = WindowLevel(49, 385)
+    deliver_frame(view, replace(first, frame_meta=replace(first.frame_meta, window=window, inverted=False)))
+    assert view.loadState == "ready" and not view.render_pending
+    assert view._frame_meta.window == view.current_window == window
+    view.updateCursorPosition(1, 1, 2, 1, 2, 1, True, .1, .1)
+    assert cursor.cursorInfo == initial
+
+
 @pytest.mark.parametrize("column,row", [
     (-1, 1), (1, -1), (500, 1), (1, 500), (float("nan"), 1), (1, float("inf")),
 ])

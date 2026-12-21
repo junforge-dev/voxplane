@@ -6,7 +6,7 @@ import numpy as np
 from PySide6.QtCore import QSignalBlocker
 
 from voxplane.core.volume_edit_storage import PackedEditMask
-from voxplane.model import TabType
+from voxplane.model import TabType, TwoDViewType
 from voxplane.model.measure import RoiMeasurement
 
 
@@ -287,6 +287,12 @@ def tab_snapshot(tab):
                 state["colorMapFollowsDefault"] = view.colorMapFollowsDefault
             if hasattr(view, "prefer_voi_lut"):
                 state["preferVoiLut"] = view.prefer_voi_lut
+            if (config.tab_type == TabType.TWO_D and view.viewport_config.viewport_type == TwoDViewType.STACK
+                    and view._baseline_slice_index is not None and view._baseline_window is not None):
+                # The first successfully decoded slice can differ from the
+                # current one. Preserve its reset behavior without reading it again.
+                state["stackReset"] = dict(index=view._baseline_slice_index, window=view._baseline_window,
+                                           preferVoiLut=view._baseline_prefer_voi_lut)
         if hasattr(view, "state"):
             state.update(volume=view.state, display=view.display_state)
         if getattr(view, "isFusionVolume", False) and view.scene is None:
@@ -424,6 +430,15 @@ def _apply_tab_snapshot(tab, record):
             view.slice_grid = _saved_cell_grid(view, state, record["edits"]["views"].get(view_key(view), {}))
         if "image" in state:
             saved = state["image"]
+            if "stackReset" in state:
+                reset = state["stackReset"]
+                if (view.viewport_config.viewport_type != TwoDViewType.STACK
+                        or not 0 <= reset["index"] < view.viewport_config.series_meta.slice_count):
+                    raise ValueError(_msg("text.0223"))
+                view._baseline_slice_index = reset["index"]
+                if not view.viewport_config.series_meta.presentation_only:
+                    view._baseline_window = reset["window"]
+                    view._baseline_prefer_voi_lut = reset["preferVoiLut"]
             if hasattr(view, "prefer_voi_lut"):
                 view.prefer_voi_lut = state.get("preferVoiLut", False) is True
             view._state = replace(saved, width=view._state.width, height=view._state.height,

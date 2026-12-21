@@ -14,6 +14,8 @@ Item {
     required property var viewportController
     readonly property int sliceCount: viewportController?.sliceCount ?? 0
     readonly property int sliceNumber: (viewportController?.sliceIndex ?? 0) + 1
+    readonly property string positionText: viewportController?.pendingSliceText
+        || qsTrId("slice.position").arg(sliceNumber).arg(sliceCount)
 
     function selectSlice(index) {
         if (!root.viewportController) return
@@ -45,7 +47,7 @@ Item {
         text: String(root.sliceNumber)
         fontPixelSize: 11
         Accessible.name: qsTrId("slice.jump")
-        Accessible.description: qsTrId("slice.position").arg(root.sliceNumber).arg(root.sliceCount)
+        Accessible.description: root.positionText
         onClicked: jumpPopup.open()
         Components.AppToolTip { requested: jumpButton.hovered; text: qsTrId("slice.jump") }
     }
@@ -129,7 +131,7 @@ Item {
         Accessible.onIncreaseAction: root.selectSlice(Math.min(root.sliceCount - 1, root.sliceNumber))
         Accessible.onDecreaseAction: root.selectSlice(Math.max(0, root.sliceNumber - 2))
         Accessible.name: qsTrId("slice.number")
-        Accessible.description: qsTrId("slice.position").arg(root.sliceNumber).arg(root.sliceCount)
+        Accessible.description: root.positionText
 
         anchors.top: minimumLabel.bottom
         anchors.bottom: maximumLabel.top

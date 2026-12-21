@@ -85,38 +85,46 @@ def test_stale_window_results_cannot_publish_pixels_or_overwrite_latest_values(l
     provider = DicomImageProvider()
     workspace = WorkspaceController(SeriesCatalog(), provider)
     workspace._tab_dict[tab.tab_config.tab_id] = tab
+    # Four-dimensional tabs publish images through the same signal as a
+    # committed phase. Register it just as when a tab is opened by the user.
     workspace.connect_signal(tab)
     source = tab.activeViewport
     source.applyWindowPreset(10, 80)
     old_requests = requests[:]
+    assert {req.viewport_id for req in old_requests} == set(tab.viewports_by_id)
     requests.clear()
     source.apply_window_level(WindowLevelChange(WindowLevel(-250, 650), True))
     source.applyWindowPreset(12.5, 1250)
     expected = WindowLevelChange(WindowLevel(12.5, 1250), True)
-    # Window previews can already have populated both the image and the LUT.
-    previews = {key: image.cacheKey() for key, image in provider._images.items()}
+
+    # A live preview may already exist. Late responses cannot replace it.
+    def images():
+        return {key: image.cacheKey() for key, image in provider._images.items()}
+
+    preview = images()
     for request in old_requests:
         stale = np.full((3, 4), 255, dtype=np.uint8)
         result = replace(result_for(tab, request, frame), image=stale, modality_pixel=stale.astype(np.float32))
         workspace.handleRenderResult(result)
-        assert {key: image.cacheKey() for key, image in provider._images.items()} == previews
+        assert images() == preview
         assert not provider._scalar_frames[request.viewport_id].pixels.any()
         assert_window(tab, expected)
-    assert len(requests) == 3
-    # Each fresh plane goes through the same publication path as in a real
-    # workspace. The earlier 255 pixels must never reach any of these keys.
-    published = set()
-    for value, request in enumerate(requests.copy(), start=1):
-        image = np.full((3, 4), value, dtype=np.uint8)
-        result = replace(result_for(tab, request, frame), image=image, modality_pixel=image.astype(np.float32))
-        workspace.handleRenderResult(result)
-        key = request.viewport_id
-        published.add(key)
-        assert provider._images[key].pixelColor(0, 0).red() == value
-        np.testing.assert_array_equal(provider._scalar_frames[key].pixels, image)
+    markers = {key: index + 1 for index, key in enumerate(tab.viewports_by_id)}
+    assert len(requests) == len(markers) == 3
+
+    def deliver(result):
+        image = np.full((3, 4), markers[result.viewport_id], dtype=np.uint8)
+        workspace.handleRenderResult(replace(result, image=image, modality_pixel=image.astype(np.float32)))
+
+    finish(tab, requests, frame, deliver)
     assert_window(tab, expected)
     assert not tab._active_mpr_requests and not tab._dirty_mpr_viewport_ids
-    assert len(published) == 3
+    for key, marker in markers.items():
+        image = provider._images[key]
+        assert (image.width(), image.height()) == (4, 3)
+        assert image.pixelColor(0, 0).red() == marker
+        np.testing.assert_array_equal(provider._scalar_frames[key].pixels, np.full((3, 4), marker))
+    workspace.shutdown()
 
 
 def test_rapid_phase_and_window_updates_keep_latest_target(linked_tab):

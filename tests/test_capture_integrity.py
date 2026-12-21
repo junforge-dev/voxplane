@@ -1,4 +1,5 @@
 """Verify final screenshot pixels and the identity of the reviewed view."""
+import numpy as np
 import pytest
 from PySide6.QtCore import QPointF
 from PySide6.QtGui import QImage
@@ -38,10 +39,14 @@ def _preview(center, export, **options):
     return image
 
 
+def _assert_opaque(image):
+    rgba = image.convertToFormat(QImage.Format_RGBA8888)
+    alpha = np.frombuffer(rgba.constBits(), dtype=np.uint8)[3::4]
+    assert np.all(alpha == 255), int(np.count_nonzero(alpha != 255))
+
+
 @pytest.mark.parametrize("scope", ["viewport", "tab"])
 def test_anonymous_pet_capture_sanitizes_registration_errors(scene, paired_series, scope, tmp_path, monkeypatch):
-    import numpy as np
-
     from voxplane.i18n import message
     from voxplane.model import DicomFolderScanSnapshot
 
@@ -75,7 +80,7 @@ def test_anonymous_pet_capture_sanitizes_registration_errors(scene, paired_serie
     tab.save_registration_to(tmp_path / "retry.json")
     assert tab.warning == message("text.0149")
     restored = _preview(center, export, anonymous=True, scope=scope)
-    assert restored.size() == before.size()
+    assert restored.size() == before.size() and restored.format() == before.format()
     # Metal can round one channel of an antialiased glyph by one level
     # after the warning changes height. The private-name pair above is exact.
     def rgba(image):
@@ -126,6 +131,10 @@ def test_compare_headings_exclude_patient_and_free_text(sidebar_scene, kind, tmp
     original = save(False)
     anonymous = save(True)
     no_params = save(False, False)
+    for picture in (anonymous, original, no_params):
+        _assert_opaque(picture)
+    # The comparison heading must remain legible on a light document page.
+    assert anonymous.pixelColor(anonymous.width() // 4, 1) == center.property("color")
     assert [h.property("text") for h in headings] == initial
     # Use the same scene with explicitly neutral headings as a pixel reference.
     prepare = export._prepare_capture
@@ -234,6 +243,14 @@ def test_save_dialog_keeps_the_reviewed_frames(sidebar_scene, tmp_path, monkeypa
     assert not sidebar_scene[-1]
 
 
+@pytest.mark.parametrize("kind", ["mpr", "montage"])
+def test_screenshot_includes_workspace_backdrop(sidebar_scene, kind):
+    _, _, center, export = _open(sidebar_scene, kind)
+    _assert_opaque(_preview(center, export, scope="tab"))
+    _assert_opaque(_preview(center, export, scope="tab", parameters=False))
+    assert not sidebar_scene[-1]
+
+
 @pytest.mark.parametrize("kind", ["2d", "comparempr"])
 def test_whole_tab_capture_excludes_navigation_without_moving_the_images(sidebar_scene, kind, monkeypatch):
     window, _, _, warnings = sidebar_scene
@@ -245,6 +262,7 @@ def test_whole_tab_capture_excludes_navigation_without_moving_the_images(sidebar
     positions = [item.mapToScene(QPointF()) for item in controls]
     assert all(item.isVisible() and item.opacity() == 1 for item in controls)
     before = _preview(center, export, scope="tab")
+    _assert_opaque(before)
     prepare = export._prepare_capture
 
     def no_controls(item):

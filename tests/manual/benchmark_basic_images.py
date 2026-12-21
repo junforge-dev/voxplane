@@ -2,7 +2,8 @@
 
 Use a new output path. --reference expects src/voxplane and packages/isotome-*/src
 from a matched source pair. Each row runs in a new process, sharing only the
-unchanged synthetic inputs. Sample the reference first and reverse order by pair.
+unchanged synthetic inputs. Reverse order by pair. Use --candidate-first on a
+second generated input to compare the first process on a newly written file.
 Add --cases sc-rgb to run the separate 1,878-frame (1.55 GB) spatial color probe.
 Set VOXPLANE_BENCHMARK_PHASES=1 for separate ES, SC, US and XA diagnostics.
 Do not add nested call times or enable profiling in comparisons.
@@ -17,6 +18,7 @@ import random
 import struct
 import sys
 from tempfile import TemporaryDirectory
+from time import monotonic
 
 import numpy as np
 import pydicom
@@ -211,6 +213,7 @@ def main():
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--cases", nargs="+", choices=(*CASES, "sc-rgb"), default=CASES)
     parser.add_argument("--repeats", type=int, default=6)
+    parser.add_argument("--candidate-first", action="store_true")
     parser.add_argument("--small", action="store_true", help="Only exercise the harness. Not comparable to full runs.")
     args = parser.parse_args()
     if not __debug__ or args.repeats <= 0:
@@ -220,12 +223,17 @@ def main():
         for kind in args.cases:
             with TemporaryDirectory(prefix="basic-images-") as work:
                 source, count, size = create_input(Path(work), kind, small=args.small)
+                created = monotonic()
                 for run in range(args.repeats):
                     pair = [args.reference.resolve(), None] if args.reference else [None]
-                    for ref in reversed(pair) if run % 2 else pair:
+                    if bool(run % 2) != args.candidate_first:
+                        pair.reverse()
+                    for ref in pair:
                         label = "reference" if ref else "candidate"
+                        age_ms = round((monotonic() - created) * 1000, 3)
                         row = sample(source, count, kind, ref)
-                        row.update(build=label, pair=run + 1, size_bytes=size, small=args.small)
+                        row.update(build=label, pair=run + 1, size_bytes=size, small=args.small,
+                                   input_age_at_launch_ms=age_ms)
                         if row.get("seeks_ms"):
                             samples = sorted(row["seeks_ms"])
                             row["seek_p95_ms"] = samples[math.ceil(.95 * len(samples)) - 1]

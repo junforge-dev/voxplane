@@ -3,12 +3,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from voxplane.core.clip_index import ClipIndex, EMPTY, clip_index
+from voxplane.core.series_import import SeriesImportIndex
 from voxplane.model import DicomFolderScanSnapshot, DicomSeriesRecord, SeriesDisplayMeta
 
 
 @dataclass(frozen=True, slots=True)
 class DisplaySeries(SeriesDisplayMeta):
     clip_index: ClipIndex = EMPTY
+    original_only_reason: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,7 +41,7 @@ class ImportInputs:
 
 class SeriesCatalog:
     def __init__(self) -> None:
-        self._series_by_uid: dict[str, DicomSeriesRecord] = {}
+        self._series_by_uid = SeriesImportIndex()
         self._archives = frozenset()
         self.import_inputs: ImportInputs | None = None
         self._workspace_generation = 0
@@ -62,16 +64,14 @@ class SeriesCatalog:
 
     def update(self, process: DicomFolderScanSnapshot, *, archives=()) -> None:
         self._archives = self._archives.union(archives)
-        for series in process.series:
-            self._series_by_uid[series.series_instance_uid] = series
+        self._series_by_uid.accept(process)
 
     def replace(self, process: DicomFolderScanSnapshot | None, *, archives=()) -> None:
         self._workspace_generation += 1
         self._archives = frozenset(archives)
-        self._series_by_uid = {
-            series.series_instance_uid: series
-            for series in process.series
-        } if process is not None else {}
+        self._series_by_uid = SeriesImportIndex()
+        if process is not None:
+            self._series_by_uid.accept(process)
 
     def references_directory(self, root: Path) -> bool:
         return (any(path.is_relative_to(root) for path in self._archives)
@@ -114,7 +114,7 @@ class SeriesCatalog:
 
     def snapshot(self):
         """Copy the index for background import; records are replaced, not mutated."""
-        return dict(self._series_by_uid)
+        return self._series_by_uid.copy()
 
     def get_series(self, series_uid: str) -> DicomSeriesRecord | None:
         return self._series_by_uid.get(series_uid)
@@ -132,6 +132,7 @@ class SeriesCatalog:
         calibrated = all(physical_spacing(i) for i in series.instances)
         return DisplaySeries(
             clip_index=clips,
+            original_only_reason=caps.original_only_reason,
             presentation_only=caps.presentation_only,
             presentation_calibrated=caps.presentation_only and calibrated,
             pixel_aspect=first_instance.image_facts.pixel_aspect if first_instance and first_instance.image_facts else 1.,
@@ -150,7 +151,7 @@ class SeriesCatalog:
             phase_identifiers=series.phase_identifiers,
             phase_descriptions=tuple((p.phase_identifier, p.instances[0].series_description)
                                      for p in series.phases if p.instances),
-            supports_four_d=series.supports_four_d,
+            supports_four_d=series.supports_four_d and caps.permits("4d"),
             initial_phase_identifier=series.initial_phase_identifier,
             slice_count=series.dicom_file_count,
             study_uid=series.study_instance_uid,

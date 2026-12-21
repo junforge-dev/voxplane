@@ -24,7 +24,45 @@ PET 基准使用接近实际规模的体积，需要足够内存。各项验收�
 
 Windows 构建完成后，`manual/verify_windows_icons.py --icon <ICO> <EXE...>` 逐帧检查 PE 图标资源与品牌 ICO 一致，需要 build 依赖组；Windows 自动打包工作流会执行此检查。
 
+### 公开 XA 逐帧复查
+
+将 [GDCMData 中的 12 帧 XA](https://sourceforge.net/p/gdcm/gdcmdata/ci/9b38ac7a8baee4e943505ab3c56fb7d19d54754f/tree/XA-MONO2-8-12x-catheter.dcm) 原文件路径传给 `VOXPLANE_XA_SAMPLE`。测试不会联网，也不把样本放进仓库。
+
+```sh
+VOXPLANE_XA_SAMPLE=/path/to/XA-MONO2-8-12x-catheter.dcm \
+  QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software VOXPLANE_TEST_SCREEN=T27qs-20 \
+  uv run --locked --group dev python -m pytest tests/manual/test_public_xa.py -q
+```
+
+该样本是无损 JPEG、8 位灰度、512 × 512、33 ms 帧间隔。文件和解码后按帧顺序拼接的字节各有独立的 SHA-256。后者由 3D Slicer 的 GDCM 与 DCMTK 解码结果交叉核对。测试检查乱序寻帧的全部像素、可见角标与中心灰度、逐帧播放顺序及末帧 PNG。旧式 UID 可能引起 pydicom 警告。此例仅验证这份公开测试文件。
+
+### 公开 XC 摄影图复查
+
+从 [ISIC 2020 挑战数据页](https://challenge.isic-archive.com/data/) 的 Test Data 一栏选 DICOM Corrected。遵守页面所列的 CC BY-NC 条件。把包含 [8 个测试文件](manual/test_public_xc.py) 的解压目录传给 `VOXPLANE_XC_SAMPLE_DIR`。脚本只读取指定文件并核对摘要，不下载或提交影像。
+
+```sh
+VOXPLANE_XC_SAMPLE_DIR=/path/to/test \
+  QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software VOXPLANE_TEST_SCREEN=T27qs-20 \
+  uv run --locked --group dev python -m pytest tests/manual/test_public_xc.py -q
+```
+
+样本是 ISIC 整理的 VL Photographic Image Storage，尺寸从 1,872 × 1,053 到 6,000 × 4,000，声明 YBR_FULL_422，使用 JPEG Baseline。以 Pillow 解码同一条内嵌 JPEG，逐像素核对 2D 显示缓冲和 PNG，检查窗口中心取色、缩略图及工具限制。对比只涵盖这些数据集对象，不推断有损编码前的颜色或其他相机的原生 DICOM 兼容性。
+
+### 公开内镜照片的 ES 封装复查
+
+从 [HyperKvasir](https://datasets.simula.no/hyper-kvasir/) 的标注照片中，找到 `labeled-images/lower-gi-tract/quality-of-mucosal-views/bbps-2-3`。来源和使用条件见 [Borgli 等，2020](https://doi.org/10.1038/s41597-020-00622-y)。只需[脚本列出的八张原始 JPEG](manual/test_public_es.py)，无需下载视频。
+
+```sh
+VOXPLANE_ES_JPEG_DIR=/path/to/bbps-2-3 \
+  QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software VOXPLANE_TEST_SCREEN=T27qs-20 \
+  uv run --locked --group dev python -m pytest tests/manual/test_public_es.py -q
+```
+
+脚本核对源文件摘要，保持 JPEG 码流，临时构造单帧 ES。逐像素核对显示缓冲及 PNG，另查可见中心、缩略图和工具限制。参考值用原始 YCbCr 样本独立计算。Pillow 和 DCMTK 的两处绿色分量在半整数舍入边界与参考值相差 1，测试分别限定坐标和差值。此检查覆盖照片内容和封装路径，设备直接导出的元数据与颜色配置仍需单独验证。
+
 ### 本地 CT 阅片速度
+
+`manual/benchmark_reader.py` 在 `wheel_timings` 中分开保存第一轮 16 次和预热后 48 次的输入到交帧时间。首个输入见 `wheel_first_ms`。P95、`wheel_max_ms` 和 `wheel_over_250`（超过 250 ms 的次数）均按后 48 次计算。
 
 [测试条件、逐次数据和完整复测命令](../docs/performance.md)覆盖单文件、同一批 DICOM 的文件夹与 ZIP、六种传输语法和切换视图。以下命令可用少量样本检查本机是否能完成测量，请使用新的输出路径。
 

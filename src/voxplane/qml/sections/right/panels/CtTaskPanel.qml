@@ -59,6 +59,8 @@ ColumnLayout {
         return state
     }
     readonly property bool playingPhases: !!tab?.playing && tab.playbackMode === "phase"
+    readonly property var failedTasks: !aiEnabled || playingPhases ? []
+        : catalog.filter(t => states[t.id]?.state === "failed" && states[t.id].message)
     readonly property bool ownsJob: busy && !playingPhases
         && Object.values(states).some(s => ["queued", "installing", "running"].includes(s.state))
     readonly property bool canStart: {
@@ -173,30 +175,22 @@ ColumnLayout {
                         }
                     }
                     Note {
+                        id: taskStatus
                         objectName: "ctAiState_" + card.modelData.id
                         Layout.leftMargin: 4
+                        maximumLineCount: 1
+                        elide: Text.ElideRight
                         text: [card.status.state ? qsTrId("ctAi.state." + card.status.state)
                                    : qsTrId(card.installation === "ready" ? "ctAi.installed"
                                        : card.installation === "unsupported" ? "ctAi.unsupported" : "ai.notInstalled"),
                                card.status.state === "failed" ? card.status.message : ""].filter(Boolean).join(" · ")
+                        HoverHandler { id: stateHover }
+                        Components.AppToolTip {
+                            requested: taskStatus.truncated && stateHover.hovered
+                            text: taskStatus.text
+                        }
                     }
                 }
-            }
-            Note {
-                objectName: "ctAnalysisStatus"
-                readonly property bool ownsMessage: {
-                    const dep = [panel.context, panel.analysis?.messageTool, panel.analysis?.statusMessage]
-                    return !panel.playingPhases && panel.catalog.some(t => panel.analysis.ownsMessage(panel.tab, t.id))
-                }
-                visible: !!text
-                text: ownsMessage ? panel.analysis.statusMessage : panel.busy ? qsTrId("ctAi.otherJob") : ""
-            }
-            Components.AppProgressBar {
-                visible: panel.ownsJob
-                Layout.fillWidth: true
-                to: 100
-                value: panel.analysis?.downloadPercent ?? -1
-                indeterminate: visible && panel.analysis.downloadPercent < 0
             }
             Note { visible: panel.resultTasks.length > 0; text: qsTrId("ctAi.results"); font.bold: true; color: Theme.textPrimary }
             Components.AppComboBox {
@@ -324,7 +318,41 @@ ColumnLayout {
                     text: panel.missingMask ? qsTrId("ctAi.missingRenalMask") : panel.notice
                 }
             }
+            // A later task can replace the footer message. Keep complete
+            // diagnostics in the scrollable area, below all interactive rows.
+            Note {
+                objectName: "ctAiFailureDetails"
+                visible: !!text
+                text: panel.failedTasks.map(t => qsTrId(t.titleId) + " · " + panel.states[t.id].message).join("\n")
+            }
         }
+    }
+    // Progress belongs with the action. Inserting status rows between the
+    // task list and the result pickers moves those pickers under the pointer.
+    Note {
+        id: statusLabel
+        objectName: "ctAnalysisStatus"
+        readonly property bool ownsMessage: {
+            const dep = [panel.context, panel.analysis?.messageTool, panel.analysis?.statusMessage]
+            return !panel.playingPhases && panel.catalog.some(t => panel.analysis.ownsMessage(panel.tab, t.id))
+        }
+        visible: !!text && !panel.failedTasks.some(t => panel.states[t.id].message === statusLabel.text)
+        text: ownsMessage ? panel.analysis.statusMessage : panel.busy ? qsTrId("ctAi.otherJob") : ""
+        maximumLineCount: 2
+        elide: Text.ElideRight
+        HoverHandler { id: statusHover }
+        Components.AppToolTip {
+            requested: statusLabel.truncated && statusHover.hovered
+            text: statusLabel.text
+        }
+    }
+    Components.AppProgressBar {
+        objectName: "ctAiProgress"
+        visible: panel.ownsJob
+        Layout.fillWidth: true
+        to: 100
+        value: panel.analysis?.downloadPercent ?? -1
+        indeterminate: visible && panel.analysis.downloadPercent < 0
     }
     // Keep the action and any installation requirements in view when the
     // result list grows or the reader scrolls through a previous run.

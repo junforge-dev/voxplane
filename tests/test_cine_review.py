@@ -93,6 +93,55 @@ def test_variable_intervals_are_source_relative_and_never_cross_clips(scene, tmp
     assert not warnings, warnings
 
 
+def test_cine_swaps_each_visible_level_before_the_next_publication(scene, tmp_path):
+    """Read rendered pixels separately from the uninstrumented playback timing."""
+    from PySide6.QtCore import QObject, Slot
+
+    window, app, warnings = scene
+    levels = (21, 178, 42, 203, 54, 147, 63, 191)
+    view = open_images(app, tmp_path / "in", clip(levels, interval=100))
+    tab = app.workspaceController.activeTab
+    wait_until(lambda: view.cine_window is window and committed(view, 0))
+    assert center(window, view) == (levels[0],) * 3
+    seen = []
+
+    class SurfaceObserver(QObject):
+        def __init__(self):
+            super().__init__()
+            self.armed = False
+            self.synced = False
+            window.afterSynchronizing.connect(self.synced_scene, Qt.QueuedConnection)
+            window.frameSwapped.connect(self.new_frame, Qt.QueuedConnection)
+            view.imageSourceChanged.connect(self.published)
+
+        @Slot()
+        def published(self):
+            self.armed = True
+            self.synced = False
+
+        @Slot()
+        def synced_scene(self):
+            self.synced = self.armed
+
+        @Slot()
+        def new_frame(self):
+            if not self.synced or not self.armed:
+                return
+            self.armed = self.synced = False
+            seen.append((view.sliceIndex, view._frame_meta.instance_meta.frame_index, center(window, view)))
+
+    observer = SurfaceObserver()
+    try:
+        tab.setPlaying(True)
+        wait_until(lambda: not tab.playing and len(seen) == len(levels) - 1, timeout=10000)
+    finally:
+        window.afterSynchronizing.disconnect(observer.synced_scene)
+        window.frameSwapped.disconnect(observer.new_frame)
+        view.imageSourceChanged.disconnect(observer.published)
+    assert seen == [(i, i, (value,) * 3) for i, value in enumerate(levels) if i]
+    assert not warnings, warnings
+
+
 def test_queued_and_inflight_swaps_cannot_present_a_later_image(scene, tmp_path):
     from PySide6.QtCore import QCoreApplication, QEvent, QObject, Signal
 
@@ -278,17 +327,26 @@ def test_pending_cine_does_not_replace_paused_pixels(scene, tmp_path, action, mo
     text.setAnnotationText("First")
     text.addAnnotation(10, 6, 96, 44)
     wait_until(lambda: center(window, view) == (36,) * 3)
-    enter, release, decoded = Event(), Event(), Event()
+    enter, release, decoded, cancelled = Event(), Event(), Event(), Event()
     from voxplane.core.dicom_loader import DicomLoader
     read = DicomLoader.read_frame
     def delayed(self, path, frame_index=None, **kwargs):
         if frame_index == 1:
             enter.set()
             assert release.wait(10)
-        result = read(self, path, frame_index, **kwargs)
-        decoded.set()
+        try:
+            result = read(self, path, frame_index, **kwargs)
+        except InterruptedError:
+            if frame_index == 1:
+                cancelled.set()
+            raise
+        if frame_index == 1:
+            decoded.set()
         return result
     monkeypatch.setattr(DicomLoader, "read_frame", delayed)
+    viewport_id = view.viewportId
+    delivered = []
+    app.render_service.rendered.connect(lambda result: delivered.append(result.viewport_id))
     try:
         tab.setPlaying(True)
         wait_until(enter.is_set)
@@ -315,10 +373,12 @@ def test_pending_cine_does_not_replace_paused_pixels(scene, tmp_path, action, mo
             assert not tab.playing
     finally:
         release.set()
-    wait_until(decoded.is_set)
+    # Closing cancels the worker. A cooperative decoder may stop before
+    # producing pixels, while an older one may finish the in-flight read.
+    wait_until(lambda: decoded.is_set() or (action == "close" and cancelled.is_set()))
     QTest.qWait(60)
     if action == "close":
-        assert not ws.tabs
+        assert not ws.tabs and viewport_id not in delivered
     else:
         if action == "tab":
             ws.activateTabId(original)

@@ -4,6 +4,8 @@ from dataclasses import replace
 from PySide6.QtCore import Property, QObject, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
+from voxplane.i18n import message
+from voxplane.i18n.qt import translated_property
 from voxplane.model import (
     RenderRequest,
     RenderResult,
@@ -25,6 +27,7 @@ from .image_2d_viewport_controller import (
 logger = logging.getLogger(__name__)
 class StackViewportController(Image2DViewportController):
     exportReadinessChanged = Signal()
+    _i18n_pendingSliceText = Signal()
 
     def __init__(
         self,
@@ -95,6 +98,15 @@ class StackViewportController(Image2DViewportController):
     def exportReady(self):
         return not self.render_pending and not getattr(self.workspaceTab, "playing", False)
 
+    @translated_property(str, notify=_i18n_pendingSliceText, notify_name="_i18n_pendingSliceText",
+                         source_notify="exportReadinessChanged")
+    def pendingSliceText(self):
+        frame = self._frame_meta
+        if (not self.render_pending or self.loadState != "ready" or frame is None
+                or self.sliceIndex == frame.slice_index):
+            return ""
+        return message("slice.pending", current=frame.slice_index + 1, target=self.sliceIndex + 1)
+
     def cine_request(self, index):
         request = replace(self._build_render_request(initial=False), slice_index=index)
         self._latest_request_id = request.request_id
@@ -113,10 +125,14 @@ class StackViewportController(Image2DViewportController):
 
     def refresh_stack(self, meta, change):
         """Refresh geometry, results and the visible slice as one catalog update."""
+        index = self._state.slice_index
+        if index is not None and 0 <= index < len(change.old) and change.can_keep_source(change.old[index]):
+            self.viewport_config = replace(self.viewport_config, series_meta=meta)
+            self.overlayChanged.emit()
+            return
         self._pause_cine()
         self.viewport_config = replace(self.viewport_config, series_meta=meta)
         self._last_good_slice = change.positions.get(self._last_good_slice)
-        index = self._state.slice_index
         if index is None:
             self.request_first_loader()
             return
@@ -160,6 +176,13 @@ class StackViewportController(Image2DViewportController):
             self._state = replace(self._state, window=None, inverted=False)
         self.request_render()
 
+    def request_render(self, *, window_only: bool = False) -> None:
+        if self.loadState == "error":
+            # A second source check can fail with the very same message.
+            # Retire the previous action immediately, even in that case.
+            self._set_load_state("loading")
+        super().request_render(window_only=window_only)
+
     def navigate_to_slice(
         self,
         index: int,
@@ -192,7 +215,7 @@ class StackViewportController(Image2DViewportController):
                 inverted=bool(inverted),
             )
             self.overlayChanged.emit()
-        if slice_changed or window_changed:
+        if slice_changed or window_changed or self.loadState == "error":
             self.request_render()
 
 

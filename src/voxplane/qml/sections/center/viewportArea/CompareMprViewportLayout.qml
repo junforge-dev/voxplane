@@ -4,8 +4,9 @@ import QtQuick.Layouts
 import "../../../components" as Components
 import "../../../theme"
 
-Item {
+Rectangle {
     id: root
+    color: Theme.workspaceBackground
     property bool anonymousExport: false
     property bool captureParameters: true
     required property var tabController

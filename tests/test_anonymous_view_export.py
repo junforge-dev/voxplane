@@ -285,7 +285,10 @@ def test_montage_anonymous_png_hides_details_without_changing_expanded_state(sid
     wait_until(lambda: app.exportController.screenshotPreview.ready)
     save = find(window, 'saveScreenshotPreview')
     click(window, save, ready=save.isEnabled)
-    assert pixels(QImage(str(target))) == pixels(expected)
+    assert app.exportController.resultPath == str(target.resolve()) and target.is_file()
+    saved = QImage(str(target))
+    assert not saved.isNull()
+    assert pixels(saved) == pixels(expected)
     assert controller.detailsExpanded and details.property('opacity') == 1
     assert not warnings, warnings
 

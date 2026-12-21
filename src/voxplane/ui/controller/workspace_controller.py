@@ -31,7 +31,7 @@ from voxplane.ui.controller.utility_tab_controller import UtilityTabController
 from voxplane.ui.controller.manual_tab_controller import ManualTabController
 
 from voxplane.core.workspace_state import dumps
-from voxplane.ui.workspace_snapshot import tab_snapshot
+from voxplane.ui.workspace_snapshot import tab_snapshot, view_key
 from voxplane.i18n.messages import error_message
 
 logger = logging.getLogger(__name__)
@@ -390,7 +390,7 @@ class WorkspaceController(QObject):
     def createTab(self,series_uid: str,
                         tab_label: str,
                         tab_type: TabType,
-                        *, phase_identifiers=None, new_session=False,
+                        *, phase_identifiers=None, new_session=False, restore_views=None,
                    ):
         try:
             tab_type = TabType(tab_type)
@@ -411,6 +411,21 @@ class WorkspaceController(QObject):
         if created and tab is not None:
             if tab.tagController is not None:
                 tab.tagController.start()
+            elif tab_type == TabType.TWO_D and restore_views:
+                # Bootstrap from the saved stack position. Its default image
+                # may be exactly the corrupt one the reader recovered from.
+                view = tab.activeViewport
+                state = restore_views.get(view_key(view), {})
+                saved = state.get("image")
+                index = getattr(saved, "slice_index", None)
+                # Legacy scalar stacks derive their reset window from the first
+                # render. Preserve that order if the workspace lacks a baseline.
+                if (("stackReset" in state or view.viewport_config.series_meta.presentation_only)
+                        and type(index) is int and 0 <= index < view.viewport_config.series_meta.slice_count
+                        and index != view.sliceIndex):
+                    view.apply_slice_index(index)
+                else:
+                    tab.init_render()
             else:
                 tab.init_render()
 
@@ -499,9 +514,15 @@ class WorkspaceController(QObject):
         return tab, new_tab is not None
 
 
-    def prepare_series_refresh(self, replacements):
-        from voxplane.ui.stack_refresh import prepare_refresh
-        return prepare_refresh(self, replacements)
+    def prepare_series_refresh(self, replacements, *, recheck_sources=()):
+        from voxplane.ui.stack_refresh import prepare_refresh, recheck_stack_sources
+        try:
+            return prepare_refresh(self, replacements, recheck_sources=recheck_sources)
+        except ValueError:
+            # Rejecting a changed reconstruction keeps the previous catalog,
+            # but cannot make a failed physical source safe to keep displaying.
+            recheck_stack_sources(self, recheck_sources)
+            raise
 
     @Slot(object)
     def check_review_sources(self, changed):
@@ -544,6 +565,10 @@ class WorkspaceController(QObject):
         from voxplane.ui.controller.edit_history_controller import EditHistoryController
         tab._edit_history = EditHistoryController(tab)
         state = TabLoadingController(tab)
+        panel = getattr(self.parent(), "panelController", None)
+        if panel is not None and tab.tab_config.tab_type == TabType.TWO_D:
+            panel.seriesItemsChanged.connect(state.recoveryChanged)
+            self.tabsChanged.connect(state.recoveryChanged)
         if hasattr(tab, "cprLoaded"):
             tab.cprLoaded.connect(state.finish)
         self._load_states[tab.tab_config.tab_id] = state
@@ -565,6 +590,15 @@ class WorkspaceController(QObject):
         tab.stackNavigationRequested.connect(
             self.openSeriesSlice
         )
+
+    def recovery_series(self, uid):
+        panel = getattr(self.parent(), "panelController", None)
+        if panel is None:
+            return []
+        failed = {meta.series_uid for key, state in self._load_states.items()
+                  if state.status == "error" and (tab := self._tab_dict.get(key)) is not None
+                  and tab.tab_config.tab_type == TabType.TWO_D for meta in tab.tab_config.series_metas}
+        return panel.same_study_alternatives(uid, failed)
 
     def _find_tab_by_viewport_id(
             self,
@@ -672,11 +706,12 @@ class WorkspaceController(QObject):
 
     @Slot(str, str)
     def createFusionTab(self, ct_uid, pet_uid, *, isolated=False, new_session=False):
+        from voxplane.application.view_capabilities import original_only_reason
         ct = self._series_catalog.get_series(ct_uid)
         pet = self._series_catalog.get_series(pet_uid)
         from voxplane.core.ct import ct_hu_tools_supported
         if (ct is None or pet is None or ct.modality.upper() != "CT" or pet.modality.upper() != "PT"
-                or not ct_hu_tools_supported(ct)):
+                or original_only_reason(ct) or original_only_reason(pet) or not ct_hu_tools_supported(ct)):
             return
         tab_id = ("restore-source:" + uuid4().hex if isolated else
                   self._view_id(f"petct:{ct_uid}:{pet_uid}", new_session=new_session,

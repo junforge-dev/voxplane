@@ -675,6 +675,10 @@ class Image2DViewportController(PaletteViewportController):
             return ""
         return self._frame_meta.pixel_value_meta.warning or ""
 
+    @Property(str, notify=overlayChanged)
+    def seriesNoticeKey(self):
+        return getattr(self.viewport_config.series_meta, "original_only_reason", "")
+
     @Property(bool, notify=overlayChanged)
     def samplingReduced(self) -> bool:
         return self._frame_meta is not None and self._sampling_reduced

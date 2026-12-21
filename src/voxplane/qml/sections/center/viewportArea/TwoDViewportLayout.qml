@@ -3,8 +3,9 @@ import QtQuick
 import QtQuick.Layouts
 import "../../../components" as Components
 import "../../../theme"
-Item {
+Rectangle {
     id: root
+    color: Theme.workspaceBackground
     required property var tabController
     readonly property var controller: tabController?.twoDLayout ?? null
     readonly property string focusedId: tabController?.focusedViewportId ?? ""

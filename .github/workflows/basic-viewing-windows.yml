@@ -2,7 +2,7 @@ name: Basic DICOM viewing on Windows
 
 on:
   push:
-    branches: ['codex/basic-dicom-viewing']
+    branches: ['codex/basic-dicom-viewing', 'codex/phase1-voxplane', 'codex/phase1-voxplane-integrated', 'codex/phase1-voxplane-reviewed', 'codex/phase1-voxplane-results']
 
 permissions:
   contents: read
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [regression, performance, ct-study]
+        task: [regression, performance, ct-study, attribute-io]
     env:
       PYTHONUTF8: '1'
       PYTHONDONTWRITEBYTECODE: '1'
@@ -72,11 +72,14 @@ jobs:
           ..\..\.venv\Scripts\python.exe -I -m pytest -q --tb=short
           tests/test_spatial_capture.py tests/test_cine_timing.py tests/test_ordinary_multiframe.py
           tests/test_image_facts.py tests/test_projection_display.py tests/test_ct_domains.py
-          tests/test_large_display_frames.py tests/test_pet_timing.py tests/test_pet_rwvm_decode.py tests/test_local_import.py
-          tests/test_scalar_resampling.py tests/test_pet_grid.py tests/test_mpr_sampling.py tests/test_mr_window.py
+          tests/test_windows_file_revision.py tests/test_large_color_reads.py tests/test_scalar_resampling.py
+          tests/test_source_integrity.py tests/test_pet_rwvm_decode.py tests/test_pet_grid.py tests/test_scan_recovery.py
+          tests/test_large_display_frames.py
+          tests/test_pacs_completed_scan.py tests/test_pacs_pixel_transport.py
+          tests/test_pet_timing.py tests/test_local_import.py tests/test_mpr_sampling.py tests/test_mr_window.py
           tests/test_pet_mip.py tests/test_planar_sampling.py tests/test_temporal_cache.py
-          tests/test_volume_render_data.py tests/test_segmentation_source.py tests/test_source_integrity.py
-          tests/test_windows_file_revision.py --junitxml=../kernel-tests.xml
+          tests/test_volume_render_data.py tests/test_segmentation_source.py
+          --junitxml=../kernel-tests.xml
       - name: Run isolated import, image, recovery and CT/MR/PET controls
         if: matrix.task == 'regression'
         env:
@@ -84,7 +87,7 @@ jobs:
         run: >-
           .venv\Scripts\python.exe tests/run_isolated.py --timeout 900 --fail-on-skip
           tests/test_basic_import_matrix.py tests/test_basic_baseline.py tests/test_view_capabilities.py
-          tests/test_static_ultrasound.py tests/test_benchmark_basic.py
+          tests/test_static_ultrasound.py tests/test_benchmark_basic.py tests/test_benchmark_windows_cleanup.py
           tests/test_color_dicom.py tests/test_dicom_scanner.py tests/test_slice_playback.py
           tests/test_classic_ct_units.py tests/test_enhanced_ct.py tests/test_enhanced_mr.py tests/test_pet_fusion.py
           tests/test_host_dicom_decode.py
@@ -96,13 +99,19 @@ jobs:
           tests/test_service_panel_qml.py tests/test_tab_reuse.py
           tests/test_dicom_results.py tests/test_dicom_results_controller.py
           tests/test_scalar_display.py tests/test_failed_view_actions.py
-          tests/test_stack_fingerprint.py tests/test_stack_refresh.py tests/test_dicom_overlay.py
-          tests/test_measurement_controller.py tests/test_measurement_precision.py tests/test_pending_stack_edits.py
+          tests/test_stack_fingerprint.py tests/test_dicom_overlay.py
+          tests/test_measurement_controller.py tests/test_measurement_precision.py
           tests/test_report_failure_privacy.py tests/test_source_integrity.py
           tests/test_save_scope.py tests/test_draft_integrity.py
           tests/test_four_d.py tests/test_linked_ct_window.py tests/test_workspace_integrity.py
           tests/test_workspace_results.py tests/test_series_export.py
+          tests/test_mixed_study_recovery.py tests/test_incomplete_studies.py tests/test_workspace_import_gaps.py tests/test_workspace_mixed_edits.py
+          tests/test_stack_refresh.py tests/test_workspace_stack_order.py
+          tests/test_pending_stack_display.py tests/test_pending_stack_edits.py
+          tests/test_scan_source_rechecks.py
+          tests/test_dicom_tags.py tests/test_qml_tab_metatypes.py tests/test_display_completion.py
           tests/test_startup_loading.py tests/test_window_template_scroll.py
+          tests/test_right_toolbar_groups.py tests/test_pacs_accessibility_qml.py
           tests/test_manual.py tests/test_manual_tasks.py tests/test_button_feedback.py --output build/controls
       - name: Verify Windows replacement and rollback in disposable test directories
         if: matrix.task == 'regression'
@@ -113,7 +122,7 @@ jobs:
         if: matrix.task == 'regression' && !cancelled()
         run: |
           ./scripts/prepare_windows_test_graphics.ps1
-      - name: Verify CT and PET mask buffers, MR presets and range caching
+      - name: Verify native CT and PET masks, MR presets and range caching
         if: matrix.task == 'regression' && !cancelled()
         env:
           QT_QPA_PLATFORM: offscreen
@@ -122,8 +131,6 @@ jobs:
           tests/test_volume_texture.py tests/test_standalone_pet_volume.py tests/test_volume_display.py
           tests/test_volume_gpu_failures.py tests/test_volume_edit.py tests/test_volume_edit_storage.py
           tests/manual/check_volume_rays.py
-          tests/test_mpr_layout.py::test_reference_outline_does_not_reuse_a_retired_grid_address
-          tests/test_mpr_layout.py::test_partial_reference_update_is_rebuilt_on_retry
           tests/test_loading_responsiveness.py::test_initial_texture_probe_waits_for_active_surface_and_uses_current_input
           tests/test_loading_responsiveness.py::test_fusion_retries_capacity_on_same_host_before_preparing_new_snapshot
           tests/test_loading_responsiveness.py::test_invalidating_volume_retires_capture_before_edit_notification
@@ -136,6 +143,7 @@ jobs:
           tests/test_pet_render_transactions.py tests/test_pet_navigation.py
           --deselect tests/test_volume_texture.py::test_preview_mapping_survives_until_the_last_view_is_released
           --junitxml=build/texture-tests.xml
+      # Water QA checks both report languages and needs the native Windows CJK font database.
       - name: Verify native presentation and desktop actions
         if: matrix.task == 'regression' && !cancelled()
         env:
@@ -151,14 +159,15 @@ jobs:
           tests/test_modality_ui.py tests/test_view_capabilities.py
           tests/test_screenshot_presets.py tests/test_screenshot_preview.py
           tests/test_export_qml.py tests/test_anonymous_view_export.py tests/test_capture_integrity.py
+          tests/test_retention_qa_qml.py tests/test_windows_volume_fallback.py
           tests/test_open_view_shortcuts.py tests/test_workspace_document_qml.py
           tests/test_mpr_refresh.py tests/test_pet_workspace_qml.py tests/test_workspace_persistence.py
+          tests/test_water_qa_controller.py tests/test_measurement_report_pdf.py
           tests/test_workspace_stack_order.py
           tests/test_view_opening.py tests/test_four_d_tools.py tests/test_four_d_qml.py tests/test_measurement_results_qml.py
           tests/test_right_toolbar_groups.py tests/test_ct_analysis_source_ownership.py
-          tests/test_measurement_report_pdf.py tests/test_water_qa_report.py
-          tests/test_report_presets.py tests/test_report_dialog_qml.py
-          tests/test_window_chrome.py tests/test_windows_volume_fallback.py
+          tests/test_water_qa_report.py tests/test_report_presets.py tests/test_report_dialog_qml.py
+          tests/test_window_chrome.py
           tests/test_reading_menu_shortcuts.py tests/test_resizable_view_layout.py
           tests/test_workspace_dialog_layout.py tests/test_annotation_export_reset_keys.py
           tests/test_import_dialog_chrome.py tests/test_tab_windows.py
@@ -174,6 +183,8 @@ jobs:
           tests/test_ct_radiomics_qml.py::test_radiomics_save_dialog_rechecks_the_reviewed_result
           tests/test_nodule_detection_qml.py::test_ct_panel_opt_in_queue_cancel_retry_and_zero
           tests/test_loading_responsiveness.py::test_native_main_window_switches_during_preparation
+          tests/test_mpr_layout.py::test_reference_outline_does_not_reuse_a_retired_grid_address
+          tests/test_mpr_layout.py::test_partial_reference_update_is_rebuilt_on_retry
           tests/test_water_qa_controller.py::test_closed_quality_review_cannot_save_after_the_dialog_returns
           tests/test_water_qa_qml.py::test_qa_report_excludes_custom_names_and_rejects_changed_captures
           tests/test_water_qa_qml.py::test_anonymous_qa_stops_before_capture_of_an_embedded_overlay
@@ -206,11 +217,33 @@ jobs:
         run: |
           Move-Item build/isotome/packages build/reference/packages
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/performance.jsonl --reference build/reference --repeats 6
-      - name: Check the full 1,878-frame RGB spatial capture
+      - name: Read the previous desktop with the same RGB support
+        if: matrix.task == 'performance'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: beadf5ed2940c98ac732220fd875d9bbc720273f
+          sparse-checkout: src
+          path: build/prior
+      - name: Read the previous desktop's matching kernel
+        if: matrix.task == 'performance'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          repository: junforge-dev/isotome
+          ref: f0d6ca0efd39333d615f9d963cadbf7207bd470c
+          sparse-checkout: packages
+          path: build/prior-kernel
+      - name: Pair full 1,878-frame captures, ES and XA with the same pre-optimization reference
+        if: matrix.task == 'performance'
+        run: |
+          Move-Item build/prior-kernel/packages build/prior/packages
+          .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/spatial.jsonl --cases sc-rgb es xa --reference build/prior --repeats 6
+      - name: Repeat long-tail checks with the candidate first on a separate 1.55 GB input
         if: matrix.task == 'performance'
         run: >-
-          .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/spatial.jsonl
-          --cases sc-rgb --repeats 6
+          .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/repeat-spatial.jsonl
+          --cases sc-rgb --reference build/prior --repeats 6 --candidate-first
       - name: Read the pre-optimization viewer with full US and XA support
         if: matrix.task == 'performance'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -241,13 +274,17 @@ jobs:
               throw "Unexpected rendering backend or missing frame swaps"
             }
           }
-      - name: Diagnose RGB reads and cine playback apart from the uninstrumented measurements
+      - name: Diagnose file checks and software display apart from the uninstrumented measurements
         if: matrix.task == 'performance'
         env:
           VOXPLANE_BENCHMARK_PHASES: '1'
         run: |
-          .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-spatial.jsonl --cases sc-rgb --repeats 6
+          .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-spatial.jsonl --cases sc-rgb --reference build/prior --repeats 6
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-xa.jsonl --cases xa --reference build/prior --repeats 3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-es.jsonl --cases es --reference build/reference --repeats 6
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-cine.jsonl --cases us xa --repeats 3
       - name: Prepare Mesa for the calibrated CT study
         if: matrix.task == 'ct-study'
@@ -257,6 +294,10 @@ jobs:
         run: >-
           .venv\Scripts\python.exe tests/manual/benchmark_study.py build/hu-study.json
           --hu --slices 3600 1000 100 --routes 2d-mpr-3d mpr 3d --repeats 4
+      - name: Separate metadata cleanup from read and display delays on six fresh SC files
+        if: matrix.task == 'attribute-io'
+        run: |
+          .venv\Scripts\python.exe tests/manual/benchmark_windows_cleanup.py build/attribute-io.jsonl
       - name: Keep results only
         if: '!cancelled()'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -274,7 +315,10 @@ jobs:
             build/hu-study.json
             build/performance.jsonl
             build/spatial.jsonl
+            build/repeat-spatial.jsonl
             build/trace-spatial.jsonl
+            build/trace-xa.jsonl
             build/trace-es.jsonl
+            build/attribute-io.jsonl
             build/trace-cine.jsonl
             build/cine-pairs.jsonl

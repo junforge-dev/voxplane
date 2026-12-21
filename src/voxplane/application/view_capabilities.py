@@ -1,8 +1,31 @@
 """Desktop view policy. Keep source metadata separate from display privileges."""
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from math import isfinite
 
 from voxplane.model import DicomInstanceMeta, DicomSeriesRecord, PixelSpacing
+
+
+def incomplete_series(series) -> bool:
+    return bool(getattr(series, "unreadable_instances", ()))
+
+
+@dataclass(frozen=True, slots=True)
+class ScanPreview(DicomSeriesRecord):
+    """A provisional record shares all source frames but cannot define a grid."""
+    # Also retain the conservative marker with older scanner builds.
+    unreadable_instances: tuple[tuple[str, str], ...] = ()
+
+    @classmethod
+    def from_record(cls, record):
+        return cls(**{f.name: getattr(record, f.name) for f in fields(DicomSeriesRecord)})
+
+
+def original_only_reason(series) -> str:
+    if incomplete_series(series):
+        if ("", "") in series.unreadable_instances:
+            return "import.unverifiedSeries"
+        return "import.incompleteSeries"
+    return "import.scanPreview" if isinstance(series, ScanPreview) else ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -11,8 +34,11 @@ class ViewCapabilities:
     presentation_only: bool = False
     reason: str = ""
     partial: bool = False
+    original_only_reason: str = ""
 
     def permits(self, view: str) -> bool:
+        if self.original_only_reason and view not in ("2d", "tag"):
+            return False
         if not self.presentation_only or view == "tag":
             return True
         return not self.reason and (view == "2d" or (view in ("montage", "compare2d") and not self.partial))
@@ -25,6 +51,8 @@ class ViewCapabilities:
     def error(self, view: str) -> str:
         if self.permits(view):
             return ""
+        if self.original_only_reason and view != "2d":
+            return self.original_only_reason
         return self.reason or ("basic.partial" if self.partial else "basic.twoDOnly")
 
 
@@ -39,13 +67,25 @@ def view_capabilities(series: DicomSeriesRecord) -> ViewCapabilities:
     """Keep an inspectable failed object without losing other images in its series."""
     facts = [item.image_facts for item in series.instances if item.image_facts]
     if not facts:
-        return ViewCapabilities(series.modality)
+        return ViewCapabilities(series.modality, original_only_reason=original_only_reason(series))
     kinds = {presentation_label(f) for f in facts}
     mixed = len(facts) != len(series.instances) or len(kinds) != 1
     blocked = [f.reason for f in facts if f.reason]
     return ViewCapabilities("OT" if mixed else presentation_label(facts[0]), True,
                             blocked[0] if len(blocked) == len(series.instances) else "",
-                            mixed or bool(blocked))
+                            mixed or bool(blocked), original_only_reason=original_only_reason(series))
+
+
+def can_attempt_2d(series: DicomSeriesRecord) -> bool:
+    """Exclude known failures without decoding pixels or granting new permissions."""
+    from voxplane.core.ct import ct_view_error
+    from voxplane.core.mr import mr_view_error
+    if not series.instances:
+        return False
+    caps = view_capabilities(series)
+    if caps.presentation_only:
+        return caps.permits("2d")
+    return not (series.pet_2d_support_error or ct_view_error(series, "2d") or mr_view_error(series, "2d"))
 
 
 def can_reopen_stack(series: DicomSeriesRecord, view: str) -> bool:

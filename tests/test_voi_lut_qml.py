@@ -192,6 +192,7 @@ def test_mixed_series_window_choice_roundtrips_at_same_numeric_values(qt_app, tm
         check(2, False)
         reopen()
         check(2, False).reset_all_view_state(reset_slice=False)
-        check(2, True)
+        check(2, True).reset_all_view_state()
+        check(0, False)
     finally:
         app.shutdown()

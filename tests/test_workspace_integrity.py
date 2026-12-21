@@ -646,3 +646,26 @@ def test_workspace_rechecks_external_changes_while_flushing(monkeypatch, tmp_pat
     finally:
         release.set()
         app.shutdown()
+
+
+def test_saved_stack_rejects_invalid_reset_position_and_window(qt_app, tmp_path):
+    from voxplane.core.workspace_document import read_document, validate_document
+    from voxplane.model import WindowLevel
+
+    app, _ = populated_app(tmp_path)
+    try:
+        path = tmp_path / "reset.voxworkspace"
+        manager = app.workspaceDocumentController
+        assert manager.save_to(path)
+        finish(manager)
+        document = read_document(path)
+        state = next(v for v in document["tabs"][0]["views"].values() if "image" in v)
+        initial = dict(index=0, window=WindowLevel(40, 400), preferVoiLut=True)
+        for override in ({"index": True}, {"index": -1}, {"index": 3}, {"window": "HU"},
+                         {"window": WindowLevel(1, 0)}, {"window": WindowLevel(float("inf"), 2)},
+                         {"preferVoiLut": 1}):
+            state["stackReset"] = dict(initial, **override)
+            with pytest.raises(ValueError):
+                validate_document(document)
+    finally:
+        app.shutdown()

@@ -441,7 +441,7 @@ class WorkspaceDocumentController(QObject):
                 for uid in sorted(ids) if uid not in catalog and uid in manifests]
             return document, [catalog[uid] for uid in sorted(ids) if uid in catalog]
 
-        return assemble, resolver
+        return assemble, resolver, catalog.pending_sources, catalog.pending_evidence
 
     def _claim_recovery(self, *, allow_read_only=False):
         if self._recovery_owner.isLocked():
@@ -464,7 +464,7 @@ class WorkspaceDocumentController(QObject):
                 raise ValueError(_msg("workspace.recovery.reserved"))
             initial = None if recovery else _file_identity(target)
             expected_digest = self._document_digest if not recovery and _same_workspace(target, self._path) else None
-            assemble, resolver = self._capture(path)
+            assemble, resolver, pending, evidence = self._capture(path)
             if recovery:
                 self._claim_recovery()
         except (OSError, ValueError) as error:
@@ -495,9 +495,12 @@ class WorkspaceDocumentController(QObject):
         def save():
             check_output(target)
             document, records = assemble()
+            if pending:
+                document["pendingSources"] = [list(item) for item in sorted(pending)]
+            if evidence:
+                document["pendingEvidence"] = [list(item) for item in sorted(evidence)]
             document["series"] += [source_manifest(record, resolver, path, digests=digests) for record in records]
-            validate_document(document)
-            data = dumps(document)
+            data = dumps(validate_document(document))
             saved = {"kind": "save", "path": str(path), "recovery": recovery}
             if recovery:
                 with _workspace_lock(target):
@@ -720,8 +723,9 @@ class WorkspaceDocumentController(QObject):
                 identity = _file_identity(Path(path)) if recovering else None
                 document, digest = read_document_version(path)
                 digests = SourceDigests(cancelled=self._cancel.is_set)
+                missing_groups = {}
                 snapshot, missing = load_referenced_series(document, path, store, extra_paths=extra_paths, digests=digests,
-                    cancelled=self._cancel.is_set, progress=self.progress.emit)
+                    cancelled=self._cancel.is_set, progress=self.progress.emit, missing_gap_groups=missing_groups)
                 if self._cancel.is_set():
                     raise ImportCancelled(_msg('text.0421'))
                 # Reject incompatible stack views before _begin_restore
@@ -733,7 +737,7 @@ class WorkspaceDocumentController(QObject):
                              for uid in tab["series"]}
                     if any(not can_reopen_stack(available[uid], kind) for uid, kind in views):
                         raise ValueError(_msg("workspace.unsupportedStack"))
-                return dict(kind="load", document=document, snapshot=snapshot, missing=missing,
+                return dict(kind="load", document=document, snapshot=snapshot, missing=missing, missing_groups=missing_groups,
                             store=store, path=str(path), identity=identity,
                             digest=digest, hashes=digests.by_revision)
             except BaseException:
@@ -847,6 +851,12 @@ class WorkspaceDocumentController(QObject):
             self.changed.emit()
             return
         if self._pending is not None:
+            if None in self._pending.get("missing_groups", {}).values():
+                # An earlier v3 display UID cannot always recover the original
+                # series. Keep the current workspace and offer relocation again.
+                self._message, self._error = _msg("workspace.relocateIncomplete"), True
+                self.changed.emit()
+                return
             # Skipping missing sources is a new user-requested restore, not a
             # continuation of a cancelled location retry.
             self._cancel.clear()
@@ -873,6 +883,11 @@ class WorkspaceDocumentController(QObject):
         available = {s.series_instance_uid: s for s in snapshot.series} if snapshot else {}
         doc = payload["document"]
         self._retained_source_manifests = {record["uid"]: record for record in doc["series"]}
+        for uid, group in payload.get("missing_groups", {}).items():
+            if group and group[0]:
+                # A verified sibling can upgrade a retained, older manifest.
+                self._retained_source_manifests[uid] = dict(self._retained_source_manifests[uid],
+                                                             unreadableGroup=list(group))
         self._sidebar_layout = doc.get("sidebarLayout", {"width": 300., "collapsed": False})
         if self.panel._thumbnail_service is not None:
             for uid in self.panel._scan_series_record:
@@ -1091,7 +1106,8 @@ class WorkspaceDocumentController(QObject):
                 self.workspace.createFusionTab(*uids, isolated=fusion_volume, new_session=True)
             else:
                 self.workspace.createTab(uids[0], record["label"], kind,
-                                         phase_identifiers=record.get("phaseIdentifiers"), new_session=True)
+                                         phase_identifiers=record.get("phaseIdentifiers"), new_session=True,
+                                         restore_views=record.get("views"))
             tab = self.workspace.activeTab
             if tab is None or tab is previous:
                 raise ValueError(_msg('text.0430'))

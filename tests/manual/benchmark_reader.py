@@ -159,15 +159,14 @@ def sample(root, source, count, rounds, screenshot, *, mpr=False):
             assert float(view.cursorController.cursorInfo["value"]) == value(index)
 
         check_readout(0)
-        times = []
+        first_pass, times = [], []
         for cycle in range(4):
             for index in [*range(1, 9), *range(7, -1, -1)]:
                 tick = perf_counter()
                 view.handleWheel(-120 if index > view.sliceIndex else 120, 0, 0, 0, 0)
                 ended = presented(index)
                 check_readout(index)
-                if cycle:
-                    times.append((ended - tick) * 1000)
+                (times if cycle else first_pass).append((ended - tick) * 1000)
         tick = perf_counter()
         for index in [*range(1, 10), count - 1, *range(9, 2, -1)]:
             view.setSliceIndex(index)
@@ -229,6 +228,9 @@ def sample(root, source, count, rounds, screenshot, *, mpr=False):
         return dict(**extra, first_list_ms=(seen[0] - started) * 1000, import_ms=(scanned - started) * 1000,
                     open_ms=(first - scanned) * 1000, first_image_ms=(first - started) * 1000,
                     wheel_p95_ms=float(np.percentile(times, 95)), wheel_samples=len(times),
+                    wheel_first_ms=first_pass[0], wheel_max_ms=max(times),
+                    wheel_over_250=sum(t > 250 for t in times),
+                    wheel_timings={"first_pass_ms": first_pass, "warm_ms": times},
                     burst_ms=reversed_ms, rss_mib=rss,
                     rss_growth_pct=(median(rss[-5:]) / median(rss[5:10]) - 1) * 100 if rounds >= 15 else None)
     finally:

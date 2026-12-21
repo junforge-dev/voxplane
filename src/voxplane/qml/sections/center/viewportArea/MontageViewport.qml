@@ -7,8 +7,9 @@ import QtQuick.Layouts
 import "../../../components" as Components
 import "../../../theme"
 
-Item {
+Rectangle {
     id: montageRoot
+    color: Theme.workspaceBackground
 
     property bool capturingPng: false
     property bool anonymousExport: false

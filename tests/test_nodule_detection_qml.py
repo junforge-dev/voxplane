@@ -212,6 +212,11 @@ def test_ct_panel_opt_in_queue_cancel_retry_and_zero(sidebar_scene, monkeypatch,
     calls = []
     installed = set()
     fail_renal = True
+    failure_detail = (
+        "temporary model failure while initializing the runtime. "
+        "The model could not be opened in the selected environment. "
+        "Check the installation and retry the unfinished task."
+    )
 
     def install(tool, cancel, progress, **kwargs):
         calls.append(tool)
@@ -226,7 +231,7 @@ def test_ct_panel_opt_in_queue_cancel_retry_and_zero(sidebar_scene, monkeypatch,
         if task == "renalCysts":
             if fail_renal:
                 fail_renal = False
-                raise RuntimeError("temporary model failure")
+                raise RuntimeError(failure_detail)
             return dict(model="total", version="test", lesions=[]), [], {}
         return dict(model="lung_nodule_ct_detection", candidates=[], checkpoint_sha256="fixture")
 
@@ -245,10 +250,15 @@ def test_ct_panel_opt_in_queue_cancel_retry_and_zero(sidebar_scene, monkeypatch,
     run = find(window, "ctAiAnalyze")
     panel = find(window, "rightPanel")
     reading = find(window, "workspaceLoader")
+    # A stationary panel can still move the results picker under the pointer.
+    controls = (
+        panel, reading, run, find(window, "ctAiTask_nodules"),
+        find(window, "ctAiTask_renalCysts"), find(window, "ctAiResultsTask"),
+    )
 
     def action_layout():
         QTest.qWait(40)
-        return [(item.mapToScene(QPointF()), item.width(), item.height()) for item in (panel, reading, run)]
+        return {item.objectName(): (item.mapToScene(QPointF()), item.width(), item.height()) for item in controls}
 
     initial = action_layout()
     panel_click(window, "ctAiTask_nodules")
@@ -267,6 +277,12 @@ def test_ct_panel_opt_in_queue_cancel_retry_and_zero(sidebar_scene, monkeypatch,
         assert find(window, "ctAiState_nodules").property("text").startswith("Installing")
         assert run.property("text") == "Cancel task" and run.isEnabled()
         assert action_layout() == initial
+        progress = find(window, "ctAiProgress")
+        status = find(window, "ctAnalysisStatus")
+        scroll = find(window, "ctAiTaskScroll")
+        assert progress.isVisible() and status.isVisible() and status.property("text")
+        assert scroll.mapToScene(QPointF(0, scroll.height())).y() <= status.mapToScene(QPointF()).y()
+        assert progress.mapToScene(QPointF(0, progress.height())).y() <= run.mapToScene(QPointF()).y()
         assert window.grabWindow().save(str(tmp_path / "task-queue.png"))
         panel_click(window, "ctAiAnalyze")
     finally:
@@ -279,14 +295,22 @@ def test_ct_panel_opt_in_queue_cancel_retry_and_zero(sidebar_scene, monkeypatch,
     panel_click(window, "ctAiAnalyze")
     wait_until(lambda: not analysis.activeTool)
     assert calls == ["nodules", "nodules", "totalseg"]
-    assert "temporary model failure" in find(window, "ctAiState_renalCysts").property("text")
+    assert failure_detail in find(window, "ctAiState_renalCysts").property("text")
     assert run.property("text") == "Retry unfinished tasks"
     assert action_layout() == initial
+    detail = find(window, "ctAiFailureDetails")
+    assert detail.isVisible() and failure_detail in detail.property("text")
+    assert not detail.property("truncated")
+    assert not status.isVisible()
+    assert window.grabWindow().save(str(tmp_path / "task-retry.png"))
     panel_click(window, "ctAiAnalyze")
     wait_until(lambda: not analysis.activeTool)
     assert calls == ["nodules", "nodules", "totalseg", "totalseg"]
     assert len(analysis.runsFor(tab, "nodules")) == 1
     assert run.property("text") == "Run selected tasks again"
+    assert not progress.isVisible()
+    assert not detail.isVisible()
+    assert status.isVisible() and status.property("text") == "Analysis complete"
     assert action_layout() == initial
     assert installed == {"nodules", "totalseg"} and not summary.isVisible()
     assert analysis.resultFor(tab, "renalCysts")["lesions"] == []

@@ -8,6 +8,7 @@ from uuid import uuid4
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
 from voxplane.model import DicomSeriesRecord
+from voxplane.application.view_capabilities import original_only_reason
 from voxplane.model.dicom_tags import TagReadRequest, TagReadResult
 from voxplane.service.tag_read_service import TagReadService
 from voxplane.ui.controller.tab.tag_tree_model import TagTreeModel
@@ -61,7 +62,10 @@ class TagController(QObject):
     @_TextProperty(str, notify=_i18n_sourceNotice, notify_name='_i18n_sourceNotice', source_notify='stateChanged')
     def sourceNotice(self):
         facts = self._series.instances[self._page - 1].image_facts if self._page else None
-        return _msg(facts.reason) if facts and facts.reason else ""
+        if facts and facts.reason:
+            return _msg(facts.reason)
+        reason = original_only_reason(self._series)
+        return _msg(reason) if reason else ""
 
     @Property(str, notify=stateChanged)
     def sopInstanceUid(self):
@@ -162,6 +166,10 @@ class TagController(QObject):
 
     def refresh_series(self, series, change):
         from dataclasses import replace
+        if self._page and change.can_keep_source(self._series.instances[self._page - 1]):
+            self._series = replace(series, instances=self._series.instances)
+            self.stateChanged.emit()
+            return
         state = self.browsing_state()
         state["page"] = change.tag_page(self._page)
         self._series = replace(series, instances=tuple({i.file_identity: i for i in series.instances}.values()))

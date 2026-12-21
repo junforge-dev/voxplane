@@ -382,7 +382,11 @@ def test_failed_grid_refresh_cannot_save_previous_registration(delayed_fusion, t
     # fresh open. CT sets the fusion plane grid, PT sets the MIP support.
     expected = 4 if modality == "CT" else 3
     assert tab._last_result.state.view_grids.coronal.rows == expected
-    assert views["ct"]._modality_pixel.shape[0] == expected
+    assert tab.outputReady and export.canExportPng
+    for role in ("ct", "pet", "fusion"):
+        pane = views[role]
+        assert pane.viewportType == "coronal"
+        assert pane._modality_pixel.shape[0] == expected, role
     assert views["mip"]._mip_result.modality_pixel.shape[0] == (4 if modality == "PT" else 3)
     if modality == "CT":
         np.testing.assert_allclose(views["ct"]._plane_geometry.image_origin_patient[2], 6.)

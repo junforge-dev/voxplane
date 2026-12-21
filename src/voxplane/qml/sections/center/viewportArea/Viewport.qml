@@ -31,7 +31,7 @@ Item {
     readonly property var reconstructionTarget: viewportController?.reconstructionController ?? viewportController
     Accessible.role: Accessible.Pane
     Accessible.name: qsTrId("view.accessibleName").arg(viewportController?.viewportType ?? "2D")
-    Accessible.description: (viewportController?.voiLutActive
+    Accessible.description: viewportController?.pendingSliceText || (viewportController?.voiLutActive
         ? qsTrId("view.accessibleLutState")
             .arg((viewportController?.sliceIndex ?? 0) + 1)
             .arg(viewportController?.sliceCount ?? 0)
@@ -258,7 +258,7 @@ Item {
         anchors.margins: 8
         viewportController: viewportRoot.viewportController
         technicalOnly: viewportRoot.anonymousExport || !viewportRoot.viewportController?.showWindowAnnotations
-        visible: viewportRoot.captureParameters && (technicalContext.length > 0 || !technicalOnly)
+        visible: viewportRoot.captureParameters && hasOverlayContent
             && (viewportRoot.viewportController?.isCprViewport !== true
                 || viewportRoot.viewportController.imageRows > 0)
 
@@ -728,9 +728,7 @@ Item {
             running: quantificationWarning.pending && !quantificationWarning.slow
             onTriggered: quantificationWarning.slow = true
         }
-        readonly property string message: [slow ? qsTrId("viewport.mprWaiting") : "",
-                                           notice, coverage, sampling].filter(line => line).join("\n")
-        readonly property string notice: !viewportRoot.viewportController ? ""
+        readonly property string viewportMessage: !viewportRoot.viewportController ? ""
             : viewportRoot.viewportController.errorMessage !== ""
             ? I18n.format(qsTrId("viewport.error"), {detail: viewportRoot.viewportController.errorMessage})
             : detail && !(detail === metadataOverlay.unitWarning && metadataOverlay.unitWarningVisible)
@@ -738,6 +736,10 @@ Item {
                 ? I18n.format(qsTrId("viewport.warning"), {detail: detail}) : detail)
             : viewportRoot.viewportController.reconstructionController
             ? viewportRoot.viewportController.reconstructionController.warning : ""
+        readonly property string seriesNotice: viewportRoot.viewportController?.seriesNoticeKey ?? ""
+        readonly property string message: [slow ? qsTrId("viewport.mprWaiting") : "",
+            seriesNotice ? qsTrId(seriesNotice) : "", viewportMessage, coverage, sampling]
+            .filter(line => line).join("\n")
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
         anchors.topMargin: visible ? viewportRoot.edgeLabelRegions.reduce((top, r) =>

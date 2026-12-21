@@ -1,4 +1,6 @@
 """Opening state only: ordinary slice/window updates keep the image interactive."""
+from voxplane.application.view_capabilities import can_attempt_2d
+from voxplane.model import TabType, TwoDViewType
 from voxplane.i18n.messages import error_message
 from voxplane.i18n import message as _msg
 from voxplane.i18n.qt import translated_property as _TextProperty
@@ -9,9 +11,12 @@ class TabLoadingController(QObject):
     _i18n_errorMessage = Signal()
     _i18n_message = Signal()
     changed = Signal()
+    recoveryChanged = Signal()
 
     def __init__(self, tab):
         super().__init__(tab)
+        self._tried = set()
+        self.changed.connect(self.recoveryChanged)
         self._expected = set(tab.viewports_by_id)
         self._completed = set()
         self._pending = {}
@@ -97,39 +102,77 @@ class TabLoadingController(QObject):
         self._completed.clear()
         self.changed.emit()
 
-    @Property(int, notify=changed)
-    def alternateClip(self):
-        """A corrupt first payload must not strand a valid adjacent acquisition."""
-        if self._closed or self._status != "error" or self._snapshot_pending or len(self._expected) != 1:
-            return 0
-        view = getattr(self.parent(), "activeViewport", None)
-        if not hasattr(view, "cine_request"):
-            return 0
-        index = getattr(view.viewport_config.series_meta, "clip_index", None)
-        if not index or not index.at(view.sliceIndex):
-            return 0
-        current = index.by_position[view.sliceIndex]
-        for offset in range(1, len(index.clips)):
-            candidate = (current + offset) % len(index.clips)
-            if not index.clips[candidate].reason:
-                return candidate + 1
-        return 0
+    @property
+    def _workspace(self):
+        # The workspace owns the tab and its loading controller. A strong
+        # back-reference can defer their destruction into Qt's event loop.
+        tab = self.parent()
+        return tab.parent() if tab is not None else None
 
-    @Slot()
-    def openAlternateClip(self):
-        number = self.alternateClip
-        if number:
-            view = self.parent().activeViewport
-            target = view.viewport_config.series_meta.clip_index.clips[number - 1].first
-            self.restart()
-            # Until one frame loads the ordinary slider has no slice count.
-            # This position is already bounded by the source index.
-            view.apply_slice_index(target)
+    def _failed_stack(self):
+        if (self._closed or self._status != "error" or self._snapshot_pending
+                or self._workspace is None or len(self._expected) != 1):
+            return None
+        tab = self.parent()
+        view = tab.activeViewport
+        if (tab.tab_config.tab_type == TabType.TWO_D and view is not None
+                and view.viewportId in self._expected
+                and view.viewport_config.viewport_type == TwoDViewType.STACK):
+            return view
+        return None
+
+    @Property("QVariantMap", notify=recoveryChanged)
+    def recovery(self):
+        view = self._failed_stack()
+        if view is None:
+            return {}
+        uid = view.viewport_config.series_uid
+        series = self._workspace._series_catalog.get_series(uid)
+        if series is None or not 0 <= view.sliceIndex < len(series.instances):
+            return {}
+        index = view.viewport_config.series_meta.clip_index
+        clips = index.clips
+        current = index.by_position[view.sliceIndex] if clips else view.sliceIndex
+        choices = dict(isClip=bool(clips), failed=current + 1,
+                       series=self._workspace.recovery_series(uid))
+        if not can_attempt_2d(series):
+            return choices
+        # A clip is one acquisition. Offer its first source frame once. For
+        # still images keep original stack positions, including restricted rows.
+        count = len(clips) if clips else len(series.instances)
+        for offset in range(1, count):
+            number = (current + offset) % count
+            target = clips[number].first if clips else number
+            item = series.instances[target]
+            if item.frame_identity in self._tried or (item.image_facts and item.image_facts.reason):
+                continue
+            choices.update(number=number + 1, target=target)
+            break
+        return choices
+
+    @Slot(int)
+    def openAlternateImage(self, target):
+        # Reject stale actions after a merge, a tab switch or another click.
+        if self.recovery.get("target") != target:
+            return
+        view = self.parent().activeViewport
+        # Before the first successful decode the slider has no slice count.
+        view.apply_slice_index(target)
+
+    @Slot(str)
+    def openAlternateSeries(self, uid):
+        if any(row["uid"] == uid for row in self.recovery.get("series", ())):
+            self._workspace.activeWorkspace(uid, "2d")
 
     @Slot(object)
     def observe_request(self, request):
         if not self._closed and self._status != "ready":
             self._pending[request.viewport_id] = request.request_id
+            # A montage detail, stack refresh or recovery button can all
+            # request a frame in the original failed 2D tab. Track the new
+            # identity before notifying observers, even for cached renders.
+            if request.viewport_id in self._expected and self._failed_stack() is not None:
+                self.restart()
 
     def accept_result(self, result):
         if (self._closed or self._status != "loading"
@@ -139,6 +182,7 @@ class TabLoadingController(QObject):
         self._completed.update(frame.viewport_id for frame in frames)
         if self._expected <= self._completed:
             self._status = "ready"
+            self._tried.clear()
             self._pending.clear()
         self.changed.emit()
 
@@ -147,6 +191,10 @@ class TabLoadingController(QObject):
                 and self._pending.get(failure.viewport_id) == failure.request_id):
             self._status = "error"
             self._error = error_message(failure.error) or _msg('text.0440')
+            if (view := self._failed_stack()) is not None:
+                series = self._workspace._series_catalog.get_series(view.viewport_config.series_uid)
+                if series is not None and 0 <= view.sliceIndex < len(series.instances):
+                    self._tried.add(series.instances[view.sliceIndex].frame_identity)
             self.changed.emit()
 
     @Slot()

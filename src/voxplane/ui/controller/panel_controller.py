@@ -9,17 +9,45 @@ from voxplane.core.local_import import LocalImportStore
 from PySide6.QtCore import QObject, Signal, QThread, QTimer, Slot, Property, QUrl, QPointF
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from voxplane.ui.dialogs.local_import_dialog import select_import_paths
+from voxplane.ui.stack_refresh import displayed_stack_revisions
 
 from voxplane.model import DicomFolderScanSnapshot, DicomSeriesRecord
 from voxplane.application.series_catalog import ImportInputs, SeriesCatalog
+from voxplane.application.view_capabilities import (
+    ScanPreview, can_attempt_2d, incomplete_series, original_only_reason,
+)
 from voxplane.ui.workers.dicom_scan_worker import (
     DicomScanWorker,
 )
 
-from voxplane.core.series_sidebar import build_sidebar_rows
+from voxplane.core.series_sidebar import build_sidebar_rows, series_sort_key
 from voxplane.ui.controller.series_sidebar_model import SeriesSidebarModel
 from voxplane.service.thumbnail_service import ThumbnailRequest, ThumbnailService
 from voxplane.core.clip_index import thumbnail_instance
+
+
+def _skipped_summary(snapshot):
+    if snapshot is None or not snapshot.skipped_file_count:
+        return ""
+    unreadable = getattr(snapshot, "unreadable_file_count", 0)
+    duplicates = snapshot.duplicate_file_count
+    other = snapshot.skipped_file_count - duplicates - unreadable
+    summary = ""
+    if unreadable:
+        summary += "\n" + _msg("import.unreadable", count=unreadable)
+        if any(incomplete_series(s) for s in getattr(snapshot, "series", ())):
+            summary += "\n" + _msg("import.incompleteSeries")
+    if duplicates:
+        summary += "\n" + _msg("import.duplicates", count=duplicates)
+    if other:
+        summary += "\n" + _msg("import.unrecognized", count=other)
+    return summary
+
+
+def _fusion_series_error(record):
+    from voxplane.core.pet_fusion import fusion_series_error
+    reason = original_only_reason(record)
+    return _msg(reason) if reason else fusion_series_error(record)
 
 
 class PanelController(QObject):
@@ -65,6 +93,7 @@ class PanelController(QObject):
         self._scanning = False
         self._status_message = ""
         self._import_error = False
+        self._import_warning = False
         self._import_conflict = False
         self._import_task_open = False
         self._import_progress = -1.0
@@ -148,8 +177,10 @@ class PanelController(QObject):
         self._set_scanning(True)
         thread = QThread(self)
         pacs = getattr(self.parent(), '_pacs_controller', None)
+        workspace = getattr(self.parent(), "workspaceController", None)
         worker = DicomScanWorker(paths, self._import_store,
             base_series=self._series_catalog.snapshot() if self._series_catalog else {},
+            displayed_revisions=displayed_stack_revisions(workspace) if workspace is not None else (),
             excluded_recent_roots=([pacs._import_root] if pacs is not None else []))
         self._progress_delay.start()
         self.importTaskChanged.emit()
@@ -198,13 +229,18 @@ class PanelController(QObject):
             self._series_catalog.import_inputs = inputs
 
     @Slot(object)
-    def _handle_scan_process(self, result:DicomFolderScanSnapshot) -> None:
+    def _handle_scan_process(self, result:DicomFolderScanSnapshot, *, final=False) -> None:
         if self._closing or result is None: return
-        self._last_import_snapshot = result
         try:
-            # A partial scan may not yet form a regular grid. Do not
-            # publish it or fail the whole scan until the final snapshot.
-            if self.update_series_session(result) is False:
+            self._last_import_snapshot = result
+            if self._scan_worker and not final:
+                # The last progress and finished signals often share a snapshot.
+                # Publish it just once, after the outcome is known.
+                if self._import_progress >= 1:
+                    return
+                result = replace(result, series=[ScanPreview.from_record(s) for s in result.series])
+            sources = self._scan_worker.recheck_sources if final and self._scan_worker else ()
+            if self.update_series_session(result, recheck_sources=sources) is False:
                 return
             requested = result.incoming_series_uids
             if requested is None:
@@ -258,14 +294,17 @@ class PanelController(QObject):
 
     seriesChanged = Signal(object)
 
-    def update_series_session(self, dicom_scan_snapshot:DicomFolderScanSnapshot):
+    def update_series_session(self, dicom_scan_snapshot:DicomFolderScanSnapshot, *, recheck_sources=()):
         changed = [s for s in dicom_scan_snapshot.series
                    if self._series_catalog.get_series(s.series_instance_uid) is not s]
         replacements = [(previous, series) for series in changed
                         if (previous := self._series_catalog.get_series(series.series_instance_uid)) is not None]
         self._refresh_error = ""
         try:
-            apply = self._prepare_refresh(replacements) if replacements and self._prepare_refresh else None
+            if recheck_sources and self._prepare_refresh:
+                apply = self._prepare_refresh(replacements, recheck_sources=recheck_sources)
+            else:
+                apply = self._prepare_refresh(replacements) if replacements and self._prepare_refresh else None
         except ValueError as exc:
             self._refresh_error = error_message(exc)
             return False
@@ -278,21 +317,74 @@ class PanelController(QObject):
         return True
 
 
+    def _retain_interrupted_preview(self, snapshot):
+        if snapshot is None:
+            return False
+        previews = []
+        for series in snapshot.series:
+            existing = self._series_catalog.get_series(series.series_instance_uid)
+            if existing is not None and not isinstance(existing, ScanPreview):
+                continue
+            preview = ScanPreview.from_record(series)
+            # The number and identity of unseen files are unknown. A later
+            # append cannot prove completeness from matching SOPs alone.
+            gaps = tuple(sorted(set(preview.unreadable_instances) | {("", "")}))
+            previews.append(replace(preview, unreadable_instances=gaps, phases=(), phase_source_keyword=None))
+        if not previews:
+            return False
+        self._handle_scan_process(replace(snapshot, series=previews,
+                                  incoming_series_uids=frozenset(s.series_instance_uid for s in previews)), final=True)
+        return True
+
+    def _restrict_rejected_previews(self, snapshot):
+        # A later study can veto the entire final update. Keep only the
+        # frames already published, including those used by open 2D tabs.
+        if snapshot is None:
+            return False
+        previews = []
+        for incoming in snapshot.series:
+            current = self._series_catalog.get_series(incoming.series_instance_uid)
+            if not isinstance(current, ScanPreview):
+                continue
+            gaps = {("", ""), *current.unreadable_instances, *incoming.unreadable_instances}
+            evidence = {*current.unreadable_evidence, *incoming.unreadable_evidence}
+            previews.append(replace(current, unreadable_instances=tuple(sorted(gaps)),
+                                    unreadable_evidence=tuple(sorted(evidence)), phases=(), phase_source_keyword=None))
+        if not previews:
+            return False
+        # Rejection already triggered source rechecks. Publish the restriction
+        # alone, without importing pending sources from the rejected batch.
+        update = DicomFolderScanSnapshot(snapshot.folder, 0, 0, 0, previews)
+        if not self.update_series_session(update):
+            return False
+        self._update_series_record(update)
+        return True
+
     @Slot(object)
     def _handle_scan_finished(self, result: DicomFolderScanSnapshot | None) -> None:
         if self._closing: return
-        if result is not None and result is not self._last_import_snapshot:
-            self._handle_scan_process(result)
+        cancelled = self._scan_thread and self._scan_thread.isInterruptionRequested()
+        interrupted = cancelled and self._retain_interrupted_preview(result or self._last_import_snapshot)
+        if not cancelled and result is not None:
+            self._handle_scan_process(result, final=True)
         final = self._last_import_snapshot
         self._progress_delay.stop()
-        if self._scan_thread and self._scan_thread.isInterruptionRequested():
-            self._set_status(_msg('text.0474'))
+        if cancelled:
+            self._set_status(_msg('text.0474') + ("\n" + _msg("import.unverifiedSeries") if interrupted else ""))
             if not self._import_restored_series and (final is None or final.dicom_file_count == final.existing_file_count):
                 self._import_outcome = 'complete'
-        elif self._refresh_error:
-            self._set_status(self._refresh_error, True, conflict=True)
+        elif self._refresh_error or (result is None and final is not None):
+            # The last progress snapshot is never a successful final scan.
+            conflict = self._refresh_error
+            reason = conflict or _msg("text.0547")
+            if self._restrict_rejected_previews(final):
+                reason += "\n" + _msg("import.unverifiedSeries")
+            self._refresh_error = conflict
+            self._set_status(reason, True, conflict=bool(conflict))
         elif final is None or not final.dicom_file_count:
-            self._set_status(_msg('text.0475'), True)
+            affected = final is not None and any(incomplete_series(s) for s in final.series)
+            self._set_status(_msg("import.existingGaps" if affected else "text.0475")
+                             + _skipped_summary(final), True)
         else:
             recent_error = ''
             if self._scan_worker and self._scan_worker.recent_paths:
@@ -307,9 +399,10 @@ class PanelController(QObject):
                 if first_uid:
                     self.selectSeries(first_uid)
             self._set_status(_msg('text.0476', value1=len(final.series), value2=final.dicom_file_count)
-                             + (_msg('text.0477', value1=final.skipped_file_count) if final.skipped_file_count else "")
                              + (_msg('import.alreadyLoaded', count=final.existing_file_count) if final.existing_file_count else "")
-                             + (' · ' + recent_error if recent_error else ''))
+                             + _skipped_summary(final)
+                             + (' · ' + recent_error if recent_error else ''),
+                             warning=bool(getattr(final, "unreadable_file_count", 0)))
             if recent_error:
                 self._import_outcome = 'review'
             elif not final.skipped_file_count and not final.existing_file_count:
@@ -328,6 +421,13 @@ class PanelController(QObject):
             conflict = getattr(reason, "key", None) in {
                 "import.changedVersion", "import.conflictingSeries", "results.changedSource",
             }
+            # Retained previews already apply the worker's rechecks via the
+            # final scan callback. Only the no-preview case needs a separate pass.
+            if self._retain_interrupted_preview(self._last_import_snapshot):
+                reason = reason + "\n" + _msg("import.unverifiedSeries")
+            elif self._prepare_refresh and self._scan_worker and self._scan_worker.recheck_sources:
+                apply = self._prepare_refresh((), recheck_sources=self._scan_worker.recheck_sources)
+                apply()
             self._set_status(reason, True, conflict=conflict)
 
     @_TextProperty(str, notify=_i18n_statusMessage, notify_name='_i18n_statusMessage', source_notify='statusMessageChanged')
@@ -337,12 +437,16 @@ class PanelController(QObject):
     def importError(self): return self._import_error
 
     @Property(bool, notify=statusMessageChanged)
+    def importWarning(self): return self._import_warning
+
+    @Property(bool, notify=statusMessageChanged)
     def importConflict(self): return self._import_conflict
 
     @Slot(object)
-    def _set_status(self, message, error=False, *, conflict=False):
+    def _set_status(self, message, error=False, *, conflict=False, warning=False):
         if self._closing: return
         self._import_conflict = conflict
+        self._import_warning = warning
         self._status_message, self._import_error = message, error
         self.statusMessageChanged.emit()
 
@@ -470,7 +574,7 @@ class PanelController(QObject):
     @Slot(str, result=bool)
     def seriesSupportsFourD(self, series_uid: str) -> bool:
         series = self._scan_series_record.get(series_uid)
-        return bool(series is not None and series.supports_four_d)
+        return bool(series is not None and series.supports_four_d and not original_only_reason(series))
     @Property(str, notify=viewSupportChanged)
     def activeSeriesModality(self) -> str:
         return self.seriesModality(self._active_series_uid)
@@ -495,7 +599,7 @@ class PanelController(QObject):
         if series is not None:
             from voxplane.application.view_capabilities import view_capabilities
             caps = view_capabilities(series)
-            if caps.presentation_only:
+            if caps.presentation_only or not caps.permits(view):
                 reason = caps.error(view)
                 return str(localize(_msg(reason))) if reason else ""
         error = ct_view_error(series, view) or mr_view_error(series, view)
@@ -581,22 +685,20 @@ class PanelController(QObject):
         self.fusionDialogChanged.emit()
 
     def _fusion_record_item(self, record):
-        from voxplane.core.pet_fusion import fusion_series_error
         return dict(seriesUid=record.series_instance_uid, patientName=record.patient_name,
                     patientId=record.patient_id, studyDate=record.study_date,
                     description=record.series_description or record.modality,
                     modality="PET" if record.modality.upper() == "PT" else record.modality,
                     count=record.dicom_file_count,
                     thumbnailUrl=self._thumbnails.get(record.series_instance_uid, ""),
-                    error=fusion_series_error(record))
+                    error=_fusion_series_error(record))
 
     @Property(bool, notify=fusionDialogChanged)
     def fusionCanConfirm(self):
-        from voxplane.core.pet_fusion import fusion_series_error
         a = self._scan_series_record.get(self._fusion_anchor_uid)
         b = self._scan_series_record.get(self._fusion_partner_uid)
         return bool(a and b and {a.modality.upper(), b.modality.upper()} == {"CT", "PT"}
-                    and not fusion_series_error(a) and not fusion_series_error(b))
+                    and not _fusion_series_error(a) and not _fusion_series_error(b))
 
     @_TextProperty(str, notify=_i18n_fusionIdentityWarning, notify_name='_i18n_fusionIdentityWarning', source_notify='fusionDialogChanged')
     def fusionIdentityWarning(self):
@@ -670,8 +772,7 @@ class PanelController(QObject):
             self._fusion_error = _msg('text.0488')
             self._fusion_anchor_uid = ""
         else:
-            from voxplane.core.pet_fusion import fusion_series_error
-            self._fusion_error = fusion_series_error(self._scan_series_record[selected[0]])
+            self._fusion_error = _fusion_series_error(self._scan_series_record[selected[0]])
             self._fusion_partner_uid = next((item["seriesUid"] for item in self.fusionCandidates
                                              if not item["error"]), "")
         self.fusionDialogChanged.emit()
@@ -689,14 +790,13 @@ class PanelController(QObject):
 
     @Slot(bool)
     def confirmFusion(self, identity_confirmed):
-        from voxplane.core.pet_fusion import fusion_series_error
         records = [self._scan_series_record.get(uid) for uid in (self._fusion_anchor_uid, self._fusion_partner_uid)]
         if any(r is None for r in records):
             self._fusion_error = _msg('text.0490')
         elif {r.modality.upper() for r in records} != {"CT", "PT"}:
             self._fusion_error = _msg('text.0491')
         else:
-            self._fusion_error = next((error for r in records if (error := fusion_series_error(r))), "")
+            self._fusion_error = next((error for r in records if (error := _fusion_series_error(r))), "")
             if not self._fusion_error and (not self.fusionIdentityWarning or identity_confirmed):
                 ct = next(r for r in records if r.modality.upper() == "CT")
                 pet = next(r for r in records if r.modality.upper() == "PT")
@@ -739,8 +839,7 @@ class PanelController(QObject):
         for series in self._scan_series_record.values():
             if series.instances:
                 instance = thumbnail_instance(series)
-                self._thumbnail_service.submit(ThumbnailRequest(series.series_instance_uid, instance.path,
-                                                                instance.frame_index, instance.source_revision))
+                self._thumbnail_service.submit(ThumbnailRequest.from_scan(series.series_instance_uid, instance))
 
     @Slot(object, object)
     def _accept_thumbnail(self, request, image):
@@ -809,18 +908,45 @@ class PanelController(QObject):
         self.sidebarItemsChanged.emit()
         first_uid = self._first_imported_series(requested)
         if first_uid:
-            self.selectSeries(first_uid)
+            if not self._selected_series_uids:
+                self.selectSeries(first_uid)
             self.openSeriesView(first_uid, "2d")
+
+    @classmethod
+    def _same_study(cls, first, other):
+        return (bool(first.study_instance_uid) and first.study_instance_uid == other.study_instance_uid
+                and cls._same_patient(first, other)
+                and (not first.patient_name or not other.patient_name or first.patient_name == other.patient_name))
 
     def _first_imported_series(self, requested):
         # The sidebar already sorts patients, studies and series. Folded groups
         # are still available on the compact rail; both models honor search.
         for model in (self._sidebar_model, self._compact_sidebar_model):
+            first = None
             for index in range(model.rowCount()):
                 uid = model.keyAt(index)
-                if uid in requested:
+                if uid not in requested:
+                    continue
+                series = self._scan_series_record[uid]
+                if first is None:
+                    first = series
+                    if len(requested) == 1 or can_attempt_2d(first):
+                        return uid
+                elif self._same_study(first, series) and can_attempt_2d(series):
                     return uid
+            if first is not None:
+                return first.series_instance_uid
         return ""
+
+    def same_study_alternatives(self, uid, excluded):
+        source = self._series_catalog.get_series(uid)
+        if source is None:
+            return []
+        candidates = (s for key, s in self._scan_series_record.items()
+                      if key != uid and key not in excluded and self._same_study(source, s)
+                      and can_attempt_2d(s))
+        return [dict(uid=s.series_instance_uid, modality=self.seriesModality(s.series_instance_uid),
+                     number=s.series_number) for s in sorted(candidates, key=series_sort_key)]
 
     @_TextProperty('QVariantList', notify=_i18n_seriesItems, notify_name='_i18n_seriesItems', source_notify='seriesItemsChanged')
     def seriesItems(self):
@@ -829,7 +955,7 @@ class PanelController(QObject):
             "seriesInstanceUid": summary.series_instance_uid,
             "dicomFileCount": len({i.path for i in summary.instances}),
             "modality": summary.modality,
-            "supports4D": summary.supports_four_d,
+            "supports4D": summary.supports_four_d and not original_only_reason(summary),
         } for series_id,summary  in self._scan_series_record.items()]
 
     @Property(bool, notify=scanningChanged)

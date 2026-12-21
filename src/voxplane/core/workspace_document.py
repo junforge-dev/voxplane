@@ -1,16 +1,19 @@
 """Workspace manifests reference original files/archives, never temporary extracts."""
 from voxplane.i18n import message as _msg
+import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import file_digest, sha256
 from itertools import groupby, zip_longest
+from isotome_core.header_recovery import coalesce_observations, matches_header, valid_observation
 from isotome_core.source_identity import check_source_revision, file_revision
 from pathlib import Path
 from sys import float_info
 from dataclasses import replace
 
 from voxplane.core.dicom_scanner import (
-    DicomFolderScanner, _build_series_from_map, _build_series_record, _instance_sort_key, is_legacy_capture_stack,
+    DicomFolderScanner, _build_series_from_map, _build_series_record, _instance_sort_key,
+    is_legacy_capture_stack, series_gaps,
 )
 from voxplane.core.workspace_state import loads, MAX_DOCUMENT_BYTES
 from voxplane.model import DicomFolderScanSnapshot, DicomPhaseRecord
@@ -18,6 +21,9 @@ from voxplane.model import DicomFolderScanSnapshot, DicomPhaseRecord
 # Stable on-disk protocol identifier; keep released workspaces readable in both directions.
 FORMAT = "VoxenraWorkspace"
 VERSION = 2
+# Older readers ignore unknown series fields. Only documents that need the
+# incomplete-source guard require a newer reader.
+INCOMPLETE_VERSION = 3
 MAX_TABS = 64
 
 
@@ -155,12 +161,148 @@ def source_manifest(series, store, document_path, *, digests=None):
     result = {"uid": series.series_instance_uid, "sources": sources,
               "instances": [dict(instance_signature(i), content_digest=digests.digest(i))
                             for i in instances.values()]}
+    # A retained archive can still contain the original damaged member. Bind
+    # its observation to the digest-checked replacement, not just to SOP UIDs.
+    repairs = [[index, item.repaired_observation] for index, item in enumerate(instances.values())
+               if item.repaired_observation and matches_header(item, item.repaired_observation)]
+    if repairs:
+        result["repairedHeaders"] = repairs
+    if gaps := series.unreadable_instances:
+        # Broken siblings are not loadable sources. Retain their identities so
+        # reopening just the good files cannot silently authorize reconstruction.
+        source = series.instances[0]
+        result["unreadableGroup"] = [source.study_instance_uid, source.series_instance_uid]
+        result["unreadableInstances"] = [list(pair) for pair in gaps]
+        if series.unreadable_evidence:
+            result["unreadableEvidence"] = [list(item) for item in series.unreadable_evidence]
     if series.phases:
         indexes = {identity: index for index, identity in enumerate(instances)}
         result["phases"] = [{"identifier": phase.phase_identifier,
                              "instances": [indexes[_source_frame(i)] for i in phase.instances]}
                             for phase in series.phases]
     return result
+
+
+def _gap_uid(uid):
+    return (isinstance(uid, str) and len(uid) <= 128
+            and (not uid or re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", uid) is not None))
+
+
+def _possible_display_uid(uid):
+    # MR and enhanced CT display IDs encode a 128-bit hash in decimal.
+    match = re.fullmatch(r"2\.25\.(0|[1-9][0-9]{0,38})", uid)
+    return match is not None and int(match[1]) < (1 << 128)
+
+
+def _unreadable_instances(record):
+    pairs = record.get("unreadableInstances", [])
+    if (not isinstance(pairs, list) or len(pairs) > 100000
+            or any(not isinstance(pair, list) or len(pair) != 2
+                   or any(not _gap_uid(uid) for uid in pair) or bool(pair[0]) != bool(pair[1])
+                   for pair in pairs)):
+        raise ValueError(_msg("text.0215"))
+    if "unreadableGroup" in record:
+        group = record["unreadableGroup"]
+        if (not pairs or not isinstance(group, list) or len(group) != 2
+                or not group[1] or not all(map(_gap_uid, group))
+                or (record["uid"] != group[1] and not _possible_display_uid(record["uid"]))):
+            raise ValueError(_msg("text.0215"))
+    if pairs and record.get("phases"):
+        raise ValueError(_msg("import.incompleteSeries"))
+    identities = tuple(tuple(pair) for pair in pairs)
+    observations = record.get("unreadableEvidence", [])
+    if not isinstance(observations, list) or len(observations) > 100000:
+        raise ValueError(_msg("text.0215"))
+    known = set(identities)
+    for item in observations:
+        if (not isinstance(item, list) or len(item) != 3 or not valid_observation(item[2])
+                or not all(isinstance(uid, str) for uid in item[:2]) or tuple(item[:2]) not in known):
+            raise ValueError(_msg("text.0215"))
+    # A v3 document without a failure digest cannot distinguish the original
+    # gap from another damaged object seen during relocation under the same UIDs.
+    if ("", "") not in known and known.difference(tuple(item[:2]) for item in observations):
+        return (*identities, ("", ""))
+    return identities
+
+
+def _repair_proofs(record):
+    entries = record.get("repairedHeaders", [])
+    signatures = record["instances"]
+    if not isinstance(entries, list) or len(entries) > len(signatures):
+        raise ValueError(_msg("text.0215"))
+    proofs = {}
+    for entry in entries:
+        if (not isinstance(entry, list) or len(entry) != 2 or type(entry[0]) is not int
+                or not 0 <= entry[0] < len(signatures) or entry[0] in proofs
+                or not _valid_digest(signatures[entry[0]].get("content_digest"))
+                or not valid_observation(entry[1], require_header=True)):
+            raise ValueError(_msg("text.0215"))
+        proofs[entry[0]] = entry[1]
+    return proofs
+
+
+def _gap_group(record, resolved):
+    """Resolve the original DICOM group even if only part of a saved row survived."""
+    verified = {(item.study_instance_uid, item.series_instance_uid) for item in resolved if item is not None}
+    if len(verified) > 1:
+        raise ValueError(_msg("results.changedSource"))
+    if saved := record.get("unreadableGroup"):
+        if verified and tuple(saved) not in verified:
+            raise ValueError(_msg("results.changedSource"))
+        return tuple(saved)
+    if verified:
+        return verified.pop()
+    # Earlier v3 manifests only stored the display UID. MR and enhanced CT
+    # groups may be identified by a 128-bit hash under the 2.25 namespace.
+    # A possible display alias cannot identify missing DICOM source files.
+    uid = record["uid"]
+    if uid and _gap_uid(uid) and not _possible_display_uid(uid):
+        return "", uid
+    return None
+
+
+def _pending_gaps(document):
+    """Unmatched headers have no display row. Keep only scanner UIDs and evidence hashes."""
+    sources = document.get("pendingSources", [])
+    evidence = document.get("pendingEvidence", [])
+    if any(not isinstance(items, list) or len(items) > 100000 for items in (sources, evidence)):
+        raise ValueError(_msg("text.0215"))
+    known = set()
+    for item in sources:
+        # The study can be missing. The scanner uses a pair of empty SOP UIDs
+        # for an unknown object and for collisions requiring a fresh import.
+        if (not isinstance(item, list) or len(item) != 4 or not item[1]
+                or not all(map(_gap_uid, item))
+                or bool(item[2]) != bool(item[3]) or tuple(item) in known):
+            raise ValueError(_msg("text.0215"))
+        known.add(tuple(item))
+    observations = set()
+    for item in evidence:
+        if (not isinstance(item, list) or len(item) != 5 or not valid_observation(item[4])
+                or not all(isinstance(uid, str) for uid in item[:4])
+                or tuple(item[:4]) not in known or tuple(item) in observations):
+            raise ValueError(_msg("text.0215"))
+        observations.add(tuple(item))
+    for source in known.difference(item[:4] for item in observations):
+        known.add((*source[:2], "", ""))
+    return frozenset(known), frozenset(observations)
+
+
+def _rescan_pending(pending, observations, latest, skipped_groups):
+    """Carry new damage in an already tracked group through another save.
+
+    A relocation folder may contain unrelated studies. A missing Study UID
+    on either side can only be matched by the original Series UID.
+    """
+    if not latest or not latest.unreadable_sources:
+        return pending, observations
+    groups = {entry[:2] for entry in pending} | skipped_groups
+    unknown = {uid for study, uid in groups if not study}
+    groups |= {("", uid) for _, uid in groups}
+    matched = frozenset(entry for entry in latest.unreadable_sources
+                        if entry[:2] in groups or entry[1] in unknown)
+    stamps = frozenset(entry for entry in latest.unreadable_evidence if entry[:4] in matched)
+    return pending | matched, coalesce_observations(observations | stamps)
 
 
 def _validate_phase_manifest(record):
@@ -205,7 +347,8 @@ def validate_document(document):
             raise ValueError(_msg('text.0210'))
         document = dict(document, version=VERSION)
     if (not isinstance(document, dict) or document.get("format") != FORMAT
-            or type(document.get("version")) is not int or document.get("version") != VERSION):
+            or type(document.get("version")) is not int
+            or document.get("version") not in (VERSION, INCOMPLETE_VERSION)):
         raise ValueError(_msg('text.0210'))
     series, tabs = document.get("series"), document.get("tabs")
     if (not isinstance(series, list) or not isinstance(tabs, list)
@@ -217,7 +360,8 @@ def validate_document(document):
     if type(active) is not int or not 0 <= active < max(1, len(tabs)):
         raise ValueError(_msg('workspace.invalidActiveTab'))
     instances_by_uid = {}
-    count = 0
+    pending, _ = _pending_gaps(document)
+    count = len(pending)
     for record in series:
         if not isinstance(record, dict) or not isinstance(record.get("uid"), str) or record["uid"] in instances_by_uid:
             raise ValueError(_msg('text.0212'))
@@ -238,7 +382,8 @@ def validate_document(document):
                 for sig in signatures):
             raise ValueError(_msg('text.0215'))
         instances_by_uid[record["uid"]] = signatures
-        count += len(signatures)
+        count += len(signatures) + len(_unreadable_instances(record))
+        _repair_proofs(record)
         _validate_phase_manifest(record)
     if count > 100000:
         raise ValueError(_msg('text.0216'))
@@ -266,6 +411,10 @@ def validate_document(document):
     if (not isinstance(sidebar, dict) or type(sidebar.get("width")) not in (int, float)
             or not 200 <= sidebar["width"] <= 350 or type(sidebar.get("collapsed")) is not bool):
         raise ValueError(_msg('text.0220'))
+    if pending or any(record.get("unreadableInstances") for record in series):
+        return dict(document, version=INCOMPLETE_VERSION)
+    if document["version"] == INCOMPLETE_VERSION:
+        raise ValueError(_msg('text.0215'))
     return document
 
 
@@ -305,7 +454,8 @@ def _validate_region_summaries(summaries):
 
 
 def _validate_tab(tab):
-    from voxplane.model import ViewportState, MprState, MprProjectionSettings, WindowLevelChange
+    from math import isfinite
+    from voxplane.model import ViewportState, MprState, MprProjectionSettings, WindowLevel, WindowLevelChange
     from voxplane.model.measure import LengthMeasurement, AngleMeasurement, RoiMeasurement
     from voxplane.ui.controller.viewport.controller.text_annotation_controller import TextAnnotation
     if "closedId" in tab and (not isinstance(tab["closedId"], str)
@@ -336,7 +486,6 @@ def _validate_tab(tab):
                 or any(type(record.get(key)) is not bool for key in ("positionLinked", "rotationLinked"))
                 or not isinstance(record.get("groups"), list) or len(record["groups"]) != 2):
             raise ValueError(_msg('text.0222'))
-        from math import isfinite
         scales = record.get("zoomScales", {})
         if (any(type(record.get(key, False)) is not bool for key in ("windowLinked", "zoomLinked"))
                 or not isinstance(scales, dict)
@@ -404,6 +553,16 @@ def _validate_tab(tab):
         if image is not None and (not isinstance(image, ViewportState) or image.zoom <= 0
                                   or image.slice_index is not None and image.slice_index < 0):
             raise ValueError(_msg('text.0223'))
+        if "stackReset" in state:
+            reset = state["stackReset"]
+            if (tab["type"] != "2d" or image is None or not isinstance(reset, dict)
+                    or type(reset.get("index")) is not int or type(image.slice_count) is not int
+                    or not 0 <= reset["index"] < image.slice_count
+                    or type(reset.get("preferVoiLut")) is not bool
+                    or not isinstance(window := reset.get("window"), WindowLevel)
+                    or any(type(v) not in (int, float) or not isfinite(v) for v in (window.center, window.width))
+                    or window.width <= 0):
+                raise ValueError(_msg("text.0223"))
     edits = tab["edits"]
     if not isinstance(edits.get("views"), dict): raise ValueError(_msg('text.0224'))
     for state in edits["views"].values():
@@ -474,9 +633,14 @@ def _validate_presentation_order(resolved):
             raise ValueError(_msg('results.changedSource'))
 
 
+def _scanned_frame(item):
+    # Only within this scan. Different source series can reuse both SOP UIDs.
+    return item.path, item.frame_index
+
+
 def _stack_groups(instances):
-    # Relocation can reverse a filename tie, but cannot reorder a physical
-    # file's frames or put a slice at a different spatial or ordinal rank.
+    # The scanner's final sort component is the file name. Relocation may
+    # permute whole files within a tie, never the frames inside each file.
     for rank, frames in groupby(instances, key=lambda i: _instance_sort_key(i)[:-1]):
         yield rank, frozenset((path, tuple(i.frame_index for i in group))
                               for path, group in groupby(frames, key=lambda i: i.path))
@@ -496,9 +660,10 @@ def _file_order(item):
 
 
 def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=lambda: False,
-                           progress=lambda text: None, digests=None):
+                           progress=lambda text: None, digests=None, missing_gap_groups=None):
     if digests is None:
         digests = SourceDigests(cancelled=cancelled)
+    pending, observations = _pending_gaps(document)
     paths = set(map(Path, extra_paths))
     for record in document["series"]:
         for source in record["sources"]:
@@ -506,9 +671,7 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             candidate = relative if relative is not None and relative.is_file() else Path(source["path"])
             if candidate.is_file():
                 paths.add(candidate)
-    if not paths:
-        return None, [record["uid"] for record in document["series"]]
-    files = store.prepare(sorted(paths), cancelled=cancelled, progress=progress)
+    files = store.prepare(sorted(paths), cancelled=cancelled, progress=progress) if paths else ()
     latest = None
     progress(_msg('text.0226'))
     for latest in DicomFolderScanner().scan_files(files, folder=Path(path).parent,
@@ -528,8 +691,30 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             if old in wanted and old not in available:
                 display_aliases[uid] = old
                 available[old] = replace(available.pop(uid), series_instance_uid=old)
-    missing, verified, legacy_groups, saved_phases = [], set(), {}, {}
+    missing, verified_frames, legacy_groups, saved_phases = [], set(), {}, {}
+    repaired_frames = {}
+    skipped, skipped_evidence, skipped_groups = set(), set(), set()
     saved_order = {}
+    unreadable = defaultdict(set)
+    evidence = defaultdict(set)
+    # Apply observations before the catalog drops pending entries for a
+    # represented study/series, including relinked and split display groups.
+    for study, uid, sop, media in pending:
+        unreadable[study, uid].add((sop, media))
+    for study, uid, sop, media, observation in observations:
+        evidence[study, uid].add((sop, media, observation))
+    # One saved tab can depend on several CT source series. Include scan
+    # failures in every referenced phase, even if only one sidebar row was saved.
+    if latest:
+        for study, uid, sop, media in latest.unreadable_sources:
+            unreadable[study, uid].add((sop, media))
+        for study, uid, sop, media, observation in latest.unreadable_evidence:
+            evidence[study, uid].add((sop, media, observation))
+
+    def gaps_for(instance):
+        group = instance.study_instance_uid, instance.series_instance_uid
+        return series_gaps(group, unreadable, evidence, groups[group])
+
     legacy_captures = set()
     grouped = defaultdict(list)
     for peer in available.values():
@@ -555,9 +740,11 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         # manifest, never borrowing from another series or a selected group.
         peers = grouped.get(record["uid"])
         if (series and peers and any(i.image_facts for i in series.instances)
-                and all(_valid_digest(sig.get("content_digest")) for sig in record["instances"])
-                and all(peer.series_instance_uid not in wanted for peer in peers)):
-            current.update((_source_frame(i), i) for peer in peers for i in peer.instances)
+                and all(_valid_digest(sig.get("content_digest")) for sig in record["instances"])):
+            # One saved echo must not hide a different legacy echo when a
+            # capture in the relocation directory occupies the raw UID.
+            current.update((_source_frame(i), i) for peer in peers
+                           if peer.series_instance_uid not in wanted for i in peer.instances)
         if (series and series.modality.upper() == "CT" and record.get("phases")
                 and all(_valid_digest(sig.get("content_digest")) for sig in record["instances"])):
             saved_ct.add(record["uid"])
@@ -573,13 +760,54 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
                   for sig in record["instances"]]
         digests.prepare(item for sig, group in groups if "content_digest" in sig for item in group)
         resolved = [_resolve_signature(sig, group, digests) for sig, group in groups]
-        if series is None or any(instance is None for instance in resolved):
+        unavailable = series is None or any(instance is None for instance in resolved)
+        if gaps := _unreadable_instances(record):
+            group = _gap_group(record, resolved)
+            if unavailable:
+                # A skipped row loses its sidebar entry. Keep its known gaps
+                # for both the next ordinary import and a partial Save As.
+                if missing_gap_groups is not None:
+                    missing_gap_groups[record["uid"]] = group
+                elif group is None:
+                    raise ValueError(_msg("workspace.relocateIncomplete"))
+            if group is not None:
+                stamps = [tuple(item) for item in record.get("unreadableEvidence", ())]
+                unreadable[group].update(gaps)
+                evidence[group].update(stamps)
+                if unavailable:
+                    # A skipped row also loses the duplicate baseline. Its
+                    # previous good file must not repair a sibling sharing
+                    # both SOP UIDs when that same file is imported again.
+                    if not set(gaps).isdisjoint(_signature_file_identity(sig)[:2] for sig in record["instances"]):
+                        unreadable[group].add(("", ""))
+                        skipped.add((*group, "", ""))
+                    skipped.update((*group, *pair) for pair in gaps)
+                    skipped_evidence.update((*group, *entry) for entry in stamps)
+        if unavailable:
+            # A formerly complete row may have acquired damage during this
+            # rescan. Only bind new observations to actual verified siblings.
+            for item in resolved:
+                if item is None:
+                    continue
+                group = item.study_instance_uid, item.series_instance_uid
+                skipped_groups.add(group)
+                if any(item.file_identity[:2] in unreadable.get(key, ()) for key in (group, ("", group[1]))):
+                    unreadable[group].add(("", ""))
+                    skipped.add((*group, "", ""))
             missing.append(record["uid"])
             continue
-        identities = {_source_frame(i) for i in resolved}
-        if len(identities) != len(resolved):
+        verified = {_scanned_frame(i) for i in resolved}
+        if len(verified) != len(resolved):
             raise ValueError(_msg("results.changedSource"))
-        verified.update(identities)
+        for index, stamp in _repair_proofs(record).items():
+            item = resolved[index]
+            key = _scanned_frame(item)
+            if (not matches_header(item, stamp) or (key in repaired_frames
+                    and repaired_frames[key].repaired_observation != stamp)):
+                raise ValueError(_msg("results.changedSource"))
+            resolved[index] = repaired_frames[key] = replace(item, repaired_observation=stamp)
+        verified_frames.update(verified)
+        saved_order[record["uid"]] = tuple(resolved)
         if any(item.image_facts for item in resolved):
             if is_legacy_capture_stack(resolved):
                 _validate_presentation_order(sorted(resolved, key=_file_order))
@@ -596,13 +824,14 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             saved_phases[record["uid"]] = tuple(DicomPhaseRecord(
                 phase["identifier"], tuple(resolved[index] for index in phase["instances"]))
                 for phase in record["phases"])
-        saved_order[record["uid"]] = tuple(resolved)
-    # Rebuild in scanned order, independently of the manifest. Otherwise a
-    # stable sort could confirm the very same wrong Enhanced frame order.
+    # Preserve the scanner's frame order within each Enhanced object. Seeding
+    # a stable sort from the manifest would make it validate its own order.
     groups = {}
     for source in available.values():
         for instance in source.instances:
-            if _source_frame(instance) in verified:
+            key = _scanned_frame(instance)
+            if key in verified_frames:
+                instance = repaired_frames.get(key, instance)
                 groups.setdefault((instance.study_instance_uid, instance.series_instance_uid), []).append(instance)
     # An old mixed stack was sorted spatially from physical file order.
     # The new phase groups can interleave at equal positions in one object.
@@ -612,12 +841,19 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
     previous = (saved_phases[uid] for uid in saved_ct if uid in saved_phases)
     series = []
     for rebuilt in _build_series_from_map(groups, saved_ct_phases=previous,
-                                          legacy_capture_uids=legacy_captures):
+                                          legacy_capture_uids=legacy_captures,
+                                          unreadable=unreadable, evidence=evidence):
         if rebuilt.series_instance_uid in display_aliases:
             rebuilt = replace(rebuilt, series_instance_uid=display_aliases[rebuilt.series_instance_uid])
         if rebuilt.series_instance_uid in saved_order:
             series.append(rebuilt)
-    series.extend(_build_series_record(items) for items in legacy_groups.values())
+    for uid, instances in legacy_groups.items():
+        if uid in saved_order:
+            legacy = _build_series_record(instances)
+            gaps, stamps = gaps_for(instances[0])
+            if gaps:
+                legacy = replace(legacy, unreadable_instances=gaps, unreadable_evidence=stamps)
+            series.append(legacy)
     if len(series) != len(saved_order) or {s.series_instance_uid for s in series} != saved_order.keys():
         raise ValueError(_msg("results.changedSource"))
     for index, record in enumerate(series):
@@ -630,7 +866,9 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
                 raise ValueError(_msg('results.changedSource'))
             _check_stack_order(record.instances, order)
             series[index] = replace(_build_series_record(order, preserve_order=True),
-                                    series_instance_uid=record.series_instance_uid)
+                                    series_instance_uid=record.series_instance_uid,
+                                    unreadable_instances=record.unreadable_instances,
+                                    unreadable_evidence=record.unreadable_evidence)
             continue
         phases = saved_phases.get(record.series_instance_uid)
         # A temporal manifest begins with the direct 2D stack and then
@@ -638,14 +876,21 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         stack = order if phases is None else order[:len(record.instances)]
         _check_stack_order(record.instances, stack)
         if phases is not None:
+            if any(gaps_for(p.instances[0])[0] for p in phases):
+                raise ValueError(_msg("import.incompleteSeries"))
             # Restore saved identifiers only when each complete source group
             # still matches the scanner's geometry and temporal grouping.
             if len(phases) != len(record.phases):
                 raise ValueError(_msg('results.changedSource'))
-            membership = {_source_frame(i): p.instances for p in record.phases for i in p.instances}
+            membership = {_scanned_frame(i): p.instances for p in record.phases for i in p.instances}
             for phase in phases:
-                _check_stack_order(membership.get(_source_frame(phase.instances[0]), ()), phase.instances)
+                _check_stack_order(membership.get(_scanned_frame(phase.instances[0]), ()), phase.instances)
         series[index] = replace(record, instances=stack, phases=phases if phases is not None else record.phases)
     digests.verify_unchanged()
-    file_count = len({i.path for items in groups.values() for i in items})
-    return DicomFolderScanSnapshot(Path(path).parent, len(files), file_count, 0, series), missing
+    file_count = len({path for path, _ in verified_frames})
+    pending, observations = _rescan_pending(pending | skipped, observations | skipped_evidence,
+                                             latest, skipped_groups)
+    if not paths and not pending:
+        return None, missing
+    return DicomFolderScanSnapshot(Path(path).parent, len(files), file_count, 0, series,
+        unreadable_sources=pending, unreadable_evidence=observations), missing

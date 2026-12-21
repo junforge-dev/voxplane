@@ -1,16 +1,20 @@
 """Keep existing 2D work on its original frames when an import adds slices."""
 from dataclasses import replace
 
-from voxplane.application.view_capabilities import can_reopen_stack
+from voxplane.application.view_capabilities import can_reopen_stack, original_only_reason
 from voxplane.core.workspace_state import dumps, loads
 from voxplane.i18n import message
 from voxplane.model import TabType
 
 
 class StackRefresh:
-    def __init__(self, previous, current):
+    def __init__(self, previous, current, *, status_only=False, source_hashes=None, recheck_sources=()):
         self.uid = current.series_instance_uid
         self.current = current
+        self.status_only = status_only
+        self.recheck_sources = recheck_sources
+        self.completeness_changed = original_only_reason(previous) != original_only_reason(current)
+        self.unreadable = frozenset(getattr(current, "unreadable_instances", ()))
         self.old = previous.instances
         self._pages = None
         self.orthogonal = None
@@ -20,13 +24,29 @@ class StackRefresh:
         # separate. A source may be renamed or replaced by a verified copy.
         lookup = {(i.path, i.frame_index): (index, i) for index, i in enumerate(current.instances)}
         identities = None
+        collisions = set()
         self.positions = {}
         for index, before in enumerate(self.old):
             entry = lookup.get((before.path, before.frame_index))
             if entry is None:
                 if identities is None:
-                    identities = {i.frame_identity: (n, i) for n, i in enumerate(current.instances)}
+                    identities = {}
+                    for n, item in enumerate(current.instances):
+                        identities[item.frame_identity] = n, item
+                        if item.content_digest:
+                            collisions.add(item.file_identity[:2])
                 entry = identities.get(before.frame_identity)
+                if entry is None and before.file_identity[:2] in collisions:
+                    # A verified copy can move paths in the same batch that first
+                    # splits a reused UID. Resolve it only from an existing digest
+                    # bound to the old revision. Never hash files on the UI thread.
+                    revision = before.source_revision
+                    digest = (source_hashes or {}).get(revision) or getattr(revision, "change", None)
+                    if not before.content_digest and isinstance(digest, str):
+                        before = replace(before, content_digest=digest)
+                        entry = identities.get(before.frame_identity)
+                    if entry is None:
+                        raise ValueError(message("results.changedSource"))
                 if entry is None:
                     continue
                 # Only the path and its scan revision may change here.
@@ -40,6 +60,14 @@ class StackRefresh:
                 self.positions[index] = new_index
         self.moved = any(i != j for i, j in self.positions.items())
         self.grid_changed = self.moved or len(self.positions) != len(self.old) or len(self.old) != self.count
+
+    def can_keep_source(self, item):
+        # A bad sibling does not change the displayed frame. A failed import
+        # of that frame itself must run the normal source revision check. Use
+        # the local scan's full paths when available, even if UIDs were reused.
+        if self.recheck_sources:
+            return self.status_only and item not in self.recheck_sources
+        return self.status_only and item.file_identity[:2] not in self.unreadable
 
     def tag_page(self, page):
         # Tag pages enumerate physical objects, not Enhanced frames.
@@ -153,6 +181,12 @@ class StackRefresh:
                 image = view["image"]
                 view["image"] = replace(image, slice_index=self.positions.get(image.slice_index, image.slice_index),
                                         slice_count=self.count)
+                if "stackReset" in view:
+                    # Reset targets the first decoded source, independent of the saved slice.
+                    reset = view["stackReset"]
+                    if reset["index"] not in self.positions:
+                        raise ValueError(message("results.changedSource"))
+                    reset["index"] = self.positions[reset["index"]]
             analyses = view.get("analyses", {})
             for kind in ("mtf", "fwhm"):
                 self.analysis(analyses.get(kind, {}))
@@ -213,7 +247,34 @@ def _validate_volume_edits(workspace, tabs, saved):
             raise ValueError(message("import.keepReconstruction"))
 
 
-def prepare_refresh(workspace, replacements):
+def _stack_sources(workspace, refreshed=()):
+    for tab in workspace._tab_dict.values():
+        for view in tab.viewports_by_id.values():
+            if not hasattr(view, "refresh_stack") or view in refreshed:
+                continue
+            series = workspace._series_catalog.get_series(view.viewport_config.series_uid)
+            index = view.sliceIndex
+            if series and 0 <= index < len(series.instances):
+                yield view, series.instances[index]
+
+
+def displayed_stack_revisions(workspace):
+    return frozenset(item.source_revision for _, item in _stack_sources(workspace)
+                     if item.source_revision is not None)
+
+
+def recheck_stack_sources(workspace, sources, refreshed=()):
+    # A lost header or a repeat failure need not produce a catalog change.
+    # Inspect only open stacks. The render worker verifies revisions off-thread.
+    if not sources:
+        return
+    for view, item in _stack_sources(workspace, refreshed):
+        if item in sources:
+            view._pause_cine()
+            view.request_render()
+
+
+def prepare_refresh(workspace, replacements, *, recheck_sources=()):
     """Validate every changed grid before publishing any of the new catalog."""
     from voxplane.core.volume_manager import VolumeBuildError
     from voxplane.ui.reconstruction_refresh import ReconstructionRefresh
@@ -231,24 +292,35 @@ def prepare_refresh(workspace, replacements):
             record = loads(closed.get(key, data))
             if uid in record["series"]:
                 saved[key] = record
-        if previous.phases != current.phases:
-            _validate_phases(previous, current, tabs, saved.values())
-        if previous.instances == current.instances:
+        if not tabs and not saved:
             continue
-        change = StackRefresh(previous, current)
-        for tab in tabs:
-            if tab.tab_config.tab_type == TabType.TAG:
-                change.tag_page(tab.tagController.currentPage)
+        restriction = original_only_reason(current)
         kinds = {t.tab_config.tab_type for t in tabs} | {r["type"] for r in saved.values()}
-        if any(not can_reopen_stack(current, kind) for kind in kinds):
-            raise ValueError(message("import.keepStackViews"))
-        reconstruction = None
-        if change.grid_changed:
-            _validate_volume_edits(workspace, tabs, saved)
         has_planes = any(hasattr(view, "slice_frame") and view.viewport_config.series_uid == uid
                          for tab in tabs for view in tab.viewports_by_id.values()) or any(
             key.startswith(uid + "|") and "sliceFrame" in view
             for record in saved.values() for key, view in record.get("views", {}).items())
+        # A failed header can leave the grid unchanged. Reject a replacement
+        # before it reaches any derived view, including cached 2D planes.
+        if restriction and (has_planes or kinds - {TabType.TWO_D, TabType.TAG}):
+            raise ValueError(message(restriction) + "\n" + message("import.keepReconstruction"))
+        if any(not can_reopen_stack(current, kind) for kind in kinds):
+            raise ValueError(message("import.keepStackViews"))
+        if previous.phases != current.phases:
+            _validate_phases(previous, current, tabs, saved.values())
+        same_instances = previous.instances == current.instances
+        if (same_instances and original_only_reason(previous) == restriction
+                and getattr(previous, "unreadable_instances", ()) == getattr(current, "unreadable_instances", ())):
+            continue
+        document = getattr(workspace.parent(), "workspaceDocumentController", None)
+        change = StackRefresh(previous, current, status_only=same_instances,
+                              source_hashes=getattr(document, "_source_hashes", None), recheck_sources=recheck_sources)
+        for tab in tabs:
+            if tab.tab_config.tab_type == TabType.TAG:
+                change.tag_page(tab.tagController.currentPage)
+        reconstruction = None
+        if change.grid_changed:
+            _validate_volume_edits(workspace, tabs, saved)
         if has_planes or kinds & {TabType.MPR, TabType.COMPARE_MPR, TabType.PETCT_FUSION, TabType.THREE_D, TabType.CPR}:
             try:
                 reconstruction = ReconstructionRefresh(previous, current, change.positions)
@@ -268,6 +340,7 @@ def prepare_refresh(workspace, replacements):
 
     def apply():
         workspace._closed_tab_snapshots.update(closed)
+        refreshed = set()
         for tabs, change, reconstruction in changes:
             meta = workspace._series_catalog.get_series_display_meta(change.uid)
             for tab in tabs:
@@ -313,6 +386,10 @@ def prepare_refresh(workspace, replacements):
                     referenced = tab.historyController.reindex_stack(change)
                 for view in views:
                     view.refresh_stack(meta, change)
+                    refreshed.add(view)
+                if change.completeness_changed and hasattr(tab, "twoDLayout"):
+                    tab.twoDLayout.cellsChanged.emit()
                 for view in planes:
                     reconstruction.refresh_plane(view, meta, referenced)
+        recheck_stack_sources(workspace, recheck_sources, refreshed)
     return apply

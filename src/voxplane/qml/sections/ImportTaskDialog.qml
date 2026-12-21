@@ -10,12 +10,14 @@ Basic.Dialog {
     id: dialog
     Components.DialogKeys {
         popup: dialog
-        defaultButton: dialog.controller.scanning ? null : dialog.retryable ? retryButton : closeButton
+        defaultButton: dialog.controller.scanning ? null : dialog.retryDefault ? retryButton : closeButton
         escapeButton: closeButton
     }
     objectName: "importTaskDialog"
     required property var controller
-    readonly property bool retryable: controller.importError && !controller.importConflict && !controller.scanning
+    readonly property bool warning: controller.importError || controller.importWarning
+    readonly property bool retryable: warning && !controller.importConflict && !controller.scanning
+    readonly property bool retryDefault: retryable && controller.importError
     parent: Basic.Overlay.overlay
     anchors.centerIn: parent
     // A separate popup window stays above native VTK hosts as well as QML views.
@@ -48,12 +50,12 @@ Basic.Dialog {
                 Layout.preferredWidth: 36
                 Layout.preferredHeight: 36
                 radius: 18
-                color: dialog.controller.importError ? Theme.warningSurface : Theme.infoSurface
+                color: dialog.warning ? Theme.warningSurface : Theme.infoSurface
                 Components.AppIcon {
                     anchors.centerIn: parent
                     iconName: "folder"
                     iconSize: 22
-                    iconColor: dialog.controller.importError ? Theme.warningColor : Theme.infoColor
+                    iconColor: dialog.warning ? Theme.warningColor : Theme.infoColor
                 }
             }
             ColumnLayout {
@@ -61,8 +63,10 @@ Basic.Dialog {
                 Layout.minimumWidth: 0
                 spacing: 4
                 Text {
+                    objectName: "importTaskTitle"
                     Layout.fillWidth: true
                     text: dialog.controller.scanning ? qsTrId("text.0612")
+                        : dialog.controller.importWarning ? qsTrId("import.partial")
                         : dialog.controller.importError ? qsTrId("text.0613") : qsTrId("text.0614")
                     color: Theme.textPrimary
                     font.pixelSize: 17
@@ -70,9 +74,11 @@ Basic.Dialog {
                     elide: Text.ElideRight
                 }
                 Text {
+                    objectName: "importTaskHint"
                     Layout.fillWidth: true
                     visible: !dialog.controller.importConflict
                     text: dialog.controller.scanning ? qsTrId("text.0615")
+                        : dialog.controller.importWarning ? qsTrId("import.partialHint")
                         : dialog.controller.importError ? qsTrId("text.0616") : qsTrId("text.0617")
                     color: Theme.textMuted
                     font.pixelSize: 12
@@ -160,7 +166,7 @@ Basic.Dialog {
             objectName: "importTaskClose"
             minimumButtonWidth: 80
             text: dialog.controller.scanning ? qsTrId("text.0620") : qsTrId("common.ok")
-            actionRole: !dialog.controller.scanning && !dialog.retryable ? "primary" : "neutral"
+            actionRole: !dialog.controller.scanning && !dialog.retryDefault ? "primary" : "neutral"
             compact: true
             onClicked: {
                 if (dialog.controller.scanning) dialog.controller.cancelImport()
@@ -172,7 +178,7 @@ Basic.Dialog {
             objectName: "importTaskRetry"
             minimumButtonWidth: 80
             text: qsTrId("text.0009")
-            actionRole: "primary"
+            actionRole: dialog.retryDefault ? "primary" : "neutral"
             visible: dialog.retryable
             compact: true
             onClicked: dialog.controller.retryImport()

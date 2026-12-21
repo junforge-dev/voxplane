@@ -13,6 +13,10 @@ from .tab_controller import TabController
 from voxplane.core.scene_layout import PRESETS, MODES, placements
 
 
+def _allows_planes(meta):
+    return not meta.presentation_only and not getattr(meta, "original_only_reason", "")
+
+
 class PlaneViewportController(MprViewportController):
     """Use the existing reslicer and 2D operations without a shared MPR locator."""
     def __init__(self, *args, **kwargs):
@@ -140,7 +144,7 @@ class TwoDLayoutController(QObject):
     def cells(self):
         positions = placements(self._layout, self._rows, self._columns)[2]
         return [dict(index=i, mode=cell["mode"], viewport=cell["views"].get(cell["mode"]),
-                     allowPlanes=bool(cell["views"] and not next(iter(cell["views"].values())).viewport_config.series_meta.presentation_only),
+                     allowPlanes=bool(cell["views"] and _allows_planes(next(iter(cell["views"].values())).viewport_config.series_meta)),
                      seriesUid=cell["uid"], label=(next(iter(cell["views"].values())).viewport_config.series_meta.series_description or cell["uid"])
                      if cell["views"] else "", **position)
                 for i, (cell, position) in enumerate(zip(self._cells, positions))]
@@ -294,7 +298,7 @@ class TwoDLayoutController(QObject):
                     self.tab.imageRemovalRequested.emit(old.viewportId)
                     old.deleteLater()
                 cell = self._cells[i] = dict(uid=uid, mode="stack", views={}, display=saved.get("display", self._display_defaults))
-            for mode in (["stack"] if meta.presentation_only else saved.get("modes", ["stack"])):
+            for mode in (saved.get("modes", ["stack"]) if _allows_planes(meta) else ["stack"]):
                 if mode in MODES and mode not in cell["views"]:
                     cell["views"][mode] = self._new_view(i, mode, meta)
             cell["mode"] = saved.get("mode") if saved.get("mode") in cell["views"] else "stack"

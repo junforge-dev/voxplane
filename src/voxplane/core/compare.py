@@ -7,6 +7,9 @@ SYNC_OPERATIONS = ("scroll", "window", "pan", "zoom", "rotate", "flip",
 
 def supports_compare(series):
     """Use the same image stacks as 2D; exclude reports and unsupported PET."""
+    from voxplane.application.view_capabilities import original_only_reason
+    if original_only_reason(series):
+        return False
     from voxplane.core.mr import mr_series_error
     from voxplane.core.ct import ct_series_error
     if series and series.instances and any(i.image_facts for i in series.instances):

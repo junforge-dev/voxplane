@@ -167,6 +167,8 @@ jobs:
           tests/test_water_qa_controller.py::test_closed_quality_review_cannot_save_after_the_dialog_returns
           tests/test_water_qa_qml.py::test_qa_report_excludes_custom_names_and_rejects_changed_captures
           tests/test_water_qa_qml.py::test_anonymous_qa_stops_before_capture_of_an_embedded_overlay
+          tests/test_water_qa_qml.py::test_qa_slow_header_does_not_block_the_view_or_poison_a_new_preview
+          tests/test_water_qa_qml.py::test_qa_dialog_reuses_the_verified_header_but_rechecks_the_file
           tests/test_water_qa_qml.py::test_qa_capture_rejects_changed_roi_and_restores_view
           tests/test_feedback_qml.py::test_feedback_attachment_selection_review_export_and_remove
           tests/test_sidebar_style_polish.py::test_sidebar_tooltip_is_on_right_from_first_exposure

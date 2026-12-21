@@ -48,6 +48,16 @@ def view_capabilities(series: DicomSeriesRecord) -> ViewCapabilities:
                             mixed or bool(blocked))
 
 
+def can_reopen_stack(series: DicomSeriesRecord, view: str) -> bool:
+    """Apply the same entry checks to refreshed and saved stack views."""
+    if view == "compare2d":
+        from voxplane.core.compare import supports_compare
+        return supports_compare(series)
+    if view in ("2d", "montage"):
+        return view_capabilities(series).permits_tab(view)
+    return True
+
+
 def physical_spacing(item: DicomInstanceMeta) -> PixelSpacing | None:
     """Only a reliable patient-plane scale can authorize new physical measurements."""
     spacing = item.pixel_spacing

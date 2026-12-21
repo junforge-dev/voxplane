@@ -2652,6 +2652,8 @@
         "report.analysisNoFingerprint": "Result {id} has no saved pixel fingerprint. Recalculate it on the original image or deselect it.",
         "results.changedPlane": "The sampled image has changed. Check the source and measure again.",
         "import.keepReconstruction": "These slices would change the reconstruction grid. The original series was kept. Save this workspace, then import the complete series in a new one.",
+        "import.keepStackViews": "Adding these images would prevent a saved view from reopening. The original series was kept. Open the new images in a separate workspace.",
+        "workspace.unsupportedStack": "A saved view cannot display this series. Your current workspace is unchanged. Review the original images in a new workspace.",
         "output.importPending": "Import sources are still being checked. Choose a new name or wait until the import finishes before replacing this file.",
         "output.protectSource": "Choose a different destination to keep the original image or archive intact.",
         "report.protectSource": "Choose a different destination. Reports cannot replace a source image.",

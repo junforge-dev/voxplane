@@ -1,6 +1,7 @@
 """Keep existing 2D work on its original frames when an import adds slices."""
 from dataclasses import replace
 
+from voxplane.application.view_capabilities import can_reopen_stack
 from voxplane.core.workspace_state import dumps, loads
 from voxplane.i18n import message
 from voxplane.model import TabType
@@ -239,6 +240,8 @@ def prepare_refresh(workspace, replacements):
             if tab.tab_config.tab_type == TabType.TAG:
                 change.tag_page(tab.tagController.currentPage)
         kinds = {t.tab_config.tab_type for t in tabs} | {r["type"] for r in saved.values()}
+        if any(not can_reopen_stack(current, kind) for kind in kinds):
+            raise ValueError(message("import.keepStackViews"))
         reconstruction = None
         if change.grid_changed:
             _validate_volume_edits(workspace, tabs, saved)

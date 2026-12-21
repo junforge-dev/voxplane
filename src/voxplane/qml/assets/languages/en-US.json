@@ -1969,6 +1969,8 @@
         "export.flagUnknown": "The burned-in annotation status is unspecified for this file. Inspect the pixels for identifying information.",
         "export.previewFailed": "Could not display this frame. Inspect the source in a compatible viewer before sharing.",
         "export.sourceChanged": "The source file no longer matches the selected series. Import it again and review the export.",
+        "export.patientConflict": "Anonymous export stopped. Check the source images for conflicting patient details in one study or invalid issuer information.",
+        "fusion.unverifiedIssuer": "The patient IDs match, but the issuers differ or some images lack identification. Confirm that both series belong to the same patient.",
         "pacs.importSelected": "Import selected ({count})",
         "pacs.instanceCount": "{count} instances",
         "pacs.accession": "Accession number  {value}",

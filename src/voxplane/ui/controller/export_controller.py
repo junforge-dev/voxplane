@@ -51,6 +51,13 @@ def copy_dicom_series(series, destination, cancelled=None, progress=lambda value
     try:
         if not files:
             raise ValueError(_msg('text.0449'))
+        if anonymizer is not None:
+            for instance, _, _ in files:
+                check_cancelled()
+                try:
+                    anonymizer.register_instance(instance)
+                except ValueError as exc:
+                    raise ExportError(_msg("export.patientConflict")) from exc
         for index, (instance, series_number, number) in enumerate(files):
             check_cancelled()
             folder = staging / f"series-{series_number:02d}"

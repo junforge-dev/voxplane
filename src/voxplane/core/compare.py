@@ -50,6 +50,7 @@ def compatible_patient_space(first, second):
                 first.study_uid and first.study_uid == second.study_uid and
                 first.patient_id == second.patient_id and
                 first.patient_id_issuer == second.patient_id_issuer and
+                first.patient_id_scope is not None and first.patient_id_scope == second.patient_id_scope and
                 (first.patient_id or first.patient_name == second.patient_name))
 
 

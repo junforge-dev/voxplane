@@ -1865,6 +1865,8 @@
         "export.flagUnknown": "O arquivo não informa se há anotações gravadas nos pixels. Confira se os pixels contêm dados de identificação.",
         "export.previewFailed": "Não foi possível exibir este quadro. Confira a origem em um visualizador compatível antes de compartilhar.",
         "export.sourceChanged": "O arquivo de origem não corresponde mais à série selecionada. Importe-o novamente e confira a exportação.",
+        "export.patientConflict": "Exportação anônima interrompida. Verifique se há dados conflitantes do paciente no mesmo estudo ou dados inválidos do emissor.",
+        "fusion.unverifiedIssuer": "Os IDs coincidem, mas os emissores são diferentes ou faltam dados de identificação em algumas imagens. Confirme que ambas as séries pertencem ao mesmo paciente.",
         "pacs.importSelected": "Importar selecionados ({count})",
         "pacs.instanceCount": "{count} instâncias",
         "pacs.accession": "Número de acesso  {value}",

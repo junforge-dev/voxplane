@@ -74,6 +74,7 @@ class PanelController(QObject):
     tabCreateRequested = Signal(str, str)
     fusionCreateRequested = Signal(str, str)
     fusionDialogChanged = Signal()
+    fusionConfirmationInvalidated = Signal()
 
     # parent=self 是 Qt 的对象所有权关系，不是业务上的“父子 Controller 调用关系”。
     def __init__(self, parent=None, series_catalog=None, *, image_provider=None, import_blocker=None,
@@ -527,7 +528,13 @@ class PanelController(QObject):
         for each_series in process.series:
             if each_series.series_instance_uid in self._removed_series_uids:
                 continue
-            self._scan_series_record[each_series.series_instance_uid] = each_series
+            uid = each_series.series_instance_uid
+            # A rescan can change the patient evidence without changing either
+            # series UID or the visible warning. Thumbnails alone do not do so.
+            if (self._fusion_dialog_open and uid in (self._fusion_anchor_uid, self._fusion_partner_uid)
+                    and self._scan_series_record.get(uid) != each_series):
+                self.fusionConfirmationInvalidated.emit()
+            self._scan_series_record[uid] = each_series
         self.seriesItemsChanged.emit()
         self.viewSupportChanged.emit()
         self.sidebarItemsChanged.emit()
@@ -663,6 +670,7 @@ class PanelController(QObject):
     @staticmethod
     def _same_patient(a, b):
         return bool(a.patient_id and b.patient_id and
+                    a.patient_id_scope is not None and a.patient_id_scope == b.patient_id_scope and
                     (a.patient_id, a.patient_id_issuer) == (b.patient_id, b.patient_id_issuer))
 
     @_TextProperty('QVariantMap', notify=_i18n_fusionAnchor, notify_name='_i18n_fusionAnchor', source_notify='fusionDialogChanged')
@@ -708,10 +716,12 @@ class PanelController(QObject):
         b = self._scan_series_record.get(self._fusion_partner_uid)
         if a is None or b is None:
             return ""
-        if a.patient_id and b.patient_id and (a.patient_id, a.patient_id_issuer) == (b.patient_id, b.patient_id_issuer):
+        if self._same_patient(a, b):
             if a.study_instance_uid and a.study_instance_uid == b.study_instance_uid:
                 return ""
             return _msg('text.0479', value1=a.study_date or _msg('text.0257'), value2=b.study_date or _msg('text.0257'))
+        if a.patient_id and a.patient_id == b.patient_id:
+            return _msg("fusion.unverifiedIssuer")
         return (_msg('text.0480', value1=a.patient_name, value2=a.patient_id or _msg('text.0481'), value3=b.patient_name, value4=b.patient_id or _msg('text.0481')))
 
     @Property('QVariantMap', notify=sidebarItemsChanged)

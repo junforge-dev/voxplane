@@ -145,6 +145,7 @@ class SeriesCatalog:
             patient_name=series.patient_name,
             patient_id=series.patient_id,
             patient_id_issuer=series.patient_id_issuer,
+            patient_id_scope=series.patient_id_scope,
             modality=caps.modality,
             study_description=series.study_description,
             series_description=series.series_description,

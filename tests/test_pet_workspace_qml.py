@@ -493,7 +493,23 @@ def test_fusion_dialog_previews_and_confirmation(qt_app, paired_series, tmp_path
             # QML decodes the image asynchronously even after its URL is published.
             wait_until(lambda: preview.property("progress") == 1.0 and preview.property("paintedWidth") > 0)
         assert confirm.property("normalColor") != find(window, "cancelFusion").property("normalColor")
-        for name in ("fusionCandidates", "fusionIdentityConfirmation", "cancelFusion", "confirmFusion"):
+        # A rescan can replace a record under an unchanged UID. Even a
+        # second issuer mismatch with identical warning text needs consent.
+        warning = find(window, "fusionPatientWarning")
+        for site in ("2.25.81", "2.25.82"):
+            changed = replace(pet, patient_id=ct.patient_id,
+                              patient_id_scope=(("UniversalEntityID", ("ISO", site)),))
+            panel._update_series_record(DicomFolderScanSnapshot(tmp_path, 1, 1, 0, [changed]))
+            QTest.qWait(30)
+            assert warning.isVisible() and warning.property("text") == panel.fusionIdentityWarning
+            assert 0 < warning.property("paintedHeight") <= warning.height() + 1
+            assert identity.isVisible() and not identity.property("checked")
+            assert not confirm.isEnabled() and not opened
+            click(window, identity)
+            assert confirm.isEnabled()
+            panel._update_series_record(DicomFolderScanSnapshot(tmp_path, 1, 1, 0, [replace(changed)]))
+            assert identity.property("checked") and confirm.isEnabled()
+        for name in ("fusionCandidates", "fusionPatientWarning", "fusionIdentityConfirmation", "cancelFusion", "confirmFusion"):
             item = find(window, name)
             position = item.mapToScene(QPointF(0, 0))
             assert position.x() >= 0 and position.y() >= 0

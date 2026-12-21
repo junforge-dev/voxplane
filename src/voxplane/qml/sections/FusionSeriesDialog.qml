@@ -40,6 +40,7 @@ Components.AppDialog {
     Connections {
         target: dialog.controller
         function onFusionDialogChanged() { dialog.syncVisibility() }
+        function onFusionConfirmationInvalidated() { identityCheck.checked = false }
     }
     onClosed: {
         identityCheck.checked = false
@@ -96,6 +97,7 @@ Components.AppDialog {
         Text {
             Layout.fillWidth: true
             text: I18n.format(qsTrId("fusion.seriesCount"), {date: details.series.studyDate || qsTrId("text.0257"), count: details.series.count || 0})
+            textFormat: Text.PlainText
             color: Theme.textMuted
             font.pixelSize: 11
             elide: Text.ElideRight
@@ -214,16 +216,19 @@ Components.AppDialog {
         Text {
             Layout.fillWidth: true
             text: dialog.controller.fusionError
+            textFormat: Text.PlainText
             visible: text !== ""
             color: Theme.dangerColor
             font.pixelSize: 12
             wrapMode: Text.Wrap
         }
         Text {
+            objectName: "fusionPatientWarning"
             Layout.fillWidth: true
             text: dialog.controller.fusionIdentityWarning
+            textFormat: Text.PlainText
             visible: text !== ""
-            color: Theme.textSecondary
+            color: Theme.warningColor
             font.pixelSize: 12
             wrapMode: Text.Wrap
         }

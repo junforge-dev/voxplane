@@ -13,6 +13,7 @@ from pydicom.uid import (
 )
 
 from voxplane.i18n import message as _msg
+from isotome_core.patient_identity import patient_id_scope
 
 
 class DocumentReviewError(ValueError):
@@ -191,7 +192,9 @@ def read_document(path, series, *, ambiguous=(), cancelled=lambda: False):
     if Path(path).stat().st_size > 32 * 1024 * 1024:
         raise DocumentReviewError(_msg("review.tooLarge"))
     ds = pydicom.dcmread(path, stop_before_pixels=True)
+    scope = patient_id_scope(ds)
     if (not ds.get("StudyInstanceUID") or ds.StudyInstanceUID != series.study_instance_uid
+            or scope is None or scope != series.patient_id_scope
             or (ds.get("PatientID") and series.patient_id and ds.PatientID != series.patient_id)
             or (ds.get("IssuerOfPatientID") and series.patient_id_issuer
                 and ds.IssuerOfPatientID != series.patient_id_issuer)):
@@ -207,6 +210,7 @@ def read_document(path, series, *, ambiguous=(), cancelled=lambda: False):
         if item.sop_instance_uid and counts[item.sop_instance_uid] == 1 and item.sop_instance_uid not in ambiguous
         and item.number_of_frames == 1 and item.frame_index is None and item.rows and item.columns
         and item.study_instance_uid == ds.StudyInstanceUID
+        and item.patient_id_scope == scope
         and (not patient_id or not item.patient_id or item.patient_id == patient_id)
         and (not issuer or not item.patient_id_issuer or item.patient_id_issuer == issuer)
     }

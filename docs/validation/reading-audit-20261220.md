@@ -1,6 +1,6 @@
 # 阅片准确性与交互回归
 
-2026-12-20 至 21 日 · VoxPlane 开发分支 · [基础阅片覆盖范围](basic-images-20261218.md) · [测试入口](../../tests/manual)
+2026-12-20 至 22 日 · VoxPlane 开发分支 · [基础阅片覆盖范围](basic-images-20261218.md) · [测试入口](../../tests/manual)
 
 本轮以 DICOM 原始像素、逐帧变换和患者坐标为准，分别检查 VoxPlane、Isotome 和 3D Slicer 5.12.4。以下为工程回归结果，覆盖指定样本和构建，不能替代临床评价。
 
@@ -183,12 +183,21 @@ MR 计时从收到已建好的体数据开始，分别记录控制器返回、�
 
 对比匿名开关下重采样后的截图，校验同层号不同切面、时相和序列的测量与参考图。质控报告包含影像时，在后台读取压缩文件的来源标记，用户切换检查或修改测量后拒绝使用旧结果。直接导出 MPR 参考视图前刷新定位线。长表格检查末页正文和页脚，覆盖三种界面语言及横、竖版式。相关回归见[质控报告](../../tests/test_water_qa_qml.py)、[测量报告](../../tests/test_measurement_report_phases.py)和[参考视图](../../tests/test_mpr_layout.py)。
 
+### 患者编号、机构和来源引用
+
+两套合成 CT、PT 具有相同患者编号、检查和空间坐标，改变签发机构、[限定序列](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_10.15.html)或其中一张的字段。分别核对侧栏分组、同步定位、融合确认和关闭页签后的结果范围。不同机构的相位不能自动组成 4D，缺字段不能把两个明确不同的机构连接起来。
+
+检查 [SEG、SR、GSPS 和三条匿名导出路径](../../tests/test_patient_identity.py)。原始结果保留签发机构信息，换成其他机构后不能作为当前影像的结果导入。两张原图复用同一个 SOP Instance UID 时，导出须拒绝含糊的引用。同一原图的多项测量仍应完整写出。匿名文件重开时检查图像数、像素和编号一致性。相关[内核测试](https://github.com/junforge-dev/isotome/blob/a9e4b5b96a95fa47e6ea4f0e14960754866c202b/tests/test_patient_identity.py)使用合成数据。
+
+[重新定位工作区](../../tests/test_workspace_issuer_relocation.py)时，新格式可核验逐文件内容摘要。旧工作区若没有原始摘要，也没有保存签发机构，只能检查现有影像之间是否一致。整组影像被替换且仍相互一致时，无法仅凭旧记录证明与原片相同。
+
 ## 如何复验
 
 下面的命令适用于 macOS 和已安装的 3D Slicer。使用新建的本地目录和独立进程，测试目录可能包含原始图像、工作区和数据库。请勿提交或公开上传。
 
 ```sh
 uv sync --locked --group dev
+QT_QPA_PLATFORM=offscreen .venv/bin/python tests/run_isolated.py tests/test_patient_identity.py tests/test_workspace_issuer_relocation.py tests/test_pet_workspace_qml.py
 mkdir -p build
 work=$(mktemp -d "$PWD/build/reading-audit.XXXXXX")
 slicer=/Applications/Slicer.app/Contents/MacOS/Slicer

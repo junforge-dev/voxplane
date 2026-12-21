@@ -13,6 +13,7 @@ from threading import Event
 import uuid
 
 from isotome_core.errors import error_code
+from isotome_core.patient_identity import patient_id_scope
 from isotome_core.source_identity import check_frame_identity, file_revision
 
 from voxplane.qt_export.export_images import frame_image
@@ -47,6 +48,7 @@ class ExportSource:
                 and (revision or file_revision(instance.path)) != instance.source_revision):
             raise ExportError(_msg("export.sourceChanged"))
         if (any(str(header.get(key) or "") != value for key, value in identity)
+                or patient_id_scope(header) != instance.patient_id_scope
                 or max(1, int(header.get("NumberOfFrames", 1))) != instance.number_of_frames):
             raise ExportError(_msg("export.sourceChanged"))
 
@@ -184,6 +186,7 @@ def export_series(request: ExportRequest, *, cancel=None, progress=None):
         # Validate all inputs before publishing any output, including late-series
         # burned-in annotations and multi-frame image counts.
         frame_counts, revisions = [], []
+        anonymizer = Anonymizer() if request.anonymous and request.format == "dicom" else None
         if request.sources and tuple(i.instance.path for i in request.sources) != paths:
             raise ExportError(_msg("export.sourceChanged"))
         for index, path in enumerate(paths, 1):
@@ -191,6 +194,11 @@ def export_series(request: ExportRequest, *, cancel=None, progress=None):
             try:
                 source = request.sources[index - 1] if request.sources else None
                 with checked_source(path, source, anonymous=request.anonymous) as (header, _, revision):
+                    if anonymizer is not None:
+                        try:
+                            anonymizer.register_patient(header)
+                        except ValueError as exc:
+                            raise ExportError(_msg("export.patientConflict")) from exc
                     if request.format == "png":
                         from isotome_core.image_facts import check_presentation
                         check_presentation(header)
@@ -208,7 +216,6 @@ def export_series(request: ExportRequest, *, cancel=None, progress=None):
         progress(0, total)
         root.mkdir(parents=True, exist_ok=True)
         stage = Path(tempfile.mkdtemp(prefix=".export-", dir=root))
-        anonymizer = Anonymizer() if request.anonymous else None
         completed = 0
         for index, path in enumerate(paths, 1):
             check_cancelled()

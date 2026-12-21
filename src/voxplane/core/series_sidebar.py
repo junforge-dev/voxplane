@@ -10,8 +10,15 @@ from voxplane.application.view_capabilities import original_only_reason, present
 
 def patient_key(series: DicomSeriesRecord) -> str:
     # Names are not unique identifiers. With no patient ID, keep studies separate.
-    identity = (series.patient_id, series.patient_id_issuer) if series.patient_id else (
-        "study", series.study_instance_uid or series.series_instance_uid)
+    if series.patient_id_scope is None:
+        identity = ("incomplete", series.study_instance_uid, series.series_instance_uid)
+    elif series.patient_id:
+        identity = (series.patient_id, series.patient_id_issuer)
+        if series.patient_id_scope:
+            identity += (series.patient_id_scope,)
+    else:
+        identity = ("study", series.study_instance_uid or series.series_instance_uid,
+                    series.patient_id_issuer, series.patient_id_scope)
     return "patient-" + sha1(repr(identity).encode()).hexdigest()
 
 

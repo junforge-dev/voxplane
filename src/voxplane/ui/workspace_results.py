@@ -30,6 +30,10 @@ def study_owner(series):
              else ("series", series.series_instance_uid))
     # Preserve the additional name consistency check when IDs collide.
     patient = (series.patient_id_issuer, series.patient_id, series.patient_name)
+    if series.patient_id_scope is None:
+        patient += (("incomplete", series.series_instance_uid),)
+    elif series.patient_id_scope:
+        patient += (series.patient_id_scope,)
     if not series.patient_id:
         patient += (study,)
     return patient, study

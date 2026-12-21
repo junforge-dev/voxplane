@@ -80,6 +80,8 @@ DICOM 导出不需要解压像素。
 匿名仅支持标准 Image Storage 对象；私有 SOP Class、封装文档和结构化报告不支持匿名导出。
 普通非匿名 DICOM 仍可复制这些对象。
 
+匿名 DICOM 导出会逐帧检查 JPEG、JPEG-LS、JPEG 2000 和 HTJ2K 压缩数据。遇到 EXIF、XMP、未知注释或无法核实的帧结构，整个批次会停止。通过检查的帧保留原压缩数据，不重新编码。仅需分享画面时，可核对每一帧后导出匿名 PNG。请保留原始 DICOM 用于定量分析。
+
 **不会检测或擦除像素中烧录的文字，也不执行人脸去除。**
 像素清理在 DICOM 中属于独立的 [Clean Pixel Data Option](https://dicom.nema.org/medical/dicom/current/output/chtml/part15/sect_E.3.html)。
 本功能不声明实现该选项。若任一实例声明 `BurnedInAnnotation=YES`、

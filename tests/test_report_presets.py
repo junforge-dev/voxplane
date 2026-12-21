@@ -122,18 +122,32 @@ def test_default_pdf_has_no_brand_in_text_or_metadata(qt_app, tmp_path):
         doc.close()
 
 
-def test_current_study_filter_and_changed_selection_rejected(qt_app, monkeypatch):
+@pytest.mark.parametrize('scope', [(), (('UniversalEntityID', ('ISO', '2.25.81')),), None],
+                         ids=['unqualified', 'qualified', 'partial'])
+def test_current_study_filter_and_changed_selection_rejected(qt_app, monkeypatch, scope):
     from types import SimpleNamespace
+    from voxplane.model import DicomSeriesRecord
     from voxplane.ui.controller import measurement_report_controller as module
     workspace = SimpleNamespace(activeViewport=SimpleNamespace(viewport_config=SimpleNamespace(series_uid='S1')))
-    series = SimpleNamespace(study_instance_uid='study1', patient_id_issuer='', patient_id='P1', patient_name='')
+    series = DicomSeriesRecord(
+        study_instance_uid='study1', patient_id='P1', patient_name='', patient_id_scope=scope,
+        series_instance_uid='S1', modality='CT', series_number=1, instances=(),
+        series_description='', study_description='',
+    )
     catalog = SimpleNamespace(get_series=lambda uid: series)
     controller = module.MeasurementReportController(workspace, catalog)
     patient = ('', 'P1', '')
+    if scope is None:
+        patient += (('incomplete', 'S1'),)
+    elif scope:
+        patient += (scope,)
+    other = ('', 'P1', '', (('UniversalEntityID', ('ISO', '2.25.82')),))
     rows = [dict(id='M001', _study_owner=(patient, ('study', 'study1')), _patient_key=patient,
                  patient='P1', series='S1', kind='ROI', view='2D'),
             dict(id='M002', _study_owner=(patient, ('study', 'study2')), _patient_key=patient,
-                 patient='P1', series='S2', kind='ROI', view='2D')]
+                 patient='P1', series='S2', kind='ROI', view='2D'),
+            dict(id='M003', _study_owner=(other, ('study', 'study1')), _patient_key=other,
+                 patient='P1', series='S3', kind='ROI', view='2D')]
     monkeypatch.setattr(module, 'capture_results', lambda *a, **kw: (rows, [], set()))
     try:
         assert [r['id'] for r in controller.availableResults(True, True)] == ['M001']

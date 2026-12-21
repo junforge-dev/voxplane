@@ -2,6 +2,7 @@ from voxplane.i18n.qt import translated_property as _TextProperty
 import logging
 import uuid
 from math import isfinite
+from time import monotonic
 from types import MappingProxyType
 
 import numpy as np
@@ -65,6 +66,7 @@ class TabController(QObject):
     activeToolChanged = Signal(object)
     activeViewportChanged = Signal()
     phaseChanged = Signal()
+    phaseUpdateRateChanged = Signal()
     fpsChanged = Signal()
     playingChanged = Signal()
     playbackModeChanged = Signal()
@@ -112,6 +114,8 @@ class TabController(QObject):
         self._pending_phase_index: int | None = None
         self._failed_phase_number = 0
         self._phase_planes: dict[str, MprRenderResult] = {}
+        self._phase_updates: list[float] = []
+        self._phase_update_rate = 0.
         self._fps = 15 if any(getattr(getattr(s, "clip_index", None), "clips", ()) for s in tab_config.series_metas) else 2
         self._cine = CinePlayback(self)
         self._playing = False
@@ -323,6 +327,38 @@ class TabController(QObject):
     def fps(self) -> int:
         return self._fps
 
+    @Property(float, notify=phaseUpdateRateChanged)
+    def phaseUpdateRate(self) -> float:
+        """Completed three-plane phase changes per second, independent of the 3D host."""
+        return self._phase_update_rate
+
+    def _reset_phase_rate(self):
+        self._phase_updates.clear()
+        if self._phase_update_rate:
+            self._phase_update_rate = 0.
+            self.phaseUpdateRateChanged.emit()
+
+    def _expire_phase_rate(self, now):
+        # Forget a stale reading even if no further render ever arrives.
+        if self._phase_updates and now - self._phase_updates[-1] > max(1.5, 2.5 / self._fps):
+            self._reset_phase_rate()
+
+    def _record_phase_update(self):
+        if not self._playing or self._playback_mode != "phase":
+            return
+        now = monotonic()
+        self._expire_phase_rate(now)
+        samples = self._phase_updates
+        samples.append(now)
+        # Average about two seconds, including a full interval at slow speeds.
+        while len(samples) > 2 and now - samples[1] >= 2.:
+            samples.pop(0)
+        elapsed = now - samples[0]
+        rate = round((len(samples) - 1) / elapsed, 1) if elapsed > 0 else 0.
+        if rate != self._phase_update_rate:
+            self._phase_update_rate = rate
+            self.phaseUpdateRateChanged.emit()
+
     @Property(QObject, constant=True)
     def cine(self):
         return self._cine
@@ -418,6 +454,7 @@ class TabController(QObject):
                 self._cine.useSource(False)
             return
         self._fps = resolved_fps
+        self._reset_phase_rate()
         self._phase_timer.setInterval(self._playback_interval_ms())
         if clip:
             self._cine.useSource(False)
@@ -450,6 +487,7 @@ class TabController(QObject):
         if resolved_playing == self._playing:
             return
         self._playing = resolved_playing
+        self._reset_phase_rate()
         if self._playing:
             tool = ToolType.SLICE_PLAY if self.temporalPlayback and self._playback_mode == "slice" else ToolType.PLAY
             self._tool_controller.activateTool(tool.value)
@@ -502,6 +540,7 @@ class TabController(QObject):
                 return
             viewport.setSliceIndex((viewport.sliceIndex + 1) % viewport.sliceCount)
             return
+        self._expire_phase_rate(monotonic())
         if not self.phasePlaybackAvailable:
             self.pausePlayback()
             return
@@ -1338,6 +1377,7 @@ class TabController(QObject):
             self._rendering_phase_index = None
             if rendered_phase_index != self._current_phase_index:
                 self._current_phase_index = rendered_phase_index
+                self._record_phase_update()
                 self.phaseChanged.emit()
 
         if self.temporalPlayback and self._voi_controller is not None:

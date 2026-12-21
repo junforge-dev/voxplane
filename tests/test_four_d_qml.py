@@ -316,3 +316,36 @@ def test_failed_phase_restores_slider_and_shows_retry(four_d_panel, action):
     assert slider.property("value") == target + 1 and tab.currentPhaseIndex == target
     assert not error.isVisible()
     assert not warnings, warnings
+
+
+def test_4d_target_and_measured_rate_keep_phase_controls_in_place(four_d_panel, monkeypatch):
+    from test_four_d import _finish_requests
+    from voxplane.model import MprFrame
+    from voxplane.ui.controller.tab import tab_controller
+
+    view, tab, warnings = four_d_panel
+    now = 20.
+    monkeypatch.setattr(tab_controller, "monotonic", lambda: now)
+    _click(view, _find(view, "primaryTool-play"))
+    tab.pausePlayback()
+    updates = next(child for child in _visual_children(view.rootObject())
+                   if child.objectName() == "phaseUpdateRate")
+    slider = _find(view, "phaseSlider")
+    phase_y = slider.mapToScene(QPointF()).y()
+    assert not updates.isVisible()
+    requests = []
+    tab.renderRequested.connect(requests.append)
+    tab.setFps(15)
+    tab.setPlaying(True)
+    tab._phase_timer.stop()
+    for _ in range(3):
+        now += .125
+        tab._handle_playback_timeout()
+        _finish_requests(tab, requests, MprFrame.standard_lps((10., 20., 30.)))
+    QTest.qWait(40)
+    assert _find(view, "fpsValue").property("text") == "15 FPS"
+    assert tab.phaseUpdateRate == 8 and updates.isVisible()
+    assert slider.mapToScene(QPointF()).y() == pytest.approx(phase_y)
+    tab.pausePlayback()
+    QTest.qWait(30)
+    assert not updates.isVisible() and not warnings

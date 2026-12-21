@@ -233,9 +233,11 @@ def test_locator_context_end_and_failure_rollback(fusion_scene, change):
     elif change == "close": workspace.closeTab(tab._tab_config.tab_id)
     else:
         view.endInteraction(0, 0, True, center.x()+.5, center.y()+.5)
+        from voxplane.i18n import message
         workspace.handleRenderFailure(RenderFailure(request_id=requests[-1].request_id,
-            viewport_id=requests[-1].viewport_id, error=ValueError("source changed")))
-        assert tab._target_mpr_state == original.state and "source changed" in tab.warning
+            viewport_id=requests[-1].viewport_id, error=ValueError("decoder input PRIVATE.dcm")))
+        assert tab._target_mpr_state == original.state and message("pet.renderFailed") in tab.warning
+        assert "PRIVATE" not in tab.warning and tab.outputReady
     assert not tab.accepts_render_result(stale)
     assert not tab._locator_timer.isActive() and not tab._locator_dragging
     assert view._locator_drag is None

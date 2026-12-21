@@ -68,6 +68,7 @@ def test_compare_headings_exclude_patient_and_free_text(sidebar_scene, kind, tmp
         assert not export.isError, export.message
         image = QImage(str(target))
         assert not image.isNull()
+        assert not image.hasAlphaChannel()
         return image
 
     original = save(False)

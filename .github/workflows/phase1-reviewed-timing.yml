@@ -1,0 +1,123 @@
+name: Recheck first frame and process startup on Windows
+
+on:
+  push:
+    branches: ['codex/phase1-reviewed-timing']
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64 / ${{ matrix.first }} first
+    runs-on: windows-2022
+    timeout-minutes: 32
+    strategy:
+      fail-fast: false
+      matrix:
+        first: [startup, es]
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QUICK_BACKEND: software
+      QT_QPA_PLATFORM: windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: '0.11.26'
+          python-version: '3.13'
+          enable-cache: false
+          cache-dependency-glob: uv.lock
+      - name: Use the locked source and a desktop large enough for the viewer
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          uv sync --locked --python 3.13 --group dev --group build
+      - name: Check the installed kernel revisions
+        id: kernel
+        run: |
+          @'
+          from importlib.metadata import distribution
+          from pathlib import Path
+          import json, os, re, tomllib
+          config = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          revisions = set()
+          for part in ["isotome-core", "isotome-ai", "isotome-pacs"]:
+              source = json.loads(distribution(part).read_text("direct_url.json"))
+              revision = source["vcs_info"]["commit_id"]
+              assert source["url"] == "https://github.com/junforge-dev/isotome.git"
+              assert source["subdirectory"] == f"packages/{part}"
+              assert re.fullmatch(r"[0-9a-f]{40}", revision)
+              assert config["tool"]["uv"]["sources"][part]["rev"] == revision
+              revisions.add(revision)
+          revision, = revisions
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print("revision=" + revision, file=out)
+          '@ | .venv\Scripts\python.exe -I -
+      - name: Read legacy desktop sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 37369477d12cca35fc548c71f522c2b172bb3a56
+          sparse-checkout: src
+          path: build/legacy
+      - name: Read legacy kernel sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          repository: junforge-dev/isotome
+          ref: 4047dacb139d97e2af7dae07d14e4dfac98c9ac0
+          sparse-checkout: packages
+          path: build/legacy-isotome
+      - name: Read previous desktop sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: d66eeb400203cc05b404f388083178e7b1696a31
+          sparse-checkout: src
+          path: build/previous
+      - name: Read previous kernel sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          repository: junforge-dev/isotome
+          ref: 2e0864af1837a10b22f2c6d5e57508add6438e56
+          sparse-checkout: packages
+          path: build/previous-isotome
+      - name: Read source desktop sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 17380098fb5788415e8a4c7c4556f9cf89ea7e3f
+          sparse-checkout: src
+          path: build/source
+      - name: Read source kernel sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          repository: junforge-dev/isotome
+          ref: 9efde6dae93a12a21ed614fbbd844f494a3462f6
+          sparse-checkout: packages
+          path: build/source-isotome
+      - name: Alternate the same inputs across versions and installation methods
+        env:
+          KERNEL_SHA: ${{ steps.kernel.outputs.revision }}
+          START_WITH: ${{ matrix.first }}
+        run: |
+          if ($env:KERNEL_SHA -ne '9efde6dae93a12a21ed614fbbd844f494a3462f6') { throw "Unexpected dependency revision" }
+          foreach ($label in @('legacy', 'previous', 'source')) {
+            Move-Item "build/$label-isotome/packages" "build/$label/packages"
+          }
+          .venv\Scripts\python.exe tests/manual/benchmark_reviewed_timing.py $env:START_WITH build/observations.jsonl
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-Content build/observations.jsonl).Count -ne 96) { throw "Expected two complete batches" }
+      - name: Save observations
+        if: '!cancelled()'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: reviewed-timing-${{ matrix.first }}
+          path: build/observations.jsonl
+          if-no-files-found: error
+          retention-days: 7

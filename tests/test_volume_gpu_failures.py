@@ -1,4 +1,5 @@
 """Exercise failure propagation without depending on a working GPU/driver."""
+from dataclasses import replace
 from unittest.mock import Mock
 
 import pytest
@@ -6,6 +7,7 @@ from vtkmodules.vtkCommonCore import vtkOutputWindow
 from vtkmodules.vtkRenderingUI import vtkGenericRenderWindowInteractor
 
 from voxplane.ui.volume_render_backend import VolumeRenderBackend
+from test_volume_view import volume
 
 
 def backend():
@@ -14,6 +16,7 @@ def backend():
     b._error = False
     b._error_details = []
     b._initialized = False
+    b._texture_caps = {}
     b.window = Mock()
     b.window.GetSize.return_value = (2400, 1600)
     b.widget = Mock()
@@ -138,3 +141,66 @@ def test_capacity_probe_does_not_draw_or_hide_failures(failure):
     b._error = False
     output.DisplayErrorText("unrelated error")
     assert not b._error
+
+
+def test_small_first_draw_retries_failed_capacity_check_before_rendering(volume):
+    b = backend()
+    b.volume = volume
+    output = vtkOutputWindow.GetInstance()
+    b._read_texture_limit = lambda: output.DisplayErrorText("capacity query failed")
+    with pytest.raises(RuntimeError, match="capacity query failed"):
+        b.render(None)
+    b.window.Render.assert_not_called()
+
+    b._read_texture_limit = Mock(return_value=3)
+    b._can_allocate_texture = Mock(return_value=True)
+    assert b.render(None) is False  # the oversized input must be prepared again
+    b._read_texture_limit.assert_called_once()
+    b._can_allocate_texture.assert_called_once_with((3, 3, 3))
+    assert b.texture_limit_for(volume) == 3
+    b.widget.Initialize.assert_called_once()
+    b.window.Render.assert_not_called()
+
+
+@pytest.mark.parametrize("limit", [None, -1])
+def test_unreported_device_limit_without_error_does_not_loop_on_initial_probe(volume, limit):
+    b = backend()
+    b._PROBE_MIN_BYTES = 1
+    b._read_texture_limit = Mock(return_value=limit)
+    assert b.needs_texture_probe(volume)
+    b.probe_texture_capacity(volume)
+    assert not b.needs_texture_probe(volume)
+    b.volume = volume
+    assert b.render(None)
+    b._read_texture_limit.assert_called_once()
+    b.widget.Initialize.assert_called_once()
+    b.window.Render.assert_called_once()
+
+
+def test_proxy_error_for_a_new_shape_keeps_only_previously_confirmed_shapes(volume):
+    b = backend()
+    b._read_texture_limit = Mock(return_value=5)
+    b._can_allocate_texture = Mock(return_value=True)
+    b.probe_texture_capacity(volume)
+    next_grid = replace(volume, geometry=replace(volume.geometry, columns=4),
+                        modality_pixels=volume.modality_pixels[:, :, :4].copy())
+
+    def faulty_proxy(shape):
+        vtkOutputWindow.GetInstance().DisplayErrorText("new grid failed")
+        return True
+
+    b._can_allocate_texture = Mock(side_effect=faulty_proxy)
+    b.volume = next_grid
+    with pytest.raises(RuntimeError, match="new grid failed"):
+        b.render(None)
+    b.window.Render.assert_not_called()
+    b.volume = volume
+    assert b.render(None)
+    b._can_allocate_texture.assert_called_once_with(next_grid.modality_pixels.shape)
+
+    b.volume = next_grid
+    b._can_allocate_texture = lambda shape: max(shape) <= 3
+    assert b.render(None) is False
+    assert b.texture_limit_for(next_grid) == 3
+    b._read_texture_limit.assert_called_once()
+    b.window.Render.assert_called_once()

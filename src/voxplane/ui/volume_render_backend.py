@@ -153,6 +153,7 @@ class VolumeRenderBackend:
     use_index_grid = True
     padding = "ct"
     _texture_limit = None
+    _texture_probe_complete = False
     # Pay for a separate surface activation only if a full-grid copy could be large.
     _PROBE_MIN_BYTES = 256 * 1024 * 1024
     _preview_grids = ()
@@ -275,15 +276,32 @@ class VolumeRenderBackend:
         return (self.volume if volume is None else volume,)
 
     def needs_texture_probe(self, volume):
-        return (not self._initialized and self._texture_limit is None
+        return (not self._texture_probe_complete and self._texture_limit is None
                 and any(v.modality_pixels.nbytes >= self._PROBE_MIN_BYTES for v in self._texture_sources(volume)))
 
     def probe_texture_capacity(self, volume):
         """Query the exposed native surface before allocating a large padded copy."""
         with self._track_render_errors():
+            self._ensure_texture_capacity(volume)
+
+    def _ensure_texture_capacity(self, volume=None):
+        if not self._initialized:
             self._initialize_graphics()
-            self._update_texture_limit(volume)
-            self._check_texture_capacity(volume)
+        if self._texture_probe_complete:
+            return self._check_texture_capacity(volume)
+        # The interactor can survive a failed first query. Retry on this
+        # context without trusting a partial CT/PET result or initializing
+        # the widget twice. An unknown limit without a VTK error is valid.
+        try:
+            grid_changed = self._update_texture_limit(volume)
+            self._check_render_errors()
+            reduced = self._check_texture_capacity(volume)
+        except Exception:
+            self._texture_limit = None
+            self._texture_caps = {}
+            raise
+        self._texture_probe_complete = True
+        return grid_changed or reduced
 
     def _check_texture_capacity(self, volume=None):
         # The device's per-axis maximum alone cannot guarantee that the
@@ -296,6 +314,7 @@ class VolumeRenderBackend:
             if shape in self._texture_caps:
                 continue
             edge = supported_texture_edge(shape, self._can_allocate_texture)
+            self._check_render_errors()
             if edge is None:
                 raise RuntimeError(_msg('text.0019'))
             if edge < max(shape):
@@ -532,11 +551,7 @@ class VolumeRenderBackend:
     def _render_frame(self, state, display_state, mask):
         self.apply_display(display_state or VolumeDisplayState())
         self.apply_mask(mask)
-        grid_changed = False
-        if not self._initialized:
-            self._initialize_graphics()
-            grid_changed = self._update_texture_limit()
-        if self._check_texture_capacity() or grid_changed:
+        if self._ensure_texture_capacity():
             # Skip the oversized draw. The worker prepares the final grid once.
             return False
         self.apply_state(state)

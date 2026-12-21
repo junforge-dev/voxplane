@@ -159,6 +159,7 @@ class VolumeRenderBackend:
     _PROBE_MIN_BYTES = 256 * 1024 * 1024
     _ASYNC_MASK_VOXELS = 16 * 1024 * 1024
     _preview_grids = ()
+    _lossy_history = False
     _preview_overlay = None
 
     def __init__(self, widget):
@@ -348,6 +349,11 @@ class VolumeRenderBackend:
             return fit_texture, (native, limit)
         return _prepare_texture, (volume, self.padding, limit)
 
+    def _set_source_notices(self, grids, *sources):
+        # Bind the notice to the installed textures, not to a pending load.
+        self._preview_grids = grids
+        self._lossy_history = any(source.representative_instance_meta.lossy_history for source in sources)
+
     def set_volume(self, volume, prepared=None):
         if prepared is None:
             prepare, args = self.preparation_request(volume)
@@ -382,7 +388,8 @@ class VolumeRenderBackend:
         self._full_texture_key = (volume_data_key(volume)
                                   if pixels.shape == native and isinstance(prepared, DisplayTexture)
                                   and prepared.finite_range is not None else None)
-        self._preview_grids = (("", native, pixels.shape),) if pixels.shape != native else ()
+        grids = (("", native, pixels.shape),) if pixels.shape != native else ()
+        self._set_source_notices(grids, volume)
         self._applied_display = None
         # The VTK mask already encodes validity as 0/255. Release the separate
         # boolean grid after texture preparation, even while this tab stays open.
@@ -570,11 +577,12 @@ class VolumeRenderBackend:
         # Use the same setting during dragging and at rest to avoid popping.
         width, height = self.window.GetSize()
         self.mapper.SetImageSampleDistance(min(4.0, max(1.0, math.sqrt(width * height / 1_000_000))))
-        if self._preview_grids:
+        if self._preview_grids or self._lossy_history:
             if self._preview_overlay is None:
                 from .volume_preview_label import PreviewLabel
                 self._preview_overlay = PreviewLabel(self.renderer)
-            self._preview_overlay.show(self._preview_grids, width, height, self.widget.devicePixelRatioF())
+            self._preview_overlay.show(self._preview_grids, width, height, self.widget.devicePixelRatioF(),
+                                       lossy=self._lossy_history)
         elif self._preview_overlay is not None:
             self._preview_overlay.hide()
         self.window.Render()

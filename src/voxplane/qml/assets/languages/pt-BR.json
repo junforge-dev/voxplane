@@ -1917,6 +1917,7 @@
         "tags.htj2kRpcl": "HTJ2K RPCL · sem perdas",
         "tags.htj2kUnrestricted": "HTJ2K · pode ter perdas",
         "tags.lossyHistory": "Compressão com perdas registrada",
+        "viewport.lossySource": "Compressão com perdas",
         "tags.htj2kIrreversible": "HTJ2K · compressão irreversível",
         "tags.count": "{count} / {total} tags",
         "tags.readError": "A leitura falhou{detail}",

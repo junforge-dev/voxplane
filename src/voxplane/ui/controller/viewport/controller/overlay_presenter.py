@@ -151,6 +151,7 @@ class OverlayPresenter:
         source_index = (instance.frame_index or 0) if clip and instance else 0
         return {
             "projectionDerived": bool(facts and facts.derived and facts.kind in ("XA", "RF")),
+            "lossyHistory": bool(instance and instance.lossy_history),
             "subtractionPending": bool(facts and (facts.has_mask_operation or facts.subtraction_requested)),
             "planarRgbCapture": bool(facts and facts.planar_rgb_capture),
             "clipNumber": index.by_position[frame.slice_index] + 1 if clip else 0,

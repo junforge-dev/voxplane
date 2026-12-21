@@ -388,7 +388,7 @@ Rectangle {
                     anchors.left: parent.left
                     anchors.top: parent.top
                     anchors.margins: 4
-                    visible: !!(tile.sourceInfo?.mask || tile.sourceInfo?.derived || tile.sourceInfo?.planarRgb)
+                    visible: notice.text.length > 0
                     width: Math.min(parent.width - 8, notice.implicitWidth + 10)
                     height: notice.paintedHeight + 6
                     radius: 5
@@ -398,9 +398,16 @@ Rectangle {
                         objectName: "montageProjectionNotice-" + tile.sliceIndex
                         anchors.centerIn: parent
                         width: parent.width - 10
-                        text: tile.sourceInfo?.planarRgb ? qsTrId("basic.planarRgb")
-                              : tile.sourceInfo?.mask ? qsTrId("cine.notSubtracted") : qsTrId("cine.derived")
-                        color: Theme.overlayText
+                        text: {
+                            const info = tile.sourceInfo
+                            const projection = info?.planarRgb ? qsTrId("basic.planarRgb")
+                                : info?.mask ? qsTrId("cine.notSubtracted")
+                                : info?.derived ? qsTrId("cine.derived") : ""
+                            if (!info?.lossyHistory)
+                                return projection
+                            return (projection ? projection + "\n" : "") + qsTrId("viewport.lossySource")
+                        }
+                        color: tile.sourceInfo?.lossyHistory ? Theme.warningOnCanvas : Theme.overlayText
                         wrapMode: Text.Wrap
                         font.pixelSize: 10
                         font.weight: Font.DemiBold

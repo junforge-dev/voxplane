@@ -179,8 +179,10 @@ def _check_preview_notice(rgb, overlay):
 
 
 @pytest.mark.skipif(os.environ.get('VOXPLANE_NATIVE_QA') != '1', reason='Requires a native desktop OpenGL window')
-@pytest.mark.parametrize("preview", [False, True], ids=["full", "preview"])
-def test_native_3d_whole_tab_composes_frame_and_restores_flags(scene, paired_series, tmp_path, monkeypatch, preview):
+@pytest.mark.parametrize("preview,lossy", [(False, False), (True, False), (False, True), (True, True)],
+                         ids=["full", "preview", "history", "preview-history"])
+def test_native_3d_whole_tab_composes_frame_and_restores_flags(scene, paired_series, tmp_path, monkeypatch,
+                                                             preview, lossy):
     import numpy as np
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtTest import QTest
@@ -197,6 +199,12 @@ def test_native_3d_whole_tab_composes_frame_and_restores_flags(scene, paired_ser
 
     window, app, warnings = scene
     catalog, ct, pet = paired_series
+    if lossy:
+        import pydicom
+        path = ct.instances[-1].path
+        ds = pydicom.dcmread(path)
+        ds.LossyImageCompression = "01"
+        ds.save_as(path, enforce_file_format=True)
     app.panelController.acceptPacsImport(DicomFolderScanSnapshot(tmp_path, 6, 6, 0, [ct, pet]))
     workspace = app.workspaceController
     wait_until(lambda: workspace.activeLoadState.status == 'ready', timeout=20000)
@@ -253,7 +261,7 @@ def test_native_3d_whole_tab_composes_frame_and_restores_flags(scene, paired_ser
     assert not exported.textKeys()
     assert not warnings, warnings
     source_pixels = _rgb_pixels(original)
-    if preview:
+    if preview or lossy:
         _check_preview_notice(source_pixels, backend._preview_overlay)
         _check_preview_notice(_rgb_pixels(actual), backend._preview_overlay)
     for scope in ('viewport', 'tab'):
@@ -268,7 +276,7 @@ def test_native_3d_whole_tab_composes_frame_and_restores_flags(scene, paired_ser
         hidden_native = hidden.copy(*bounds) if scope == 'tab' else hidden
         hidden_pixels = _rgb_pixels(hidden_native)
         assert hidden_pixels.shape == source_pixels.shape
-        if preview:
+        if preview or lossy:
             _check_preview_notice(hidden_pixels, backend._preview_overlay)
         height, width = hidden_pixels.shape[:2]
         assert np.abs(hidden_pixels[:height//3, 2*width//3:] - source_pixels[:height//3, 2*width//3:]).mean() > 1

@@ -718,13 +718,14 @@ class MontageViewportController(PaletteViewportController):
 
         slice_index = result.slice_index
         if slice_index in self._retained_indices:
+            source = {}
+            ratio = None
             if result.frame_meta.image_facts:
                 geometry = result.frame_meta.geometry
                 facts = result.frame_meta.image_facts
                 ratio = geometry.columns / max(1, geometry.rows) / facts.pixel_aspect
                 clips = self.viewport_config.series_meta.clip_index
                 clip = clips.at(slice_index)
-                source = None
                 if clip:
                     source = dict(clip=clips.by_position[slice_index] + 1, clips=len(clips.clips),
                                   frame=(result.frame_meta.instance_meta.frame_index or 0) + 1,
@@ -732,7 +733,9 @@ class MontageViewportController(PaletteViewportController):
                                   derived=facts.kind in ("XA", "RF") and facts.derived,
                                   planarRgb=facts.planar_rgb_capture,
                                   mask=facts.has_mask_operation or facts.subtraction_requested)
-                self._slice_model.update(slice_index, image_aspect=ratio, source_info=source)
+            if result.frame_meta.instance_meta.lossy_history:
+                source["lossyHistory"] = True
+            self._slice_model.update(slice_index, image_aspect=ratio, source_info=source)
             self._display_frames[slice_index] = result.frame_meta
             if result.modality_pixel is not None:
                 self._display_samples[slice_index] = result.frame_meta.window_pixels if result.frame_meta.window_pixels is not None else result.modality_pixel

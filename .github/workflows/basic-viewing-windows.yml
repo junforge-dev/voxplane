@@ -153,6 +153,7 @@ jobs:
         run: >-
           .venv\Scripts\python.exe tests/run_isolated.py --timeout 900 --fail-on-skip
           tests/test_projection_review.py tests/test_photo_review.py tests/test_htj2k_workflows.py
+          tests/test_technical_context_qml.py
           tests/test_bulk_import.py
           tests/test_series_sidebar.py::test_context_fusion_uses_clicked_study_outside_the_selection
           tests/test_series_sidebar.py::test_open_context_menu_follows_same_uid_view_changes

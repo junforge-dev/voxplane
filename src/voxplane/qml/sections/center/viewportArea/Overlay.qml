@@ -17,7 +17,11 @@ Item {
         running: root.pendingSlice.length > 0 && !root.showPendingSlice
         onTriggered: root.showPendingSlice = !!root.pendingSlice
     }
-    readonly property string technicalContext: {
+    readonly property string sourceHistory: overlay.lossyHistory ? qsTrId("viewport.lossySource") : ""
+    readonly property string technicalContext: sourceHistory
+        ? [frameContext, sourceHistory].filter(Boolean).join("\n")
+        : frameContext
+    readonly property string frameContext: {
         if (overlay.planarRgbCapture)
             return qsTrId("basic.checkPlanarRgb")
         if (overlay.subtractionPending || overlay.projectionDerived)
@@ -83,6 +87,7 @@ Item {
     readonly property bool petWorkspace: !!overlay.viewRole
     readonly property bool cprWorkspace: !!overlay.cprRole
     readonly property string spacingLine: field("spacing")
+    readonly property string positionLine: field("viewPosition")
     readonly property string thicknessLine: field("sliceThickness")
     readonly property real bottomTextHeight: Math.max(bottomLeft.visible ? bottomLeft.height : 0,
                                                      bottomRight.visible ? bottomRight.height : 0)
@@ -278,12 +283,14 @@ Item {
                     width: corner.width
                     height: corner.rowHeight
                     text: corner.rows[index] ?? ""
-                    // Preserve a long fractional readout after splitting the pair.
+                    // Keep the complete plane coordinate, source warning and
+                    // fractional window values visible in narrow viewports.
                     fontSizeMode: text === corner.windowLine || corner.windowFields.includes(text)
                         || text === root.spacingLine || text === root.thicknessLine
+                        || text === root.positionLine || text === root.sourceHistory
                         ? Text.HorizontalFit : Text.FixedSize
                     minimumPixelSize: 7
-                    color: text === root.unitWarning
+                    color: text === root.unitWarning || text === root.sourceHistory
                         ? (root.lightBackground ? Theme.overlayDarkText : Theme.warningOnCanvas)
                         : root.textColor
                     font.pixelSize: corner.pixelSize
@@ -335,6 +342,8 @@ Item {
             height: modeRow.positionOnNextLine ? root.textRowHeight : root.selectorHeight
             visible: root.inlineViewPosition
             text: root.inlineViewPosition ? root.positionText : ""
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: 7
             font.pixelSize: root.textPixelSize; font.weight: Font.Normal
             font.features: root.cprWorkspace ? ({ "tnum": 1 }) : ({})
             verticalAlignment: Text.AlignVCenter

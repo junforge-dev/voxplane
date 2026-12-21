@@ -147,6 +147,25 @@ def test_fusion_reconstructs_linked_planes_and_mip(paired_series):
     assert np.nanmax(result.frames[3].peak_positions[..., 2]) == pytest.approx(4)
 
 
+@pytest.mark.parametrize("marked", ["CT", "PT", "both", "neither"])
+def test_lossy_history_is_specific_to_the_displayed_pet_and_fusion_inputs(paired_series, marked):
+    catalog, ct, pet = paired_series
+    for series in (ct, pet):
+        if marked in (series.modality, "both"):
+            path = series.instances[-1].path
+            data = pydicom.dcmread(path)
+            data.LossyImageCompression = "01"
+            data.save_as(path, enforce_file_format=True)
+    renderer = PetReconstructor(catalog, VolumeManager())
+    result = renderer.render(PetBatchRenderRequest(
+        request_id="history", viewport_id="tab", series_uid=pet.series_instance_uid,
+        ct_series_uid=ct.series_instance_uid,
+        viewports=(("ct", "ct"), ("pet", "pet"), ("fusion", "fusion"), ("mip", "mip"))))
+    flags = {f.viewport_id: f.frame_meta.instance_meta.lossy_history for f in result.frames}
+    assert flags == {"ct": marked in ("CT", "both"), "pet": marked in ("PT", "both"),
+                     "fusion": marked != "neither", "mip": marked in ("PT", "both")}
+
+
 def test_padding_zero_weight_neighbour_does_not_poison_exact_sample():
     data = np.full((2, 2, 2), 5, dtype=np.float32)
     data[1, 1, 1] = np.nan

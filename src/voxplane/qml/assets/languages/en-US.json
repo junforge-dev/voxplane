@@ -2021,6 +2021,7 @@
         "tags.htj2kRpcl": "HTJ2K RPCL · lossless",
         "tags.htj2kUnrestricted": "HTJ2K · possibly lossy",
         "tags.lossyHistory": "Lossy compression recorded",
+        "viewport.lossySource": "Lossy compression",
         "tags.htj2kIrreversible": "HTJ2K · irreversible compression",
         "tags.count": "{count} / {total} tags",
         "tags.readError": "Read failed{detail}",

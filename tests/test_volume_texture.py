@@ -633,6 +633,56 @@ def test_host_never_publishes_or_exports_the_oversized_first_frame():
     host._update_export_readiness.assert_called_once()
 
 
+@pytest.mark.parametrize("marked", ["CT", "PET", "both"])
+def test_volume_labels_follow_the_installed_sources_including_pet(volume, marked):
+    changed = replace(volume, representative_instance_meta=replace(
+        volume.representative_instance_meta, lossy_history=True))
+    scene = Mock(ct_volume=changed if marked != "PET" else volume,
+                 pet_volume=changed if marked != "CT" else volume)
+    single = new_backend()
+    fusion = new_backend(Mock(scene=scene))
+    try:
+        single.set_volume(changed)
+        assert single._lossy_history and not single._preview_grids
+        single.set_volume(volume)
+        assert not single._lossy_history
+        fusion._install_layers(scene)
+        assert fusion._lossy_history
+        scene.ct_volume = scene.pet_volume = volume
+        fusion._install_layers(scene)
+        assert not fusion._lossy_history
+    finally:
+        single.dispose()
+        fusion.dispose()
+
+
+def test_source_warning_does_not_replace_or_hide_reduced_dimensions(qt_app, monkeypatch):
+    from vtkmodules.vtkRenderingCore import vtkRenderer
+    from voxplane.ui import volume_preview_label as label
+    from voxplane.i18n import message
+
+    painted = []
+    draw = label.QPainter.drawText
+
+    def record(self, x, y, text):
+        painted.append(text)
+        return draw(self, x, y, text)
+
+    monkeypatch.setattr(label.QPainter, 'drawText', record)
+    overlay = label.PreviewLabel(vtkRenderer())
+    warning = message("viewport.lossySource")
+    title = message("volume.reducedPreview")
+    overlay.show((), 800, 500, 1., lossy=True)
+    assert painted == [warning]
+    layers = (("CT", (3600, 512, 512), (2048, 512, 512)),)
+    painted.clear()
+    overlay.show(layers, 800, 500, 1., lossy=True)
+    assert painted == [title, warning, "CT 512×512×3600 → 512×512×2048"]
+    painted.clear()
+    overlay.show(layers, 800, 500, 1.)
+    assert painted == [title, "CT 512×512×3600 → 512×512×2048"]
+
+
 def test_label_distinguishes_all_reduced_grids_and_reuses_pixels(qt_app):
     from vtkmodules.vtkRenderingCore import vtkRenderer
     from voxplane.ui.volume_preview_label import PreviewLabel

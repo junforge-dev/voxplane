@@ -127,7 +127,7 @@ class PetVolumeRenderBackend(VolumeRenderBackend):
             source, display = volume.modality_pixels.shape, self._buffers[port][1].shape
             if source != display:
                 previews.append(("PET" if port else "CT", source, display))
-        self._preview_grids = tuple(previews)
+        self._set_source_notices(tuple(previews), scene.ct_volume, scene.pet_volume)
 
     def apply_mask(self, mask):
         pass  # The 3D tab has no destructive crop/edit tools.

@@ -2021,6 +2021,7 @@
         "tags.htj2kRpcl": "HTJ2K RPCL · 无损",
         "tags.htj2kUnrestricted": "HTJ2K · 可能有损",
         "tags.lossyHistory": "已记录有损压缩",
+        "viewport.lossySource": "有损压缩记录",
         "tags.htj2kIrreversible": "HTJ2K · 不可逆压缩",
         "tags.count": "{count} / {total} 项",
         "tags.readError": "读取失败\n{detail}",

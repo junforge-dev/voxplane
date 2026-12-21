@@ -1,4 +1,4 @@
-"""Permanent resolution notice in the native 3D surface, including screenshots."""
+"""Source and resolution notices in the native 3D surface, including screenshots."""
 from math import ceil
 
 import numpy as np
@@ -15,7 +15,7 @@ def _dimensions(shape):
     return "×".join(str(n) for n in reversed(shape))
 
 
-def _image(title, grids, width, height, scale):
+def _image(title, grids, width, height, scale, secondary=""):
     # Rasterize with the platform fonts. VTK's built-in fonts lack CJK glyphs.
     font = QFont()
     font.setPixelSize(max(10, round(13 * scale)))
@@ -24,13 +24,16 @@ def _image(title, grids, width, height, scale):
     metrics = QFontMetricsF(font)
     line_height = ceil(metrics.height())
     pad = round(7*scale)
-    lines = [title]
+    warnings = [title]
+    if secondary and line_height * 2 + 2*pad <= height:
+        warnings.append(secondary)
+    lines = warnings.copy()
     for name, source, display in grids:
         line = f"{name} {_dimensions(source)} → {_dimensions(display)}".strip()
         if metrics.horizontalAdvance(line) + 2*pad <= width:
             lines.append(line)
     if len(lines)*line_height + 2*pad > height:
-        lines = [title]
+        lines = warnings
     w = min(width, ceil(max(metrics.horizontalAdvance(line) for line in lines))+2*pad)
     h = min(height, line_height*len(lines)+2*pad)
     image = QImage(w, h, QImage.Format_RGBA8888)
@@ -38,9 +41,9 @@ def _image(title, grids, width, height, scale):
     painter = QPainter(image)
     painter.setFont(font)
     for i, line in enumerate(lines):
-        painter.setPen(QColor("#ffdb95" if i == 0 else "#e8f2fb"))
+        painter.setPen(QColor("#ffdb95" if i < len(warnings) else "#e8f2fb"))
         # Never draw a partial dimension. Only the warning may need elision.
-        if i == 0 and metrics.horizontalAdvance(line) > w-2*pad:
+        if i < len(warnings) and metrics.horizontalAdvance(line) > w-2*pad:
             line = metrics.elidedText(line, Qt.ElideRight, max(1, w-2*pad))
         painter.drawText(pad, pad+ceil(metrics.ascent())+i*line_height, line)
     painter.end()
@@ -62,10 +65,12 @@ class PreviewLabel:
         renderer.AddViewProp(self.actor)
         self._key = None
 
-    def show(self, grids, width, height, scale):
+    def show(self, grids, width, height, scale, *, lossy=False):
         margin = round(10*scale)
         area = max(1, width-2*margin), max(1, height-2*margin)
-        key = (_msg("volume.reducedPreview"), grids, *area, scale)
+        history = _msg("viewport.lossySource") if lossy else ""
+        title = _msg("volume.reducedPreview") if grids else history
+        key = (title, grids, *area, scale, history if grids else "")
         if key != self._key:
             self.mapper.SetInputData(_image(*key))
             self.actor.SetPosition(margin, margin)

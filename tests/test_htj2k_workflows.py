@@ -167,6 +167,81 @@ def test_tag_search_finds_lossy_history_after_pacs_decompression(qt_app, tmp_pat
     assert model.data(model.index(0), roles['valueText']) == '01'
 
 
+@pytest.mark.parametrize("locale,notice", [
+    ("zh-CN", "有损压缩记录"), ("en-US", "Lossy compression"), ("pt-BR", "Compressão com perdas"),
+])
+def test_lossy_history_follows_committed_stack_and_reconstruction(scene, tmp_path, locale, notice):
+    import pydicom
+    from test_tag_qml import descendants, find
+
+    window, app, warnings = scene
+    app.languageController.selectLanguage(locale)
+    window.setProperty("availableWindowWidth", 1000.)
+    window.setProperty("availableWindowHeight", 600.)
+    window.resize(1000, 600)
+    wait_until(lambda: (window.width(), window.height()) == (1000, 600))
+    app.settingsController.setValue("corners", "fontSize", 20)
+    folder = tmp_path / "history"
+    _ct_stack(folder, HTJ2KLosslessRPCL)
+    # Previously compressed pixels stored in a lossless syntax, in the last
+    # instance only. A volume cannot rely on its representative window source.
+    path = folder / "2.dcm"
+    ds = pydicom.dcmread(path)
+    ds.LossyImageCompression = "01"
+    ds.save_as(path, enforce_file_format=True)
+    snapshot = list(DicomFolderScanner().scan(folder))[-1]
+    app.panelController.acceptPacsImport(snapshot)
+    ws = app.workspaceController
+    wait_until(lambda: ws.activeViewport is not None and ws.activeViewport.loadState == "ready")
+    view = ws.activeViewport
+    corner = find(window, "overlay-topRight")
+    for z in (0, 2, 1, 2):
+        displayed = view._frame_meta
+        view.setSliceIndex(z)
+        if view._frame_meta is displayed:
+            assert (notice in corner.property("text")) == (displayed.slice_index == 2)
+        wait_until(lambda: view._frame_meta.slice_index == z and view.loadState == "ready")
+        assert view.overlayInfo["lossyHistory"] == (z == 2)
+        assert (notice in corner.property("text")) == (z == 2)
+    app.settingsController.setValue("corners", "enabled", False)
+    wait_until(lambda: not view.showWindowAnnotations)
+    assert corner.isVisible() and corner.property("text") == notice
+    ws.createTab(snapshot.series[0].series_instance_uid, "HTJ2K", "mpr")
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    views = ws.activeTab.viewports_by_id
+    assert len(views) == 3 and all(v.overlayInfo["lossyHistory"] for v in views.values())
+
+    def visible_notices():
+        return [i for i in descendants(window.contentItem()) if i.isVisible()
+                and i.objectName() == "overlay-topRight" and notice in i.property("text")]
+
+    wait_until(lambda: len(visible_notices()) == 3)
+    app.settingsController.setValue("corners", "enabled", True)
+
+    def complete_geometry_and_notices():
+        texts = [i for i in descendants(window.contentItem()) if i.isVisible()
+                 and i.objectName() == "cornerInformationLine"]
+        values = {v.overlayInfo["viewPosition"] for v in views.values()}
+        labels = [i for i in texts if i.property("text") in values | {notice}]
+        return (len(labels) == 6 and all(not i.property("truncated")
+                and i.property("paintedWidth") > 0 for i in labels))
+
+    wait_until(complete_geometry_and_notices)
+    ws.createTab(snapshot.series[0].series_instance_uid, "HTJ2K", "montage")
+    wait_until(lambda: ws.activeTabType == "montage" and ws.activeLoadState.status == "ready")
+    grid = ws.activeViewport
+    wait_until(lambda: len(grid._display_frames) == 3 and grid._active_request is None)
+    badges = [t for t in descendants(window.contentItem())
+              if t.objectName().startswith("montageProjectionNotice-") and t.isVisible()]
+    assert [(t.objectName(), t.property("text")) for t in badges] == [
+        ("montageProjectionNotice-2", notice)
+    ]
+    assert not badges[0].property("truncated")
+    assert len([t for t in descendants(window.contentItem())
+                if t.objectName() == "montageSliceLabel" and t.isVisible()]) == 3
+    assert not warnings
+
+
 def test_rpcl_label_visible_in_tag_panel_without_changing_uid(scene, tmp_path):
     from test_tag_qml import find, type_text
     from voxplane.model import DicomFolderScanSnapshot

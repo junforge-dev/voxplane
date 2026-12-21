@@ -64,7 +64,9 @@ def test_anonymous_historical_cpr_keeps_saved_technical_context(cpr_app, tmp_pat
 
 
 @pytest.mark.parametrize("anonymous", [False, True])
-def test_four_d_context_follows_accepted_frame_and_survives_privacy(qt_app, tmp_path, anonymous):
+def test_four_d_context_follows_accepted_frame_and_survives_privacy(qt_app, tmp_path, anonymous, monkeypatch):
+    from dataclasses import replace
+    import test_four_d
     from test_four_d_qml import _controller
     from test_four_d import _finish_requests
     from voxplane.model import MprFrame
@@ -107,6 +109,33 @@ def test_four_d_context_follows_accepted_frame_and_survives_privacy(qt_app, tmp_
             for name in ('overlay-topLeft', 'overlay-bottomLeft', 'overlay-bottomRight'):
                 assert named_item(view.rootObject(), name).property('text') == ''
         assert view.grabWindow().save(str(tmp_path / 'phase2-anonymous.png'))
+
+        # The incoming phase has different compression history. The warning
+        # belongs to the visible source, including during an anonymous capture.
+        result = test_four_d._mpr_result
+
+        def compressed_result(*args):
+            plane = result(*args)
+            meta = plane.frame_meta
+            instance = replace(meta.instance_meta, lossy_history=True)
+            return replace(plane, frame_meta=replace(meta, instance_meta=instance))
+
+        corner = named_item(view.rootObject(), 'overlay-topRight')
+        notice = QCoreApplication.translate('', 'viewport.lossySource')
+        controller.setPhaseIndex(2)
+        assert corner.property('text') == right
+        with monkeypatch.context() as patch:
+            patch.setattr(test_four_d, '_mpr_result', compressed_result)
+            _finish_requests(controller, requests, frame)
+        third = corner.property('text')
+        assert third.startswith('Phase: 3 / 6\n' + notice)
+        if anonymous:
+            assert third == 'Phase: 3 / 6\n' + notice
+        controller.setPhaseIndex(3)
+        assert corner.property('text') == third
+        _finish_requests(controller, requests, frame)
+        assert corner.property('text').startswith('Phase: 4 / 6')
+        assert notice not in corner.property('text')
     finally:
         controller.pausePlayback()
         view.hide()

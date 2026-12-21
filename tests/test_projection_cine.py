@@ -133,6 +133,8 @@ def test_montage_labels_original_clip_frame_and_only_affected_mask_tiles(scene, 
     window, app, warnings = scene
     first = projection(sop)
     other = projection(sop, levels=(180, 190), parent=first, mask=True)
+    if sop == XA:
+        other.LossyImageCompression = "01"
     open_images(app, tmp_path / "clips", first, other)
     ws = app.workspaceController
     app.panelController.openSeriesView(first.SeriesInstanceUID, "montage")
@@ -162,6 +164,9 @@ def test_montage_labels_original_clip_frame_and_only_affected_mask_tiles(scene, 
             assert f"{segment} 2/2" in label.property("text")
             assert f"{frame} {index - 2}/2" in label.property("text")
             assert caution in notice.property("text")
+            source_notice = {"zh-CN": "有损压缩记录", "en-US": "Lossy compression",
+                             "pt-BR": "Compressão com perdas"}[locale]
+            assert (source_notice in notice.property("text")) == (sop == XA)
             assert notice.mapToScene(QPointF(0, notice.height())).y() < label.mapToScene(QPointF()).y()
             for item in (label, notice):
                 assert not item.property("truncated")

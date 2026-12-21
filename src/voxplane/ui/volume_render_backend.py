@@ -33,6 +33,7 @@ from voxplane.core.volume_render_data import (
 )
 from voxplane.model.volume_models import VOLUME_DIRECTIONS, VolumeBlendMode, VolumeDisplayState
 from voxplane.volume_presets import VOLUME_PRESET_BY_ID
+from .volume_ray import guard_volume_rays
 from .volume_texture import (
     DisplayTexture, display_steps, fit_texture, masked_depth_preview, preview_ray_step, projection_window,
     resize_grid, supported_texture_edge, texture_shape,
@@ -179,6 +180,7 @@ class VolumeRenderBackend:
         self.mapper.SetImageSampleDistance(1.0)
         self.mapper.SetMaskTypeToBinary()
         self.actor = vtkVolume()
+        guard_volume_rays(self.actor)
         self.actor.SetMapper(self.mapper)
         self.properties = vtkVolumeProperty()
         self.properties.SetInterpolationTypeToLinear()

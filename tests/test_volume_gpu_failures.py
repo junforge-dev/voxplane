@@ -204,3 +204,37 @@ def test_proxy_error_for_a_new_shape_keeps_only_previously_confirmed_shapes(volu
     assert b.texture_limit_for(next_grid) == 3
     b._read_texture_limit.assert_called_once()
     b.window.Render.assert_called_once()
+
+
+@pytest.mark.parametrize("mode", ["ct_mr", "pet", "fusion"])
+def test_active_ray_cast_actor_rejects_invalid_fragments_without_a_device(mode):
+    from vtkmodules.vtkCommonCore import reference
+    from vtkmodules.vtkRenderingOpenGL2 import vtkGenericOpenGLRenderWindow
+    from voxplane.ui.pet_volume_render_backend import PetVolumeRenderBackend
+    from voxplane.ui.standalone_pet_volume_backend import StandalonePetVolumeBackend
+
+    window = vtkGenericOpenGLRenderWindow()
+    interactor = vtkGenericRenderWindowInteractor()
+    interactor.SetRenderWindow(window)
+    widget = Mock()
+    widget.GetRenderWindow.return_value = window
+    factory = {"ct_mr": VolumeRenderBackend, "pet": StandalonePetVolumeBackend,
+               "fusion": PetVolumeRenderBackend}[mode]
+    backend = factory(widget) if mode == "ct_mr" else factory(widget, Mock())
+    try:
+        # Fusion replaces the base actor. Only the active actor's shader is used.
+        prop = backend.actor.GetShaderProperty()
+        for i in range(prop.GetNumberOfShaderReplacements()):
+            if prop.GetNthShaderReplacementTypeAsString(i) != "Fragment":
+                continue
+            name, before, source, every = map(reference, ("", False, "", False))
+            prop.GetNthShaderReplacement(i, name, before, source, every)
+            if str(name) == "//VTK::Shading::Init":
+                assert before and str(name) in str(source)
+                assert all(token in str(source) for token in
+                           ("ip_textureCoords", "g_lengthStep", "g_terminatePointMax", "discard"))
+                break
+        else:
+            pytest.fail("No pre-sampling check on the active volume actor")
+    finally:
+        backend.dispose()

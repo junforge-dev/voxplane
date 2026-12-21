@@ -14,6 +14,7 @@ from voxplane.core.pseudocolor import COLOR_MAP_SPECS
 from voxplane.model.dicom_core import VolumeGeometry
 from voxplane.volume_presets import VOLUME_PRESET_BY_ID
 from .volume_render_backend import VolumeRenderBackend, volume_to_vtk, create_transfer_functions
+from .volume_ray import guard_volume_rays
 from .volume_texture import fit_texture, preview_ray_step
 
 
@@ -66,6 +67,7 @@ class PetVolumeRenderBackend(VolumeRenderBackend):
         self.controller = controller
         self.renderer.RemoveVolume(self.actor)
         self.actor = vtkMultiVolume()
+        guard_volume_rays(self.actor)
         self.actor.SetMapper(self.mapper)
         self.layers = (vtkVolume(), vtkVolume())
         for port, layer in enumerate(self.layers):

@@ -130,6 +130,7 @@ jobs:
           .venv\Scripts\python.exe -m pytest -q --tb=short
           tests/test_volume_texture.py tests/test_standalone_pet_volume.py tests/test_volume_display.py
           tests/test_volume_gpu_failures.py
+          tests/manual/check_volume_rays.py
           tests/test_loading_responsiveness.py::test_initial_texture_probe_waits_for_active_surface_and_uses_current_input
           tests/test_loading_responsiveness.py::test_fusion_retries_capacity_on_same_host_before_preparing_new_snapshot
           tests/test_pet_projection.py tests/test_pet_volume.py

@@ -338,6 +338,10 @@ ColumnLayout {
         }
         visible: !!text && !panel.failedTasks.some(t => panel.states[t.id].message === statusLabel.text)
         text: ownsMessage ? panel.analysis.statusMessage : panel.busy ? qsTrId("ctAi.otherJob") : ""
+        // A shorter message would enlarge the Flickable and clamp its bottom
+        // offset, moving the previous run's review buttons under the pointer.
+        FontMetrics { id: statusMetrics; font: statusLabel.font }
+        Layout.minimumHeight: panel.ownsJob ? maximumLineCount * Math.ceil(statusMetrics.height) : 0
         maximumLineCount: 2
         elide: Text.ElideRight
         HoverHandler { id: statusHover }

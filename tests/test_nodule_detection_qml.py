@@ -210,6 +210,7 @@ def test_ct_panel_opt_in_queue_cancel_retry_and_zero(sidebar_scene, monkeypatch,
     analysis = app.ctAnalysisController
     entered, release = Event(), Event()
     calls = []
+    reporters = []
     installed = set()
     fail_renal = True
     failure_detail = (
@@ -220,6 +221,7 @@ def test_ct_panel_opt_in_queue_cancel_retry_and_zero(sidebar_scene, monkeypatch,
 
     def install(tool, cancel, progress, **kwargs):
         calls.append(tool)
+        reporters.append(progress)
         entered.set()
         assert release.wait(10)
         if not cancel.is_set():
@@ -284,6 +286,18 @@ def test_ct_panel_opt_in_queue_cancel_retry_and_zero(sidebar_scene, monkeypatch,
         assert scroll.mapToScene(QPointF(0, scroll.height())).y() <= status.mapToScene(QPointF()).y()
         assert progress.mapToScene(QPointF(0, progress.height())).y() <= run.mapToScene(QPointF()).y()
         assert window.grabWindow().save(str(tmp_path / "task-queue.png"))
+        # If the viewport grows by a line, Flickable clamps contentY at the
+        # bottom and shifts the previous run's review controls under the mouse.
+        report, = reporters
+        report("Downloading models/model.pt")
+        report(managed_ai.DownloadProgress(116 << 20, 233 << 20))
+        wait_until(lambda: analysis.downloadPercent == 49 and status.property("lineCount") == 2)
+        assert action_layout() == initial
+        viewport_height = scroll.height()
+        report("Checking installed runtime")
+        wait_until(lambda: analysis.downloadPercent < 0 and status.property("lineCount") == 1)
+        assert action_layout() == initial
+        assert scroll.height() == viewport_height
         panel_click(window, "ctAiAnalyze")
     finally:
         release.set()

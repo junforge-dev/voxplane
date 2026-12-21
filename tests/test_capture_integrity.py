@@ -7,6 +7,8 @@ from PySide6.QtGui import QImage
 from test_dicom_tags import wait_until
 from test_measurement_qml import _visual_children, qt_app
 from test_mpr_voi_qml import settle
+from test_pacs_qml import scene
+from test_pet_fusion import paired_series
 from test_series_sidebar import sidebar_scene
 from test_tag_qml import find
 from voxplane.model import ImagePoint, MeasurementKind
@@ -41,6 +43,44 @@ def _assert_opaque(image):
     rgba = image.convertToFormat(QImage.Format_RGBA8888)
     alpha = np.frombuffer(rgba.constBits(), dtype=np.uint8)[3::4]
     assert np.all(alpha == 255), int(np.count_nonzero(alpha != 255))
+
+
+@pytest.mark.parametrize("scope", ["viewport", "tab"])
+def test_anonymous_pet_capture_sanitizes_registration_errors(scene, paired_series, scope, tmp_path, monkeypatch):
+    from voxplane.i18n import message
+    from voxplane.model import DicomFolderScanSnapshot
+
+    window, app, warnings = scene
+    _, ct, pet = paired_series
+    app._series_catalog.update(DicomFolderScanSnapshot(tmp_path, 6, 6, 0, [ct, pet]))
+    ws, export = app.workspaceController, app.exportController
+    ws.createFusionTab(ct.series_instance_uid, pet.series_instance_uid)
+    center = find(window, "centerPanel")
+    tab = ws.activeTab
+    wait_until(lambda: export.canExportPng and center.property("exportItem") and center.property("tabExportItem"))
+    # The genuine no-overlap warning is still needed after a failed file load.
+    matrix = np.eye(4)
+    matrix[0, 3] = 100.
+    tab.set_registration(matrix)
+    wait_until(lambda: export.canExportPng and tab.warning == message("text.0149"))
+    monkeypatch.chdir(tmp_path)
+    root = center.property("tabExportItem")
+    before = _preview(center, export, anonymous=True, scope=scope)
+    captured = []
+    for filename in ("PRIVATE-AAAA.json", "PRIVATE-WWWW.json"):
+        tab.load_registration_from(filename)
+        captured.append(_preview(center, export, anonymous=True, scope=scope))
+    assert before != captured[0] and captured[0] == captured[1]
+    notices = [node.property("text") for node in _visual_children(root)
+               if node.isVisible() and node.objectName() == "viewportQuantificationNotice"]
+    assert len(notices) == 4
+    for text in [tab.warning, *notices]:
+        assert message("pet.registrationReadFailed") in text and message("text.0149") in text
+        assert "PRIVATE-" not in text
+    tab.save_registration_to(tmp_path / "retry.json")
+    assert tab.warning == message("text.0149")
+    assert _preview(center, export, anonymous=True, scope=scope) == before
+    assert not warnings, warnings
 
 
 @pytest.mark.parametrize("kind", ["compare2d", "comparempr"])

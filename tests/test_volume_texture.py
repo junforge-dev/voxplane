@@ -339,6 +339,48 @@ def test_unusable_texture_context_fails_before_rendering_an_empty_preview(volume
         b.dispose()
 
 
+@pytest.mark.parametrize("port", [0, 1], ids=["ct", "pet"])
+@pytest.mark.parametrize("strategy", ["padded", "reduced", "native"])
+def test_fusion_replaces_recycled_grid_in_the_vtk_mapper(volume, monkeypatch, port, strategy):
+    from types import SimpleNamespace
+    from weakref import ref
+    from isotome_core import volume_render_data
+
+    # Keep this reproducible even if Python gives each array a fresh address.
+    monkeypatch.setattr(volume_render_data, "id", lambda _: 42, raising=False)
+    controller = SimpleNamespace(scene=None)
+    backend = new_backend(controller)
+    if strategy == "reduced":
+        backend._texture_limit = 3
+
+    def publish(value):
+        pixels = np.full(volume.modality_pixels.shape, value, dtype=np.float32)
+        if strategy == "padded":
+            pixels.flat[1] = np.nan
+        changed = replace(volume, modality_pixels=pixels)
+        ct, pet = (changed, volume) if port == 0 else (volume, changed)
+        controller.scene = SimpleNamespace(ct_volume=ct, pet_volume=pet)
+        key = backend.preparation_key(ct)
+        prepare, args = backend.preparation_request(ct)
+        data = prepare(*args)
+        backend.set_volume(ct, data)
+        scalars = backend.mapper.GetInputDataObject(port, 0).GetPointData().GetScalars()
+        assert vtk_to_numpy(scalars)[-1] == data[port].pixels.flat[-1] == value
+        return key, ref(pixels)
+
+    try:
+        old, source = publish(10)
+        other_layer = backend._buffers[1 - port]
+        controller.scene = None
+        if port == 1 and strategy != "native":
+            assert source() is None
+        current, _ = publish(20)
+        assert current != old
+        assert backend._buffers[1 - port] is other_layer
+    finally:
+        backend.dispose()
+
+
 def test_fusion_does_not_reduce_the_other_layer_after_proxy_rejection(volume, monkeypatch):
     pet = replace(volume, modality_pixels=volume.modality_pixels[:, :2].copy(),
                   geometry=replace(volume.geometry, rows=2))

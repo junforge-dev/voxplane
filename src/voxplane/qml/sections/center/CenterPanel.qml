@@ -264,7 +264,9 @@ Rectangle {
                 alternateClip: workspaceLoader.status === Loader.Ready ? (centerPanel.opening?.alternateClip ?? 0) : 0
                 onAlternateRequested: centerPanel.opening?.openAlternateClip()
                 allowRetry: workspaceLoader.status === Loader.Ready
-                    && centerPanel.workspaceController.activeViewport?.canRetryFusion === true
+                    && centerPanel.workspaceController.activeTabType === "3d"
+                    && (centerPanel.workspaceController.activeViewport?.canRetryFusion
+                        ?? centerPanel.workspaceController.activeViewport?.canRetryVolume ?? false)
                 onRetryRequested: centerPanel.workspaceController.retryActiveTab()
                 allowClose: !(centerPanel.documentController?.restoring ?? false)
                 visible: centerPanel.hasTabs && (workspaceLoader.status !== Loader.Ready

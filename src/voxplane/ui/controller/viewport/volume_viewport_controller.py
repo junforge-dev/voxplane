@@ -8,7 +8,7 @@ import logging
 import numpy as np
 from voxplane.core.zoom_anchor import anchored_pan
 
-from PySide6.QtCore import QObject, Property, Signal, Slot, QThreadPool, Qt
+from PySide6.QtCore import QObject, Property, Signal, Slot, QThreadPool, QTimer, Qt
 
 from voxplane.core.volume_view import (
     VolumeViewState, rotate_drag, zoom_by, nearest_face, face_rotation, drag_volume_window,
@@ -173,6 +173,10 @@ class VolumeViewportController(ViewportController):
     @Property(str, notify=loadStateChanged)
     def loadState(self):
         return self._load_state
+
+    @Property(bool, notify=loadStateChanged)
+    def canRetryVolume(self):
+        return not self._disposed and self._load_state == "error" and self.volume is None
 
     @_TextProperty(str, notify=_i18n_errorMessage, notify_name='_i18n_errorMessage', source_notify='loadStateChanged')
     def errorMessage(self):
@@ -468,6 +472,19 @@ class VolumeViewportController(ViewportController):
         if self._native_owner is owner:
             self._native_owner = None
             self.setNativeVisible(False)
+            self._schedule_obsolete_host_release()
+
+    def _schedule_obsolete_host_release(self):
+        if (self._host is not None and self._native_owner is None
+                and self.volume is None and not self._disposed):
+            # QML clears WindowContainer.window *after* releaseNativeView.
+            # Wait for detachment, then recheck in case a retry already arrived.
+            QTimer.singleShot(0, self, self._release_obsolete_host)
+
+    def _release_obsolete_host(self):
+        if (not self._disposed and self._host is not None and not self._host._active
+                and self._native_owner is None and self.volume is None and self.loadState != "ready"):
+            self._dispose_native_host()
 
     @Slot(QObject, bool)
     def setOwnedNativeVisible(self, owner, visible):
@@ -483,6 +500,7 @@ class VolumeViewportController(ViewportController):
         """Invalidate even an in-flight load and retain camera and display settings."""
         self.viewport_config = replace(self.viewport_config, series_meta=meta)
         self._request_id = None
+        self.volume = self._window_scalar_range = None
         self._load_state = "idle"
         self.request_render()
 
@@ -596,6 +614,8 @@ class VolumeViewportController(ViewportController):
             self.editStateChanged.emit()
         self._load_state, self._error = state, error
         self.loadStateChanged.emit()
+        if state != "ready":
+            self._schedule_obsolete_host_release()
 
     @Slot()
     def _tool_changed(self):
@@ -736,11 +756,14 @@ class VolumeViewportController(ViewportController):
         self._drag = None
         self._cancel_edit()
         self._clear_crop_selection()
+        self._dispose_native_host()
+        self.volume = None
+        self._bed_mask = self.crop_mask = self.visible_mask = None
+
+    def _dispose_native_host(self):
         host, self._host = self._host, None
         if host is not None:
             host.set_active(False)
             # Synchronously clear WindowContainer.window before destroying its QWidget.
             self.nativeWindowChanged.emit()
             host.dispose()
-        self.volume = None
-        self._bed_mask = self.crop_mask = self.visible_mask = None

@@ -608,6 +608,58 @@ def test_browsing_only_cpr_rebuilds_the_reference_volume(partial_mpr, retained):
 
 @pytest.mark.skipif(os.environ.get("VOXPLANE_NATIVE_QA") != "1", reason="Requires native desktop OpenGL")
 @pytest.mark.parametrize("modality", ["CT", "PT"])
+def test_native_standalone_volume_releases_failed_grid_and_retries(scene, paired_series, tmp_path, modality):
+    from test_pet_projection import _extend_series
+    from voxplane.model import DicomFolderScanSnapshot, RenderFailure
+
+    window, app, warnings = scene
+    _, ct, pet = paired_series
+    old = ct if modality == "CT" else pet
+    scan = DicomFolderScanSnapshot(tmp_path, 6, 6, 0, [ct, pet])
+    app._series_catalog.update(scan)
+    app.panelController._update_series_record(scan)
+    ws, export = app.workspaceController, app.exportController
+    ws.createTab(old.series_instance_uid, modality, "3d")
+    view = ws.activeViewport
+    wait_until(lambda: view.exportReady and export.canExportPng, timeout=30000)
+    if modality == "PT":
+        view.setPetUpper(.15)
+        view.setPetThreshold(.06)
+    host = view._host
+    assert host.backend.mapper.GetInputDataObject(0, 0).GetDimensions()[2] == 3
+    camera = view.state
+    pending = []
+    ws.renderRequested.disconnect(app.render_service.submit)
+    ws.renderRequested.connect(pending.append)
+    new = _extend_series(old, tmp_path)
+    refresh = ws.prepare_series_refresh([(old, new)])
+    app._series_catalog.update(DicomFolderScanSnapshot(tmp_path, 4, 4, 0, [new]))
+    refresh()
+    assert len(pending) == 1 and view.loadState == "loading"
+    request = pending.pop()
+    ws.handleRenderFailure(RenderFailure(request_id=request.request_id, viewport_id=request.viewport_id,
+                                         error=OSError("grid unavailable")))
+    wait_until(lambda: ws.activeLoadState.status == "error" and view._native_owner is None)
+    assert not export.canExportPng and not view.exportReady
+    retry = find(window, "retryLinkedVolume")
+    assert retry.isVisible() and retry.isEnabled()
+    wait_until(lambda: view._host is None)
+    assert view.volume is None and host._disposed
+    assert host.backend.volume is None and host.backend.mapper is None
+    click(window, retry)
+    assert len(pending) == 1 and ws.activeLoadState.loading
+    app.render_service.submit(pending.pop())
+    wait_until(lambda: view.exportReady and export.canExportPng, timeout=30000)
+    assert ws.activeLoadState.status == "ready" and view.state == camera
+    assert view.volume.geometry.slice_count == 4
+    assert view._host.backend.mapper.GetInputDataObject(0, 0).GetDimensions()[2] == 4
+    assert not view.snapshot_image().isNull() and not warnings
+    if modality == "PT":
+        assert view.petUpper == pytest.approx(.15) and view.petThreshold == pytest.approx(.06)
+
+
+@pytest.mark.skipif(os.environ.get("VOXPLANE_NATIVE_QA") != "1", reason="Requires native desktop OpenGL")
+@pytest.mark.parametrize("modality", ["CT", "PT"])
 def test_native_linked_volume_retires_old_capture_until_retry(scene, paired_series, tmp_path, modality):
     from PySide6.QtCore import QObject, QMetaObject
     from test_pet_projection import _extend_series
@@ -633,6 +685,7 @@ def test_native_linked_volume_retires_old_capture_until_retry(scene, paired_seri
         return view._host.backend.mapper.GetInputDataObject(port, 0).GetDimensions()[2]
 
     assert rendered_depth() == 3
+    retired = view._host
     # Delay just the source worker. Keep a real, already rendered VTK host.
     ws.renderRequested.disconnect(app.render_service.submit)
     pending = []
@@ -650,6 +703,9 @@ def test_native_linked_volume_retires_old_capture_until_retry(scene, paired_seri
     ws.handleRenderFailure(RenderFailure(request_id=failed.request_id, viewport_id=failed.viewport_id,
                                          error=OSError("private-source")))
     assert view.loadState == "error" and not export.canExportPng
+    wait_until(lambda: view._host is None)
+    assert retired._disposed and retired.backend.volume is None and retired.backend.mapper is None
+    assert all(buffer is None for buffer in retired.backend._buffers)
     saved = tmp_path / "reading.voxworkspace"
     saved.write_bytes(b"previous")
     assert not doc.save_to(saved) and saved.read_bytes() == b"previous"
@@ -693,6 +749,7 @@ def test_native_mpr_reference_waits_for_new_grid_after_retry(scene, paired_serie
     view = layout.volumeViewport
     wait_until(lambda: view.exportReady and export.canExportPng, timeout=30000)
     assert ws.activeViewport is view and not view.snapshot_image().isNull()
+    retired = view._host
     if hidden:
         layout.setLayout("right")
 
@@ -714,6 +771,8 @@ def test_native_mpr_reference_waits_for_new_grid_after_retry(scene, paired_serie
     requests.clear()
     retry = find(window, "retryMprReference")
     assert view.loadState == "error" and "private-source" not in view.errorMessage
+    wait_until(lambda: view._host is None)
+    assert retired._disposed and retired.backend.volume is None and retired.backend.mapper is None
     assert not view.exportReady and not export.canExportPng
     with pytest.raises(ValueError):
         view.snapshot_image()

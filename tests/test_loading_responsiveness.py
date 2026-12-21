@@ -25,6 +25,7 @@ from test_volume_view import volume
 from test_volume_display import loaded_tab
 from test_series_sidebar import sidebar_scene
 from test_pet_fusion import paired_series
+from test_pet_volume import fusion_scene
 from test_pet_2d import _pet_render_result
 
 
@@ -625,13 +626,16 @@ def test_initial_texture_probe_waits_for_active_surface_and_uses_current_input(h
     monkeypatch.setattr(c, "_host", h)
     monkeypatch.setattr(h.backend, "_PROBE_MIN_BYTES", 1)
     probes = []
+    probe_capacity = h.backend.probe_texture_capacity
 
     def probe(source):
         probes.append(source)
         assert h.backend.volume is None and not c.exportReady
-        h.backend._initialized = True
+        probe_capacity(source)
 
     monkeypatch.setattr(h.backend, "probe_texture_capacity", probe)
+    monkeypatch.setattr(h.backend, "_initialize_graphics", lambda: setattr(h.backend, "_initialized", True))
+    monkeypatch.setattr(h.backend, "_read_texture_limit", lambda: None)
     exposed = False
     monkeypatch.setattr(h, "surface_ready", lambda: exposed)
     h.sync_status()
@@ -658,3 +662,75 @@ def test_initial_texture_probe_waits_for_active_surface_and_uses_current_input(h
     h._render()
     assert c.exportReady and h.frame_ready
     assert h.backend.volume is c.volume and len(probes) == 1
+
+
+@pytest.mark.parametrize("failure", ["query", "second-layer", "no-capacity"])
+def test_fusion_retries_capacity_on_same_host_before_preparing_new_snapshot(
+        fusion_scene, headless_volume_interactor, monkeypatch, failure):
+    from vtkmodules.vtkCommonCore import vtkOutputWindow
+    from vtkmodules.util.numpy_support import vtk_to_numpy
+
+    workspace, source, _, _ = fusion_scene
+    source.openVolumeView()
+    view = workspace.activeViewport
+    # Distinct shapes require both proxy checks. An error on PET must not
+    # leave behind the first layer's provisional capacity.
+    pet = view.scene.pet_volume
+    pet = replace(pet, geometry=replace(pet.geometry, columns=3),
+                  modality_pixels=pet.modality_pixels[:, :, :3].copy())
+    view.accept_snapshot(replace(view.scene, pet_volume=pet))
+    view.ensureNativeView()
+    h = view._host
+    b = h.backend
+    monkeypatch.setattr(h, "surface_ready", lambda: True)
+    monkeypatch.setattr(b, "_PROBE_MIN_BYTES", 1)
+    monkeypatch.setattr(b, "_initialize_graphics", Mock(side_effect=lambda: setattr(b, "_initialized", True)))
+    monkeypatch.setattr(b, "render", Mock())
+    monkeypatch.setattr(b, "preparation_request", Mock(wraps=b.preparation_request))
+    output = vtkOutputWindow.GetInstance()
+    failing = True
+
+    def read_limit():
+        if failing and failure == "query":
+            return output.DisplayErrorText("capacity query failed")
+        return 4
+
+    def accepts(shape):
+        if failing and failure == "no-capacity":
+            return False
+        if failing and shape == pet.modality_pixels.shape:
+            output.DisplayErrorText("PET capacity failed")
+            return True  # A reported error invalidates even a positive result.
+        return max(shape) <= 3
+
+    monkeypatch.setattr(b, "_read_texture_limit", Mock(side_effect=read_limit))
+    monkeypatch.setattr(b, "_can_allocate_texture", accepts)
+    h._active = True
+    h.sync_status()
+    for attempt in range(2):
+        if attempt:
+            view.retry()
+        h._render()
+        assert view.loadState == "error" and view.errorMessage
+        if failure != "no-capacity":
+            assert "capacity" in view.errorMessage
+        assert not h.frame_ready and not view.exportReady
+        b.preparation_request.assert_not_called()
+        b.render.assert_not_called()
+        assert b.texture_limit_for(pet) is None and b.texture_limit_for(view.volume) is None
+
+    failing = False
+    updated = replace(pet, modality_pixels=pet.modality_pixels + 10)
+    source.snapshotCommitted.emit(replace(view.scene, pet_volume=updated))
+    h._render()
+    assert view._host is h and not view.exportReady
+    assert b._read_texture_limit.call_count == 3
+    b._initialize_graphics.assert_called_once()
+    b.preparation_request.assert_called_once()
+    wait_until(lambda: view.exportReady or view.loadState == "error")
+    assert view.exportReady, view.errorMessage
+    for port, grid in enumerate((view.volume, updated)):
+        image = b.mapper.GetInputDataObject(port, 0)
+        assert image.GetDimensions() == (3, 3, 3)
+        scalars = vtk_to_numpy(image.GetPointData().GetScalars())
+        np.testing.assert_array_equal(scalars[[0, -1]], grid.modality_pixels.ravel()[[0, -1]])

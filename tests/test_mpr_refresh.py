@@ -1159,3 +1159,49 @@ def test_native_capacity_failure_does_not_publish_or_prepare_a_frame(scene, pair
     assert fresh is not view and fresh.exportReady, fresh.errorMessage
     assert len(preparations) == 1 and preparations[0] is fresh.volume
     assert not fresh.snapshot_image().isNull() and not warnings
+
+
+@pytest.mark.skipif(os.environ.get("VOXPLANE_NATIVE_QA") != "1", reason="Requires native desktop OpenGL")
+def test_native_fusion_capacity_retry_reuses_host_before_preparing(scene, paired_series, tmp_path, monkeypatch):
+    from voxplane.model import DicomFolderScanSnapshot
+    from voxplane.ui.pet_volume_render_backend import PetVolumeRenderBackend
+
+    _, app, warnings = scene
+    _, ct, pet = paired_series
+    ws = app.workspaceController
+    scan = DicomFolderScanSnapshot(tmp_path, 6, 6, 0, [ct, pet])
+    app._series_catalog.update(scan)
+    app.panelController._update_series_record(scan)
+    queries, preparations = [], []
+    prepare = PetVolumeRenderBackend.preparation_request
+
+    def read_limit(backend):
+        queries.append(backend)
+        if len(queries) == 1:
+            raise RuntimeError("capacity query failed")
+        return 3
+
+    def observe(backend, volume):
+        preparations.append((len(queries), backend.texture_limit_for(volume), ws.activeViewport.exportReady))
+        return prepare(backend, volume)
+
+    monkeypatch.setattr(PetVolumeRenderBackend, "_PROBE_MIN_BYTES", 1)
+    monkeypatch.setattr(PetVolumeRenderBackend, "_read_texture_limit", read_limit)
+    monkeypatch.setattr(PetVolumeRenderBackend, "preparation_request", observe)
+    ws.createFusionTab(ct.series_instance_uid, pet.series_instance_uid)
+    wait_until(lambda: ws.activeTab.outputReady, timeout=20000)
+    ws.activeTab.openVolumeView()
+    view = ws.activeViewport
+    wait_until(lambda: view.loadState == "error" and view._native_owner is None, timeout=30000)
+    host = view._host
+    assert "capacity query failed" in view.errorMessage and queries == [host.backend]
+    assert not preparations and not view.exportReady and not app.exportController.canExportPng
+
+    view.retry()
+    wait_until(lambda: view.exportReady or view.loadState == "error", timeout=30000)
+    assert view.exportReady, view.errorMessage
+    assert view._host is host and queries == [host.backend, host.backend]
+    assert preparations == [(2, 3, False)]
+    for port in (0, 1):
+        assert host.backend.mapper.GetInputDataObject(port, 0).GetDimensions() == (3, 3, 3)
+    assert not view.snapshot_image().isNull() and not warnings

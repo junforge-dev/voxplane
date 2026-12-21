@@ -49,10 +49,10 @@ ColumnLayout {
     property string notice: ""
     readonly property string activeTool: analysis?.activeTool ?? ""
     readonly property bool busy: activeTool !== ""
-    // Installation checks touch the filesystem. Refresh on task changes and
+    // Installation checks touch the filesystem. Refresh on preparation changes and
     // opt-in, independently of viewport, phase and progress notifications.
     readonly property var installations: {
-        const tool = activeTool
+        const dependency = analysis?.preparingPackage
         const state = {}
         if (aiEnabled)
             for (const entry of catalog) state[entry.tool] = analysis.installationState(entry.tool)

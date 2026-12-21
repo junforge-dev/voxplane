@@ -28,9 +28,8 @@ ColumnLayout {
         const dependencies = [analysis?.revision, analysis?.messageTool, analysis?.activeTool, voi?.phaseIndex, selection, tab?.analysisSourceRevision]
         return !playingPhases && !!analysis && !!tab && analysis.ownsMessage(tab, "radiomics")
     }
-    readonly property string activeTool: analysis?.activeTool ?? ""
     readonly property string installation: {
-        const dependency = activeTool
+        const dependency = analysis?.preparingPackage
         return analysis?.installationState("radiomics") ?? ""
     }
     readonly property string maskTarget: (selection.id ?? "") + "/" + (voi?.phaseIndex ?? -1)
@@ -178,8 +177,8 @@ ColumnLayout {
                 ? panel.ownsJob && panel.analysis.activeTool === "radiomics"
                 : !panel.organSegmentationBusy && confirm.enabled && confirm.checked && panel.installation !== "unsupported")
             onClicked: {
-                if (panel.analysis.activeTool) panel.analysis.cancel()
-                else panel.analysis.analyze("radiomics", panel.tab)
+                if (job.hasLocalCancel) panel.analysis.cancel()
+                else if (!panel.analysis.activeTool) panel.analysis.analyze("radiomics", panel.tab)
             }
         }
         Components.AppButton {

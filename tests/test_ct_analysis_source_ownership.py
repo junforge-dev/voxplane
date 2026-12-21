@@ -154,6 +154,76 @@ def test_owner_disposal_cancels_running_job_and_remaining_batch(exchange, tmp_pa
         release.set()
 
 
+@pytest.mark.parametrize("action", ["settings", "analyze"])
+def test_install_progress_belongs_to_its_origin_and_refreshes_when_ready(sidebar_scene, monkeypatch, action):
+    from test_ct_radiomics_qml import add_mask
+
+    window, app, records, warnings = sidebar_scene
+    app.languageController.selectLanguage("en-US")
+    workspace, analysis = app.workspaceController, app.ctAnalysisController
+    workspace.createTab(records[0].series_instance_uid, "Local analysis", "mpr")
+    tab = workspace.activeTab
+    wait_until(lambda: analysis.canAnalyzeNow(tab))
+    installing, installed, running, release = (Event() for _ in range(4))
+    checks = []
+
+    def status(tool, **kwargs):
+        checks.append(tool)
+        return "ready" if installed.is_set() else "available"
+
+    def install(tool, cancel, report, **kwargs):
+        installing.set()
+        assert installed.wait(12)
+        return SimpleNamespace()
+
+    def analyze(*args):
+        running.set()
+        assert release.wait(12)
+        return {}
+
+    monkeypatch.setattr(managed_ai, "status", status)
+    monkeypatch.setattr(managed_ai, "install", install)
+    monkeypatch.setattr(analysis_module, "_analyze", analyze)
+    click(window, find(window, "primaryTool-segmentation"))
+    add_mask(tab, (0, 42, 39), "Target")
+    click(window, find(window, "ctAiOpen_radiomics"))
+    click(window, find(window, "ctAiConfirmMask"))
+    panel = find(window, "ctRadiomicsPanel")
+    run = find(window, "ctAiAnalyze")
+    assert panel.property("installation") == "available" and run.isEnabled()
+    try:
+        if action == "settings":
+            analysis.install("radiomics")
+        else:
+            click(window, run)
+        wait_until(installing.is_set)
+        assert analysis.preparingPackage == "radiomics"
+        if action == "settings":
+            assert not analysis.ownsMessage(tab, "radiomics")
+            assert not run.isEnabled() and run.property("text") != "Cancel task"
+            click(window, run)
+            assert not analysis._cancel.is_set()
+            installed.set()
+            wait_until(lambda: not analysis.activeTool)
+            assert not running.is_set() and run.isEnabled()
+        else:
+            assert run.isEnabled() and run.property("text") == "Cancel task"
+            checks.clear()
+            for percent in (20, 60, 80):
+                analysis._progress_message((analysis._cancel, "installing", "Downloading", percent))
+            assert not checks, checks
+            installed.set()
+            wait_until(lambda: running.is_set() and not analysis.preparingPackage)
+            assert analysis.activeTool == "radiomics" and run.isEnabled()
+        assert panel.property("installation") == "ready"
+    finally:
+        analysis.cancel()
+        installed.set()
+        release.set()
+        wait_until(lambda: not analysis.activeTool)
+    assert not warnings, warnings
+
+
 @pytest.mark.parametrize("task", ["nodules", "radiomics"])
 def test_analysis_cancel_stays_in_place_and_follows_the_visible_owner(sidebar_scene, monkeypatch, task):
     from test_ct_radiomics_qml import add_mask

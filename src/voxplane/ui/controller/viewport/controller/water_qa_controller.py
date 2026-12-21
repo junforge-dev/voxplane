@@ -947,11 +947,13 @@ class WaterQaController(QObject):
         if (not isinstance(item, QQuickItem) or not isValid(item) or not item.isVisible()
                 or item.width() <= 0 or item.height() <= 0
                 or item.property("viewportController") is not view
+                or item.property("capturingPng")
                 or view.loadState != "ready" or view.render_pending):
             self._report_capture_failed(_msg('qa.reportCaptureFailed'))
             return
         self._report_busy = True
         self._report_capture = dict(item=item, view=view, state=view.viewport_state,
+                                    overlays=view.captureOverlayRevision,
                                     frame=self._key, frozen=frozen, properties=[],
                                     group=self._active_group)
         self.reportChanged.emit()
@@ -995,7 +997,9 @@ class WaterQaController(QObject):
                 or self._active_group != context['group']
                 or self._status != 'ready' or self._result is not context['frozen']['result']
                 or not isValid(view) or view.viewport_state != context['state']
-                or view.render_pending or not isValid(item) or not item.isVisible()
+                or view.render_pending or view.captureOverlayRevision != context['overlays']
+                or not isValid(item) or not item.isVisible() or not item.property('capturingPng')
+                or item.property('anonymousExport') != context['frozen'].get('options', {}).get('anonymous', True)
                 or item.property('viewportController') is not view):
             self._report_capture_failed(_msg('qa.reportSourceChanged'))
             return

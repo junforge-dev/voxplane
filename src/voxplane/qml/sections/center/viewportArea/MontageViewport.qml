@@ -12,6 +12,7 @@ Item {
 
     property bool capturingPng: false
     property bool anonymousExport: false
+    readonly property real captureOffsetY: montageGrid.contentY
     property bool captureParameters: true
     required property var viewportController
     readonly property var metadataItems: [

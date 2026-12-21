@@ -134,7 +134,7 @@ jobs:
           tests/test_cine_review.py tests/test_projection_cine.py tests/test_voi_lut_qml.py
           tests/test_modality_ui.py tests/test_view_capabilities.py
           tests/test_screenshot_presets.py tests/test_screenshot_preview.py
-          tests/test_export_qml.py tests/test_anonymous_view_export.py
+          tests/test_export_qml.py tests/test_anonymous_view_export.py tests/test_capture_integrity.py
           tests/test_open_view_shortcuts.py tests/test_workspace_document_qml.py
           tests/test_mpr_refresh.py tests/test_pet_workspace_qml.py tests/test_workspace_persistence.py
           tests/test_view_opening.py tests/test_four_d_tools.py tests/test_measurement_results_qml.py
@@ -153,6 +153,7 @@ jobs:
           tests/test_mtf_qml.py::test_failed_stack_return_clears_the_profile_overlay_and_recovers_it
           tests/test_ct_radiomics_qml.py::test_radiomics_save_dialog_rechecks_the_reviewed_result
           tests/test_water_qa_controller.py::test_closed_quality_review_cannot_save_after_the_dialog_returns
+          tests/test_water_qa_qml.py::test_qa_report_excludes_custom_names_and_rejects_changed_captures
           tests/test_feedback_qml.py::test_feedback_attachment_selection_review_export_and_remove
           tests/test_sidebar_style_polish.py::test_sidebar_tooltip_is_on_right_from_first_exposure
           tests/test_local_segmentation_qml.py::test_dependency_wait_displays_elapsed_time_and_clears_on_cancel

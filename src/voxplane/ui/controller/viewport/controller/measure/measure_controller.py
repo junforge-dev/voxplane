@@ -99,11 +99,15 @@ class MeasurementController(QObject):
 
     def measurement_name(self, measurement):
         info = self.presentation(measurement.measurement_id)
+        if info["name"]:
+            return info["name"]
         kind = "angle" if isinstance(measurement, AngleMeasurement) else str(measurement.kind)
         label = {"length": _msg("text.0321"), "angle": _msg("text.0322"),
                  "curve": _msg("measurement.curve"), "arrow": _msg("text.0377")}.get(kind, "ROI")
-        ordinal = info.get("ordinal", list(self._measurements).index(measurement.measurement_id) + 1)
-        return info["name"] or label + f" {ordinal}"
+        ordinal = info.get("ordinal")
+        if ordinal is None:  # Older documents have only insertion order.
+            ordinal = list(self._measurements).index(measurement.measurement_id) + 1
+        return label + f" {ordinal}"
 
     def source(self, measurement_id):
         return dict(self._sources.get(measurement_id, {}))
@@ -390,6 +394,7 @@ class MeasurementController(QObject):
         anchor = self._label_positions.get(measurement.measurement_id)
         if measurement.measurement_id in self._measurements:
             item["name"] = self.measurement_name(self._measurements[measurement.measurement_id])
+            item["ordinal"] = self._presentation.get(measurement.measurement_id, {}).get("ordinal")
         if anchor is not None:
             item["labelPosition"] = {"column": anchor.column, "row": anchor.row}
         return item

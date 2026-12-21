@@ -360,3 +360,40 @@ def test_large_preview_encodes_off_thread_and_discards_unusable_results(
         wait_until(lambda: preview.ready and not exporter.busy)
         assert not exporter.isError
     assert not warnings, warnings
+
+
+@pytest.mark.parametrize("anonymous", [True, False])
+def test_review_original_pixels_without_changing_the_file(sidebar_scene, tmp_path, anonymous):
+    window, app, _, warnings = sidebar_scene
+    window.resize(1280, 720)
+    preview = app.exportController.screenshotPreview
+    image = QImage(2560, 1664, QImage.Format_RGB32)
+    image.fill(0xff223344)
+    options = validate_options({"anonymous": anonymous})
+    target = tmp_path / "frozen.png"
+    preview.set_image(image, options, target, pixel_notice=localize(message("export.pixelNotice")))
+    options["anonymous"] = not anonymous  # Later preferences must not alter the review.
+    original = preview._data
+    actual = find(window, "actualScreenshotPreview")
+    scroll = find(window, "previewScroll")
+    toggle = find(window, "previewActualSize")
+    privacy = find(window, "previewPrivacy")
+    wait_until(lambda: actual.property("ready") and scroll.width() > 0 and scroll.height() > 0)
+    key = "screenshot.reviewHidden" if anonymous else "screenshot.reviewVisible"
+    assert privacy.isVisible() and privacy.property("text") == localize(message(key))
+    assert privacy.height() + 1 >= privacy.property("contentHeight")
+    assert privacy.width() + 1 >= privacy.property("contentWidth")
+    assert not toggle.property("checked") and actual.property("paintedWidth") <= scroll.width()+1
+    click(window, toggle, ready=toggle.isEnabled)
+    dpr = window.devicePixelRatio()
+    wait_until(lambda: abs(actual.property("paintedWidth")*dpr - image.width()) < 1)
+    assert abs(actual.property("paintedHeight")*dpr - image.height()) < 1
+    assert scroll.property("interactive")
+    scroll.setProperty("contentX", 20)
+    scroll.setProperty("contentY", 30)
+    click(window, toggle)
+    wait_until(lambda: not toggle.property("checked") and actual.property("paintedWidth") <= scroll.width()+1)
+    assert scroll.property("contentX") == scroll.property("contentY") == 0
+    assert preview.save_to(target) and target.read_bytes() == original
+    preview.clear()
+    assert not warnings, warnings

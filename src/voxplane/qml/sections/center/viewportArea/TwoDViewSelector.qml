@@ -6,6 +6,8 @@ import "../../../theme"
 
 Basic.ComboBox {
     id: control
+    property bool capturingPng: false
+    opacity: capturingPng ? 0 : 1
     required property string mode
     property string seriesLabel: ""
     readonly property string modeHint: mode === "stack" ? qsTrId("layout.originalHint") : qsTrId("layout.reconstructionHint")

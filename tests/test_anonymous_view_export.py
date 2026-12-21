@@ -316,3 +316,26 @@ def test_png_excludes_pointer_over_image(exporter, anonymous):
     wait_until(lambda: not exporter.busy)
     assert not exporter.isError and glyph.isVisible() and glyph.opacity() == 1
     assert pointer_crop(QImage(str(target))) == expected
+
+
+@pytest.mark.parametrize("change", ["alreadyCapturing", "anonymousExport", "capturingPng"])
+def test_anonymous_capture_never_shares_or_loses_privacy_flags(exporter, change, monkeypatch):
+    window, _, controller, _, target, warnings = exporter
+    root = window.rootObject()
+    target.write_bytes(b"previous")
+    if change == "alreadyCapturing":
+        root.setProperty("capturingPng", True)
+    else:
+        prepare = controller._prepare_capture
+
+        def alter(item):
+            prepare(item)
+            item.setProperty(change, False)
+
+        monkeypatch.setattr(controller, "_prepare_capture", alter)
+    controller.exportPng(root)
+    wait_until(lambda: not controller.busy)
+    assert controller.isError and target.read_bytes() == b"previous"
+    assert not root.property("anonymousExport")
+    assert root.property("capturingPng") == (change == "alreadyCapturing")
+    assert not warnings, warnings

@@ -606,6 +606,63 @@ def test_browsing_only_cpr_rebuilds_the_reference_volume(partial_mpr, retained):
     assert tab._fingerprint and original != tab._fingerprint
 
 
+@pytest.mark.parametrize("before_cleanup", ["detached", "reacquired", "replaced", "prepared"])
+def test_fast_rescan_retires_only_the_detached_obsolete_host(qt_app, paired_series, tmp_path, before_cleanup):
+    from unittest.mock import Mock
+    from PySide6.QtCore import QObject
+    from test_pet_projection import _extend_series
+    from voxplane.core.volume_manager import VolumeManager
+    from voxplane.model import DicomFolderScanSnapshot
+    from voxplane.model.render_models import VolumeLoadResult
+    from voxplane.ui.controller.workspace_controller import WorkspaceController
+
+    catalog, old, _ = paired_series
+    workspace = WorkspaceController(catalog, DicomImageProvider())
+    pending = []
+    workspace.renderRequested.connect(pending.append)
+
+    def accept(series):
+        request = pending.pop()
+        workspace.handleRenderResult(VolumeLoadResult(
+            response_id=request.request_id, viewport_id=request.viewport_id,
+            series_uid=request.series_uid, volume=VolumeManager().get_or_build(series)))
+
+    try:
+        workspace.createTab(old.series_instance_uid, "CT", "3d")
+        view = workspace.activeViewport
+        accept(old)
+        host = view._host = Mock(_active=False, data_ready=True)
+        host.backend.volume = view.volume
+        assert host.backend.volume.geometry.slice_count == 3 and view._native_owner is None
+        new = _extend_series(old, tmp_path)
+        refresh = workspace.prepare_series_refresh([(old, new)])
+        catalog.update(DicomFolderScanSnapshot(tmp_path, 4, 4, 0, [new]))
+        refresh()
+        assert view.loadState == "loading" and view.volume is None
+        host.data_ready = False
+        # The new volume completes in the same turn, before deferred QML detachment.
+        accept(new)
+        assert view.loadState == "ready" and view.volume.geometry.slice_count == 4
+        host.dispose.assert_not_called()
+        if before_cleanup == "reacquired":
+            view.acquireNativeView(QObject(view))
+        elif before_cleanup == "replaced":
+            view._dispose_native_host()
+            view._host = Mock(_active=False, data_ready=False)
+        elif before_cleanup == "prepared":
+            host.backend.volume = view.volume
+            host.data_ready = True
+        qt_app.processEvents()
+        if before_cleanup == "detached":
+            assert view._host is None
+            host.dispose.assert_called_once_with()
+        else:
+            assert view._host is not None
+            view._host.dispose.assert_not_called()
+    finally:
+        workspace.shutdown()
+
+
 @pytest.mark.skipif(os.environ.get("VOXPLANE_NATIVE_QA") != "1", reason="Requires native desktop OpenGL")
 @pytest.mark.parametrize("modality", ["CT", "PT"])
 def test_native_standalone_volume_releases_failed_grid_and_retries(scene, paired_series, tmp_path, modality):

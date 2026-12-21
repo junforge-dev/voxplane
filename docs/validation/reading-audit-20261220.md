@@ -118,7 +118,17 @@ Slicer 5.12.4 的 GDCM 和 DCMTK 各读取 503,120 个体素，与体模逐点�
 - **跨午夜 PET**。合成输入给药 23:50，次日 00:10 采集，实际间隔 1,200 秒。VoxPlane 的最大 SUVbw 为 0.771990，Slicer 此版本 CLI 返回 0.00008682，比例与差一天的衰变因子吻合。两组同日数据匹配。依据 [DICOM PET 模块](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.9.2.html) 和 [QIBA 换算说明](https://qibawiki.rsna.org/images/6/62/SUV_vendorneutral_pseudocode_happypathonly_20180626_DAC.pdf) 独立复算。要求明确到秒是产品自动换算的保守条件，[DICOM 时间格式](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_6.2.html) 允许降低精度。
 - **平面 SR**。dcmqi 核实数值与引用，已安装的 Slicer TID 1500 插件在缺少可选 Finding 时读取失败。遵循 [TID 1410](https://dicom.nema.org/medical/dicom/current/output/chtml/part16/chapter_A.html#sect_TID_1410)，不补造临床发现。若需在该版本查看，另导出 PDF 或 CSV。仅在导出了平面测量时提示这一限制。
 
-## 3D 交互的独立计时
+## 读图与 3D 交互的独立计时
+
+[文件夹与 ZIP 读图](../../tests/manual/benchmark_study.py)可分别测从导入到第一张 2D 图、切到 MPR 和直接打开 MPR 的时间。以下命令只测这三项。每次启动独立进程，交替先读文件夹和 ZIP。两个输入包含相同的 DICOM 字节。计时不含应用启动、文件选择和输出截图，未清空操作系统文件缓存。
+
+```sh
+VOXPLANE_TEST_SCREEN=T27qs-20 QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1 \
+  uv run --locked --group dev python tests/manual/benchmark_study.py build/ct-read.json \
+  --hu --slices 100 1000 3600 --repeats 4 --routes 2d-mpr mpr
+```
+
+输出目录内可核对每个入口的首轮图片、灰度读数、三面网格、窗口尺寸和实际像素倍率。`2d-mpr` 的第二项从请求切换时开始计时，`mpr` 的首项包含整个导入过程。
 
 Windows 的软件 OpenGL 在 3,600 层 CT 上报告纹理最长边为 2,048，但拒绝分配 512 × 512 × 2,048 的单通道浮点纹理。现在按 [VTK 的体纹理检查](https://github.com/Kitware/VTK/blob/v9.5.2/Rendering/VolumeOpenGL2/vtkVolumeTexture.cxx)在当前视图查询实际尺寸。超限时查找通过检查的最大边长，分别处理 CT 和 PET 两层。预览标明原始和实际分辨率，测量、MPR 与导出原始影像继续读取完整网格。容量检查不能保证后续显存分配一定成功，绘制失败时仍报告错误。
 
@@ -130,9 +140,10 @@ MR 计时从收到已建好的体数据开始，分别记录控制器返回、�
 
 ### 3D 裁剪、融合预览与截图
 
+- [六面裁剪](../../tests/test_volume_edit.py)验证左右半幅选区、撤销与重做。中心恰好落在边界上的体素应包含在选区内。独立构造的 576 组中央边界中，修复前 256 组有遗漏，修复后均与解析结果一致。额外 2,592 组多边形与独立几何计算逐点一致。
 - [显示掩膜](../../tests/test_volume_texture.py)以参与插值的全部源体素为准。去床板与裁剪保持独立，按目标切片计算交集，再叠加无效区。PET 与 CT 预览各自使用本层的有效区和填充值。只有深度超限时，逐层生成融合预览，避免复制两套全分辨率数据。
 - [界面响应](../../tests/test_loading_responsiveness.py)用可控延迟验证后台计算、重置、切换数据、隐藏、销毁和失败重试。裁剪计算期间禁用截图。大型掩膜在后台生成，交回界面线程绑定 VTK，显示新帧后恢复导出。如果直接截图时显卡要求重建纹理，暂停本次导出。另在[原生窗口](../../tests/test_mpr_refresh.py)核对 CT 和 PET 的导出按钮、VTK 掩膜和重置前后的实际图片。
-- [工作区与撤销](../../tests/test_workspace_persistence.py)覆盖 3,600 × 512 × 512 的合成裁剪。仅在同一轴上全部体素投影完全重合时复用裁剪平面。原先能保存的文件沿用完整掩膜。原先因体素预算超限而无法保存的重复平面可用单平面和 `cropGrid` 记录，旧版无法恢复这种新记录。重开时用当前影像校验三轴尺寸与唯一可展开方向。普通斜向裁剪和去床板仍受工作区掩膜上限约束。
+- [工作区与撤销](../../tests/test_workspace_persistence.py)覆盖 3,600 × 512 × 512 的合成裁剪。沿整条投影线检查首尾漂移，仅在屏幕浮点误差范围内复用裁剪平面。原先能保存的文件沿用完整掩膜。原先因体素预算超限而无法保存的重复平面可用单平面和 `cropGrid` 记录，旧版无法恢复这种新记录。重开时用当前影像校验三轴尺寸与唯一可展开方向。普通斜向裁剪和去床板仍受工作区掩膜上限约束。
 
 ### 斜向体绘制的已知风险
 

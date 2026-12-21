@@ -39,7 +39,7 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
     picture_groups = {}
     patients, series_names = {}, {}
 
-    def base(uid, view, kind, slice_index=None, frame=None, sop=None, *, stack=False, source=None):
+    def base(uid, view, kind, slice_index=None, frame=None, sop=None, *, view_type=None, source=None):
         series = catalog.get_series(uid)
         if series is None:
             raise ValueError(_msg('text.0380'))
@@ -50,9 +50,10 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
         phase = next((i+1 for i, p in enumerate(series.phases)
                       if any(instance.sop_instance_uid == sop for instance in p.instances)), None)
         identifier, pose = report_frame_details(frame, source) or (None, ())
-        if identifier in series.phase_identifiers:
-            phase = series.phase_identifiers.index(identifier) + 1
-        row = dict(_series_uid=uid, _sop_uid=sop, _stack_index=slice_index if stack else None, _phase_identifier=identifier,
+        if identifier is not None:
+            phase = series.phase_identifiers.index(identifier) + 1 if identifier in series.phase_identifiers else None
+        row = dict(_series_uid=uid, _sop_uid=sop, _view_type=view_type, _phase_identifier=identifier,
+                   _stack_index=slice_index if view_type == "stack" else None,
                    _study_owner=owner, _patient_key=patient_key, _source=(uid, sop, repr(frame)),
                    patient=patient if anonymous else series.patient_name,
                    patient_id="" if anonymous else series.patient_id,
@@ -68,12 +69,21 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
         if not source.get("kind") and str(view.viewport_config.viewport_type.value) == "stack":
             request = replace(view._build_render_request(initial=False), slice_index=item.slice_index)
             source = capture_request(request) | source
-        key = (view.viewportId, repr(frame), source.get("parameters", {}).get("phase_identifier"),
+        display = display_parameters(view)
+        params = source.get("parameters", {})
+        sampling = params.get("phase_identifier")
+        if source.get("kind") == "mpr":
+            # Rows are selected after grouping. Only share requests with
+            # identical sampling, including the fallback grid of older records.
+            grids = getattr(source.get("navigation"), "view_grids", None) if params.get("mpr_grid") is None else None
+            sampling = fingerprint(({k: params[k] for k in sorted(params) if k not in display},
+                                    grids, source.get("cpr")))
+        key = (view.viewportId, repr(frame), sampling,
                source.get("pixelFingerprint"), source.get("sourcePixelFingerprint"),
                source.get("annotationPixels"), analysis, annotation, source.get("frameIndex"), source.get("checkPlane"))
         picture = picture_groups.get(key)
         if picture is None:
-            picture = dict(source=source, frame=frame, display=display_parameters(view), rows=[], measurements=[],
+            picture = dict(source=source, frame=frame, display=display, rows=[], measurements=[],
                 analysis=analysis, verify_only=annotation or not include_images, anonymous=anonymous,
                 verify_stack=verify_analyses and not analysis and source.get("kind") == "stack",
                 caption=_msg("text.0389", value1=row["patient"], value2=row["series"], value3=row["view"], value4=row["slice"]))
@@ -123,7 +133,7 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                             continue
                 frame, source = measure.frame_for(mid), measure.source(mid)
                 row = base(item.series_uid, role, kind, item.slice_index, frame, item.sop_instance_uid,
-                           stack=stack, source=source)
+                           view_type=view_type, source=source)
                 row["result_id"] = result_id(kind, mid)
                 row["revision"] = fingerprint((item, source, measure.presentation(mid))).hex()
                 if isinstance(item, LengthMeasurement) and kind in ("length", "curve"):
@@ -147,7 +157,8 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                     raise ValueError(_msg('text.0383'))
                 for record in controller.completed_records:
                     roi, result = record["roi"], record["presented"]
-                    row = base(roi.series_uid, role, kind, roi.slice_index, record["frame"], roi.sop_instance_uid, stack=True)
+                    row = base(roi.series_uid, role, kind, roi.slice_index, record["frame"], roi.sop_instance_uid,
+                               view_type="stack")
                     row["result_id"] = result_id(kind, roi.measurement_id)
                     row["revision"] = fingerprint((roi, record.get("fingerprint"), record.get("timestamp"))).hex()
                     row.update(actual_method=actual_method_text(result.analysis_method),
@@ -169,7 +180,8 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                             "verifySourceSpacing": True, "pixelFingerprint": record.get("fingerprint", ""),
                             "frameIndex": record.get("source", {}).get("frameIndex")}, analysis=True)
             for item in view._text_annotation_controller._annotations.values():
-                row = base(view.viewport_config.series_uid, role, "text", item.slice_index, item.frame_key, stack=stack)
+                row = base(view.viewport_config.series_uid, role, "text", item.slice_index, item.frame_key,
+                           view_type=view_type)
                 row["result_id"] = result_id("text", item.annotation_id)
                 pixels = view._text_annotation_controller.source_pixels(item.annotation_id)
                 plane = view._text_annotation_controller.plane_source(item.annotation_id)

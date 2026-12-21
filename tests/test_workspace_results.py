@@ -1,9 +1,13 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from test_compare_2d import comparison
 from test_dicom_tags import qt_app, wait_until
+from test_mpr_refresh import partial_mpr
 from test_workspace_persistence import populated_app, draw_length
+from voxplane.ui.controller.measurement_report_controller import capture_results
 from voxplane.ui.workspace_results import collect_results
 from voxplane.core.segmentation_masks import mask_record
 
@@ -191,6 +195,71 @@ def test_table_only_mpr_rejects_inconsistent_sampling_but_keeps_valid_rows(resul
     assert not report.isError and b"M002" in destination.read_bytes()
 
 
+def _check_separate_references(app, tmp_path, bad, good):
+    report = app.exportController.measurementReport
+    assert report.availableResults(False)
+    path = tmp_path / "selected.pdf"
+    path.write_bytes(b"previous")
+    assert report.export_to(path, format="pdf", include_images=True, selected_ids=[bad])
+    wait_until(lambda: not report.busy)
+    assert report.isError and bad in report.message and path.read_bytes() == b"previous"
+    assert report.export_to(path, format="pdf", include_images=True, selected_ids=[good])
+    wait_until(lambda: not report.busy)
+    assert not report.isError and path.read_bytes().startswith(b"%PDF"), report.message
+
+
+def test_mpr_same_index_on_another_axis_is_not_the_measurements_own_plane(qt_app, tmp_path):
+    app, series = populated_app(tmp_path)
+    try:
+        ws, doc = app.workspaceController, app.workspaceDocumentController
+        ws.createTab(series.series_instance_uid, "CT", "mpr")
+        wait_until(lambda: ws.activeLoadState.status == "ready")
+        views = {v.viewportType: v for v in ws.activeTab.viewports_by_id.values()}
+        first, second = draw_length(views["sagittal"]), draw_length(views["coronal"])
+        sagittal, coronal = (views[p].measurementController for p in ("sagittal", "coronal"))
+        assert sagittal.frame_for(first)[:3] == coronal.frame_for(second)[:3]
+        sagittal._measurement_frames[first] = coronal.frame_for(second)
+        sagittal._sources[first] = coronal.source(second)
+        saved = tmp_path / "crossed.voxworkspace"
+        assert doc.save_to(saved)
+        wait_until(lambda: not doc.busy)
+        assert not doc.isError and doc.restore_from(saved), doc.message
+        wait_until(lambda: not doc.busy)
+        assert not doc.isError, doc.message
+        rows = collect_results(ws, app._series_catalog, "tab")
+        assert [(r["view"], r["status"]) for r in rows] == [("sagittal", "stale"), ("coronal", "ready")]
+        _check_separate_references(app, tmp_path, "M001", "M002")
+    finally:
+        app.shutdown()
+
+
+@pytest.mark.parametrize("bad_index", [0, 1])
+def test_supplemented_mpr_group_uses_only_the_selected_sampling_request(partial_mpr, tmp_path, bad_index):
+    from test_mpr_refresh import ready
+    from test_stack_refresh import prepend
+
+    app, full = partial_mpr
+    ws = app.workspaceController
+    view = ws.activeViewport
+    measure = view.measurementController
+    first = draw_length(view)
+    measure.update_presentation(first, hidden=True)
+    draw_length(view)
+    prepend(app, full)
+    ready(ws.activeTab)
+    rows, pictures, _ = capture_results(ws, app._series_catalog, include_images=True)
+    assert len(rows) == 2 and len(pictures) == 1 and len(pictures[0]["measurements"]) == 2
+    mid = list(measure._measurements)[bad_index]
+    source = measure.source(mid)
+    assert source["checkPlane"]
+    params = source["parameters"]
+    plane = params["mpr_frame"]
+    x, y, z = plane.center_patient
+    other = replace(plane, center_patient=(x, y, z - 2))
+    measure._sources[mid] = dict(source, parameters=dict(params, mpr_frame=other))
+    _check_separate_references(app, tmp_path, rows[bad_index]["id"], rows[1 - bad_index]["id"])
+
+
 def test_retained_legacy_measurement_without_a_request_is_table_only(results):
     app, _ = results
     ws, inventory = app.workspaceController, app.workspaceResults
@@ -254,6 +323,14 @@ def test_research_sampling_binds_each_enhanced_frame_or_temporal_plane(qt_app, t
             original = measure._sources.pop(first)
             legacy = collect_results(ws, app._series_catalog, "tab")
             assert [(r["phase"], r["status"]) for r in legacy] == [(1, "ready"), (2, "ready")]
+            # A coherent saved phase can be absent from today's catalog.
+            # Only reports that select that result should fail.
+            frame = measure.frame_for(first)
+            missing = max(snapshot.series[0].phase_identifiers) + 1
+            measure._measurement_frames[first] = (*frame[:6], (*frame[6][:-1], missing))
+            measure._sources[first] = dict(original, parameters=dict(original["parameters"], phase_identifier=missing))
+            _check_separate_references(app, tmp_path, "M001", "M002")
+            measure._measurement_frames[first] = frame
             measure._sources[first] = original
         # Keep each original frame key. Replacing just its request must not
         # redirect a result, even on legacy records without a frameIndex.

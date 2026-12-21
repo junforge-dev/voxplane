@@ -5,7 +5,7 @@ import numpy as np
 from PIL import Image
 import pydicom
 from pydicom import uid
-from pydicom.encaps import encapsulate
+from pydicom.encaps import encapsulate, encapsulate_extended, generate_frames
 import pytest
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QImage
@@ -82,9 +82,65 @@ def _compressed_sc(sidecar):
 @pytest.mark.parametrize("entry", ["tab", "paths", "sidebar"])
 @pytest.mark.parametrize("sidecar", ["exif", "xmp", "iptc", "comment", "thumbnail", None])
 def test_anonymous_export_checks_every_encoded_frame(tmp_path, entry, sidecar):
+    _check_anonymous_batch(tmp_path, entry, _compressed_sc(None), _compressed_sc(sidecar),
+                           "export.compressedMetadata" if sidecar else None)
+
+
+def _pixel_sc(encoding, sidecar=None):
+    rgb = np.zeros((3, 64, 96, 3), "u1")
+    for i in range(3):
+        rgb[i, 10:50, :48, i] = 190
+    ds = image(uid.MultiFrameTrueColorSecondaryCaptureImageStorage, "SC", rgb, frames=True)
+    ds.BurnedInAnnotation = ds.RecognizableVisualFeatures = "NO"
+    text = b"TEST-IDENTITY-42"
+    if encoding == "native":
+        if sidecar:
+            ds.PixelData += text
+    else:
+        ds.compress(uid.RLELossless, encoding_plugin="pydicom", generate_instance_uid=False)
+        frames = list(generate_frames(ds.PixelData, number_of_frames=3))
+        if sidecar == "header":
+            frames[-1] = frames[-1][:32] + text + frames[-1][32 + len(text):]
+        elif sidecar == "tail":
+            frames[-1] += text
+        if sidecar == "extended":
+            ds.PixelData, ds.ExtendedOffsetTable, ds.ExtendedOffsetTableLengths = encapsulate_extended(frames)
+            ds.ExtendedOffsetTable += text
+        else:
+            ds.PixelData = encapsulate(frames)
+            if sidecar == "offset":
+                ds.PixelData = ds.PixelData[:8] + text[:4] + ds.PixelData[12:]
+    return ds
+
+
+@pytest.mark.parametrize("entry", ["tab", "paths", "sidebar"])
+@pytest.mark.parametrize("encoding,sidecar", [
+    ("native", None), ("native", "tail"), ("rle", None), ("rle", "header"),
+    ("rle", "tail"), ("rle", "offset"), ("rle", "extended"),
+])
+def test_anonymous_batch_rejects_unused_pixel_bytes(tmp_path, entry, encoding, sidecar):
+    code = "export.pixelLength" if encoding == "native" else "export.compressedMetadata"
+    _check_anonymous_batch(tmp_path, entry, _pixel_sc(encoding), _pixel_sc(encoding, sidecar),
+                           code if sidecar else None)
+
+
+@pytest.mark.parametrize("entry", ["tab", "paths", "sidebar"])
+@pytest.mark.parametrize("keyword,bits", [("FloatPixelData", 32), ("DoubleFloatPixelData", 64)])
+@pytest.mark.parametrize("mixed", [True, False])
+def test_anonymous_batch_rejects_ambiguous_float_payloads(tmp_path, entry, keyword, bits, mixed):
+    clean, last = image(), image()
+    if not mixed:
+        del last.PixelData
+        last.BitsAllocated = bits
+        for key in ("PixelRepresentation", "BitsStored", "HighBit"):
+            del last[key]
+    setattr(last, keyword, bytes(last.Rows * last.Columns * bits // 8) + b"TEST-IDENTITY-42")
+    _check_anonymous_batch(tmp_path, entry, clean, last, "export.pixelLength")
+
+
+def _check_anonymous_batch(tmp_path, entry, clean, last, expected_error):
     from voxplane.ui.controller.export_controller import copy_dicom_series
 
-    clean, last = _compressed_sc(None), _compressed_sc(sidecar)
     last.StudyInstanceUID, last.SeriesInstanceUID = clean.StudyInstanceUID, clean.SeriesInstanceUID
     last.InstanceNumber = 2
     row, = scan(tmp_path / "in", clean, last).series
@@ -102,10 +158,10 @@ def test_anonymous_export_checks_every_encoded_frame(tmp_path, entry, sidecar):
                    ExportRequest.from_sources(export_sources(row.instances), target, "dicom", True))
         return export_series(request).directory
 
-    if sidecar:
+    if expected_error:
         with pytest.raises(ExportError) as caught:
             export()
-        assert error_code(caught.value) == "export.compressedMetadata"
+        assert error_code(caught.value) == expected_error
         assert "TEST-IDENTITY" not in str(caught.value) and str(tmp_path) not in str(caught.value)
         assert list(target.iterdir()) == [keep]
     else:

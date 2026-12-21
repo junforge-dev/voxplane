@@ -191,6 +191,12 @@ MR 计时从收到已建好的体数据开始，分别记录控制器返回、�
 
 [重新定位工作区](../../tests/test_workspace_issuer_relocation.py)时，新格式可核验逐文件内容摘要。旧工作区若没有原始摘要，也没有保存签发机构，只能检查现有影像之间是否一致。整组影像被替换且仍相互一致时，无法仅凭旧记录证明与原片相同。
 
+### 匿名 DICOM 的像素数据边界
+
+用[同批次内的两份多帧影像](../../tests/test_photo_review.py)分别从页签、文件列表和侧栏导出。只在第二份的末帧、索引表或原始像素尾部加入合成标记。另测浮点数据超长、普通像素与浮点像素并存。即使可以正常显示，也必须在写出匿名副本前拦截。检查目标目录原文件、两个来源和选中批次的临时目录。另用正常未压缩与 RLE 文件核对压缩字节不变。[导出对话框](../../tests/test_export_qml.py)应显示具体原因并保留匿名选项。
+
+[未压缩像素](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/chapter_8.html)按整个多帧对象计算长度，兼容旧设备的全零填充。[RLE 段](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_G.3.html)和[头字段](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_G.5.html)逐项核对，另检查[基本](https://dicom.nema.org/medical/dicom/current/output/chtml/part05/sect_A.4.html)与[扩展偏移表](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.6.3.html)。以上检查不能识别写在图像里的文字和可辨识外观，不能证明旧文件已匿名。
+
 ### PACS 所选检查与实际回传
 
 用 [DICOMweb 和 DIMSE 回环服务](../../tests/test_pacs_query_identity.py)保留相同 UID，分别改变查询行、实例清单或回传文件里的患者编号和签发机构。还要检查第一张缺少限定信息、仅末张提供冲突证据的情况。发现冲突时保留原工作区，清理本批下载。重新查询正确记录后应能打开并核对像素。[列表和读屏测试](../../tests/test_pacs_accessibility_qml.py)使用姓名、编号均相同的两组记录。

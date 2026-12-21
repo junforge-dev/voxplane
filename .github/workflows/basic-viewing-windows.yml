@@ -79,7 +79,7 @@ jobs:
           tests/test_pet_timing.py tests/test_local_import.py tests/test_mpr_sampling.py tests/test_mr_window.py
           tests/test_pet_mip.py tests/test_planar_sampling.py tests/test_temporal_cache.py
           tests/test_volume_render_data.py tests/test_segmentation_source.py tests/test_patient_identity.py
-          tests/test_encoded_metadata.py
+          tests/test_encoded_metadata.py tests/test_anonymous_pixel_bounds.py
           --junitxml=../kernel-tests.xml
       - name: Run isolated import, image, recovery and CT/MR/PET controls
         if: matrix.task == 'regression'

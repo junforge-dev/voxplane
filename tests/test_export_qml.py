@@ -157,14 +157,23 @@ def test_small_export_dialog_reveals_anonymous_refusal_without_scrolling(scene, 
 
 @pytest.mark.parametrize("language", ["zh-CN", "en-US", "pt-BR"])
 def test_blocked_jpeg_side_metadata_can_be_reviewed_then_exported_as_png(scene, tmp_path, language):
-    from basic_images import scan
     from test_photo_review import _compressed_sc
+    _check_blocked_source(scene, tmp_path, language, _compressed_sc("exif"), "export.compressedMetadata")
+
+
+@pytest.mark.parametrize("language", ["zh-CN", "en-US", "pt-BR"])
+def test_unexpected_native_tail_blocks_dicom_copy_and_keeps_png_available(scene, tmp_path, language):
+    from test_photo_review import _pixel_sc
+    _check_blocked_source(scene, tmp_path, language, _pixel_sc("native", "tail"), "export.pixelLength")
+
+
+def _check_blocked_source(scene, tmp_path, language, source, message_key):
+    from basic_images import scan
     from voxplane.i18n.messages import builtin
 
     window, app, warnings = scene
     window.resize(window.minimumWidth(), window.minimumHeight())
     app.languageController.selectLanguage(language)
-    source = _compressed_sc("exif")
     snapshot = scan(tmp_path / "source", source)
     app.panelController.update_series_session(snapshot)
     app.panelController._update_series_record(snapshot)
@@ -178,7 +187,7 @@ def test_blocked_jpeg_side_metadata_can_be_reviewed_then_exported_as_png(scene, 
     wait_until(lambda: not controller.busy and controller.message)
     message = find(window, "exportMessage")
     assert controller.isError and not controller.outputDirectory and not list(out.glob("*"))
-    assert message.property("text") == builtin(language)["messages"]["export.compressedMetadata"]
+    assert message.property("text") == builtin(language)["messages"][message_key]
     assert message.isVisible() and not message.property("truncated")
     combo = find(window, "exportFormat")
     click(window, combo)

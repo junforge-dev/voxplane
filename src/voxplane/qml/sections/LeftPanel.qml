@@ -40,7 +40,7 @@ Rectangle {
         {label: qsTrId("text.0684"), shortLabel: qsTrId("sidebar.short.tag"), type: "tag", icon: "nav-view-tag", supported: true},
         {label: qsTrId("text.0685"), shortLabel: qsTrId("sidebar.short.fusion"), type: "fusion", icon: "fusion", supported: true}
     ].sort((a, b) => navigationOrder.indexOf(a.type) - navigationOrder.indexOf(b.type)).filter(action => action.type === "file"
-        ? !leftPanel.pacsController || leftPanel.pacsController.localEnabled
+        ? !leftPanel.pacsController || leftPanel.pacsController.localEnabled || leftPanel.panelController.scanning
         : action.type !== "pacs" || (leftPanel.pacsController && leftPanel.pacsController.pacsEnabled))
     readonly property var primaryActions: navigationActions.slice(0, 4)
     readonly property var secondaryActions: navigationActions.slice(4)
@@ -126,7 +126,7 @@ Rectangle {
                 : isPacsAction ? "sidebarPacs" : "openView-" + actionData.type
             label: cancellingAvailable ? qsTrId("text.0620") : actionData.label
             showLabel: leftPanel.showNavigationLabels
-            shortLabel: cancellingAvailable ? qsTrId("toolbar.cancel") : actionData.shortLabel
+            shortLabel: cancellingAvailable ? qsTrId("sidebar.short.stopImport") : actionData.shortLabel
             iconSize: Theme.navigationIconSize
             hoverWhenDisabled: true
             checked: (isFileAction || isPacsAction) && leftPanel.activeSource === actionData.type
@@ -148,7 +148,7 @@ Rectangle {
                     && (actionData.type !== "montage" || !leftPanel.panelController.scanning)
 
             onTriggered: {
-                if (isFileAction || isPacsAction)
+                if ((isFileAction && !cancellingAvailable) || isPacsAction)
                     leftPanel.selectedSource = actionData.type
                 if (isFileAction)
                     leftPanel.panelController.openImportDialog()
@@ -168,6 +168,7 @@ Rectangle {
     }
 
     Components.AppProgressBar {
+        id: importBar
         objectName: "sidebarImportProgress"
         anchors.top: parent.top
         anchors.left: parent.left
@@ -177,7 +178,11 @@ Rectangle {
         visible: leftPanel.panelController.scanning && !leftPanel.panelController.importTaskOpen
         indeterminate: leftPanel.panelController.importProgress < 0
         value: Math.max(0, leftPanel.panelController.importProgress)
-        Accessible.name: qsTrId("text.0917")
+        // Header reading can reach 100% before the final study is validated.
+        readonly property string percent: !indeterminate && value < 1
+            ? " " + Math.min(99, Math.round(value * 100)) + "%" : "…"
+        readonly property string summary: qsTrId("sidebar.reading") + percent
+        Accessible.name: qsTrId("text.0612") + percent
     }
 
     CompactSeriesRail {
@@ -267,12 +272,16 @@ Rectangle {
             Layout.leftMargin: 10
             Layout.rightMargin: 10
             Text {
+                objectName: "sidebarImportSummary"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 elide: Text.ElideRight
-                color: Theme.textMuted
+                readonly property bool importing: importBar.visible && leftPanel.panelController.hasSeries
+                readonly property int selectedCount: leftPanel.panelController.selectedSeriesUids.length
+                readonly property string selection: I18n.format(qsTrId("sidebar.selected"), {count: selectedCount})
+                color: importing ? Theme.textSecondary : Theme.textMuted
                 font.pixelSize: 11
-                text: I18n.format(qsTrId("sidebar.selected"), {count: leftPanel.panelController.selectedSeriesUids.length})
+                text: importing ? importBar.summary + (selectedCount ? " · " + selection : "") : selection
             }
             Components.AppButton {
                 objectName: "sidebarCtBatch"

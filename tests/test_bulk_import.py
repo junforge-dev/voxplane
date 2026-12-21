@@ -14,7 +14,7 @@ from voxplane.ui.workers.dicom_scan_worker import DicomScanWorker
 from test_local_import import make_series
 from test_pacs_qml import scene
 from test_dicom_tags import wait_until, qt_app
-from test_tag_qml import click, find
+from test_tag_qml import click, descendants, find
 
 
 def test_twenty_thousand_files_do_not_rebuild_all_series_per_file(tmp_path, monkeypatch):
@@ -261,12 +261,39 @@ def test_reading_while_scanning_keeps_progress_off_the_image(scene, tmp_path, mo
         first = view._modality_pixel.copy()
         assert not panel._progress_delay.isActive()
         assert not panel.importTaskOpen and not dialog.property("visible")
-        assert find(window, "sidebarImportProgress").isVisible()
+        bar = find(window, "sidebarImportProgress")
+        assert bar.isVisible() and bar.property("value") == pytest.approx(.25)
         stop = find(window, "sidebarOpenFolder")
         assert stop.isEnabled() and panel.scanning
         if cancel:
+            # A local import can outlive a change to PACS-only settings.
+            sidebar = find(window, "sidebarContainer")
+            sidebar.setProperty("compactRequired", False)
+            sidebar.setProperty("collapsed", popup_first)
+            app.pacsController.setSources(False, True)
+            assert not app.pacsController.localEnabled
+            name = "compactSidebarImport" if popup_first else "sidebarOpenFolder"
+
+            def visible_stop():
+                return next((i for i in descendants(window.contentItem())
+                             if i.objectName() == name and i.isVisible()), None)
+
+            wait_until(visible_stop)
+            stop = visible_stop()
+            assert stop and stop.isEnabled() and stop.parentItem().property("iconName") == "close"
             click(window, stop)
             wait_until(lambda: panel._scan_thread.isInterruptionRequested())
+        else:
+            status = next((i for i in descendants(window.contentItem())
+                           if i.objectName() == "sidebarImportSummary" and i.isVisible()), None)
+            assert status and "25%" in status.property("text")
+            top = row.mapToScene(QPointF()).y()
+            panel._handle_import_progress(999, 1000, 1, 0)
+            QTest.qWait(30)
+            assert "99%" in status.property("text") and "100%" not in status.property("text")
+            assert row.mapToScene(QPointF()).y() == pytest.approx(top)
+            panel._handle_import_progress(1000, 1000, 1, 0)
+            assert "%" not in status.property("text") and "导入中" in status.property("text")
     finally:
         release.set()
         wait_until(lambda: not panel.scanning)
@@ -283,6 +310,9 @@ def test_reading_while_scanning_keeps_progress_off_the_image(scene, tmp_path, mo
     assert dialog.property("visible") == panel.importTaskOpen == cancel
     if cancel:
         dismiss_import_result(window, panel)
+        wait_until(lambda: not visible_stop())
+    else:
+        assert "%" not in status.property("text")
     assert not warnings
 
 

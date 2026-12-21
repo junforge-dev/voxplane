@@ -61,7 +61,7 @@ Item {
             tooltipPlacement: "right"
             id: openImport
             buttonObjectName: "compactSidebarImport"
-            visible: !rail.pacsController || rail.pacsController.localEnabled
+            visible: !rail.pacsController || rail.pacsController.localEnabled || rail.panelController.scanning
             width: 40; height: rail.showLabels ? 44 : 32
             showLabel: rail.showLabels
             shortLabel: rail.panelController.scanning ? qsTrId("sidebar.short.stopImport") : qsTrId("sidebar.short.images")

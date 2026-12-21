@@ -131,10 +131,17 @@ def _resolve_signature(signature, candidates, digests):
     return matches[0] if len(matches) == 1 else None
 
 
+def _source_frame(instance):
+    # Some exports reuse both SOP UIDs at each slice index across series.
+    # A frame identity is unique within its source series, not across a
+    # workspace or a set of linked phases. Keep the on-disk format intact.
+    return instance.study_instance_uid, instance.series_instance_uid, instance.frame_identity
+
+
 def source_manifest(series, store, document_path, *, digests=None):
     if digests is None:
         digests = SourceDigests()
-    instances = {i.frame_identity: i for group in (series, *series.phases) for i in group.instances}
+    instances = {_source_frame(i): i for group in (series, *series.phases) for i in group.instances}
     paths = {store.source_for(i.path) for i in instances.values()}
     sources = []
     for source in sorted(paths):
@@ -151,7 +158,7 @@ def source_manifest(series, store, document_path, *, digests=None):
     if series.phases:
         indexes = {identity: index for index, identity in enumerate(instances)}
         result["phases"] = [{"identifier": phase.phase_identifier,
-                             "instances": [indexes[i.frame_identity] for i in phase.instances]}
+                             "instances": [indexes[_source_frame(i)] for i in phase.instances]}
                             for phase in series.phases]
     return result
 
@@ -533,7 +540,7 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             if legacy:
                 series = _build_series_record(legacy)
                 legacy_groups[record["uid"]] = record["instances"]
-        current = {i.frame_identity: i for group in (series, *series.phases)
+        current = {_source_frame(i): i for group in (series, *series.phases)
                    for i in group.instances} if series else {}
         # A previous scanner could combine MR or enhanced CT with a screen
         # capture under the raw UID. Only extend the lookup for a digest-bound
@@ -542,7 +549,7 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         if (series and peers and any(i.image_facts for i in series.instances)
                 and all(_valid_digest(sig.get("content_digest")) for sig in record["instances"])
                 and all(peer.series_instance_uid not in wanted for peer in peers)):
-            current.update((i.frame_identity, i) for peer in peers for i in peer.instances)
+            current.update((_source_frame(i), i) for peer in peers for i in peer.instances)
         if (series and series.modality.upper() == "CT" and record.get("phases")
                 and all(_valid_digest(sig.get("content_digest")) for sig in record["instances"])):
             saved_ct.add(record["uid"])
@@ -550,7 +557,7 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
                 for peer in available.values():
                     if (peer.modality.upper() == "CT" and peer.study_instance_uid == series.study_instance_uid
                             and peer.frame_of_reference_uid == series.frame_of_reference_uid):
-                        current.update((i.frame_identity, i) for i in peer.instances)
+                        current.update((_source_frame(i), i) for i in peer.instances)
         candidates = defaultdict(list)
         for instance in current.values():
             candidates[instance.sop_instance_uid, instance.frame_index].append(instance)
@@ -562,7 +569,7 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             missing.append(record["uid"])
             continue
         for instance in resolved:
-            all_instances[instance.frame_identity] = instance
+            all_instances[_source_frame(instance)] = instance
         if record["uid"] in legacy_groups:
             legacy_groups[record["uid"]] = resolved
         if any(item.image_facts for item in resolved):
@@ -600,7 +607,7 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             # after relocation. Saved viewport and annotation indices refer
             # to the manifest order, not to the new file names.
             if (record.phases or record.series_instance_uid in saved_phases
-                    or {i.frame_identity for i in order} != {i.frame_identity for i in record.instances}):
+                    or {_source_frame(i) for i in order} != {_source_frame(i) for i in record.instances}):
                 raise ValueError(_msg('results.changedSource'))
             series[index] = _build_series_record(order, preserve_order=True)
             continue
@@ -608,7 +615,7 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         if phases is not None:
             # Restore saved identifiers only when each complete source group
             # still matches the scanner's geometry and temporal grouping.
-            identities = lambda groups: {frozenset(i.frame_identity for i in p.instances) for p in groups}
+            identities = lambda groups: {frozenset(_source_frame(i) for i in p.instances) for p in groups}
             if identities(phases) != identities(record.phases):
                 raise ValueError(_msg('results.changedSource'))
             series[index] = replace(record, phases=phases)

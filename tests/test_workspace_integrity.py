@@ -176,6 +176,126 @@ def test_capture_with_scanner_modality_restores_only_its_own_frames(tmp_path, so
         store.cleanup()
 
 
+def _reused_uids(tmp_path, mode):
+    from test_four_d import _cross_series_four_d, _scan_series
+    from test_series_sidebar import phantom_series
+    from voxplane.core.workspace_document import _validate_phase_manifest
+
+    folder = tmp_path / "source"
+    folder.mkdir()
+    if mode == "phase":
+        _cross_series_four_d(folder)
+    else:
+        phantom_series(folder, 1, "A", "1.2.3.1", "20261201")
+        phantom_series(folder, 2, "B" if mode == "study" else "A",
+                       "1.2.3.2" if mode == "study" else "1.2.3.1", "20261201")
+    # Some archives recycle both UIDs for slice #N in each series.
+    # Every physical object below has a different payload and file digest.
+    for series in _scan_series(folder):
+        for n, item in enumerate(series.instances):
+            ds = pydicom.dcmread(item.path)
+            ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = f"2.25.989.{n+1}"
+            ds.PixelData = (ds.pixel_array + series.series_number).tobytes()
+            ds.save_as(item.path, enforce_file_format=True)
+    records = _scan_series(folder)
+    assert len(records) == (3 if mode == "phase" else 2)
+    assert sum(len(s.instances) for s in records) == 6
+    return records
+
+
+@pytest.mark.parametrize("mode", ["study", "series", "phase"])
+def test_reused_sop_and_media_uids_keep_each_source_series_and_phase(tmp_path, mode):
+    from voxplane.core.workspace_document import _validate_phase_manifest
+    records = _reused_uids(tmp_path, mode)
+    store = LocalImportStore(tmp_path / "cache")
+    try:
+        path = tmp_path / "series.vxp"
+        # Saving only one 4D tab must still persist every linked phase.
+        selected = records[:1] if mode == "phase" else records
+        for order in (selected, list(reversed(selected))):
+            manifests = [source_manifest(s, store, path) for s in order]
+            assert sum(len(m["instances"]) for m in manifests) == 6
+            for manifest in manifests:
+                _validate_phase_manifest(manifest)
+            restored, missing = load_referenced_series({"series": manifests}, path, store)
+            assert not missing and restored.dicom_file_count == 6
+            assert {s.series_instance_uid: s for s in restored.series} == {
+                s.series_instance_uid: s for s in selected}
+    finally:
+        store.cleanup()
+
+
+@pytest.mark.parametrize("mode", ["study", "series", "phase"])
+def test_saved_tabs_keep_pixels_and_measurements_when_source_uids_repeat(qt_app, tmp_path, mode):
+    from voxplane.model import DicomFolderScanSnapshot, ImagePoint, MeasurementKind
+    import numpy as np
+
+    records = _reused_uids(tmp_path, mode)
+    app = AppController(DicomImageProvider(), settings_path=False)
+    ws = app.workspaceController
+    document = app.workspaceDocumentController
+    try:
+        snapshot = DicomFolderScanSnapshot(tmp_path, 6, 6, 0, records)
+        app.panelController.update_series_session(snapshot)
+        app.panelController._update_series_record(snapshot)
+        path = tmp_path / "roundtrip.vxp"
+        if mode == "phase":
+            def show(tab, number):
+                tab.setPhaseIndex(number)
+                wait_until(lambda: tab._current_phase_index == number and tab.voiController._phase_ready
+                           and not tab._active_mpr_requests and not tab.voiController.busy)
+                expected = 10 * (number + 1) + records[number].series_number
+                np.testing.assert_allclose(tab.activeViewport._modality_pixel, expected)
+
+            ws.createTab(records[0].series_instance_uid, "temporal", "4d")
+            tab = ws.activeTab
+            show(tab, 0)
+            show(tab, 1)
+            view = tab.activeViewport
+            mid = view.measurementController.paste_points(
+                [ImagePoint(.5, .5), ImagePoint(2.5, .5), ImagePoint(2, 1.5)],
+                view._measurement_context(1, .1, kind=MeasurementKind.FREEHAND))
+            assert mid
+            assert document.save_to(path)
+            finish(document)
+            assert document.restore_from(path)
+            finish(document)
+            restored = ws.activeTab
+            assert restored is not tab
+            wait_until(lambda: restored.voiController._phase_ready and not restored._active_mpr_requests)
+            assert restored._current_phase_index == 1
+            assert mid in restored.activeViewport._measure_controller._measurements
+            for number in (1, 2, 0, 1):
+                show(restored, number)
+        else:
+            markers = {}
+            for series in records:
+                uid = series.series_instance_uid
+                ws.createTab(uid, "CT", "2d")
+                view = ws.activeViewport
+                wait_until(lambda: view.loadState == "ready" and not view.render_pending)
+                markers[uid] = (draw_length(view), view._modality_pixel.copy())
+            assert not np.array_equal(*(item[1] for item in markers.values()))
+            assert document.save_to(path)
+            finish(document)
+            assert document.restore_from(path)
+            finish(document)
+            assert len(ws.tabs) == 2
+            seen = set()
+            for tab in tuple(ws._tab_dict.values()):
+                ws.activateTabId(tab.tab_config.tab_id)
+                view = ws.activeViewport
+                wait_until(lambda: view.loadState == "ready" and not view.render_pending)
+                uid = view.viewport_config.series_uid
+                seen.add(uid)
+                mid, pixels = markers[uid]
+                assert list(view._measure_controller._measurements) == [mid]
+                np.testing.assert_array_equal(view._modality_pixel, pixels)
+            assert seen == set(markers)
+    finally:
+        app.shutdown()
+
+
 def finish(doc):
     wait_until(lambda: not doc.busy, timeout=6000)
     assert not doc.isError, doc.message

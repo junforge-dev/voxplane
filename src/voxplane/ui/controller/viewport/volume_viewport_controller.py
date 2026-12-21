@@ -475,15 +475,17 @@ class VolumeViewportController(ViewportController):
             self._schedule_obsolete_host_release()
 
     def _schedule_obsolete_host_release(self):
-        if (self._host is not None and self._native_owner is None
+        host = self._host
+        if (host is not None and self._native_owner is None
                 and self.volume is None and not self._disposed):
             # QML clears WindowContainer.window *after* releaseNativeView.
-            # Wait for detachment, then recheck in case a retry already arrived.
-            QTimer.singleShot(0, self, self._release_obsolete_host)
+            # A fast reload can finish before detachment. Only a host prepared
+            # for the current grid can be reused by a hidden viewport.
+            QTimer.singleShot(0, self, lambda: self._release_obsolete_host(host))
 
-    def _release_obsolete_host(self):
-        if (not self._disposed and self._host is not None and not self._host._active
-                and self._native_owner is None and self.volume is None and self.loadState != "ready"):
+    def _release_obsolete_host(self, host):
+        if (not self._disposed and self._host is host and not host._active
+                and self._native_owner is None and not host.data_ready):
             self._dispose_native_host()
 
     @Slot(QObject, bool)

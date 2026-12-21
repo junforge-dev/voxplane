@@ -224,6 +224,78 @@ def dismiss_import_result(window, panel):
         wait_until(lambda: not panel.importTaskOpen and not dialog.property("visible"))
 
 
+def test_first_and_last_slice_are_not_a_reconstruction_grid(scene, tmp_path, monkeypatch):
+    from test_mpr_refresh import ready
+    from test_series_sidebar import right_click
+    from test_source_integrity import scanned_ct
+    from voxplane.core.volume_manager import VolumeManager
+
+    window, app, warnings = scene
+    panel, ws = app.panelController, app.workspaceController
+    full = scanned_ct(tmp_path)
+    uid = full.series_instance_uid
+    paths = [full.instances[index].path for index in (0, 2, 1)]
+    # Publish z=0 and z=4 while z=2 is still unread. Building MPR now
+    # would lock in 4 mm and the final 2 mm stack would be rejected.
+    monkeypatch.setattr(DicomScanWorker, "process_report_interval", 0.)
+    next_read, last_read = Event(), Event()
+    read = scanner._read_frames
+
+    def paused(path):
+        if path == paths[1]:
+            assert next_read.wait(20)
+        if path == paths[2]:
+            assert last_read.wait(20)
+        return read(path)
+
+    monkeypatch.setattr(scanner, "_read_frames", paused)
+    panel._progress_delay.setInterval(30_000)
+    try:
+        assert panel.importUrls([QUrl.fromLocalFile(str(p)) for p in paths])
+        wait_until(lambda: panel.hasSeries)
+        panel.selectSeries(uid)
+        assert not panel.canOpenSeriesView(uid, "mpr")
+        assert panel.canOpenSeriesView(uid, "tag")
+        panel.openSeriesView(uid, "2d")
+        wait_until(lambda: ws.activeViewport and ws.activeViewport.loadState == "ready")
+        view = ws.activeViewport
+        assert view.sliceCount == 1
+        next_read.set()
+        wait_until(lambda: view.sliceCount == 2 and not view.render_pending)
+        assert panel.scanning and not panel.importTaskOpen
+        for kind in ("mpr", "3d", "cpr", "4d", "montage"):
+            assert not panel.canOpenSeriesView(uid, kind)
+            panel.openSeriesView(uid, kind)
+        assert not panel.compareController.supportsMprSeries(uid)
+        assert "扫描" in panel.seriesViewError(uid, "mpr")
+        assert not find(window, "openView-mpr").isEnabled()
+        assert not ws.activeTab.twoDLayout.cells[0]["allowPlanes"]
+        ws.activeTab.twoDLayout.setMode(0, "coronal")
+        assert ws.activeViewport is view and ws.activeTab.twoDLayout.cells[0]["mode"] == "stack"
+        right_click(window, find(window, "series-" + uid))
+        assert not find(window, "seriesContextAction-mpr").isEnabled()
+        assert not find(window, "seriesContextAction-cpr").isEnabled()
+        assert not find(window, "seriesContextAction-comparempr").isEnabled()
+    finally:
+        next_read.set()
+        last_read.set()
+        wait_until(lambda: not panel.scanning)
+    assert not panel.importError and view.sliceCount == 3
+    assert panel.canOpenSeriesView(uid, "mpr") and panel.compareController.supportsMprSeries(uid)
+    assert find(window, "openView-mpr").isEnabled()
+    assert ws.activeTab.twoDLayout.cells[0]["allowPlanes"]
+    # The context menu was already open when the final scan arrived.
+    action = find(window, "seriesContextAction-mpr")
+    assert action.isEnabled() and find(window, "seriesContextAction-comparempr").isEnabled()
+    click(window, action)
+    wait_until(lambda: ws.activeTabType == "mpr")
+    ready(ws.activeTab)
+    plan = VolumeManager.plan_reconstruction(panel._series_catalog.get_series(uid))
+    assert plan.geometry.slice_spacing == 2 and plan.geometry.slice_count == 3
+    assert ws.activeTab._target_mpr_state.frame.center_patient[2] == pytest.approx(2.)
+    assert not warnings
+
+
 @pytest.mark.parametrize("popup_first", [False, True])
 @pytest.mark.parametrize("cancel", [False, True])
 def test_reading_while_scanning_keeps_progress_off_the_image(scene, tmp_path, monkeypatch, popup_first, cancel):

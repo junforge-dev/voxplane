@@ -616,3 +616,53 @@ def test_phase_description_follows_rendered_identifier_not_order_or_pending_sele
     _finish_requests(tab, requests, frame)
     assert view.overlayInfo["phaseNumber"] == 2 and view.overlayInfo["phaseCount"] == 2
     assert view.overlayInfo["seriesDescription"] == "Motion_ph2"
+
+
+def test_phase_rate_uses_complete_updates_not_ticks_or_partial_planes(monkeypatch):
+    from voxplane.ui.controller.tab import tab_controller
+
+    now = 50.
+    monkeypatch.setattr(tab_controller, "monotonic", lambda: now)
+    tab, requests, frame = _ready_four_d_tab()
+    tab.setFps(15)
+    tab.setPlaying(True)
+    tab._phase_timer.stop()
+    try:
+        assert tab.phaseUpdateRate == 0
+        tab._handle_playback_timeout()
+        _finish_requests(tab, requests, frame)
+        now += .025
+        tab._handle_playback_timeout()
+        _finish_requests(tab, [requests.pop(), requests.pop()], frame)
+        assert tab.phaseUpdateRate == 0 and tab.currentPhaseIndex == 1
+        now += .175
+        _finish_requests(tab, requests, frame)
+        assert tab.phaseUpdateRate == 5 and tab.currentPhaseIndex == 2
+        tab._handle_playback_timeout()
+        now += .3
+        _finish_requests(tab, requests, frame)
+        assert tab.phaseUpdateRate == 4 and tab.currentPhaseIndex == 0
+        tab._handle_playback_timeout()
+        now += 3.
+        tab._handle_playback_timeout()
+        assert tab.phaseUpdateRate == 0 and len(requests) == 3
+        _finish_requests(tab, requests, frame)
+        assert tab.phaseUpdateRate == 0
+        tab._handle_playback_timeout()
+        now += .1
+        _finish_requests(tab, requests, frame)
+        assert tab.phaseUpdateRate == 10
+        tab.setFps(1)
+        assert tab.phaseUpdateRate == 0
+        tab._phase_timer.stop()
+        for _ in range(3):
+            now += 1.
+            tab._handle_playback_timeout()
+            _finish_requests(tab, requests, frame)
+        assert tab.phaseUpdateRate == 1
+    finally:
+        tab.pausePlayback()
+    assert tab.phaseUpdateRate == 0
+    tab.setPhaseIndex((tab.currentPhaseIndex + 1) % 3)
+    _finish_requests(tab, requests, frame)
+    assert tab.phaseUpdateRate == 0

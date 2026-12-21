@@ -99,15 +99,13 @@ Basic.Button {
 
         // Interpolate premultiplied RGB and alpha together. Straight QColor
         // interpolation passes through black when fading from "transparent".
-        function premultiply(value) {
-            return Qt.vector3d(value.r * value.a, value.g * value.a, value.b * value.a)
-        }
-        function unpremultiply(rgb, alpha) {
-            return alpha > 0 ? Qt.rgba(rgb.x / alpha, rgb.y / alpha, rgb.z / alpha, alpha) : "transparent"
-        }
-        property vector3d fillRgb: premultiply(fillTarget)
+        // Keep the bindings independent of methods on a transient delegate.
+        property vector3d fillRgb: Qt.vector3d(fillTarget.r * fillTarget.a,
+                                              fillTarget.g * fillTarget.a,
+                                              fillTarget.b * fillTarget.a)
         property real fillAlpha: fillTarget.a
-        color: unpremultiply(fillRgb, fillAlpha)
+        color: fillAlpha > 0 ? Qt.rgba(fillRgb.x / fillAlpha, fillRgb.y / fillAlpha,
+                                       fillRgb.z / fillAlpha, fillAlpha) : "transparent"
         Behavior on fillRgb { enabled: Theme.animateControls; Vector3dAnimation { duration: 90 } }
         Behavior on fillAlpha { enabled: Theme.animateControls; NumberAnimation { duration: 90 } }
 
@@ -120,9 +118,12 @@ Basic.Button {
             : control.enabled && control.down ? control.pressedBorderColor
             : control.enabled && control.checked ? control.activeBorderColor
             : control.enabled && control.hovered ? control.hoverBorderColor : control.baseBorderColor
-        property vector3d borderRgb: premultiply(borderTarget)
+        property vector3d borderRgb: Qt.vector3d(borderTarget.r * borderTarget.a,
+                                                borderTarget.g * borderTarget.a,
+                                                borderTarget.b * borderTarget.a)
         property real borderAlpha: borderTarget.a
-        border.color: unpremultiply(borderRgb, borderAlpha)
+        border.color: borderAlpha > 0 ? Qt.rgba(borderRgb.x / borderAlpha, borderRgb.y / borderAlpha,
+                                               borderRgb.z / borderAlpha, borderAlpha) : "transparent"
         Behavior on borderRgb { enabled: Theme.animateControls; Vector3dAnimation { duration: 80 } }
         Behavior on borderAlpha { enabled: Theme.animateControls; NumberAnimation { duration: 80 } }
 

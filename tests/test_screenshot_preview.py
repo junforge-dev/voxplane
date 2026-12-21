@@ -370,7 +370,8 @@ def test_review_original_pixels_without_changing_the_file(sidebar_scene, tmp_pat
     window, app, _, warnings = sidebar_scene
     window.resize(1280, 720)
     preview = app.exportController.screenshotPreview
-    image = QImage(2560, 1664, QImage.Format_RGB32)
+    dpr = window.devicePixelRatio()
+    image = QImage(round(1280 * dpr), round(832 * dpr), QImage.Format_RGB32)
     image.fill(0xff223344)
     options = validate_options({"anonymous": anonymous})
     target = tmp_path / "frozen.png"
@@ -381,22 +382,80 @@ def test_review_original_pixels_without_changing_the_file(sidebar_scene, tmp_pat
     scroll = find(window, "previewScroll")
     toggle = find(window, "previewActualSize")
     privacy = find(window, "previewPrivacy")
-    wait_until(lambda: actual.property("ready") and scroll.width() > 0 and scroll.height() > 0)
+    wait_until(lambda: actual.property("ready") and scroll.width() > 0 and scroll.height() > 0
+               and privacy.height() + 1 >= privacy.property("contentHeight"))
     key = "screenshot.reviewHidden" if anonymous else "screenshot.reviewVisible"
     assert privacy.isVisible() and privacy.property("text") == localize(message(key))
-    assert privacy.height() + 1 >= privacy.property("contentHeight")
     assert privacy.width() + 1 >= privacy.property("contentWidth")
     assert not toggle.property("checked") and actual.property("paintedWidth") <= scroll.width()+1
     click(window, toggle, ready=toggle.isEnabled)
-    dpr = window.devicePixelRatio()
     wait_until(lambda: abs(actual.property("paintedWidth")*dpr - image.width()) < 1)
     assert abs(actual.property("paintedHeight")*dpr - image.height()) < 1
     assert scroll.property("interactive")
-    scroll.setProperty("contentX", 20)
-    scroll.setProperty("contentY", 30)
+    vertical = find(window, "previewScrollVertical")
+    horizontal = find(window, "previewScrollHorizontal")
+    origin = scroll.mapToScene(QPointF(0, 0))
+    assert vertical.mapToScene(QPointF(0, 0)).x() >= origin.x() + scroll.width()
+    assert horizontal.mapToScene(QPointF(0, 0)).y() >= origin.y() + scroll.height()
+    QTest.keyClick(window, Qt.Key_Right)
+    QTest.keyClick(window, Qt.Key_Down)
+    wait_until(lambda: scroll.property("contentX") > 0 and scroll.property("contentY") > 0)
     click(window, toggle)
     wait_until(lambda: not toggle.property("checked") and actual.property("paintedWidth") <= scroll.width()+1)
+    assert not horizontal.isVisible() and not vertical.isVisible()
     assert scroll.property("contentX") == scroll.property("contentY") == 0
     assert preview.save_to(target) and target.read_bytes() == original
     preview.clear()
     assert not warnings, warnings
+
+
+@pytest.mark.parametrize("anonymous", [True, False])
+@pytest.mark.parametrize("fmt", ["png", "jpeg"])
+@pytest.mark.parametrize("dpr", [1, 2])
+def test_whole_tab_composites_light_headers_and_preserves_image_pixels(qt_app, tmp_path, anonymous, fmt, dpr):
+    from PySide6.QtGui import QColor, QPainter
+
+    source = QImage(96, 64, QImage.Format_ARGB32_Premultiplied)
+    source.fill(Qt.transparent)
+    source.setText("PatientName", "SYNTHETIC")
+    with QPainter(source) as painter:
+        painter.fillRect(16, 0, 16, 32, QColor("#c3ccd5"))
+        painter.fillRect(32, 0, 16, 32, QColor(240, 240, 240, 128))
+        painter.fillRect(0, 32, 96, 32, QColor("#765432"))
+    source.setDevicePixelRatio(dpr)
+    provider = DicomImageProvider()
+    preview = ScreenshotPreviewController(image_provider=provider)
+    options = validate_options(dict(scope="tab", format=fmt, jpegQuality=100, anonymous=anonymous))
+    preview.set_image(source, options, tmp_path / "review")
+    path = tmp_path / "saved"
+    assert preview.save_to(path)
+    assert preview._data == path.read_bytes()
+    saved = QImage.fromData(preview._data)
+    shown = provider.requestImage(preview.source.removeprefix("image://dicom/"), QSize(), QSize())
+    assert saved == shown and saved.size() == source.size()
+    if anonymous:
+        assert not saved.textKeys()
+    assert saved.pixelColor(8, 16).getRgb() == (0, 0, 0, 255)
+    tolerance = 0 if fmt == "png" else 3
+    assert saved.pixelColor(24, 16).getRgb() == pytest.approx((195, 204, 213, 255), abs=tolerance)
+    assert saved.pixelColor(40, 16).getRgb() == pytest.approx((120, 120, 120, 255), abs=tolerance)
+    assert saved.pixelColor(84, 56).getRgb() == pytest.approx((118, 84, 50, 255), abs=tolerance)
+    assert source.pixelColor(8, 16).alpha() == 0
+    preview.clear()
+
+
+@pytest.mark.parametrize("scope", ["viewport", "tab"])
+def test_anonymous_rgb_capture_does_not_promote_unused_bytes_to_alpha(qt_app, tmp_path, scope):
+    # Native Qt Quick grabs on Metal can carry zero in the unused fourth byte
+    # of RGB32 pixels. Painting them into ARGB32 can make a whole label vanish.
+    image = QImage(2, 2, QImage.Format_RGB32)
+    image.fill(0xff102030)
+    memoryview(image.bits()).cast("I")[0] = 0x00123456
+    assert image.pixel(0, 0) == 0xff123456 and not image.hasAlphaChannel()
+    preview = ScreenshotPreviewController(image_provider=DicomImageProvider())
+    preview.set_image(image, validate_options(dict(scope=scope)), tmp_path / "review")
+    assert preview.save_to(tmp_path / "saved.png")
+    saved = QImage(str(tmp_path / "saved.png"))
+    assert saved.pixel(0, 0) == 0xff123456
+    assert saved.pixel(1, 1) == 0xff102030
+    preview.clear()

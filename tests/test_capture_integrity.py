@@ -80,11 +80,16 @@ def test_anonymous_pet_capture_sanitizes_registration_errors(scene, paired_serie
     tab.save_registration_to(tmp_path / "retry.json")
     assert tab.warning == message("text.0149")
     restored = _preview(center, export, anonymous=True, scope=scope)
-    # The two private filenames above must produce identical pixels. When the
-    # second line disappears, Metal can round a glyph edge by one color level.
     assert restored.size() == before.size() and restored.format() == before.format()
-    np.testing.assert_allclose(np.frombuffer(restored.constBits(), dtype=np.uint8),
-                               np.frombuffer(before.constBits(), dtype=np.uint8), rtol=0, atol=1)
+    # Metal can round one channel of an antialiased glyph by one level
+    # after the warning changes height. The private-name pair above is exact.
+    def rgba(image):
+        pixels = image.convertToFormat(QImage.Format_RGBA8888)
+        return np.frombuffer(pixels.constBits(), np.uint8).astype(np.int16).reshape(-1, 4)
+
+    diff = np.abs(rgba(restored) - rgba(before))
+    assert not diff[:, 3].any() and diff.max() <= 1
+    assert np.count_nonzero(diff) < len(diff) // 500
     assert not warnings, warnings
 
 
@@ -120,6 +125,7 @@ def test_compare_headings_exclude_patient_and_free_text(sidebar_scene, kind, tmp
         assert not export.isError, export.message
         image = QImage(str(target))
         assert not image.isNull()
+        assert not image.hasAlphaChannel()
         return image
 
     original = save(False)
@@ -268,4 +274,42 @@ def test_whole_tab_capture_excludes_navigation_without_moving_the_images(sidebar
     assert before == _preview(center, export, scope="tab")
     assert [item.mapToScene(QPointF()) for item in controls] == positions
     assert all(item.opacity() == 1 for item in controls)
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("scope", ["viewport", "tab"])
+def test_rejected_pet_unit_never_captures_decoder_input(scene, paired_series, scope, tmp_path, monkeypatch):
+    from voxplane.i18n import message
+    from voxplane.model import DicomFolderScanSnapshot, RenderFailure
+
+    window, app, warnings = scene
+    _, ct, pet = paired_series
+    app._series_catalog.update(DicomFolderScanSnapshot(tmp_path, 6, 6, 0, [ct, pet]))
+    ws, export = app.workspaceController, app.exportController
+    ws.createTab(pet.series_instance_uid, "PET", "2d")
+    center = find(window, "centerPanel")
+    wait_until(lambda: export.canExportPng and center.property("exportItem") and center.property("tabExportItem"))
+    view = ws.activeViewport
+    original = view._modality_pixel
+    assert view.petActiveUnitId == "suvbw"
+    worker = app.render_service._worker
+
+    def reject(request):
+        worker.render_failed.emit(RenderFailure(request_id=request.request_id, viewport_id=request.viewport_id,
+                                                error=ValueError(f"metadata in {filename}")))
+
+    images = []
+    with monkeypatch.context() as patch:
+        patch.setattr(worker, "_handle_stack_request", reject)
+        for filename in ("PRIVATE-AAAA.dcm", "PRIVATE-WWWW.dcm"):
+            view.setPetUnit("kbqml")
+            wait_until(lambda: not view.petUnitPending and not view.render_pending and bool(view.errorMessage))
+            assert view.loadState == "ready" and view.petActiveUnitId == "suvbw"
+            assert view._modality_pixel is original and export.canExportPng
+            images.append(_preview(center, export, anonymous=True, scope=scope))
+    assert images[0] == images[1]
+    assert view.errorMessage == message("pet.displayRetained")
+    view.setPetUnit("kbqml")
+    wait_until(lambda: not view.petUnitPending and view.petActiveUnitId == "kbqml" and export.canExportPng)
+    assert not view.errorMessage and _preview(center, export, anonymous=True, scope=scope) != images[0]
     assert not warnings, warnings

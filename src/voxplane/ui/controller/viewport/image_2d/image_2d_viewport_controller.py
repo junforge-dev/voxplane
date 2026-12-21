@@ -1,3 +1,4 @@
+from voxplane.i18n import message as _msg
 from voxplane.i18n.qt import translated_property as _TextProperty
 from voxplane.i18n.messages import error_message
 from isotome_core.errors import error_code
@@ -631,7 +632,10 @@ class Image2DViewportController(PaletteViewportController):
         else:
             self.discard_failed_frame()
         self._complete_request()
-        self._set_load_state("ready" if rollback else "error", error_message(failure.error))
+        # The restored frame is exportable. Never paint a decoder's input
+        # path or failing DICOM value over the previous PET image.
+        notice = _msg("pet.displayRetained") if rollback else error_message(failure.error)
+        self._set_load_state("ready" if rollback else "error", notice)
 
     def discard_failed_frame(self):
         """Retire the displayed frame when there is no valid rollback target."""

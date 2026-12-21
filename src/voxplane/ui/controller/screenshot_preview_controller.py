@@ -30,13 +30,20 @@ def screenshot_error(error, *, saving=False):
 def prepare_screenshot(image, options):
     if image.isNull():
         raise ValueError("Empty capture")
-    if options.get("anonymous", True):
+    # QML leaves gaps behind the light comparison headings transparent. A
+    # report can have a white page, and JPEG cannot represent alpha at all.
+    flatten = options.get("scope") == "tab" or options.get("format") == "jpeg"
+    has_alpha = image.hasAlphaChannel()
+    if options.get("anonymous", True) or (flatten and has_alpha):
         # A fresh raster excludes inherited PNG text. Paint physical pixels
         # explicitly, including when Qt returns a Retina image with DPR > 1.
-        clean = QImage(image.size(), QImage.Format_ARGB32)
+        # Keep native RGB32 opaque. Its unused high byte may be zero on Metal,
+        # and a direct RGB32 to ARGB32 blit would reinterpret it as alpha.
+        opaque = flatten or not has_alpha
+        clean = QImage(image.size(), QImage.Format_RGB32 if opaque else QImage.Format_ARGB32)
         if clean.isNull():
             raise MemoryError()
-        clean.fill(0)
+        clean.fill(Qt.black if opaque else Qt.transparent)
         with QPainter(clean) as painter:
             painter.drawImage(clean.rect(), image)
         image = clean

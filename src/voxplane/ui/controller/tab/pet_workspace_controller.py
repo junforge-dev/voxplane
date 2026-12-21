@@ -16,6 +16,8 @@ from voxplane.model import (MprPlane, TabType, ToolType, ViewportConfig,
                                   TwoDViewType, WindowLevel)
 from voxplane.model.render_models import PetBatchRenderRequest
 from voxplane.core.dicom_loader import DicomLoader
+from voxplane.core.volume_manager import VolumeBuildError, series_fingerprint
+from isotome_core.errors import error_code
 from voxplane.core.pet_fusion import blend_pet_ct, pet_rgb
 from voxplane.core.mpr_rotation import (move_mpr_state_center, rotate_mpr_state_3d,
                                               rotate_crosshair_state)
@@ -431,7 +433,29 @@ class PetWorkspaceController(TabController):
 
     @staticmethod
     def render_failure_message(error):
+        if isinstance(error, OSError):
+            return _msg("viewer.sourceUnavailable")
         return _display_failure(error, "pet.renderFailed")
+
+    @staticmethod
+    def source_invalid(error):
+        return isinstance(error, OSError) or error_code(error) in ("results.changedSource", "viewer.sourceUnavailable")
+
+    def _retire_failed_result(self, notice):
+        # Neither the 2D panes nor an already open 3D tab may use this grid.
+        had_grid = self._last_result is not None
+        self._warning, self._error = "", notice
+        self._latest = self._last_result = self._committed_request = None
+        if self._mpr_layout is not None:
+            layout = self._mpr_layout
+            if had_grid:
+                layout.invalidate_grid(layout.volumeViewport.viewport_config.series_meta)
+            layout.fail_missing_volume(notice)
+        for view in self._viewport_dict.values():
+            view.discard_failed_frame()
+            self.imageRemovalRequested.emit(view.viewportId)
+            view._set_load_state("error", notice)
+        self._set_output_state("error")
 
     def handleRenderFailure(self, failure):
         if failure.request_id != self._latest or self._closed:
@@ -446,6 +470,10 @@ class PetWorkspaceController(TabController):
         for v in self._viewport_dict.values():
             if isinstance(v, (LinkedPetViewport, PetMipViewport)):
                 v._registration_drag = None
+        if self._last_result is None or self.source_invalid(failure.error):
+            self._retire_failed_result(self.render_failure_message(failure.error))
+            self.settingsChanged.emit()
+            return
         if self._committed_request is not None:
             request = self._committed_request
             # A failed refinement restores the entire transaction. Otherwise
@@ -473,18 +501,9 @@ class PetWorkspaceController(TabController):
                     v.measurementController.secondary_pixels = v._ct_pixels
                 v.handleRenderResult(frame)
         self._error = self.render_failure_message(failure.error)
-        if self._last_result is None:
-            if self._mpr_layout is not None:
-                self._mpr_layout.fail_missing_volume(self._error)
-            for v in self._viewport_dict.values():
-                v.discard_failed_frame()
-                self.imageRemovalRequested.emit(v.viewportId)
-                v._set_load_state("error", self._error)
-            self._set_output_state("error")
-        else:
-            for v in self._viewport_dict.values():
-                v._set_load_state("ready", self._error)
-            self._set_output_state("ready")
+        for v in self._viewport_dict.values():
+            v._set_load_state("ready", self._error)
+        self._set_output_state("ready")
         self.settingsChanged.emit()
 
     def _sync_locator_positions(self):
@@ -806,6 +825,25 @@ class PetWorkspaceController(TabController):
         if path := self._registration_path(save=True):
             self.save_registration_to(path)
 
+    def _verify_registration_sources(self):
+        # The file dialog can outlive an external replacement with no catalog
+        # update. Use the same file versions that supplied the rendered grids.
+        result = self._last_result
+        if result is None or not self.isFusion:
+            raise ValueError(_msg("pet.registrationChanged"))
+        notice = _msg("results.changedSource")
+        try:
+            if all(series_fingerprint(series, verify_sources=True) == volume.fingerprint
+                   for series, volume in ((self.ct_series, result.ct_volume), (self.pet_series, result.pet_volume))):
+                return
+        except OSError:
+            notice = _msg("viewer.sourceUnavailable")
+        except VolumeBuildError:
+            pass  # A file no longer matches its scan revision.
+        self.pausePlayback()
+        self._retire_failed_result(notice)
+        raise ValueError(notice)
+
     def save_registration_to(self, path):
         try:
             if not self.outputReady:
@@ -815,7 +853,10 @@ class PetWorkspaceController(TabController):
                 catalog.check_output_path(path)
             data = json.dumps(self._document(), ensure_ascii=False, indent=2).encode()
             file = QSaveFile(str(path))
-            if not file.open(QIODevice.WriteOnly) or file.write(data) != len(data) or not file.commit():
+            if not file.open(QIODevice.WriteOnly) or file.write(data) != len(data):
+                raise OSError(_msg("pet.registrationSaveFailed"))
+            self._verify_registration_sources()
+            if not file.commit():
                 raise OSError(_msg("pet.registrationSaveFailed"))
             self._error = ""
         except (ValueError, OSError) as error:
@@ -834,6 +875,7 @@ class PetWorkspaceController(TabController):
                 document = json.load(stream)
             expected = self._document()
             matrix, pivot = load_registration_document(document, expected)
+            self._verify_registration_sources()
             self.pivot = pivot
             self._error = ""
             self.set_registration(matrix)

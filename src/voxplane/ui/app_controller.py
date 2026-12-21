@@ -77,7 +77,7 @@ class AppController(QObject):
             publish_import=self._panel_controller.acceptPacsImport)
         self._panel_controller.seriesChanged.connect(self._workspace_controller.check_review_sources)
         self._pacs_controller.importStarted.connect(self._panel_controller.preparePacsImport)
-        self._volume_manager = VolumeManager()
+        self._volume_manager = VolumeManager(compact_ct_phases=True)
         self.render_service = RenderService(self._series_catalog, self._volume_manager, self)
         from voxplane.ui.controller.local_segmentation_controller import LocalSegmentationController
         self._local_segmentation_controller = LocalSegmentationController(

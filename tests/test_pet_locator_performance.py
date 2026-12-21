@@ -244,7 +244,11 @@ def test_locator_context_end_and_failure_rollback(fusion_scene, change):
             error = ValueError("source changed: PRIVATE-LOCATOR.dcm")
         workspace.handleRenderFailure(RenderFailure(request_id=requests[-1].request_id,
             viewport_id=requests[-1].viewport_id, error=error))
-        assert tab._target_mpr_state == original.state
+        if change == "failure":
+            assert not tab.outputReady and tab._last_result is None
+            assert all(not pane.imageSource for pane in tab.viewports_by_id.values())
+        else:
+            assert tab.outputReady and tab._target_mpr_state == original.state
         assert expected in tab.warning and "PRIVATE-LOCATOR" not in tab.warning
     assert not tab.accepts_render_result(stale)
     assert not tab._locator_timer.isActive() and not tab._locator_dragging

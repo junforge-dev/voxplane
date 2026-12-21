@@ -89,7 +89,7 @@ ColumnLayout {
                 Layout.minimumWidth: playbackPanel.cineInfo.timed ? 0 : implicitWidth
                 text: playbackPanel.cineInfo.timed
                     ? (playbackPanel.cineInfo.intervalMs != null ? qsTrId("cine.next").arg(Math.round(playbackPanel.cineInfo.intervalMs * 100) / 100) : qsTrId("cine.last"))
-                    : qsTrId("playback.frameRate")
+                    : playbackPanel.temporal ? qsTrId("playback.phaseTarget") : qsTrId("playback.frameRate")
                 color: Theme.textSecondary
                 wrapMode: playbackPanel.cineInfo.timed ? Text.Wrap : Text.NoWrap
                 font.pixelSize: 12
@@ -117,7 +117,7 @@ ColumnLayout {
                     )
                 }
 
-                Accessible.name: qsTrId("playback.frameRate")
+                Accessible.name: playbackPanel.temporal ? qsTrId("playback.phaseTargetAccessible") : qsTrId("playback.frameRate")
             }
 
             Text {
@@ -190,7 +190,30 @@ ColumnLayout {
                     font.weight: Font.DemiBold
                 }
 
-                Item { Layout.fillWidth: true }
+                Text {
+                    id: phaseRate
+                    objectName: "phaseUpdateRate"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    horizontalAlignment: Text.AlignHCenter
+                    color: Theme.textSecondary
+                    font.pixelSize: 12
+                    minimumPixelSize: 10
+                    fontSizeMode: Text.HorizontalFit
+                    elide: Text.ElideRight
+                    readonly property real rate: playbackPanel.tabController?.phaseUpdateRate ?? 0
+                    visible: playbackPanel.running && rate > 0
+                    text: visible ? qsTrId("playback.phaseRate").arg(rate.toLocaleString(Qt.locale(), "f", 1)) : ""
+                    Accessible.description: qsTrId("playback.phaseRateHint")
+
+                    HoverHandler { id: rateHover }
+                    Components.AppToolTip {
+                        requested: rateHover.hovered
+                        text: qsTrId("playback.phaseRateHint")
+                    }
+                }
+
+                Item { Layout.fillWidth: true; visible: !phaseRate.visible }
 
                 Text {
                     objectName: "phasePositionLabel"

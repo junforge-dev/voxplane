@@ -166,6 +166,24 @@ def test_pdf_continues_multiline_results_with_their_identifiers(qt_app, tmp_path
         document.close()
 
 
+def test_anonymous_research_pdf_uses_only_known_provenance_labels(qt_app, tmp_path):
+    row = dict(patient="P004", series="S002", modality="CT", view="3D", id="M001", kind="Nodule",
+               research=True, type="nodules", algorithm="PRIVATEENGINE", version="PRIVATEVERSION",
+               result_id="1234", revision="5678", features={})
+    target = tmp_path / "research.pdf"
+    target.write_bytes(pdf_bytes([row], options={"anonymous": True, "includeImages": False},
+                                 translations=builtin("en-US")["messages"]))
+    doc = QPdfDocument()
+    try:
+        assert doc.load(str(target)) == QPdfDocument.Error.None_
+        text = "".join(doc.getAllText(0).text().split())
+        assert "PRIVATE" not in text
+        assert "P004/S002" in text and "MONAI" in text
+        assert row["algorithm"] == "PRIVATEENGINE" and row["version"] == "PRIVATEVERSION"
+    finally:
+        doc.close()
+
+
 def test_anonymous_pdf_keeps_numbered_aliases_consistent_in_reference_captions(qt_app, tmp_path):
     from voxplane.i18n import message
     patient, series = "PERSONALNAME", "IDENTIFYINGSERIES"

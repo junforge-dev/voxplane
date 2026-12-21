@@ -42,6 +42,13 @@ def version(value):
     return value if isinstance(value, str) and re.fullmatch(r"(?:v?\d{1,3}(?:\.\d{1,3}){1,3}|[0-9a-f]{40})", value) else ""
 
 
+def research_provenance(row):
+    """Keep saved model labels and other free text out of both anonymous formats."""
+    engine = {"radiomics": "PyRadiomics", "nodules": "MONAI", "renalCysts": "TotalSegmentator"}.get(
+        row["type"], "VoxPlane")
+    return engine, version(row.get("version"))
+
+
 def research_csv(rows):
     """One row per object. No UID, object name, paths, credentials or user text."""
     from voxplane.ui.workspace_results import result_id
@@ -51,8 +58,7 @@ def research_csv(rows):
     writer.writerow((*COLUMNS, *units))
     for r in rows:
         kind = r["type"]
-        engine = {"radiomics": "PyRadiomics", "nodules": "MONAI", "renalCysts": "TotalSegmentator"}.get(
-            kind, "VoxPlane")
+        engine, release = research_provenance(r)
         if r["status"] != "ready" or any(r["feature_units"].get(k) != units.get(k) or k not in units
                                          for k in r["features"]):
             raise ValueError(message("inventory.changed"))
@@ -61,7 +67,7 @@ def research_csv(rows):
         writer.writerow(("voxplane.results.v1", r["study"], r["series"], r["result_id"], r["revision"], kind,
                          r["view"] if r["view"] in VIEWS else "", numeric(r["slice"]),
                          frame_index + 1 if frame_index is not None else "", numeric(r["phase"]),
-                         engine, version(r["version"]), r["result_id"] if kind == "voi" else mask,
+                         engine, release, r["result_id"] if kind == "voi" else mask,
                          r.get("mask_revision", ""), "accepted" if r.get("review") == "accepted" else "",
                          r["unit"] if r["unit"] in UNITS else "", *(numeric(r.get(k)) for k in METRICS),
                          *(numeric(r["features"].get(k)) for k in units)))

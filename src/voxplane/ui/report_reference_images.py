@@ -6,6 +6,7 @@ import numpy as np
 from voxplane.i18n import message as _msg
 from voxplane.i18n.messages import error_message
 from voxplane.ui.measurement_source import restore_request, frame_identity, pixel_fingerprint
+from voxplane.ui.workspace_results import matches_report_sampling
 
 
 def _verify_analysis_header(catalog, request, loader):
@@ -47,6 +48,10 @@ def render_references(pictures, catalog, cancelled, progress):
         received.clear()
         errors.clear()
         try:
+            # Recheck every member against the request selected by grouping.
+            for row in picture.get("rows", ()):
+                if not matches_report_sampling(row, picture["frame"], picture["source"]):
+                    raise ValueError(_msg("analysis.sourceMismatch"))
             request = restore_request(picture["source"], "report", display=picture["display"], cancel_event=cancelled)
             if verify_stack:
                 series = catalog.get_series(request.series_uid)

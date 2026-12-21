@@ -750,6 +750,21 @@ def mask_host(host, monkeypatch):
     return h, c
 
 
+@pytest.mark.parametrize("state", ["loading", "error"])
+@pytest.mark.parametrize("drop_grid", [True, False])
+def test_invalidating_volume_retires_capture_before_edit_notification(mask_host, state, drop_grid):
+    host, view = mask_host
+    notices = []
+    view.editStateChanged.connect(lambda: notices.append((view.loadState, view.exportReady)))
+    # Linked PET/CT and a visible MPR reference discard the grid before
+    # notifying the host. A failed render can still have the original grid.
+    if drop_grid:
+        view.volume = None
+    view._set_status(state, "render failed" if state == "error" else "")
+    assert notices == [(state, False)]
+    assert not host.frame_ready and not view.exportReady
+
+
 def test_mask_worker_keeps_ui_free_and_only_enables_capture_after_draw(mask_host, monkeypatch):
     from voxplane.ui import volume_render_backend
 

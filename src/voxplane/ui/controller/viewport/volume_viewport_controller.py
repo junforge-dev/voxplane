@@ -646,6 +646,9 @@ class VolumeViewportController(ViewportController):
             self._set_status("error", message)
 
     def _set_status(self, state, error=""):
+        # Cancelling a stroke or edit synchronously rechecks export readiness.
+        # A linked view may already have discarded its previous volume.
+        self._load_state, self._error = state, error
         if state == "loading":
             self._runtime_error = False
         if state != "ready":
@@ -653,7 +656,6 @@ class VolumeViewportController(ViewportController):
             self.cancel_drag()
             self._cancel_edit()
             self.editStateChanged.emit()
-        self._load_state, self._error = state, error
         self.loadStateChanged.emit()
         if state != "ready":
             self._schedule_obsolete_host_release()

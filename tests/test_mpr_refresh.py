@@ -578,6 +578,7 @@ def test_unedited_pet_views_load_new_volume_and_keep_display(qt_app, paired_seri
             if kind == "fusion":
                 assert tab._last_result.ct_volume.geometry.slice_count == 3
                 assert linked.scene is tab._last_result
+                assert linked.viewport_config.series_meta.slice_count == linked.volume.geometry.slice_count
             if source == "PT":
                 assert all(v.viewport_config.series_meta.slice_count == 3 for v in tab.viewports_by_id.values())
     finally:
@@ -667,6 +668,111 @@ def test_native_linked_volume_retires_old_capture_until_retry(scene, paired_seri
     wait_until(lambda: not doc.busy, timeout=20000)
     assert not doc.isError and saved.read_bytes() != b"previous"
     assert not warnings
+
+
+@pytest.mark.skipif(os.environ.get("VOXPLANE_NATIVE_QA") != "1", reason="Requires native desktop OpenGL")
+@pytest.mark.parametrize("modality", ["CT", "PT"])
+@pytest.mark.parametrize("hidden", [False, True])
+def test_native_mpr_reference_waits_for_new_grid_after_retry(scene, paired_series, tmp_path, modality, hidden):
+    from test_pet_projection import _extend_series
+    from voxplane.model import DicomFolderScanSnapshot, RenderFailure
+
+    window, app, warnings = scene
+    _, ct, pet = paired_series
+    ws, export = app.workspaceController, app.exportController
+    scan = DicomFolderScanSnapshot(tmp_path, 6, 6, 0, [ct, pet])
+    app._series_catalog.update(scan)
+    app.panelController._update_series_record(scan)
+    old = ct if modality == "CT" else pet
+    ws.createTab(old.series_instance_uid, "Reference", "mpr")
+    tab = ws.activeTab
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    layout = tab.mprLayout
+    layout.setLayout("quad")
+    layout.activate()
+    view = layout.volumeViewport
+    wait_until(lambda: view.exportReady and export.canExportPng, timeout=30000)
+    assert ws.activeViewport is view and not view.snapshot_image().isNull()
+    if hidden:
+        layout.setLayout("right")
+
+    ws.renderRequested.disconnect(app.render_service.submit)
+    requests = []
+    ws.renderRequested.connect(requests.append)
+    new = _extend_series(old, tmp_path)
+    refresh = ws.prepare_series_refresh([(old, new)])
+    app._series_catalog.update(DicomFolderScanSnapshot(tmp_path, 4, 4, 0, [new]))
+    refresh()
+    if hidden:
+        layout.setLayout("quad")
+        layout.activate()
+    assert requests and view.loadState == "loading" and view.volume is None
+    assert not view.exportReady and not export.canExportPng
+    for failed in list(requests):
+        ws.handleRenderFailure(RenderFailure(request_id=failed.request_id, viewport_id=failed.viewport_id,
+                                             error=OSError("private-source")))
+    requests.clear()
+    retry = find(window, "retryMprReference")
+    assert view.loadState == "error" and "private-source" not in view.errorMessage
+    assert not view.exportReady and not export.canExportPng
+    with pytest.raises(ValueError):
+        view.snapshot_image()
+
+    # After a whole-grid failure either the reference or a failed slice
+    # can initiate the same retry. The other control must stop offering it.
+    click(window, find(window, "retryFailedReconstruction") if hidden else retry)
+    assert len(requests) == (3 if modality == "CT" else 1)
+    assert view.loadState == "loading" and not layout.canRetryReference
+    assert not retry.isVisible() and not view.exportReady
+    layout.activate()
+    for request in requests:
+        app.render_service.submit(request)
+    wait_until(lambda: view.exportReady and export.canExportPng and all(
+        v.loadState == "ready" for v in tab.viewports_by_id.values()), timeout=30000)
+    assert ws.activeViewport is view and view.volume.geometry.slice_count == 4
+    assert view.viewport_config.series_meta.slice_count == 4
+    assert not view.snapshot_image().isNull() and not warnings
+
+
+@pytest.mark.skipif(os.environ.get("VOXPLANE_NATIVE_QA") != "1", reason="Requires native desktop OpenGL")
+def test_native_reference_capture_waits_for_committed_phase(scene, tmp_path):
+    from test_four_d import _cross_series_four_d
+    from voxplane.model import DicomFolderScanSnapshot
+
+    _, app, warnings = scene
+    records = _cross_series_four_d(tmp_path)
+    scan = DicomFolderScanSnapshot(tmp_path, 6, 6, 0, records)
+    app._series_catalog.update(scan)
+    app.panelController._update_series_record(scan)
+    ws, export = app.workspaceController, app.exportController
+    ws.createTab(records[0].series_instance_uid, "4D CT", "4d")
+    tab = ws.activeTab
+    ready(tab)
+    tab.mprLayout.setLayout("quad")
+    tab.mprLayout.activate()
+    view = tab.mprLayout.volumeViewport
+    wait_until(lambda: view.exportReady and export.canExportPng, timeout=30000)
+    assert ws.activeViewport is view and (view.volume.modality_pixels == 10).all()
+    assert not view.snapshot_image().isNull()
+    ws.renderRequested.disconnect(app.render_service.submit)
+    requests = []
+    ws.renderRequested.connect(requests.append)
+    tab.setPhaseIndex(1)
+    assert len(requests) == 3
+    first = requests.pop()
+    app.render_service.submit(first)
+    wait_until(lambda: first.request_id not in tab._active_mpr_requests)
+    assert tab.currentPhaseIndex == 0 and (view.volume.modality_pixels == 10).all()
+    assert not view.exportReady and not export.canExportPng
+    with pytest.raises(ValueError):
+        view.snapshot_image()
+    for request in requests:
+        app.render_service.submit(request)
+    wait_until(lambda: tab.currentPhaseIndex == 1 and view.exportReady and export.canExportPng,
+               timeout=30000)
+    assert (view.volume.modality_pixels == 20).all()
+    assert all((v._modality_pixel == 20).all() for v in tab.viewports_by_id.values())
+    assert not view.snapshot_image().isNull() and not warnings
 
 
 def test_registered_pet_cannot_silently_use_a_new_grid(qt_app, paired_series):

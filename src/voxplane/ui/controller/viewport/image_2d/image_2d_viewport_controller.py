@@ -195,6 +195,9 @@ class Image2DViewportController(PaletteViewportController):
         self.prefer_voi_lut = self._baseline_prefer_voi_lut
         self._measure_controller = MeasurementController(self)
         self._text_annotation_controller = TextAnnotationController(self)
+        self.captureOverlayRevision = 0
+        self._measure_controller.measurementsChanged.connect(self._capture_overlay_changed)
+        self._text_annotation_controller.annotationsChanged.connect(self._capture_overlay_changed)
         self._mtf_controller = None
         self._fwhm_controller = None
         self._qa_controller = None
@@ -228,6 +231,10 @@ class Image2DViewportController(PaletteViewportController):
         self.transformChanged.connect(self._measure_controller.clearHover)
         if self._initial_pixel_state is not None:
             self._initial_pixel_state = self._state
+
+    @Slot()
+    def _capture_overlay_changed(self):
+        self.captureOverlayRevision += 1
 
     def _configure_initial_display(self):
         # Snapshot settings once. Live preference changes must not move existing views.

@@ -110,6 +110,7 @@ class TabController(QObject):
                 )
         self._rendering_phase_index: int | None = None
         self._pending_phase_index: int | None = None
+        self._phase_planes: dict[str, MprRenderResult] = {}
         self._fps = 15 if any(getattr(getattr(s, "clip_index", None), "clips", ()) for s in tab_config.series_metas) else 2
         self._cine = CinePlayback(self)
         self._playing = False
@@ -219,9 +220,7 @@ class TabController(QObject):
         # A 4D plane shares its volume with VOI and 3D. Restore its source phase
         # as one complete batch before exposing quantitative regions again.
         # Superseded requests may still finish, but their IDs are no longer accepted.
-        self._active_mpr_requests.clear()
-        self._mpr_request_phase_identifiers.clear()
-        self._mpr_request_window_revisions.clear()
+        self._discard_mpr_round()
         self._dirty_mpr_viewport_ids.clear()
         self._pending_phase_index = None
         self._set_target_mpr_state(self._target_mpr_state)
@@ -847,6 +846,11 @@ class TabController(QObject):
         viewport = self._viewport_dict.get(viewport_id)
         if not isinstance(viewport, MprViewportController):
             return
+        if self._mpr_layout is not None and self._mpr_layout.canRetryReference:
+            # The entire grid failed. Retrying from one plane must recover
+            # the same set of panes as retrying from the 3D reference.
+            self.retry_initial_load()
+            return
 
         self._dirty_mpr_viewport_ids.add(viewport_id)
         self._try_start_next_mpr_render()
@@ -965,6 +969,12 @@ class TabController(QObject):
         if render:
             self._try_start_next_mpr_render()
 
+    def _discard_mpr_round(self):
+        self._active_mpr_requests.clear()
+        self._mpr_request_phase_identifiers.clear()
+        self._mpr_request_window_revisions.clear()
+        self._phase_planes.clear()
+
     def discard_stale_mpr_window_result(self, result: RenderResult) -> bool:
         """Drain obsolete requests before publishing their pixels or frame metadata."""
         if (not isinstance(result, MprRenderResult)
@@ -1003,6 +1013,13 @@ class TabController(QObject):
             )
             == result.phase_identifier
         )
+
+    def _present_mpr_plane(self, result: MprRenderResult) -> None:
+        if self.temporalPlayback and result.image is not None:
+            self.imageUpdateRequested.emit(result.viewport_id, result.image)
+        self._viewport_dict[result.viewport_id].handleRenderResult(result)
+        if self._mpr_layout is not None:
+            self._mpr_layout.accept_volume(result.volume)
 
     @Slot(object)
     def handleRenderResult(self, result: RenderResult) -> None:
@@ -1045,11 +1062,14 @@ class TabController(QObject):
                 result.response_id,
                 None,
             )
+            if self._rendering_phase_index is not None:
+                # The renderer returns the three planes independently. The
+                # shared volume, VOI sources and displayed phase change once.
+                self._phase_planes[result.viewport_id] = result
+                self._continue_after_mpr_activity()
+                return
             needs_initial_mpr_frame = self._target_mpr_state is None
-
-            viewport.handleRenderResult(result)
-            if self._mpr_layout is not None:
-                self._mpr_layout.accept_volume(result.volume)
+            self._present_mpr_plane(result)
             # Bootstrap MPR with the axial view, then render the other views
             # after the first result establishes the shared frame.
             if needs_initial_mpr_frame and result.mpr_frame is not None:
@@ -1124,6 +1144,9 @@ class TabController(QObject):
         )
         if self._rendering_phase_index is not None:
             self.pausePlayback()
+            # The remaining replies still carry the rejected phase. Retire
+            # their IDs before restoring the previous phase's VOI context.
+            self._discard_mpr_round()
             self._rendering_phase_index = None
             self._pending_phase_index = None
             if self._voi_controller is not None:
@@ -1147,6 +1170,7 @@ class TabController(QObject):
 
     def dispose(self) -> None:
         self.disposing.emit()
+        self._discard_mpr_round()
         if self._mpr_layout is not None:
             self._mpr_layout.dispose()
         if getattr(self, "_edit_history", None) is not None:
@@ -1235,8 +1259,12 @@ class TabController(QObject):
         self._mpr_request_window_revisions = {
             request.request_id: self._mpr_window_revision for request in requests
         }
+        if self._mpr_layout is not None:
+            self._mpr_layout.begin_volume_request()
         for request in requests:
-            self.renderRequested.emit(request)
+            # A synchronous failure can replace this round inside emit().
+            if request.request_id in self._active_mpr_requests:
+                self.renderRequested.emit(request)
 
 
     def _try_start_next_mpr_render(self) -> None:
@@ -1288,15 +1316,17 @@ class TabController(QObject):
 
         if self._rendering_phase_index is not None:
             rendered_phase_index = self._rendering_phase_index
+            frames, self._phase_planes = self._phase_planes, {}
+            for result in frames.values():
+                self._present_mpr_plane(result)
             self._rendering_phase_index = None
-            if self._voi_controller is not None:
-                self._voi_controller.set_phase(rendered_phase_index)
             if rendered_phase_index != self._current_phase_index:
                 self._current_phase_index = rendered_phase_index
                 self.phaseChanged.emit()
 
         if self.temporalPlayback and self._voi_controller is not None:
-            self._voi_controller.set_phase(self._current_phase_index)
+            ready = all(view.loadState == "ready" for view in self._viewport_dict.values())
+            self._voi_controller.set_phase(self._current_phase_index, ready=ready)
         pending_phase_index = self._pending_phase_index
         self._pending_phase_index = None
         if (

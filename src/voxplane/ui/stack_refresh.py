@@ -294,6 +294,10 @@ def prepare_refresh(workspace, replacements):
                     view = tab.activeViewport
                     if change.grid_changed and not getattr(view, "isFusionVolume", False):
                         view.refresh_volume(meta)
+                    elif view.viewport_config.series_uid == change.uid:
+                        # The fusion source supplies pixels, but its CT metadata
+                        # must follow the same catalog revision as the 3D tab.
+                        view.viewport_config = replace(view.viewport_config, series_meta=meta)
                     continue
                 views = [v for v in tab.viewports_by_id.values()
                          if v.viewport_config.series_uid == change.uid and hasattr(v, "refresh_stack")]

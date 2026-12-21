@@ -490,12 +490,13 @@ class ExportController(QObject):
             if child.isVisible():
                 yield from self._capture_items(child)
 
-    @staticmethod
-    def _capture_revision(view):
+    def _capture_revision(self, view):
         # Most 2D controllers predate exportRevision; include their rendered
         # frame identity and transforms so queued grabs cannot mix states.
         names = ('exportRevision', 'imageSource', 'sliceIndex', 'windowWidth', 'windowCenter',
                  'zoom', 'rotationDegrees', 'horizontalFlip', 'verticalFlip', 'centerX', 'centerY')
+        if self._screenshot_options.get("measurements", True):
+            names += ('captureOverlayRevision',)
         return tuple(getattr(view, name, None) for name in names)
 
     def _capture_sources_ready(self):

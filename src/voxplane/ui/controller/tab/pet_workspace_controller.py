@@ -340,6 +340,7 @@ class PetWorkspaceController(TabController):
         if self._closed or self._applying:
             return
         if self._mpr_layout is not None:
+            self._mpr_layout.begin_volume_request()
             self._mpr_layout.sync_state()
         if not locator:
             self._clear_locator_context()

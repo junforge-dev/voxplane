@@ -191,9 +191,7 @@ class ReconstructionRefresh:
         if self.grew:
             # No reply queued for the old grid can populate either the
             # slice panes or the shared 3D reference after this point.
-            tab._active_mpr_requests.clear()
-            tab._mpr_request_window_revisions.clear()
-            tab._mpr_request_phase_identifiers.clear()
+            tab._discard_mpr_round()
             if tab.mprLayout is not None:
                 tab.mprLayout.invalidate_grid(meta)
         if self.grew and tab._target_mpr_state is not None:

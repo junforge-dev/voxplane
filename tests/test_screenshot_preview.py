@@ -101,7 +101,8 @@ def test_save_dialog_never_commits_a_different_preview(qt_app, tmp_path, monkeyp
     assert QImage(str(tmp_path / "other.png")).pixel(0, 0) == 0xff778899
 
 
-def test_direct_capture_rejects_an_image_changed_in_the_file_dialog(sidebar_scene, tmp_path, monkeypatch):
+@pytest.mark.parametrize("change", ["slice", "measurement", "text"])
+def test_direct_capture_rejects_an_image_changed_in_the_file_dialog(sidebar_scene, tmp_path, monkeypatch, change):
     window, app, records, warnings = sidebar_scene
     ws, export = app.workspaceController, app.exportController
     ws.createTab(records[0].series_instance_uid, "A", "2d")
@@ -114,12 +115,23 @@ def test_direct_capture_rejects_an_image_changed_in_the_file_dialog(sidebar_scen
 
     def choose(*args):
         view = ws.activeViewport
-        view.setSliceIndex(1)
-        wait_until(lambda: view.exportReady and view._frame_meta.slice_index == 1)
+        if change == "slice":
+            view.setSliceIndex(1)
+            wait_until(lambda: view.exportReady and view._frame_meta.slice_index == 1)
+        elif change == "measurement":
+            from voxplane.model import MeasurementKind, ImagePoint
+            context = view._measurement_context(3, 2, kind=MeasurementKind.LENGTH)
+            view.measurementController.paste_points([ImagePoint(20, 30), ImagePoint(60, 65)], context)
+            assert view.measurementController.measurementItems
+        else:
+            notes = view.textAnnotationController
+            notes.setAnnotationText("New observation")
+            notes.addAnnotation(20, 30, 60, 65)
+            assert notes.annotationItems
         return str(path), "PNG"
 
     monkeypatch.setattr("voxplane.ui.controller.export_controller.QFileDialog.getSaveFileName", choose)
-    export.exportScreenshot(item, item, dict(anonymous=False))
+    export.exportScreenshot(item, item, dict(anonymous=False, measurements=True))
     wait_until(lambda: not export.busy)
     assert path.read_bytes() == b"unchanged" and export.isError
     assert export.canExportPng and not warnings

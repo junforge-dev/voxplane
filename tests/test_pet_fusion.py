@@ -430,6 +430,29 @@ def test_stale_batches_failure_rollback_and_registration_files(qt_app, paired_se
     workspace.shutdown()
 
 
+def test_context_fusion_never_reuses_a_previous_pair(qt_app, paired_series):
+    from voxplane.ui.controller.panel_controller import PanelController
+
+    catalog, ct, pet = paired_series
+    panel = PanelController(series_catalog=catalog)
+    other = replace(ct, series_instance_uid=generate_uid(), patient_id="another")
+    panel._scan_series_record = {r.series_instance_uid: r for r in (ct, pet, other)}
+    opened = []
+    panel.fusionCreateRequested.connect(lambda *args: opened.append(args))
+    panel.selectSeries(ct.series_instance_uid)
+    panel.selectSeriesWithModifiers(pet.series_instance_uid, True)
+    panel.requestFusionView(other.series_instance_uid)
+    assert not opened and panel.fusionDialogOpen
+    assert panel.fusionAnchor["seriesUid"] == other.series_instance_uid and not panel.fusionCanConfirm
+    panel.cancelFusion()
+    # A menu whose target disappeared must not fall back to the current selection.
+    panel.requestFusionView("missing")
+    assert not opened and not panel.fusionDialogOpen
+    panel.requestFusionView(pet.series_instance_uid)
+    assert opened == [(ct.series_instance_uid, pet.series_instance_uid)]
+    panel.shutdown()
+
+
 def test_selection_flows_and_identity_confirmation(qt_app, paired_series):
     from voxplane.ui.controller.panel_controller import PanelController
     catalog, ct, pet = paired_series

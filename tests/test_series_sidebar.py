@@ -342,6 +342,23 @@ def test_sidebar_resize_limits_auto_collapse_and_restore(sidebar_scene, tmp_path
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("previous", [1, 2])
+def test_context_fusion_uses_clicked_study_outside_the_selection(sidebar_scene, previous):
+    window, app, records, warnings = sidebar_scene
+    panel = app.panelController
+    panel.selectSeries(records[0].series_instance_uid)
+    if previous == 2:
+        panel.selectSeriesWithModifiers(records[1].series_instance_uid, True)
+    target = records[2].series_instance_uid
+    right_click(window, find(window, "series-" + target))
+    click(window, find(window, "seriesContextAction-fusion"))
+    wait_until(lambda: panel.fusionDialogOpen)
+    assert panel.fusionAnchor["seriesUid"] == target
+    assert not app.workspaceController.tabs
+    panel.cancelFusion()
+    assert not warnings
+
+
 def test_split_toolbar_and_series_context_menu(sidebar_scene, tmp_path):
     window, app, records, warnings = sidebar_scene
     panel = app.panelController

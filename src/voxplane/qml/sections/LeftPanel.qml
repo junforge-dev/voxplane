@@ -835,7 +835,7 @@ Rectangle {
             } else if (action === "compare2d") {
                 leftPanel.panelController.compareController.request(seriesUid)
             } else if (action === "fusion") {
-                leftPanel.panelController.requestFusionView()
+                leftPanel.panelController.requestFusionView(seriesUid)
             } else if (["2d", "mpr", "cpr", "tag", "3d", "4d", "montage"].includes(action)) {
                 leftPanel.panelController.openSeriesView(seriesUid, action)
             } else if (action === "directory") {

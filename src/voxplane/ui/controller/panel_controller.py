@@ -643,11 +643,18 @@ class PanelController(QObject):
         return items
 
     @Slot()
-    def requestFusionView(self):
+    @Slot(str)
+    def requestFusionView(self, context_uid=None):
+        if context_uid is not None and context_uid not in self._scan_series_record:
+            return
         self._fusion_error = ""
         self._fusion_partner_uid = ""
         self._fusion_show_all = False
         selected = self._selected_series_uids or ([self._active_series_uid] if self._active_series_uid else [])
+        # A context action outside the selection belongs to the clicked
+        # study. Do not open a previously selected pair or change the selection.
+        if context_uid is not None and context_uid not in selected:
+            selected = [context_uid]
         self._fusion_anchor_uid = selected[0] if selected else ""
         self._fusion_dialog_open = True
         if len(selected) not in (1, 2):

@@ -108,7 +108,7 @@ def test_original_digest_and_legacy_manifest_survive_relocation(tmp_path):
         store.cleanup()
 
 
-@pytest.mark.parametrize("source", ["MR", "enhanced-ct"])
+@pytest.mark.parametrize("source", ["MR", "enhanced-ct", "interleaved-ct"])
 @pytest.mark.parametrize("legacy", [False, True])
 def test_capture_with_scanner_modality_restores_only_its_own_frames(tmp_path, source, legacy):
     from basic_images import image, scan
@@ -119,6 +119,12 @@ def test_capture_with_scanner_modality_restores_only_its_own_frames(tmp_path, so
     from voxplane.core.series_import import merge_import_snapshot
 
     native = mr_dataset() if source == "MR" else enhanced_ct_dataset()
+    if source == "interleaved-ct":
+        # Place the second time point first at one shared z position only.
+        order = [0, 4, 1, 2, 3, 5]
+        native.PixelData = native.pixel_array[order].tobytes()
+        native.PerFrameFunctionalGroupsSequence = [native.PerFrameFunctionalGroupsSequence[i] for i in order]
+
     def capture():
         result = image(pydicom.uid.SecondaryCaptureImageStorage, native.Modality)
         for key in ("StudyInstanceUID", "SeriesInstanceUID", "PatientID", "PatientName"):
@@ -163,7 +169,7 @@ def test_capture_with_scanner_modality_restores_only_its_own_frames(tmp_path, so
             with pytest.raises(ValueError):
                 load_referenced_series(doc, path, store)
             signatures[0], signatures[1] = signatures[1], signatures[0]
-            if source == "enhanced-ct":
+            if source != "MR":
                 first = signatures.pop(0)
                 with pytest.raises(ValueError):
                     load_referenced_series(doc, path, store)

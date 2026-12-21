@@ -151,6 +151,7 @@ jobs:
           tests/test_export_qml.py tests/test_anonymous_view_export.py tests/test_capture_integrity.py
           tests/test_open_view_shortcuts.py tests/test_workspace_document_qml.py
           tests/test_mpr_refresh.py tests/test_pet_workspace_qml.py tests/test_workspace_persistence.py
+          tests/test_workspace_stack_order.py
           tests/test_view_opening.py tests/test_four_d_tools.py tests/test_four_d_qml.py tests/test_measurement_results_qml.py
           tests/test_right_toolbar_groups.py tests/test_ct_analysis_source_ownership.py
           tests/test_measurement_report_pdf.py tests/test_water_qa_report.py

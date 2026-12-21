@@ -1,0 +1,112 @@
+name: ES timing on Windows
+
+on:
+  push:
+    branches: ['codex/phase1-voxplane-es-probe']
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64 / ${{ matrix.task }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [isolated-first, after-sc-first]
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QUICK_BACKEND: software
+      QT_QPA_PLATFORM: windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: '0.11.26'
+          python-version: '3.13'
+          enable-cache: false
+      - name: Use the locked source and a desktop large enough for the viewer
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          uv sync --locked --python 3.13 --group dev --group build
+      - name: Check the installed kernel revisions
+        id: kernel
+        run: |
+          @'
+          from importlib.metadata import distribution
+          from pathlib import Path
+          import json, os, re, tomllib
+          config = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          revisions = set()
+          for part in ["isotome-core", "isotome-ai", "isotome-pacs"]:
+              source = json.loads(distribution(part).read_text("direct_url.json"))
+              revision = source["vcs_info"]["commit_id"]
+              assert source["url"] == "https://github.com/junforge-dev/isotome.git"
+              assert source["subdirectory"] == f"packages/{part}"
+              assert re.fullmatch(r"[0-9a-f]{40}", revision)
+              assert config["tool"]["uv"]["sources"][part]["rev"] == revision
+              revisions.add(revision)
+          revision, = revisions
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print("revision=" + revision, file=out)
+          '@ | .venv\Scripts\python.exe -I -
+      - name: Read the previous desktop with the same RGB support
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: beadf5ed2940c98ac732220fd875d9bbc720273f
+          sparse-checkout: src
+          path: build/prior
+      - name: Read the previous desktop's matching kernel
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          repository: junforge-dev/isotome
+          ref: f0d6ca0efd39333d615f9d963cadbf7207bd470c
+          sparse-checkout: packages
+          path: build/prior-kernel
+      - name: Alternate fresh 100-photo sets with and without preceding SC runs
+        env:
+          ES_ORDER: ${{ matrix.task }}
+        run: |
+          Move-Item build/prior-kernel/packages build/prior/packages
+          @'
+          import json, os, subprocess, sys
+          from pathlib import Path
+          first = os.environ['ES_ORDER'] == 'isolated-first'
+          for batch, large in enumerate([not first, first, first, not first, False], 1):
+              diagnostic = batch == 5
+              name = 'diagnostic' if diagnostic else ('after-sc' if large else 'isolated')
+              output = Path(f'build/es-{batch}-{name}.jsonl')
+              args = [sys.executable, 'tests/manual/benchmark_basic_images.py', str(output),
+                      '--reference', 'build/prior', '--repeats', '6', '--cases']
+              if large:
+                  args.append('sc-rgb')
+              args.append('es')
+              if batch in (3, 4) or (diagnostic and not first):
+                  args.append('--candidate-first')
+              subprocess.run(args, check=True,
+                             env=dict(os.environ, VOXPLANE_ES_SCAN_SAMPLES=str(int(diagnostic))))
+              records = list(map(json.loads, output.read_text().splitlines()))
+              assert len(records) == (24 if large else 12)
+              assert all(r['outcome'] == 'shown' and not r['ignored_inputs'] for r in records)
+              assert all(len(r['seeks_ms']) == 24 and r['graphics_api'] == 'Software' for r in records)
+              photos = [r for r in records if r['route'] == 'es']
+              assert len(photos) == 12 and all(r['slices'] == 100 for r in photos)
+              assert all(r['first_rgb'] == photos[0]['first_rgb'] and r['last_rgb'] == photos[0]['last_rgb'] for r in photos)
+              assert all(('es_wait' in r) == diagnostic for r in records)
+          '@ | .venv\Scripts\python.exe -I -
+      - name: Keep results only
+        if: '!cancelled()'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: es-timing-${{ matrix.task }}
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            build/es-*.jsonl

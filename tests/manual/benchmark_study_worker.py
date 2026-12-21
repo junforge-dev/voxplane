@@ -296,12 +296,18 @@ def run(root, source, count, route, shots, *, measure=None):
             if not listed and panel.seriesItems:
                 listed.append(perf_counter())
         panel.seriesItemsChanged.connect(mark_listed)
+        probe = None
+        if os.environ.get("VOXPLANE_ES_SCAN_SAMPLES") == "1":
+            from benchmark_es_wait import observe_main_thread
+            probe = observe_main_thread()
         with observe_preparation(panel._import_store) as samples:
             dropped = start()
             assert panel.importUrls([QUrl.fromLocalFile(str(source))])
             wait(lambda: not panel.scanning)
             scanned = perf_counter()
         result["scan_gap_ms"] = stop(scanned)
+        if probe:
+            result["es_wait"] = probe(dropped, scanned, ticks)
         assert panel.activeSeriesUid and not panel.importError, panel.statusMessage
         uid = panel.activeSeriesUid
         if measure is None:

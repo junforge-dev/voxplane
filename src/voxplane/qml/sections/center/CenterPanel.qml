@@ -266,7 +266,9 @@ Rectangle {
                 onAlternateRequested: target => centerPanel.opening?.openAlternateImage(target)
                 onSeriesRequested: uid => centerPanel.opening?.openAlternateSeries(uid)
                 allowRetry: workspaceLoader.status === Loader.Ready
-                    && centerPanel.workspaceController.activeViewport?.canRetryFusion === true
+                    && centerPanel.workspaceController.activeTabType === "3d"
+                    && (centerPanel.workspaceController.activeViewport?.canRetryFusion
+                        ?? centerPanel.workspaceController.activeViewport?.canRetryVolume ?? false)
                 onRetryRequested: centerPanel.workspaceController.retryActiveTab()
                 allowClose: !(centerPanel.documentController?.restoring ?? false)
                 visible: centerPanel.hasTabs && (workspaceLoader.status !== Loader.Ready

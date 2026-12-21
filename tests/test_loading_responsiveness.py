@@ -357,6 +357,7 @@ def test_native_main_window_switches_during_preparation(sidebar_scene, monkeypat
         workspace.activeTab.toolController.activateTool("export")
         button = find(window, "exportPng")
         wait_until(lambda: controller.exportReady and button.isEnabled())
+        assert controller._host is host and host.backend.volume is controller.volume
         assert controller.state == state
         assert not controller.snapshot_image().isNull()
         workspace.closeTab(tab_id)

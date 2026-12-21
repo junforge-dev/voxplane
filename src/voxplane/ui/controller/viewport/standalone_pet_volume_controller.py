@@ -28,6 +28,7 @@ class StandalonePetVolumeController(PaletteVolumeController):
         self.paletteChanged.connect(self._display_changed)
         self._initial_unit = None
         self._initial_upper = None
+        self._refresh_meta = None
         self._reset_display_pending = False
         self._workspace_upper = None
 
@@ -119,18 +120,28 @@ class StandalonePetVolumeController(PaletteVolumeController):
         if not self._disposed and self.loadState != "loading":
             self._request_volume()
 
+    def refresh_volume(self, meta):
+        # Preserve the scale and offset used by the current thresholds without
+        # holding a superseded grid through a failed load or repeated rescan.
+        if self.volume is not None:
+            self._refresh_meta = self.volume.pixel_value_meta
+        super().refresh_volume(meta)
+        self.petDisplayChanged.emit()
+
     def handleRenderResult(self, result):
         if not self.accepts_result(result):
             return
         self._request_id = None
-        previous, self.volume = self.volume, result.volume
+        previous_meta = self.volume.pixel_value_meta if self.volume is not None else self._refresh_meta
+        self.volume = result.volume
+        self._refresh_meta = None
         self._unit = self.volume.pixel_value_meta.unit_id
-        if previous is None:
+        if previous_meta is None:
             self._upper = max(.01 if self.volume.pixel_value_meta.is_suv else .001,
                 self.volume.default_window.center + self.volume.default_window.width / 2)
             self._initial_unit, self._initial_upper = self._unit, self._upper
         elif not self._reset_display_pending and self._workspace_upper is None:
-            current_meta, previous_meta = self.volume.pixel_value_meta, previous.pixel_value_meta
+            current_meta = self.volume.pixel_value_meta
             ratio = current_meta.scale_from_source / previous_meta.scale_from_source
             minimum = .01 if current_meta.is_suv else .001
             if ratio < 0:

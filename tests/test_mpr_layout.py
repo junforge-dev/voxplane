@@ -501,6 +501,7 @@ def test_native_four_up_reference_view(loaded, tmp_path):
         assert v.state.zoom != camera.zoom and v.state.rotation == camera.rotation
         assert tab._target_mpr_state.frame == frame
         assert v.activeInteraction == "volume:rotate"
+        previous_draw = host._last_draw
         QTest.mousePress(widget, Qt.LeftButton, Qt.NoModifier, QPoint(30, 30))
         QTest.mouseMove(widget, QPoint(95, 75), 25)
         QTest.mouseRelease(widget, Qt.LeftButton, Qt.NoModifier, QPoint(95, 75))
@@ -513,8 +514,9 @@ def test_native_four_up_reference_view(loaded, tmp_path):
         QTest.qWait(40)
         assert v.activeInteraction == "pan"
         assert view.grabWindow().save(str(tmp_path / "mpr-shared-toolbar.png"))
-        # The QML capture can finish before Cocoa has exposed the reparented VTK child.
-        wait_until(lambda: v.exportReady, timeout=10000)
+        # A window occluded during the rotation can still have a prepared
+        # texture. Require an exposed surface and an actual subsequent draw.
+        wait_until(lambda: v.exportReady and host._last_draw > previous_draw, timeout=10000)
         image = v.snapshot_image()
         assert not image.isNull()
         assert image.save(str(tmp_path / "mpr-reference.png"))

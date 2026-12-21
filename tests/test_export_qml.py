@@ -155,6 +155,44 @@ def test_small_export_dialog_reveals_anonymous_refusal_without_scrolling(scene, 
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("language", ["zh-CN", "en-US", "pt-BR"])
+def test_blocked_jpeg_side_metadata_can_be_reviewed_then_exported_as_png(scene, tmp_path, language):
+    from basic_images import scan
+    from test_photo_review import _compressed_sc
+    from voxplane.i18n.messages import builtin
+
+    window, app, warnings = scene
+    window.resize(window.minimumWidth(), window.minimumHeight())
+    app.languageController.selectLanguage(language)
+    source = _compressed_sc("exif")
+    snapshot = scan(tmp_path / "source", source)
+    app.panelController.update_series_session(snapshot)
+    app.panelController._update_series_record(snapshot)
+    app.panelController.selectSeries(source.SeriesInstanceUID)
+    out = tmp_path / "exports"
+    app.settingsController.setValue("export", "directory", str(out))
+    click(window, find(window, "sidebarExport"))
+    controller = app.seriesExportController
+    assert find(window, "exportAnonymous").property("checked")
+    click(window, find(window, "startExport"))
+    wait_until(lambda: not controller.busy and controller.message)
+    message = find(window, "exportMessage")
+    assert controller.isError and not controller.outputDirectory and not list(out.glob("*"))
+    assert message.property("text") == builtin(language)["messages"]["export.compressedMetadata"]
+    assert message.isVisible() and not message.property("truncated")
+    combo = find(window, "exportFormat")
+    click(window, combo)
+    QTest.keyClick(window, Qt.Key_End)
+    QTest.keyClick(window, Qt.Key_Return)
+    wait_until(lambda: combo.property("currentIndex") == 1)
+    assert find(window, "exportAnonymous").property("checked")
+    click(window, find(window, "startExport"))
+    wait_until(lambda: not controller.busy and controller.outputDirectory)
+    assert not controller.isError and controller.completedCount == controller.totalCount == 3
+    assert len(list(out.rglob("*.png"))) == 3 and not list(out.rglob("*.dcm"))
+    assert not warnings
+
+
 def test_mr_warns_about_other_slices_before_anonymous_capture_and_export(scene, tmp_path):
     from test_mr import write_mr_series
 

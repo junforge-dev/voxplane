@@ -152,7 +152,7 @@ jobs:
           VOXPLANE_NATIVE_QA: '1'
         run: >-
           .venv\Scripts\python.exe tests/run_isolated.py --timeout 900 --fail-on-skip
-          tests/test_projection_review.py tests/test_photo_review.py
+          tests/test_projection_review.py tests/test_photo_review.py tests/test_htj2k_workflows.py
           tests/test_bulk_import.py
           tests/test_series_sidebar.py::test_context_fusion_uses_clicked_study_outside_the_selection
           tests/test_series_sidebar.py::test_open_context_menu_follows_same_uid_view_changes
@@ -184,6 +184,7 @@ jobs:
           tests/test_mtf_qml.py::test_failed_stack_return_clears_the_profile_overlay_and_recovers_it
           tests/test_ct_radiomics_qml.py::test_radiomics_save_dialog_rechecks_the_reviewed_result
           tests/test_nodule_detection_qml.py::test_ct_panel_opt_in_queue_cancel_retry_and_zero
+          tests/test_nodule_detection_qml.py::test_changing_ct_results_cancels_an_unfinished_review
           tests/test_loading_responsiveness.py::test_native_main_window_switches_during_preparation
           tests/test_mpr_layout.py::test_reference_outline_does_not_reuse_a_retired_grid_address
           tests/test_mpr_layout.py::test_partial_reference_update_is_rebuilt_on_retry

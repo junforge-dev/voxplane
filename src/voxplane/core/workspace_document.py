@@ -504,21 +504,20 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
                                                 cancelled=cancelled, can_publish=lambda: False):
         pass
     available = {s.series_instance_uid: s for s in latest.series} if latest else {}
-    # In older mixed scans, an enhanced peer changed a classic CT stack's
-    # display ID. Keep that ID only for a matching manifest. File signatures,
-    # digests and phase membership are still checked below.
-    classic_aliases = {}
+    # Older mixed CT scans gave classic CT a derived ID. Pre-grouping MR
+    # workspaces already use the raw ID for MR, so a later capture gets its
+    # own ID. File signatures, digests and phase membership are checked below.
+    display_aliases = {}
     wanted = {record["uid"] for record in document["series"]}
     if wanted - available.keys():
         from voxplane.core.ct import legacy_classic_ct_uid
+        from voxplane.core.mr import mr_capture_uid
         for uid, series in list(available.items()):
-            if uid in wanted:
-                continue
-            old = legacy_classic_ct_uid(series)
+            old = mr_capture_uid(series) or (legacy_classic_ct_uid(series) if uid not in wanted else None)
             if old in wanted and old not in available:
-                classic_aliases[uid] = old
-                available[old] = available.pop(uid)
-    missing, selected, all_instances, legacy_groups, saved_phases = [], [], {}, {}, {}
+                display_aliases[uid] = old
+                available[old] = replace(available.pop(uid), series_instance_uid=old)
+    missing, selected, all_instances, legacy_groups, saved_phases = [], set(), {}, {}, {}
     saved_presentations = {}
     legacy_captures = set()
     grouped = defaultdict(list)
@@ -534,12 +533,10 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         if series is None:
             # Earlier classic-MR workspaces used the original Series UID. Match
             # saved source identities before rebuilding that display group.
-            legacy = [i for group in available.values() if group.modality.upper() == "MR"
-                      for i in group.instances if i.frame_index is None
-                      and i.series_instance_uid == record["uid"]]
+            legacy = [i for group in grouped.get(record["uid"], ()) if group.modality.upper() == "MR"
+                      for i in group.instances if not i.image_facts and i.frame_index is None]
             if legacy:
                 series = _build_series_record(legacy)
-                legacy_groups[record["uid"]] = record["instances"]
         current = {_source_frame(i): i for group in (series, *series.phases)
                    for i in group.instances} if series else {}
         # A previous scanner could combine MR or enhanced CT with a screen
@@ -570,8 +567,6 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             continue
         for instance in resolved:
             all_instances[_source_frame(instance)] = instance
-        if record["uid"] in legacy_groups:
-            legacy_groups[record["uid"]] = resolved
         if any(item.image_facts for item in resolved):
             if is_legacy_capture_stack(resolved):
                 _validate_legacy_capture_order(resolved)
@@ -579,12 +574,17 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             else:
                 _validate_presentation_order(resolved)
             saved_presentations[record["uid"]] = resolved
+        elif (resolved and series.modality.upper() == "MR" and
+              all(i.series_instance_uid == record["uid"] and i.frame_index is None for i in resolved)):
+            # The selected folder can contain a newer capture with the raw
+            # UID. Decide from the verified tab contents, not the folder.
+            legacy_groups[record["uid"]] = resolved
         _validate_phase_manifest(record)
         if "phases" in record:
             saved_phases[record["uid"]] = tuple(DicomPhaseRecord(
                 phase["identifier"], tuple(resolved[index] for index in phase["instances"]))
                 for phase in record["phases"])
-        selected.append(record["uid"])
+        selected.add(record["uid"])
     # Exclude newly added files in a referenced folder from the saved workspace.
     groups = {}
     for instance in all_instances.values():
@@ -593,13 +593,13 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
     series = []
     for rebuilt in _build_series_from_map(groups, saved_ct_phases=previous,
                                           legacy_capture_uids=legacy_captures):
-        if rebuilt.series_instance_uid in classic_aliases:
-            rebuilt = replace(rebuilt, series_instance_uid=classic_aliases[rebuilt.series_instance_uid])
+        if rebuilt.series_instance_uid in display_aliases:
+            rebuilt = replace(rebuilt, series_instance_uid=display_aliases[rebuilt.series_instance_uid])
         if rebuilt.series_instance_uid in selected:
             series.append(rebuilt)
-    for uid, instances in legacy_groups.items():
-        if uid in selected:
-            series.append(_build_series_record(instances))
+    series.extend(_build_series_record(items) for items in legacy_groups.values())
+    if len(series) != len(selected) or {s.series_instance_uid for s in series} != selected:
+        raise ValueError(_msg("results.changedSource"))
     for index, record in enumerate(series):
         order = saved_presentations.get(record.series_instance_uid)
         if order is not None:
@@ -609,7 +609,8 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             if (record.phases or record.series_instance_uid in saved_phases
                     or {_source_frame(i) for i in order} != {_source_frame(i) for i in record.instances}):
                 raise ValueError(_msg('results.changedSource'))
-            series[index] = _build_series_record(order, preserve_order=True)
+            series[index] = replace(_build_series_record(order, preserve_order=True),
+                                    series_instance_uid=record.series_instance_uid)
             continue
         phases = saved_phases.get(record.series_instance_uid)
         if phases is not None:

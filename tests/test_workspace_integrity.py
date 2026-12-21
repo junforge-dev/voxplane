@@ -296,6 +296,88 @@ def test_saved_tabs_keep_pixels_and_measurements_when_source_uids_repeat(qt_app,
         app.shutdown()
 
 
+@pytest.mark.parametrize("kind", ["same", "other-echo", "old-multi-echo", "capture"])
+def test_mr_before_echo_grouping_preserves_its_source_when_supplemented(qt_app, tmp_path, kind):
+    from basic_images import image
+    from test_mr import write_mr_series
+    from PySide6.QtCore import QUrl
+    from voxplane.core.dicom_scanner import DicomFolderScanner, _build_series_record
+
+    def echo(ds, index):
+        if kind == "other-echo" and index == 3 or kind == "old-multi-echo" and index == 1:
+            ds.EchoTime = 20
+
+    folder = tmp_path / "old-mr"
+    write_mr_series(folder, count=4, change=echo)
+    paths = [folder / f"{i}.dcm" for i in range(4)]
+    scanned = next(DicomFolderScanner().scan_files(paths[:3], folder=folder, can_publish=lambda: False))
+    old = _build_series_record([i for group in scanned.series for i in group.instances])
+    uid = old.series_instance_uid
+    if kind == "capture":
+        capture = image(pydicom.uid.SecondaryCaptureImageStorage, "MR")
+        source = pydicom.dcmread(paths[0])
+        for key in ("StudyInstanceUID", "SeriesInstanceUID", "PatientID", "PatientName"):
+            setattr(capture, key, getattr(source, key))
+        capture.save_as(paths[3], enforce_file_format=True)
+
+    app = AppController(DicomImageProvider(), settings_path=False)
+    ws, panel, doc = app.workspaceController, app.panelController, app.workspaceDocumentController
+    try:
+        from dataclasses import replace
+        snapshot = replace(scanned, series=[old])
+        panel.update_series_session(snapshot)
+        panel._update_series_record(snapshot)
+        ws.createTab(uid, "MR", "2d")
+        wait_until(lambda: ws.activeViewport.loadState == "ready" and not ws.activeViewport.render_pending)
+        mid = draw_length(ws.activeViewport)
+        expected = ws.activeViewport._modality_pixel.copy()
+
+        def round_trip(name):
+            path = tmp_path / name
+            assert doc.save_to(path)
+            finish(doc)
+            assert doc.restore_from(path)
+            finish(doc)
+            wait_until(lambda: ws.activeViewport.loadState == "ready" and not ws.activeViewport.render_pending)
+
+        def verify():
+            view = ws.activeViewport
+            assert view.viewport_config.series_uid == uid
+            assert list(view._measure_controller._measurements) == [mid]
+            assert (view._modality_pixel == expected).all()
+            catalog = app._series_catalog.snapshot()
+            grouped = kind in ("capture", "other-echo")
+            assert [i.path for i in catalog[uid].instances] == (paths[:3] if grouped else paths)
+            assert len(catalog) == len(panel.seriesItems) == (2 if grouped else 1)
+            assert sorted(i.path for s in catalog.values() for i in s.instances) == paths
+            if grouped:
+                peer, = [s for key, s in catalog.items() if key != uid]
+                assert peer.instances[0].path == paths[-1]
+                assert bool(peer.instances[0].image_facts) == (kind == "capture")
+
+        round_trip("old.vxp")
+        if kind == "capture":
+            # When relocating the original files, an unrelated capture may
+            # already exist in the selected folder. It was not in the tab.
+            store = LocalImportStore(tmp_path / "recovery")
+            try:
+                path = tmp_path / "old.vxp"
+                loaded, missing = load_referenced_series(read_document(path), path, store,
+                                                          extra_paths=[paths[-1]])
+                assert not missing and loaded.series == [old]
+            finally:
+                store.cleanup()
+        for attempt in range(2):
+            assert panel.importUrls([QUrl.fromLocalFile(str(paths[-1]))])
+            wait_until(lambda: not panel.scanning and not ws.activeViewport.render_pending)
+            assert not panel.importError, panel.statusMessage
+            verify()
+            round_trip(f"extended-{attempt}.vxp")
+            verify()
+    finally:
+        app.shutdown()
+
+
 def finish(doc):
     wait_until(lambda: not doc.busy, timeout=6000)
     assert not doc.isError, doc.message

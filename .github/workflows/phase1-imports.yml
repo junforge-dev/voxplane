@@ -1,0 +1,78 @@
+name: Compare Windows source and bytecode startup
+
+on:
+  push:
+    branches: ['codex/phase1-voxplane-imports']
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: Windows x64 / startup and imports
+    runs-on: windows-2022
+    timeout-minutes: 18
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QPA_PLATFORM: windows
+      QT_QUICK_BACKEND: software
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          version: '0.11.26'
+          python-version: '3.13'
+          enable-cache: false
+      - name: Check the desktop parent and prepare the pinned environment
+        run: |
+          if ((git rev-parse HEAD~1) -ne '628d1d7818cb561dcb03d0712c016940021d946a') { throw 'Unexpected parent' }
+          git diff --exit-code HEAD~1 HEAD -- src pyproject.toml uv.lock tests/manual/benchmark_startup.py
+          if ($LASTEXITCODE -ne 0) { throw 'Application or startup runner changed' }
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          uv sync --locked --python 3.13 --group dev --group build
+      - name: Read legacy VoxPlane sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 37369477d12cca35fc548c71f522c2b172bb3a56
+          sparse-checkout: src
+          path: build/legacy
+      - name: Read legacy Isotome sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          repository: junforge-dev/isotome
+          ref: 4047dacb139d97e2af7dae07d14e4dfac98c9ac0
+          sparse-checkout: packages
+          path: build/legacy-kernel
+      - name: Read current VoxPlane sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 628d1d7818cb561dcb03d0712c016940021d946a
+          sparse-checkout: src
+          path: build/current
+      - name: Read current Isotome sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          repository: junforge-dev/isotome
+          ref: 7824d9874361b722c5532f04d00a44511324f769
+          sparse-checkout: packages
+          path: build/current-kernel
+      - name: Alternate versions and cache conditions in isolated Qt profiles
+        run: |
+          Move-Item build/legacy-kernel/packages build/legacy/packages
+          Move-Item build/current-kernel/packages build/current/packages
+          .venv\Scripts\python.exe -IB tests/manual/benchmark_import_cache.py --legacy build/legacy --current build/current --output build/imports.jsonl
+      - name: Retain paired startup and module measurements
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: windows-imports
+          path: build/imports.jsonl
+          if-no-files-found: error
+          retention-days: 7

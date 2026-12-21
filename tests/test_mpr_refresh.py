@@ -1065,3 +1065,97 @@ def test_supplement_is_only_applied_after_final_grid_validation(partial_mpr, tmp
     assert panel.importError and not seen
     assert app._series_catalog.get_series(uid) is previous
     assert app.workspaceController.activeViewport.sliceCount == 2
+
+
+@pytest.mark.skipif(os.environ.get("VOXPLANE_NATIVE_QA") != "1", reason="Requires native desktop OpenGL")
+@pytest.mark.parametrize("modality", ["CT", "PT", "fusion"])
+def test_native_texture_capacity_precedes_large_grid_preparation(scene, paired_series, tmp_path,
+                                                               monkeypatch, modality):
+    from voxplane.model import DicomFolderScanSnapshot
+    from voxplane.ui.volume_render_backend import VolumeRenderBackend
+    from voxplane.ui.pet_volume_render_backend import PetVolumeRenderBackend
+
+    _, app, warnings = scene
+    _, ct, pet = paired_series
+    ws = app.workspaceController
+    scan = DicomFolderScanSnapshot(tmp_path, 6, 6, 0, [ct, pet])
+    app._series_catalog.update(scan)
+    app.panelController._update_series_record(scan)
+    # Exercise the long-series branch with an inexpensive 3 x 4 x 4 grid.
+    monkeypatch.setattr(VolumeRenderBackend, "_PROBE_MIN_BYTES", 1)
+    monkeypatch.setattr(VolumeRenderBackend, "_read_texture_limit", lambda self: 4)
+    calls, probes = [], []
+
+    def accepts(backend, shape):
+        probes.append((shape, backend.volume is None, ws.activeViewport.exportReady))
+        return max(shape) <= 3
+
+    monkeypatch.setattr(VolumeRenderBackend, "_can_allocate_texture", accepts)
+    cls = PetVolumeRenderBackend if modality == "fusion" else VolumeRenderBackend
+    prepare = cls.preparation_request
+
+    def observe(backend, volume):
+        calls.append((backend.texture_limit_for(volume), ws.activeViewport.exportReady))
+        return prepare(backend, volume)
+
+    monkeypatch.setattr(cls, "preparation_request", observe)
+    if modality == "fusion":
+        ws.createFusionTab(ct.series_instance_uid, pet.series_instance_uid)
+        wait_until(lambda: ws.activeTab.outputReady, timeout=20000)
+        ws.activeTab.openVolumeView()
+    else:
+        study = ct if modality == "CT" else pet
+        ws.createTab(study.series_instance_uid, modality, "3d")
+    view = ws.activeViewport
+    wait_until(lambda: view.exportReady or view.loadState == "error", timeout=30000)
+    assert view.exportReady, view.errorMessage
+    assert calls == [(3, False)]
+    assert probes[0] == ((3, 4, 4), True, False)
+    assert all(blank and not export for _, blank, export in probes)
+    backend = view._host.backend
+    for port in range(2 if modality == "fusion" else 1):
+        assert backend.mapper.GetInputDataObject(port, 0).GetDimensions() == (3, 3, 3)
+    assert backend._preview_grids and not view.snapshot_image().isNull()
+    assert not warnings
+
+
+@pytest.mark.skipif(os.environ.get("VOXPLANE_NATIVE_QA") != "1", reason="Requires native desktop OpenGL")
+def test_native_capacity_failure_does_not_publish_or_prepare_a_frame(scene, paired_series, tmp_path, monkeypatch):
+    from voxplane.model import DicomFolderScanSnapshot
+    from voxplane.ui.volume_render_backend import VolumeRenderBackend
+
+    _, app, warnings = scene
+    _, ct, pet = paired_series
+    ws = app.workspaceController
+    scan = DicomFolderScanSnapshot(tmp_path, 6, 6, 0, [ct, pet])
+    app._series_catalog.update(scan)
+    app.panelController._update_series_record(scan)
+    monkeypatch.setattr(VolumeRenderBackend, "_PROBE_MIN_BYTES", 1)
+    monkeypatch.setattr(VolumeRenderBackend, "_read_texture_limit", lambda self: 4)
+    probes, preparations = [], []
+    prepare = VolumeRenderBackend.preparation_request
+
+    def reject(backend, shape):
+        probes.append((shape, backend.volume is None))
+        return False
+
+    def observe(backend, volume):
+        preparations.append(volume)
+        return prepare(backend, volume)
+
+    monkeypatch.setattr(VolumeRenderBackend, "_can_allocate_texture", reject)
+    monkeypatch.setattr(VolumeRenderBackend, "preparation_request", observe)
+    ws.createTab(ct.series_instance_uid, "CT", "3d")
+    view = ws.activeViewport
+    wait_until(lambda: view.loadState == "error" or view.exportReady, timeout=30000)
+    assert view.loadState == "error" and view.errorMessage
+    assert probes and all(blank for _, blank in probes)
+    assert not preparations and not view.exportReady and not app.exportController.canExportPng
+    assert ws.closeTab(ws.activeTabId)
+    monkeypatch.setattr(VolumeRenderBackend, "_can_allocate_texture", lambda self, shape: True)
+    ws.createTab(ct.series_instance_uid, "CT", "3d")
+    fresh = ws.activeViewport
+    wait_until(lambda: fresh.loadState == "error" or fresh.exportReady, timeout=30000)
+    assert fresh is not view and fresh.exportReady, fresh.errorMessage
+    assert len(preparations) == 1 and preparations[0] is fresh.volume
+    assert not fresh.snapshot_image().isNull() and not warnings

@@ -841,3 +841,68 @@ def test_reduced_mr_uses_mr_rules_with_the_default_ct_backend(volume):
     texture = _prepare_texture(target, "ct", limit=2)
     assert texture.span_for(source) is None
     assert texture.finite_range == (float(source.min()), float(source.max()))
+
+
+@pytest.mark.parametrize("mode", ["ct", "mr", "mr-inverted", "pet"])
+@pytest.mark.parametrize("depth", [2, 5, 7, 12])
+def test_padded_depth_preview_uses_only_display_storage(volume, monkeypatch, depth, mode):
+    from voxplane.core.volume_render_data import prepare_volume_data
+    from voxplane.model.dicom_types import MrParameters
+    from voxplane.ui import volume_render_backend as backend
+    from voxplane.ui.volume_texture import fit_texture
+
+    pixels = np.random.default_rng(79).standard_normal((13, 2, 2), dtype=np.float32)
+    # The extreme values do not have to survive in the preview. They still
+    # determine MR fill and the CT window drag scale.
+    pixels[0, 0, 0] = np.nan
+    pixels[2, 1, 0] = -6999
+    pixels[4, 1, 1] = 5102
+    pixels[7, 1, 0] = np.nan
+    pixels[-1, 0, 1] = np.nan
+    pixels.flags.writeable = False
+    before = pixels.copy()
+    meta = volume.representative_instance_meta
+    if mode.startswith("mr"):
+        meta = replace(meta, mr_parameters=MrParameters(),
+            photometric_interpretation="MONOCHROME1" if mode == "mr-inverted" else "MONOCHROME2")
+    study = replace(volume, modality_pixels=pixels, representative_instance_meta=meta,
+                    geometry=replace(volume.geometry, slice_count=13, rows=2, columns=2))
+    padding = "pet" if mode == "pet" else "ct"
+    window = pixels if mode == "ct" else None
+    full = prepare_volume_data(study, "mr" if mode.startswith("mr") else padding, masked=True)
+    expected = fit_texture(full, depth, window_source=window)
+
+    def no_full_copy(*args, **kwargs):
+        pytest.fail("made a complete replacement grid before reducing slice count")
+
+    monkeypatch.setattr(backend, "prepare_volume_data", no_full_copy)
+    actual = backend._prepare_texture(study, padding, depth)
+    assert actual.valid_range == expected.valid_range == (-6999., 5102.)
+    assert actual.finite_range == expected.finite_range
+    assert actual.span_for(pixels) == expected.span_for(pixels)
+    assert actual.pixels.tobytes() == expected.pixels.tobytes()
+    np.testing.assert_array_equal(actual.mask_pixels, expected.mask_pixels)
+    np.testing.assert_array_equal(actual.validity, expected.validity)
+    np.testing.assert_array_equal(pixels, before)
+
+
+@pytest.mark.parametrize("bad", [np.inf, -np.inf, np.nan])
+def test_padded_preview_validates_skipped_planes_and_whole_geometry(volume, bad):
+    from voxplane.ui.volume_render_backend import _prepare_texture
+
+    pixels = np.full((11, 2, 2), np.nan, np.float32)
+    if not np.isnan(bad):
+        pixels[1] = 5
+        pixels[5, 0, 1] = bad
+    study = replace(volume, modality_pixels=pixels,
+                    geometry=replace(volume.geometry, slice_count=11, rows=2, columns=2))
+    with pytest.raises(ValueError):
+        _prepare_texture(study, "ct", 2)
+    pixels[1:] = 10
+    with pytest.raises(ValueError):
+        _prepare_texture(replace(study, geometry=replace(study.geometry, slice_spacing=0)), "ct", 2)
+    pixels[0] = 10
+    pixels[5] = np.nan  # The two endpoints are both finite.
+    result = _prepare_texture(study, "ct", 2)
+    assert result.mask_pixels.shape == (2, 2, 2) and np.all(result.mask_pixels == 255)
+    assert np.all(result.pixels == 10)

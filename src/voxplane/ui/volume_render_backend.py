@@ -1,5 +1,6 @@
 """VTK objects live exclusively on the GUI thread of the native 3D widget."""
 from voxplane.i18n import message as _msg
+from contextlib import contextmanager
 from dataclasses import replace
 import logging
 import math
@@ -33,7 +34,7 @@ from voxplane.core.volume_render_data import (
 from voxplane.model.volume_models import VOLUME_DIRECTIONS, VolumeBlendMode, VolumeDisplayState
 from voxplane.volume_presets import VOLUME_PRESET_BY_ID
 from .volume_texture import (
-    DisplayTexture, display_steps, fit_texture, preview_ray_step, projection_window,
+    DisplayTexture, display_steps, fit_texture, masked_depth_preview, preview_ray_step, projection_window,
     resize_grid, supported_texture_edge, texture_shape,
 )
 
@@ -126,20 +127,25 @@ def _prepare_texture(volume, padding, limit):
     pixels = volume.modality_pixels
     if volume.representative_instance_meta.mr_parameters is not None:
         padding = "mr"
-    # Native textures and reduced CT windowing both need the source extrema.
-    # A padded corner can go straight to mask preparation.
-    native = texture_shape(pixels.shape, limit) == pixels.shape
+    shape = texture_shape(pixels.shape, limit)
+    native = shape == pixels.shape
+    depth_only = not native and shape[1:] == pixels.shape[1:]
+    window_source = pixels if padding == "ct" else None
     if (pixels.dtype == np.float32 and pixels.flags.c_contiguous and pixels.size
-            and np.isfinite(pixels.flat[0]) and (native or padding == "ct")):
+            and (native or depth_only or padding == "ct")):
         validate_render_grid(volume.geometry, pixels.shape)
-        texture = DisplayTexture(pixels)
-        if texture.finite_range is not None:
-            if native:
-                return texture
-            source = PreparedVolumeData(pixels, valid_range=texture.finite_range)
-            return fit_texture(source, limit, window_source=pixels)
+        if np.isfinite(pixels.flat[0]):
+            texture = DisplayTexture(pixels)
+            if texture.finite_range is not None:
+                if native:
+                    return texture
+                source = PreparedVolumeData(pixels, valid_range=texture.finite_range)
+                return fit_texture(source, limit, window_source=window_source)
+        if depth_only:
+            source = masked_depth_preview(volume, padding, shape)
+            return fit_texture(source, limit, window_source=window_source)
     return fit_texture(prepare_volume_data(volume, padding, masked=True), limit,
-                       window_source=pixels if padding == "ct" else None)
+                       window_source=window_source)
 
 
 class VolumeRenderBackend:
@@ -147,6 +153,8 @@ class VolumeRenderBackend:
     use_index_grid = True
     padding = "ct"
     _texture_limit = None
+    # Pay for a separate surface activation only if a full-grid copy could be large.
+    _PROBE_MIN_BYTES = 256 * 1024 * 1024
     _preview_grids = ()
     _preview_overlay = None
 
@@ -238,15 +246,16 @@ class VolumeRenderBackend:
             self.window.MakeCurrent()
         return vtkTextureObject.GetMaximumTextureSize3D(self.window)
 
-    def _update_texture_limit(self):
+    def _update_texture_limit(self, volume=None):
         if self._texture_limit is not None:
             return False
         limit = self._read_texture_limit()
         if limit is None or limit < 2:
             return False
-        previous = self.preparation_key(self.volume)
+        source = self.volume if volume is None else volume
+        previous = self.preparation_key(source)
         self._texture_limit = limit
-        return self.preparation_key(self.volume) != previous
+        return self.preparation_key(source) != previous
 
     def _can_allocate_texture(self, shape):
         # Match vtkVolumeTexture's proxy check for a single float32 scalar.
@@ -262,17 +271,28 @@ class VolumeRenderBackend:
         finally:
             probe.ReleaseGraphicsResources(self.window)
 
-    def _texture_sources(self):
-        return (self.volume,)
+    def _texture_sources(self, volume=None):
+        return (self.volume if volume is None else volume,)
 
-    def _check_texture_capacity(self):
+    def needs_texture_probe(self, volume):
+        return (not self._initialized and self._texture_limit is None
+                and any(v.modality_pixels.nbytes >= self._PROBE_MIN_BYTES for v in self._texture_sources(volume)))
+
+    def probe_texture_capacity(self, volume):
+        """Query the exposed native surface before allocating a large padded copy."""
+        with self._track_render_errors():
+            self._initialize_graphics()
+            self._update_texture_limit(volume)
+            self._check_texture_capacity(volume)
+
+    def _check_texture_capacity(self, volume=None):
         # The device's per-axis maximum alone cannot guarantee that the
         # complete texture fits. Test once per shape and per native context.
         if self._texture_limit is None:
             return False
         changed = False
-        for volume in self._texture_sources():
-            shape = texture_shape(volume.modality_pixels.shape, self._texture_limit)
+        for source in self._texture_sources(volume):
+            shape = texture_shape(source.modality_pixels.shape, self._texture_limit)
             if shape in self._texture_caps:
                 continue
             edge = supported_texture_edge(shape, self._can_allocate_texture)
@@ -464,6 +484,11 @@ class VolumeRenderBackend:
     def render(self, state, interactive=False, display_state=None, mask=None):
         if self.volume is None:
             return
+        with self._track_render_errors():
+            return self._render_frame(state, display_state, mask)
+
+    @contextmanager
+    def _track_render_errors(self):
         self._error = False
         self._error_details.clear()
         # Shader/texture errors originate below the mapper and do not always
@@ -471,43 +496,45 @@ class VolumeRenderBackend:
         output = vtkOutputWindow.GetInstance()
         observer = output.AddObserver("ErrorEvent", self._on_error)
         try:
-            drawn = self._render_frame(state, display_state, mask)
+            yield
             self._check_render_errors()
-            return drawn
         finally:
             output.RemoveObserver(observer)
+
+    def _initialize_graphics(self):
+        # VTK may fall back to a headless window when native OpenGL fails.
+        # It cannot present into QVTK's native child; OSMesa can even claim
+        # support with no runtime DLL and crash on the first GL call.
+        if self.window.GetClassName() in {"vtkOSOpenGLRenderWindow", "vtkEGLRenderWindow"}:
+            logger.error("Native 3D requires a window-backed OpenGL context; got %s",
+                         self.window.GetClassName())
+            raise RuntimeError(_msg('volume.openGLUnavailable'))
+        if not self.window.SupportsOpenGL():
+            logger.error("3D OpenGL unavailable: %s", self.window.GetOpenGLSupportMessage())
+            raise RuntimeError(_msg('volume.openGLUnavailable'))
+        # Initialize normally requests a draw before the camera, orientation
+        # marker and ray budget are set. Present only the configured frame.
+        interactor = self.window.GetInteractor()
+        enabled = interactor.GetEnableRender()
+        interactor.EnableRenderOff()
+        try:
+            self.widget.Initialize()
+        finally:
+            interactor.SetEnableRender(enabled)
+        self._check_render_errors()
+        # Input is handled by the Python controller, not the default VTK style.
+        interactor.SetInteractorStyle(None)
+        self.marker.SetEnabled(True)
+        self.marker.InteractiveOff()
+        self._initialized = True
+        logger.info("3D graphics capabilities: %s", self.window.ReportCapabilities())
 
     def _render_frame(self, state, display_state, mask):
         self.apply_display(display_state or VolumeDisplayState())
         self.apply_mask(mask)
         grid_changed = False
         if not self._initialized:
-            # VTK may fall back to a headless window when native OpenGL fails.
-            # It cannot present into QVTK's native child; OSMesa can even claim
-            # support with no runtime DLL and crash on the first GL call.
-            if self.window.GetClassName() in {"vtkOSOpenGLRenderWindow", "vtkEGLRenderWindow"}:
-                logger.error("Native 3D requires a window-backed OpenGL context; got %s",
-                             self.window.GetClassName())
-                raise RuntimeError(_msg('volume.openGLUnavailable'))
-            if not self.window.SupportsOpenGL():
-                logger.error("3D OpenGL unavailable: %s", self.window.GetOpenGLSupportMessage())
-                raise RuntimeError(_msg('volume.openGLUnavailable'))
-            # Initialize normally requests a draw before the camera, orientation
-            # marker and ray budget are set. Present only the configured frame.
-            interactor = self.window.GetInteractor()
-            enabled = interactor.GetEnableRender()
-            interactor.EnableRenderOff()
-            try:
-                self.widget.Initialize()
-            finally:
-                interactor.SetEnableRender(enabled)
-            self._check_render_errors()
-            # Input is handled by the Python controller, not the default VTK style.
-            interactor.SetInteractorStyle(None)
-            self.marker.SetEnabled(True)
-            self.marker.InteractiveOff()
-            self._initialized = True
-            logger.info("3D graphics capabilities: %s", self.window.ReportCapabilities())
+            self._initialize_graphics()
             grid_changed = self._update_texture_limit()
         if self._check_texture_capacity() or grid_changed:
             # Skip the oversized draw. The worker prepares the final grid once.

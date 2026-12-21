@@ -83,7 +83,7 @@ class PetVolumeRenderBackend(VolumeRenderBackend):
         scene = self.controller.scene
         return self._texture_key(scene.ct_volume), self._texture_key(scene.pet_volume)
 
-    def _texture_sources(self):
+    def _texture_sources(self, volume=None):
         scene = self.controller.scene
         return scene.ct_volume, scene.pet_volume
 

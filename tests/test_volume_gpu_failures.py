@@ -112,3 +112,29 @@ def test_screen_ray_budget_is_stable_without_changing_voxel_sampling(size, expec
         b.mapper.SetImageSampleDistance.assert_called_with(expected)
     b.mapper.SetSampleDistance.assert_not_called()
     b.mapper.SetInputData.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["headless", "unsupported", "initialize", "texture"])
+def test_capacity_probe_does_not_draw_or_hide_failures(failure):
+    b = backend()
+    b.volume = None
+    interactor = vtkGenericRenderWindowInteractor()
+    interactor.EnableRenderOn()
+    b.window.GetInteractor.return_value = interactor
+    b.window.GetClassName.return_value = "vtkEGLRenderWindow" if failure == "headless" else "vtkCocoaRenderWindow"
+    b.window.SupportsOpenGL.return_value = failure != "unsupported"
+    output = vtkOutputWindow.GetInstance()
+    if failure == "initialize":
+        b.widget.Initialize.side_effect = RuntimeError("initialize failed")
+    if failure == "texture":
+        b._read_texture_limit = lambda: output.DisplayErrorText("capacity error")
+    expected = {"initialize": "initialize failed", "texture": "capacity error"}.get(failure, "OpenGL")
+    with pytest.raises(RuntimeError, match=expected):
+        b.probe_texture_capacity(object())
+    assert interactor.GetEnableRender() and b.volume is None
+    b.window.Render.assert_not_called()
+    b.mapper.SetInputData.assert_not_called()
+    b.apply_state.assert_not_called()
+    b._error = False
+    output.DisplayErrorText("unrelated error")
+    assert not b._error

@@ -1,9 +1,30 @@
 """Cross-platform setup for the real Qt rendering tests."""
 import os
 import sys
+import traceback
 from pathlib import Path
 
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def fail_on_uncaught_callbacks():
+    """PySide reports a failed slot via sys.excepthook and resumes the event loop."""
+    previous = sys.excepthook
+    errors = []
+
+    def collect(kind, value, tb):
+        # Do not retain the frames and the native widgets they reference.
+        errors.append("".join(traceback.format_exception(kind, value, tb)))
+
+    sys.excepthook = collect
+    try:
+        yield
+    finally:
+        sys.excepthook = previous
+    if errors:
+        pytest.fail("Uncaught callback exception(s)\n" + "\n".join(errors), pytrace=False)
+
 
 # Hosted Windows runners have no native OpenGL 3.2 driver. Preload the pinned
 # test-only Mesa DLL before Qt/VTK imports, without changing installed apps or

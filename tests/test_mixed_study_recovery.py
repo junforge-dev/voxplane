@@ -129,9 +129,10 @@ def test_recover_skips_restricted_image_and_round_trips_saved_source(scene, tmp_
     window.resize(940, 672)
     app.languageController.selectLanguage(locale)
     first = still(damaged=True)
-    blocked = image(uid.DigitalXRayImageStorageForProcessing)
-    blocked.StudyInstanceUID, blocked.SeriesInstanceUID = first.StudyInstanceUID, first.SeriesInstanceUID
-    blocked.InstanceNumber = 2
+    # A restricted XC video belongs to this series. A DX object with the
+    # same Series UID would be rejected before the reader can seek ahead.
+    blocked = still(first, number=2)
+    blocked.SOPClassUID = blocked.file_meta.MediaStorageSOPClassUID = uid.VideoPhotographicImageStorage
     bad, good = still(first, number=3, damaged=True), still(first, number=4)
     panel, ws = app.panelController, app.workspaceController
     panel.acceptPacsImport(scan(tmp_path / "in", first, blocked, bad, good))

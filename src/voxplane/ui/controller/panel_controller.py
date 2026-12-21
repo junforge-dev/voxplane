@@ -12,7 +12,7 @@ from voxplane.ui.dialogs.local_import_dialog import select_import_paths
 from voxplane.ui.stack_refresh import displayed_stack_revisions
 
 from voxplane.model import DicomFolderScanSnapshot, DicomSeriesRecord
-from voxplane.application.series_catalog import SeriesCatalog
+from voxplane.application.series_catalog import ImportInputs, SeriesCatalog
 from voxplane.application.view_capabilities import (
     ScanPreview, can_attempt_2d, incomplete_series, original_only_reason,
 )
@@ -219,8 +219,14 @@ class PanelController(QObject):
         thread.finished.connect(self._clean_scan_thread)
 
         worker.process.connect(self._handle_scan_process)
+        worker.inputsResolved.connect(self._handle_import_inputs)
         worker.status.connect(self._set_status)
         worker.progress.connect(self._handle_import_progress)
+
+    @Slot(object)
+    def _handle_import_inputs(self, inputs):
+        if self._scanning and self._series_catalog is not None:
+            self._series_catalog.import_inputs = inputs
 
     @Slot(object)
     def _handle_scan_process(self, result:DicomFolderScanSnapshot, *, final=False) -> None:
@@ -273,6 +279,8 @@ class PanelController(QObject):
 
     @Slot()
     def closeImportTask(self):
+        if not self._import_task_open:
+            return
         self._import_task_open = False
         self.importTaskChanged.emit()
 
@@ -328,6 +336,30 @@ class PanelController(QObject):
                                   incoming_series_uids=frozenset(s.series_instance_uid for s in previews)), final=True)
         return True
 
+    def _restrict_rejected_previews(self, snapshot):
+        # A later study can veto the entire final update. Keep only the
+        # frames already published, including those used by open 2D tabs.
+        if snapshot is None:
+            return False
+        previews = []
+        for incoming in snapshot.series:
+            current = self._series_catalog.get_series(incoming.series_instance_uid)
+            if not isinstance(current, ScanPreview):
+                continue
+            gaps = {("", ""), *current.unreadable_instances, *incoming.unreadable_instances}
+            evidence = {*current.unreadable_evidence, *incoming.unreadable_evidence}
+            previews.append(replace(current, unreadable_instances=tuple(sorted(gaps)),
+                                    unreadable_evidence=tuple(sorted(evidence)), phases=(), phase_source_keyword=None))
+        if not previews:
+            return False
+        # Rejection already triggered source rechecks. Publish the restriction
+        # alone, without importing pending sources from the rejected batch.
+        update = DicomFolderScanSnapshot(snapshot.folder, 0, 0, 0, previews)
+        if not self.update_series_session(update):
+            return False
+        self._update_series_record(update)
+        return True
+
     @Slot(object)
     def _handle_scan_finished(self, result: DicomFolderScanSnapshot | None) -> None:
         if self._closing: return
@@ -341,8 +373,14 @@ class PanelController(QObject):
             self._set_status(_msg('text.0474') + ("\n" + _msg("import.unverifiedSeries") if interrupted else ""))
             if not self._import_restored_series and (final is None or final.dicom_file_count == final.existing_file_count):
                 self._import_outcome = 'complete'
-        elif self._refresh_error:
-            self._set_status(self._refresh_error, True, conflict=True)
+        elif self._refresh_error or (result is None and final is not None):
+            # The last progress snapshot is never a successful final scan.
+            conflict = self._refresh_error
+            reason = conflict or _msg("text.0547")
+            if self._restrict_rejected_previews(final):
+                reason += "\n" + _msg("import.unverifiedSeries")
+            self._refresh_error = conflict
+            self._set_status(reason, True, conflict=bool(conflict))
         elif final is None or not final.dicom_file_count:
             affected = final is not None and any(incomplete_series(s) for s in final.series)
             self._set_status(_msg("import.existingGaps" if affected else "text.0475")
@@ -458,7 +496,7 @@ class PanelController(QObject):
         self._scan_thread = None
         self._scan_worker = None
         self._set_scanning(False)
-        # A visible native progress window can close only once scanning is false.
+        # Review partial imports even if the reader moved progress to the sidebar.
         if not self._closing:
             if self._import_outcome == 'review':
                 self._show_import_task()
@@ -475,6 +513,8 @@ class PanelController(QObject):
             return
 
         self._scanning = scanning
+        if self._series_catalog is not None:
+            self._series_catalog.import_inputs = ImportInputs() if scanning else None
         self.scanningChanged.emit()
         if not scanning and not self._closing and self._thumbnail_service is not None:
             self._thumbnail_timer.start()
@@ -973,6 +1013,11 @@ class PanelController(QObject):
         from voxplane.application.view_capabilities import view_capabilities
         if tab_type == "2d" and not view_capabilities(self._series_catalog.get_series(active_series_uid)).permits_tab("2d"):
             tab_type = "tag"
+        if self._scanning and not self._import_error:
+            # Opening a view is an explicit request to read while import runs.
+            # Keep progress and cancellation in the sidebar, clear of the image.
+            self._progress_delay.stop()
+            self.closeImportTask()
         self.tabCreateRequested.emit(active_series_uid, tab_type)
 
     @Slot(str, result=bool)

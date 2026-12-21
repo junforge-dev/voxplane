@@ -12,7 +12,8 @@ from sys import float_info
 from dataclasses import replace
 
 from voxplane.core.dicom_scanner import (
-    DicomFolderScanner, _build_series_from_map, _build_series_record, _instance_sort_key, series_gaps,
+    DicomFolderScanner, _build_series_from_map, _build_series_record, _instance_sort_key,
+    is_legacy_capture_stack, series_gaps,
 )
 from voxplane.core.workspace_state import loads, MAX_DOCUMENT_BYTES
 from voxplane.model import DicomFolderScanSnapshot, DicomPhaseRecord
@@ -136,16 +137,17 @@ def _resolve_signature(signature, candidates, digests):
     return matches[0] if len(matches) == 1 else None
 
 
+def _source_frame(instance):
+    # Some exports reuse both SOP UIDs at each slice index across series.
+    # A frame identity is unique within its source series, not across a
+    # workspace or a set of linked phases. Keep the on-disk format intact.
+    return instance.study_instance_uid, instance.series_instance_uid, instance.frame_identity
+
+
 def source_manifest(series, store, document_path, *, digests=None):
     if digests is None:
         digests = SourceDigests()
-
-    # Match the scanner's temporal grouping. Separate acquisition series
-    # can reuse both SOP UIDs, even at the same position in every phase.
-    def frame_key(item):
-        return item.series_instance_uid, item.frame_identity
-
-    instances = {frame_key(i): i for group in (series, *series.phases) for i in group.instances}
+    instances = {_source_frame(i): i for group in (series, *series.phases) for i in group.instances}
     paths = {store.source_for(i.path) for i in instances.values()}
     sources = []
     for source in sorted(paths):
@@ -176,7 +178,7 @@ def source_manifest(series, store, document_path, *, digests=None):
     if series.phases:
         indexes = {identity: index for index, identity in enumerate(instances)}
         result["phases"] = [{"identifier": phase.phase_identifier,
-                             "instances": [indexes[frame_key(i)] for i in phase.instances]}
+                             "instances": [indexes[_source_frame(i)] for i in phase.instances]}
                             for phase in series.phases]
     return result
 
@@ -653,6 +655,10 @@ def _check_stack_order(current, saved):
         raise ValueError(_msg("results.changedSource"))
 
 
+def _file_order(item):
+    return str(item.path), item.frame_index or 0
+
+
 def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=lambda: False,
                            progress=lambda text: None, digests=None, missing_gap_groups=None):
     if digests is None:
@@ -672,6 +678,19 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
                                                 cancelled=cancelled, can_publish=lambda: False):
         pass
     available = {s.series_instance_uid: s for s in latest.series} if latest else {}
+    # Older mixed CT scans gave classic CT a derived ID. Pre-grouping MR
+    # workspaces already use the raw ID for MR, so a later capture gets its
+    # own ID. File signatures, digests and phase membership are checked below.
+    display_aliases = {}
+    wanted = {record["uid"] for record in document["series"]}
+    if wanted - available.keys():
+        from voxplane.core.ct import legacy_classic_ct_uid
+        from voxplane.core.mr import mr_capture_uid
+        for uid, series in list(available.items()):
+            old = mr_capture_uid(series) or (legacy_classic_ct_uid(series) if uid not in wanted else None)
+            if old in wanted and old not in available:
+                display_aliases[uid] = old
+                available[old] = replace(available.pop(uid), series_instance_uid=old)
     missing, verified_frames, legacy_groups, saved_phases = [], set(), {}, {}
     repaired_frames = {}
     skipped, skipped_evidence, skipped_groups = set(), set(), set()
@@ -695,6 +714,12 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
     def gaps_for(instance):
         group = instance.study_instance_uid, instance.series_instance_uid
         return series_gaps(group, unreadable, evidence, groups[group])
+
+    legacy_captures = set()
+    grouped = defaultdict(list)
+    for peer in available.values():
+        if peer.instances and peer.series_instance_uid != peer.instances[0].series_instance_uid:
+            grouped[peer.instances[0].series_instance_uid].append(peer)
     # Older workspaces could link CT series by timestamps alone. Look up
     # peers within this study only for an explicitly saved, digest-bound
     # partition. Actual grouping is rechecked after all signatures resolve.
@@ -704,14 +729,22 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         if series is None:
             # Earlier classic-MR workspaces used the original Series UID. Match
             # saved source identities before rebuilding that display group.
-            legacy = [i for group in available.values() if group.modality.upper() == "MR"
-                      for i in group.instances if i.frame_index is None
-                      and i.series_instance_uid == record["uid"]]
+            legacy = [i for group in grouped.get(record["uid"], ()) if group.modality.upper() == "MR"
+                      for i in group.instances if not i.image_facts and i.frame_index is None]
             if legacy:
                 series = _build_series_record(legacy)
-                legacy_groups[record["uid"]] = record["instances"]
-        current = {_scanned_frame(i): i for group in (series, *series.phases)
+        current = {_source_frame(i): i for group in (series, *series.phases)
                    for i in group.instances} if series else {}
+        # A previous scanner could combine MR or enhanced CT with a screen
+        # capture under the raw UID. Only extend the lookup for a digest-bound
+        # manifest, never borrowing from another series or a selected group.
+        peers = grouped.get(record["uid"])
+        if (series and peers and any(i.image_facts for i in series.instances)
+                and all(_valid_digest(sig.get("content_digest")) for sig in record["instances"])):
+            # One saved echo must not hide a different legacy echo when a
+            # capture in the relocation directory occupies the raw UID.
+            current.update((_source_frame(i), i) for peer in peers
+                           if peer.series_instance_uid not in wanted for i in peer.instances)
         if (series and series.modality.upper() == "CT" and record.get("phases")
                 and all(_valid_digest(sig.get("content_digest")) for sig in record["instances"])):
             saved_ct.add(record["uid"])
@@ -719,7 +752,7 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
                 for peer in available.values():
                     if (peer.modality.upper() == "CT" and peer.study_instance_uid == series.study_instance_uid
                             and peer.frame_of_reference_uid == series.frame_of_reference_uid):
-                        current.update((_scanned_frame(i), i) for i in peer.instances)
+                        current.update((_source_frame(i), i) for i in peer.instances)
         candidates = defaultdict(list)
         for instance in current.values():
             candidates[instance.sop_instance_uid, instance.frame_index].append(instance)
@@ -775,10 +808,17 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             resolved[index] = repaired_frames[key] = replace(item, repaired_observation=stamp)
         verified_frames.update(verified)
         saved_order[record["uid"]] = tuple(resolved)
-        if record["uid"] in legacy_groups:
-            legacy_groups[record["uid"]] = resolved
         if any(item.image_facts for item in resolved):
-            _validate_presentation_order(resolved)
+            if is_legacy_capture_stack(resolved):
+                _validate_presentation_order(sorted(resolved, key=_file_order))
+                legacy_captures.add(record["uid"])
+            else:
+                _validate_presentation_order(resolved)
+        elif (resolved and series.modality.upper() == "MR" and
+              all(i.series_instance_uid == record["uid"] and i.frame_index is None for i in resolved)):
+            # The selected folder can contain a newer capture with the raw
+            # UID. Decide from the verified tab contents, not the folder.
+            legacy_groups[record["uid"]] = resolved
         _validate_phase_manifest(record)
         if "phases" in record:
             saved_phases[record["uid"]] = tuple(DicomPhaseRecord(
@@ -793,9 +833,20 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             if key in verified_frames:
                 instance = repaired_frames.get(key, instance)
                 groups.setdefault((instance.study_instance_uid, instance.series_instance_uid), []).append(instance)
+    # An old mixed stack was sorted spatially from physical file order.
+    # The new phase groups can interleave at equal positions in one object.
+    for (_, uid), instances in groups.items():
+        if uid in legacy_captures:
+            instances.sort(key=_file_order)
     previous = (saved_phases[uid] for uid in saved_ct if uid in saved_phases)
-    series = [s for s in _build_series_from_map(groups, saved_ct_phases=previous, unreadable=unreadable, evidence=evidence)
-              if s.series_instance_uid in saved_order]
+    series = []
+    for rebuilt in _build_series_from_map(groups, saved_ct_phases=previous,
+                                          legacy_capture_uids=legacy_captures,
+                                          unreadable=unreadable, evidence=evidence):
+        if rebuilt.series_instance_uid in display_aliases:
+            rebuilt = replace(rebuilt, series_instance_uid=display_aliases[rebuilt.series_instance_uid])
+        if rebuilt.series_instance_uid in saved_order:
+            series.append(rebuilt)
     for uid, instances in legacy_groups.items():
         if uid in saved_order:
             legacy = _build_series_record(instances)
@@ -811,18 +862,17 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             # The scanner's path tie-breaker may reverse equal-number clips
             # after relocation. Saved viewport and annotation indices refer
             # to the manifest order, not to the new file names.
-            if (record.phases or record.series_instance_uid in saved_phases
-                    or {_scanned_frame(i) for i in order} != {_scanned_frame(i) for i in record.instances}):
+            if record.phases or record.series_instance_uid in saved_phases:
                 raise ValueError(_msg('results.changedSource'))
-            series[index] = _build_series_record(order, preserve_order=True)
-            if gaps := record.unreadable_instances:
-                series[index] = replace(series[index], unreadable_instances=gaps,
-                                        unreadable_evidence=record.unreadable_evidence)
+            _check_stack_order(record.instances, order)
+            series[index] = replace(_build_series_record(order, preserve_order=True),
+                                    series_instance_uid=record.series_instance_uid,
+                                    unreadable_instances=record.unreadable_instances,
+                                    unreadable_evidence=record.unreadable_evidence)
             continue
         phases = saved_phases.get(record.series_instance_uid)
-        # The manifest lists the original 2D stack first, then any additional
-        # temporal peers. Saved slice, reset and measurement indexes all use
-        # this verified order, even when the new paths sort differently.
+        # A temporal manifest begins with the direct 2D stack and then
+        # lists any additional frame sources needed for its phases.
         stack = order if phases is None else order[:len(record.instances)]
         _check_stack_order(record.instances, stack)
         if phases is not None:

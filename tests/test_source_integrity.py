@@ -54,11 +54,16 @@ def test_stale_slice_never_rendered_with_old_geometry(tmp_path, kind, cached, pa
     assert error_code(bad[0].error) == 'results.changedSource'
 
 
-def test_conflicting_import_explains_why_it_was_stopped(tmp_path):
+@pytest.mark.parametrize("field", ["patient", "modality"])
+def test_conflicting_import_explains_why_it_was_stopped(tmp_path, field):
     series = scanned_ct(tmp_path)
     path = series.instances[1].path
     ds = pydicom.dcmread(path)
-    ds.PatientID = 'OTHER'
+    if field == "patient":
+        ds.PatientID = 'OTHER'
+    else:
+        ds.SOPClassUID = ds.file_meta.MediaStorageSOPClassUID = pydicom.uid.MRImageStorage
+        ds.Modality = 'MR'
     ds.save_as(path, enforce_file_format=True)
     worker = DicomScanWorker([tmp_path])
     failures, results = [], []
@@ -211,9 +216,11 @@ def test_coordinate_linking_does_not_join_equal_ids_issued_by_different_sites(tm
     assert not compatible_patient_space(anonymous, replace(anonymous, patient_name="B"))
 
 
+@pytest.mark.parametrize("pending", [False, True], ids=["loaded", "importing"])
 @pytest.mark.parametrize("kind", ["workspace", "csv", "report_preview", "screenshot", "screenshot_preview"])
-def test_destination_cannot_replace_another_loaded_source(qt_app, tmp_path, kind):
+def test_destination_cannot_replace_another_source(qt_app, tmp_path, monkeypatch, kind, pending):
     """The selected file may happen to have the format's suggested extension."""
+    from threading import Event
     from PySide6.QtCore import QUrl
     from PySide6.QtGui import QImage
     from voxplane.settings.screenshot_presets import validate_options
@@ -223,12 +230,13 @@ def test_destination_cannot_replace_another_loaded_source(qt_app, tmp_path, kind
     from test_dicom_tags import wait_until
 
     app = AppController(DicomImageProvider(), settings_path=False)
+    paused, release = Event(), Event()
     try:
         series = scanned_ct(tmp_path)
         suffix = {"workspace": ".voxworkspace", "csv": ".csv", "report_preview": ".pdf"}.get(kind, ".png")
         target = tmp_path / ("input" + suffix)
-        series.instances[2].path.rename(target)
-        previous = target.read_bytes()
+        if not pending:
+            series.instances[2].path.rename(target)
         panel = app.panelController
         assert panel.importUrls([QUrl.fromLocalFile(str(tmp_path))])
         wait_until(lambda: not panel.scanning)
@@ -240,12 +248,27 @@ def test_destination_cannot_replace_another_loaded_source(qt_app, tmp_path, kind
         view.setSliceIndex(0)
         wait_until(lambda: view.sliceIndex == 0 and not view.render_pending)
         draw_length(view)
+        if pending:
+            from test_dicom_tags import make_dicom
+            make_dicom(target, 77)
+            prepare = panel._import_store.prepare
+
+            def hold(*args, **kwargs):
+                paused.set()
+                assert release.wait(20)
+                return prepare(*args, **kwargs)
+
+            monkeypatch.setattr(panel._import_store, "prepare", hold)
+            assert panel.importUrls([QUrl.fromLocalFile(str(target))])
+            wait_until(lambda: paused.is_set() and app._series_catalog.import_inputs.paths is not None)
+            assert panel.scanning
+        previous = target.read_bytes()
         report = app.exportController.measurementReport
         if kind == "workspace":
             doc = app.workspaceDocumentController
-            doc.save_to(target)
+            started = doc.save_to(target)
             wait_until(lambda: not doc.busy)
-            failed = doc.isError and not doc.path
+            failed = not doc.path and (not started if pending else doc.isError)
         elif kind == "csv":
             report.export_to(target, format="csv")
             wait_until(lambda: not report.busy)
@@ -270,7 +293,11 @@ def test_destination_cannot_replace_another_loaded_source(qt_app, tmp_path, kind
         assert target.read_bytes() == previous
         assert failed
     finally:
-        app.shutdown()
+        release.set()
+        try:
+            wait_until(lambda: not app.panelController.scanning)
+        finally:
+            app.shutdown()
 
 
 @pytest.mark.parametrize("kind", ["archive", "reopened_archive", "hardlink", "replacement", "ordinary"])

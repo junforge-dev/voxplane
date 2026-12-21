@@ -6,12 +6,136 @@ from PySide6.QtCore import Qt, QPointF, QSize
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from test_dicom_tags import qt_app, wait_until
+from test_recent_image_paths import panel
 from test_series_sidebar import sidebar_scene
 from test_tag_qml import find, click
 from voxplane.settings.screenshot_presets import validate_options
 from voxplane.i18n import localize, message
 from voxplane.ui.controller.screenshot_preview_controller import ScreenshotPreviewController
 from voxplane.ui.dicom_image_provider import DicomImageProvider
+
+
+@pytest.mark.parametrize("outcome", ["cancel", "failure"])
+def test_import_protects_unresolved_inputs_and_releases_the_selection(panel, tmp_path, monkeypatch, outcome):
+    from voxplane.core.local_import import ImportCancelled, ImportErrorDetail
+
+    controller = panel(tmp_path)
+    ready, release = threading.Event(), threading.Event()
+    chosen = tmp_path / "input"
+    chosen.write_bytes(b"selected")
+    outside = tmp_path / "other.png"
+    outside.write_bytes(b"old")
+    fresh = tmp_path / "new.png"
+    alias = tmp_path / "alias.png"
+    alias.hardlink_to(chosen)
+    catalog = controller._series_catalog
+    check = catalog.check_output_path
+    unresolved = []
+
+    def check_immediately():
+        if controller.scanning:
+            with pytest.raises(ValueError):
+                check(chosen)
+            check(fresh)
+            unresolved.append(True)
+
+    def hold(*args, **kwargs):
+        ready.set()
+        assert release.wait(10)
+        if kwargs["cancelled"]():
+            raise ImportCancelled()
+        raise ImportErrorDetail(message("text.0195"))
+
+    controller.scanningChanged.connect(check_immediately)
+    monkeypatch.setattr(controller._import_store, "prepare", hold)
+    try:
+        assert controller._start_import([str(chosen)])
+        wait_until(lambda: ready.is_set() and catalog.import_inputs.paths is not None)
+        assert unresolved == [True]
+        check(outside)
+        check(fresh)
+        with pytest.raises(ValueError):
+            check(alias)
+        if outcome == "cancel":
+            controller.cancelImport()
+    finally:
+        release.set()
+        wait_until(lambda: not controller.scanning)
+    assert catalog.import_inputs is None
+    assert controller.importError == (outcome == "failure")
+    check(alias)
+    check(chosen)
+    assert chosen.read_bytes() == b"selected"
+
+
+@pytest.mark.parametrize("source", ["file", "folder", "archive"])
+def test_screenshot_cannot_replace_an_input_still_being_scanned(panel, tmp_path, monkeypatch, source):
+    from voxplane.core import dicom_scanner
+    from voxplane.ui.workers.dicom_scan_worker import DicomScanWorker
+    from voxplane.i18n.widgets import QFileDialog
+    from test_dicom_tags import make_dicom
+
+    controller = panel(tmp_path)
+    folder = tmp_path / "scan"
+    folder.mkdir()
+    first, second = folder / "0.dcm", folder / "1.dcm"
+    make_dicom(first, 1)
+    make_dicom(second, 2)
+    pending = []
+    paths = [first, second]
+    if source == "folder":
+        paths = [folder]
+    if source == "archive":
+        import zipfile
+        archive = tmp_path / "scan.zip"
+        with zipfile.ZipFile(archive, "w") as output:
+            output.write(second, second.name)
+        paths = [first, archive]
+    ready, resume = threading.Event(), threading.Event()
+    read_frames = dicom_scanner._read_frames
+
+    def pause(path):
+        pending.append(path)
+        if len(pending) == 2:
+            ready.set()
+            assert resume.wait(15)
+        return read_frames(path)
+
+    monkeypatch.setattr(dicom_scanner, "_read_frames", pause)
+    monkeypatch.setattr(DicomScanWorker, "process_report_interval", 0.)
+    check = controller._series_catalog.check_output_path
+    preview = ScreenshotPreviewController(image_provider=DicomImageProvider(), check_output=check)
+    image = QImage(9, 7, QImage.Format_RGB32)
+    image.fill(0xff102030)
+    preview.set_image(image, validate_options({"format": "png", "revealAfter": False}), tmp_path / "image")
+    try:
+        assert controller._start_import([str(path) for path in paths])
+        wait_until(lambda: ready.is_set() and controller.hasSeries)
+        assert controller.scanning
+        target = archive if source == "archive" else pending[-1]
+        before = target.read_bytes()
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(target), ""))
+        saved = preview.save()
+        assert target.read_bytes() == before
+        assert not saved and preview.ready
+        assert preview.error == localize(message("output.importPending"))
+        if source == "folder":
+            alias = tmp_path / "alias.png"
+            alias.hardlink_to(target)
+            with pytest.raises(ValueError):
+                check(alias)
+        # New names and existing files outside the import should remain usable.
+        for other in (tmp_path / "new.png", tmp_path / "earlier.png"):
+            if other.name == "earlier.png":
+                other.write_bytes(b"previous")
+            assert preview.save_to(other) and other.read_bytes() == preview._data
+    finally:
+        resume.set()
+        wait_until(lambda: not controller.scanning)
+    assert not controller.importError
+    assert sum(len(s.instances) for s in controller._series_catalog.snapshot().values()) == 2
+    assert not preview.save_to(target) and target.read_bytes() == before
+    assert preview.error == localize(message("output.protectSource"))
 
 
 @pytest.mark.parametrize('format,quality',[('png',90),('jpeg',1),('jpeg',100)])

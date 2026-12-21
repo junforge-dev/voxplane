@@ -108,6 +108,282 @@ def test_original_digest_and_legacy_manifest_survive_relocation(tmp_path):
         store.cleanup()
 
 
+@pytest.mark.parametrize("source", ["MR", "enhanced-ct", "interleaved-ct"])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_capture_with_scanner_modality_restores_only_its_own_frames(tmp_path, source, legacy):
+    from basic_images import image, scan
+    from test_enhanced_ct import enhanced_ct_dataset
+    from test_mr import mr_dataset
+    from voxplane.application.view_capabilities import view_capabilities
+    from voxplane.core.dicom_scanner import _build_series_record
+    from voxplane.core.series_import import merge_import_snapshot
+
+    native = mr_dataset() if source == "MR" else enhanced_ct_dataset()
+    if source == "interleaved-ct":
+        # Place the second time point first at one shared z position only.
+        order = [0, 4, 1, 2, 3, 5]
+        native.PixelData = native.pixel_array[order].tobytes()
+        native.PerFrameFunctionalGroupsSequence = [native.PerFrameFunctionalGroupsSequence[i] for i in order]
+
+    def capture():
+        result = image(pydicom.uid.SecondaryCaptureImageStorage, native.Modality)
+        for key in ("StudyInstanceUID", "SeriesInstanceUID", "PatientID", "PatientName"):
+            setattr(result, key, getattr(native, key))
+        return result
+
+    snapshot = scan(tmp_path / "study", native, capture())
+    groups = snapshot.series
+    assert len(groups) == (2 if source == "MR" else 3)
+    if source != "MR":
+        assert all(s.phase_identifiers == (1, 2) for s in groups if not s.instances[0].image_facts)
+    if legacy:
+        # Older builds used a single, spatially sorted presentation stack.
+        # Feed the original file/frame order to the old stable sort.
+        values = [item for group in groups for item in group.instances]
+        values.sort(key=lambda item: (item.path, item.frame_index or 0))
+        groups = [_build_series_record(values)]
+    store = LocalImportStore(tmp_path / "store")
+    try:
+        path = tmp_path / "mixed.vxp"
+        doc = {"series": [source_manifest(s, store, path) for s in groups]}
+        loaded, missing = load_referenced_series(doc, path, store)
+        assert not missing
+        current = {s.series_instance_uid: s for s in loaded.series}
+        assert current == {s.series_instance_uid: s for s in groups}
+        raw = native.SeriesInstanceUID
+        caps = view_capabilities(current[raw])
+        assert caps.presentation_only and not caps.permits("mpr") and caps.partial == legacy
+        # Supplement the restored workspace and check the exact file/frame
+        # identities. The incoming capture must never replace any stored slice.
+        old = {item.frame_identity for group in groups for item in group.instances}
+        supplement = scan(tmp_path / "later", capture())
+        update = merge_import_snapshot(supplement, current)
+        current.update({s.series_instance_uid: s for s in update.series})
+        assert set(current) == {s.series_instance_uid for s in groups}
+        actual = [i.frame_identity for s in current.values() for i in s.instances]
+        assert len(actual) == len(old) + 1
+        assert set(actual) == old | {supplement.series[0].instances[0].frame_identity}
+        if legacy:
+            signatures = doc["series"][0]["instances"]
+            signatures[0], signatures[1] = signatures[1], signatures[0]
+            with pytest.raises(ValueError):
+                load_referenced_series(doc, path, store)
+            signatures[0], signatures[1] = signatures[1], signatures[0]
+            if source != "MR":
+                first = signatures.pop(0)
+                with pytest.raises(ValueError):
+                    load_referenced_series(doc, path, store)
+                signatures.insert(0, first)
+        # Same identifiers, changed pixels. No legacy fallback may accept it.
+        replace_value(tmp_path / "study" / "image-0.dcm", "pixels")
+        _, missing = load_referenced_series(doc, path, store)
+        assert missing and (raw in missing) == legacy
+    finally:
+        store.cleanup()
+
+
+def _reused_uids(tmp_path, mode):
+    from test_four_d import _cross_series_four_d, _scan_series
+    from test_series_sidebar import phantom_series
+    from voxplane.core.workspace_document import _validate_phase_manifest
+
+    folder = tmp_path / "source"
+    folder.mkdir()
+    if mode == "phase":
+        _cross_series_four_d(folder)
+    else:
+        phantom_series(folder, 1, "A", "1.2.3.1", "20261201")
+        phantom_series(folder, 2, "B" if mode == "study" else "A",
+                       "1.2.3.2" if mode == "study" else "1.2.3.1", "20261201")
+    # Some archives recycle both UIDs for slice #N in each series.
+    # Every physical object below has a different payload and file digest.
+    for series in _scan_series(folder):
+        for n, item in enumerate(series.instances):
+            ds = pydicom.dcmread(item.path)
+            ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = f"2.25.989.{n+1}"
+            ds.PixelData = (ds.pixel_array + series.series_number).tobytes()
+            ds.save_as(item.path, enforce_file_format=True)
+    records = _scan_series(folder)
+    assert len(records) == (3 if mode == "phase" else 2)
+    assert sum(len(s.instances) for s in records) == 6
+    return records
+
+
+@pytest.mark.parametrize("mode", ["study", "series", "phase"])
+def test_reused_sop_and_media_uids_keep_each_source_series_and_phase(tmp_path, mode):
+    from voxplane.core.workspace_document import _validate_phase_manifest
+    records = _reused_uids(tmp_path, mode)
+    store = LocalImportStore(tmp_path / "cache")
+    try:
+        path = tmp_path / "series.vxp"
+        # Saving only one 4D tab must still persist every linked phase.
+        selected = records[:1] if mode == "phase" else records
+        for order in (selected, list(reversed(selected))):
+            manifests = [source_manifest(s, store, path) for s in order]
+            assert sum(len(m["instances"]) for m in manifests) == 6
+            for manifest in manifests:
+                _validate_phase_manifest(manifest)
+            restored, missing = load_referenced_series({"series": manifests}, path, store)
+            assert not missing and restored.dicom_file_count == 6
+            assert {s.series_instance_uid: s for s in restored.series} == {
+                s.series_instance_uid: s for s in selected}
+    finally:
+        store.cleanup()
+
+
+@pytest.mark.parametrize("mode", ["study", "series", "phase"])
+def test_saved_tabs_keep_pixels_and_measurements_when_source_uids_repeat(qt_app, tmp_path, mode):
+    from voxplane.model import DicomFolderScanSnapshot, ImagePoint, MeasurementKind
+    import numpy as np
+
+    records = _reused_uids(tmp_path, mode)
+    app = AppController(DicomImageProvider(), settings_path=False)
+    ws = app.workspaceController
+    document = app.workspaceDocumentController
+    try:
+        snapshot = DicomFolderScanSnapshot(tmp_path, 6, 6, 0, records)
+        app.panelController.update_series_session(snapshot)
+        app.panelController._update_series_record(snapshot)
+        path = tmp_path / "roundtrip.vxp"
+        if mode == "phase":
+            def show(tab, number):
+                tab.setPhaseIndex(number)
+                wait_until(lambda: tab._current_phase_index == number and tab.voiController._phase_ready
+                           and not tab._active_mpr_requests and not tab.voiController.busy)
+                expected = 10 * (number + 1) + records[number].series_number
+                np.testing.assert_allclose(tab.activeViewport._modality_pixel, expected)
+
+            ws.createTab(records[0].series_instance_uid, "temporal", "4d")
+            tab = ws.activeTab
+            show(tab, 0)
+            show(tab, 1)
+            view = tab.activeViewport
+            mid = view.measurementController.paste_points(
+                [ImagePoint(.5, .5), ImagePoint(2.5, .5), ImagePoint(2, 1.5)],
+                view._measurement_context(1, .1, kind=MeasurementKind.FREEHAND))
+            assert mid
+            assert document.save_to(path)
+            finish(document)
+            assert document.restore_from(path)
+            finish(document)
+            restored = ws.activeTab
+            assert restored is not tab
+            wait_until(lambda: restored.voiController._phase_ready and not restored._active_mpr_requests)
+            assert restored._current_phase_index == 1
+            assert mid in restored.activeViewport._measure_controller._measurements
+            for number in (1, 2, 0, 1):
+                show(restored, number)
+        else:
+            markers = {}
+            for series in records:
+                uid = series.series_instance_uid
+                ws.createTab(uid, "CT", "2d")
+                view = ws.activeViewport
+                wait_until(lambda: view.loadState == "ready" and not view.render_pending)
+                markers[uid] = (draw_length(view), view._modality_pixel.copy())
+            assert not np.array_equal(*(item[1] for item in markers.values()))
+            assert document.save_to(path)
+            finish(document)
+            assert document.restore_from(path)
+            finish(document)
+            assert len(ws.tabs) == 2
+            seen = set()
+            for tab in tuple(ws._tab_dict.values()):
+                ws.activateTabId(tab.tab_config.tab_id)
+                view = ws.activeViewport
+                wait_until(lambda: view.loadState == "ready" and not view.render_pending)
+                uid = view.viewport_config.series_uid
+                seen.add(uid)
+                mid, pixels = markers[uid]
+                assert list(view._measure_controller._measurements) == [mid]
+                np.testing.assert_array_equal(view._modality_pixel, pixels)
+            assert seen == set(markers)
+    finally:
+        app.shutdown()
+
+
+@pytest.mark.parametrize("kind", ["same", "other-echo", "old-multi-echo", "capture"])
+def test_mr_before_echo_grouping_preserves_its_source_when_supplemented(qt_app, tmp_path, kind):
+    from basic_images import image
+    from test_mr import write_mr_series
+    from PySide6.QtCore import QUrl
+    from voxplane.core.dicom_scanner import DicomFolderScanner, _build_series_record
+
+    def echo(ds, index):
+        if kind == "other-echo" and index == 3 or kind == "old-multi-echo" and index == 1:
+            ds.EchoTime = 20
+
+    folder = tmp_path / "old-mr"
+    write_mr_series(folder, count=4, change=echo)
+    paths = [folder / f"{i}.dcm" for i in range(4)]
+    scanned = next(DicomFolderScanner().scan_files(paths[:3], folder=folder, can_publish=lambda: False))
+    old = _build_series_record([i for group in scanned.series for i in group.instances])
+    uid = old.series_instance_uid
+    if kind == "capture":
+        capture = image(pydicom.uid.SecondaryCaptureImageStorage, "MR")
+        source = pydicom.dcmread(paths[0])
+        for key in ("StudyInstanceUID", "SeriesInstanceUID", "PatientID", "PatientName"):
+            setattr(capture, key, getattr(source, key))
+        capture.save_as(paths[3], enforce_file_format=True)
+
+    app = AppController(DicomImageProvider(), settings_path=False)
+    ws, panel, doc = app.workspaceController, app.panelController, app.workspaceDocumentController
+    try:
+        from dataclasses import replace
+        snapshot = replace(scanned, series=[old])
+        panel.update_series_session(snapshot)
+        panel._update_series_record(snapshot)
+        ws.createTab(uid, "MR", "2d")
+        wait_until(lambda: ws.activeViewport.loadState == "ready" and not ws.activeViewport.render_pending)
+        mid = draw_length(ws.activeViewport)
+        expected = ws.activeViewport._modality_pixel.copy()
+
+        def round_trip(name):
+            path = tmp_path / name
+            assert doc.save_to(path)
+            finish(doc)
+            assert doc.restore_from(path)
+            finish(doc)
+            wait_until(lambda: ws.activeViewport.loadState == "ready" and not ws.activeViewport.render_pending)
+
+        def verify():
+            view = ws.activeViewport
+            assert view.viewport_config.series_uid == uid
+            assert list(view._measure_controller._measurements) == [mid]
+            assert (view._modality_pixel == expected).all()
+            catalog = app._series_catalog.snapshot()
+            grouped = kind in ("capture", "other-echo")
+            assert [i.path for i in catalog[uid].instances] == (paths[:3] if grouped else paths)
+            assert len(catalog) == len(panel.seriesItems) == (2 if grouped else 1)
+            assert sorted(i.path for s in catalog.values() for i in s.instances) == paths
+            if grouped:
+                peer, = [s for key, s in catalog.items() if key != uid]
+                assert peer.instances[0].path == paths[-1]
+                assert bool(peer.instances[0].image_facts) == (kind == "capture")
+
+        round_trip("old.vxp")
+        if kind == "capture":
+            # When relocating the original files, an unrelated capture may
+            # already exist in the selected folder. It was not in the tab.
+            store = LocalImportStore(tmp_path / "recovery")
+            try:
+                path = tmp_path / "old.vxp"
+                loaded, missing = load_referenced_series(read_document(path), path, store,
+                                                          extra_paths=[paths[-1]])
+                assert not missing and loaded.series == [old]
+            finally:
+                store.cleanup()
+        for attempt in range(2):
+            assert panel.importUrls([QUrl.fromLocalFile(str(paths[-1]))])
+            wait_until(lambda: not panel.scanning and not ws.activeViewport.render_pending)
+            assert not panel.importError, panel.statusMessage
+            verify()
+            round_trip(f"extended-{attempt}.vxp")
+            verify()
+    finally:
+        app.shutdown()
+
+
 def finish(doc):
     wait_until(lambda: not doc.busy, timeout=6000)
     assert not doc.isError, doc.message

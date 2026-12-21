@@ -269,6 +269,48 @@ def _incomplete_row(root, modality, *, original_uid="2.25.30", unknown=False):
     return files, originals, series
 
 
+def test_legacy_mr_and_supplemental_capture_keep_gaps_and_repairs_across_save(tmp_path):
+    from dataclasses import replace
+    from pydicom import dcmread
+    from voxplane.core.series_import import SeriesImportIndex
+
+    files, originals, series = _incomplete_row(tmp_path, "MR")
+    original_uid = series.instances[0].series_instance_uid
+    # Before echo grouping, the source UID belonged to the MR tab.
+    index = SeriesImportIndex({original_uid: replace(series, series_instance_uid=original_uid)})
+    capture = dcmread(files[0])
+    capture.SOPClassUID = capture.file_meta.MediaStorageSOPClassUID = uid.SecondaryCaptureImageStorage
+    capture.SOPInstanceUID = capture.file_meta.MediaStorageSOPInstanceUID = uid.generate_uid()
+    path = tmp_path / "capture.dcm"
+    capture.save_as(path, enforce_file_format=True)
+    index.accept(merge_import_snapshot(_scan([path], tmp_path), index))
+    capture_uid, = set(index) - {original_uid}
+    store = LocalImportStore(tmp_path / "store")
+    try:
+        for remaining in (2, 1, 0):
+            doc = tmp_path / f"gap-{remaining}.voxworkspace"
+            saved = {"series": [source_manifest(s, store, doc) for s in index.values()]}
+            loaded, missing = load_referenced_series(saved, doc, store)
+            assert not missing
+            index = SeriesImportIndex()
+            index.accept(loaded)
+            assert set(index) == {original_uid, capture_uid}
+            assert [i.path for i in index[capture_uid].instances] == [path]
+            assert len(index[original_uid].instances) == 5 - remaining
+            assert not any(i.image_facts for i in index[original_uid].instances)
+            for record in index.values():
+                assert len(record.unreadable_instances) == len(record.unreadable_evidence) == remaining
+            if remaining:
+                replacement = tmp_path / f"verified-{remaining}.dcm"
+                replacement.write_bytes(originals[remaining - 1])
+                index.accept(merge_import_snapshot(_scan([replacement], tmp_path), index))
+        # A retained archive can still have both original broken files.
+        index.accept(merge_import_snapshot(_scan(files[1::2], tmp_path), index))
+        assert all(not s.unreadable_instances and not s.unreadable_evidence for s in index.values())
+    finally:
+        store.cleanup()
+
+
 @pytest.mark.parametrize("unknown", [False, True])
 def test_skipped_row_cannot_be_repaired_by_a_known_good_file_with_the_same_uid(tmp_path, unknown):
     from isotome_core.series_import import SeriesImportIndex

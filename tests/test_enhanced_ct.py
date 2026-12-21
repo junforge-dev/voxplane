@@ -243,6 +243,80 @@ def test_export_selected_frames_and_complete_original_object(qt_app, tmp_path):
     assert sorted(len(s.instances) for s in rescanned.series) == [3, 3]
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_classic_stack_keeps_tab_and_marks_with_enhanced_ct_peers(qt_app, tmp_path, legacy):
+    from hashlib import sha256
+    from PySide6.QtCore import QUrl
+    from test_source_integrity import scanned_ct
+    from test_workspace_persistence import draw_length
+    from test_workspace_integrity import finish
+
+    classic = scanned_ct(tmp_path)
+    first = classic.instances[0]
+    enhanced = enhanced_ct_dataset()
+    enhanced.SpecificCharacterSet = "ISO_IR 192"
+    enhanced.PatientName, enhanced.PatientID = first.patient_name, first.patient_id
+    enhanced.SeriesInstanceUID = classic.series_instance_uid
+    enhanced.StudyInstanceUID = classic.study_instance_uid
+    enhanced.FrameOfReferenceUID = first.frame_of_reference_uid
+    extra = tmp_path / "extra.dcm"
+    enhanced.save_as(extra, enforce_file_format=True)
+    uid = classic.series_instance_uid
+    app = AppController(DicomImageProvider(), settings_path=False)
+    panel, ws = app.panelController, app.workspaceController
+    try:
+        paths = [i.path for i in classic.instances]
+        if legacy:
+            paths.append(extra)
+        snapshot = list(DicomFolderScanner().scan_files(paths, folder=tmp_path, can_publish=lambda: False))[-1]
+        if legacy:
+            # Reproduce the historical group ID independently of the current scanner.
+            key = (str(pydicom.uid.CTImageStorage), (), (), False)
+            digest = sha256((uid + repr(key)).encode()).digest()[:16]
+            uid = "2.25." + str(int.from_bytes(digest, "big"))
+            snapshot = replace(snapshot, series=[
+                replace(s, series_instance_uid=uid) if s.instances[0].frame_index is None else s
+                for s in snapshot.series])
+        assert panel.update_series_session(snapshot)
+        panel._update_series_record(snapshot)
+        panel.openSeriesView(uid, "2d")
+        view = ws.activeViewport
+        wait_until(lambda: view.loadState == "ready" and not view.render_pending)
+        mark = draw_length(view)
+        if not legacy:
+            assert panel.importUrls([QUrl.fromLocalFile(str(extra))])
+            wait_until(lambda: not panel.scanning and not view.render_pending)
+            assert not panel.importError
+        doc = app.workspaceDocumentController
+        path = tmp_path / "mixed.voxworkspace"
+        assert doc.save_to(path)
+        finish(doc)
+        assert doc.restore_from(path)
+        finish(doc)
+        restored = ws.activeViewport
+        wait_until(lambda: restored.loadState == "ready" and not restored.render_pending)
+        assert restored.viewport_config.series_uid == uid
+        assert restored._measure_controller._measurements[mark].sop_instance_uid == first.sop_instance_uid
+        # An additional classic slice must extend the restored group, not create another copy.
+        incoming = pydicom.dcmread(classic.instances[-1].path)
+        incoming.SOPInstanceUID = incoming.file_meta.MediaStorageSOPInstanceUID = generate_uid()
+        incoming.InstanceNumber, incoming.ImagePositionPatient = 14, [0, 0, 6]
+        fourth = tmp_path / "fourth.dcm"
+        incoming.save_as(fourth, enforce_file_format=True)
+        assert panel.importUrls([QUrl.fromLocalFile(str(fourth))])
+        wait_until(lambda: not panel.scanning and not restored.render_pending)
+        assert not panel.importError, panel.statusMessage
+        records = app._series_catalog.snapshot()
+        assert sorted(len(s.instances) for s in records.values()) == [3, 3, 4]
+        assert len({(i.path, i.frame_index) for s in records.values() for i in s.instances}) == 10
+        assert len(panel.seriesItems) == 3 and restored.sliceCount == 4
+        assert records[uid].instances[-1].path == fourth
+        assert all(i.series_instance_uid == classic.series_instance_uid for i in records[uid].instances)
+        assert restored._measure_controller._measurements[mark].sop_instance_uid == first.sop_instance_uid
+    finally:
+        app.shutdown()
+
+
 def test_ct_views_and_workspace_restore_frame_indices(qt_app, tmp_path):
     _, snapshot = save_and_scan(tmp_path)
     app = AppController(DicomImageProvider(), settings_path=tmp_path/'settings.json')

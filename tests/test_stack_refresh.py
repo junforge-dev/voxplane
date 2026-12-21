@@ -55,6 +55,54 @@ def prepend(app, full):
     assert len(app._series_catalog.get_series(full.series_instance_uid).instances) == 3
 
 
+@pytest.mark.parametrize("rescan", ["prepend", "same-file", "renamed"])
+def test_relocation_collision_then_prepend_preserves_measured_slice(partial_stack, tmp_path, rescan):
+    from shutil import copyfile
+
+    app, full, view, mid = partial_stack
+    ws = app.workspaceController
+    before = full.instances[1]
+    expected = view._modality_pixel.copy()
+    doc = app.workspaceDocumentController
+    path = tmp_path / "original.vxp"
+    assert doc.save_to(path)
+    finish(doc)
+    # Same SOP and file-meta UID, different pixels. The extra file was
+    # present in the relocation folder but was never a saved source.
+    extra = copyfile(before.path, tmp_path / "unrelated.dcm")
+    replace_value(extra, "pixels")
+    assert doc.restore_from(path, extra_paths=[extra])
+    finish(doc)
+    wait_until(lambda: ws.activeViewport and ws.activeViewport.loadState == "ready"
+               and not ws.activeViewport.render_pending)
+    view = ws.activeViewport
+    assert view.sliceIndex == 0 and view.sliceCount == 2
+    assert app._series_catalog.get_series(full.series_instance_uid).instances[0].path == before.path
+    assert view._frame_meta.instance_meta.sop_instance_uid == before.sop_instance_uid
+    assert (view._modality_pixel == expected).all()
+    source = before.path
+    inputs = [full.instances[0].path]
+    if rescan != "prepend":
+        if rescan == "renamed":
+            source = source.rename(tmp_path / "relocated.dcm")
+        inputs.append(source)
+    panel = app.panelController
+    assert panel.importUrls([QUrl.fromLocalFile(str(p)) for p in inputs])
+    wait_until(lambda: not panel.scanning and not view.render_pending)
+    assert not panel.importError, panel.statusMessage
+    assert (view.sliceCount, view.sliceIndex) == (3, 1)
+    current = app._series_catalog.get_series(full.series_instance_uid)
+    assert current.instances[1].path == source
+    assert view._frame_meta.instance_meta.sop_instance_uid == before.sop_instance_uid
+    assert (view._modality_pixel == expected).all()
+    measure = view._measure_controller
+    item = measure._measurements[mid]
+    assert item.sop_instance_uid == before.sop_instance_uid and item.slice_index == 1
+    assert measure._visible(item) and measure.frame_for(mid)[2] == 1
+    assert measure.source(mid)["parameters"]["slice_index"] == 1
+    assert current.instances[1].content_digest
+
+
 def test_add_earlier_slice_keeps_the_original_frame_measurement_and_history(partial_stack, tmp_path):
     app, full, view, mid = partial_stack
     ws = app.workspaceController
@@ -804,3 +852,102 @@ def test_montage_model_and_rendered_cells_use_supplemented_series(partial_stack,
         i.sop_instance_uid for i in full.instances]
     assert all(grid.sliceModel.item(i)["imageSource"] for i in range(3))
     assert grid.windowCenter == 45. and grid.windowWidth == 307.
+
+
+def _additional_capture(tmp_path, full):
+    from basic_images import image
+    from pydicom.uid import SecondaryCaptureImageStorage
+    item = full.instances[0]
+    ds = image(SecondaryCaptureImageStorage, "CT")
+    ds.SpecificCharacterSet = "ISO_IR 192"
+    ds.PatientID, ds.PatientName = item.patient_id, item.patient_name
+    ds.StudyInstanceUID, ds.SeriesInstanceUID = item.study_instance_uid, item.series_instance_uid
+    path = tmp_path / "capture.dcm"
+    ds.save_as(path, enforce_file_format=True)
+    return path
+
+
+@pytest.mark.parametrize("mode", ["montage", "compare2d", "2d"])
+@pytest.mark.parametrize("retained", [False, True])
+def test_supplement_keeps_the_current_view_reopenable(partial_stack, tmp_path, mode, retained):
+    from test_series_sidebar import phantom_series
+    from test_compare_2d import open_pair
+    from voxplane.i18n import message
+    app, full, view, mid = partial_stack
+    ws, panel, doc = app.workspaceController, app.panelController, app.workspaceDocumentController
+    uid = full.series_instance_uid
+    path = _additional_capture(tmp_path, full)
+    if mode == "montage":
+        ws.createTab(uid, "grid", mode)
+        grid = ws.activeViewport
+        grid.setVisibleRange(0, 1)
+        wait_until(lambda: len(grid._display_frames) == 2)
+    elif mode == "compare2d":
+        peer = phantom_series(tmp_path, 2, "A", "1.2.3.2", "20261201")
+        snapshot = DicomFolderScanSnapshot(tmp_path, 3, 3, 0, [peer])
+        panel.update_series_session(snapshot)
+        panel._update_series_record(snapshot)
+        open_pair(app, [full, peer])
+    assert ws.activeTabType == mode
+    if retained:
+        assert ws.closeTab(ws.activeTabId)
+    before = app._series_catalog.get_series(uid)
+    assert panel.importUrls([QUrl.fromLocalFile(str(path))])
+    wait_until(lambda: not panel.scanning)
+    current = app._series_catalog.get_series(uid)
+    if mode == "2d":
+        assert not panel.importError and len(current.instances) == 3
+    else:
+        assert current is before
+        assert panel.importConflict and panel.importError
+        assert panel.statusMessage == message("import.keepStackViews")
+    if panel.importTaskOpen:
+        panel.closeImportTask()
+    if retained:
+        assert doc.reopenLastClosed()
+        finish(doc)
+    assert ws.activeTabType == mode
+    target = tmp_path / "supplement.vxp"
+    assert doc.save_to(target)
+    finish(doc)
+    assert doc.restore_from(target)
+    finish(doc)
+    assert ws.activeTabType == mode
+    source, = [tab for tab in ws._tab_dict.values() if tab.tab_config.tab_type == "2d"]
+    assert mid in source.activeViewport._measure_controller._measurements
+
+
+@pytest.mark.parametrize("retained", [False, True])
+def test_older_mixed_montage_fails_before_replacing_any_live_tabs(partial_stack, tmp_path, retained):
+    from voxplane.core.dicom_scanner import DicomFolderScanner
+    from voxplane.core.workspace_document import source_manifest, read_document
+    from voxplane.core.workspace_state import dumps
+    from voxplane.i18n import message
+    app, full, view, mid = partial_stack
+    ws, panel, doc = app.workspaceController, app.panelController, app.workspaceDocumentController
+    uid = full.series_instance_uid
+    ws.createTab(uid, "grid", "montage")
+    before = dict(ws._tab_dict)
+    target = tmp_path / "old-montage.vxp"
+    assert doc.save_to(target)
+    finish(doc)
+    old = read_document(target)
+    if retained:
+        old["activeTab"] = 0
+        next(t for t in old["tabs"] if t["type"] == "montage")["closedId"] = "grid"
+    paths = [i.path for i in full.instances[1:]] + [_additional_capture(tmp_path, full)]
+    snapshot = next(DicomFolderScanner().scan_files(paths, folder=tmp_path, can_publish=lambda: False))
+    old["series"] = [source_manifest(snapshot.series[0], panel._import_store, target)]
+    payload = dumps(old)
+    target.write_bytes(payload)
+    assert doc.restore_from(target)
+    wait_until(lambda: not doc.busy)
+    if retained:
+        assert not doc.isError and doc.closedTabCount == 1
+        before, view = dict(ws._tab_dict), ws.activeViewport
+        assert not doc.reopenLastClosed()
+        assert doc.closedTabCount == 1
+    assert doc.isError and ws._tab_dict == before
+    assert message("workspace.unsupportedStack") in doc.message
+    assert mid in view._measure_controller._measurements
+    assert target.read_bytes() == payload

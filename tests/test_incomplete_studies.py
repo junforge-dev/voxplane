@@ -165,6 +165,115 @@ def test_preview_cannot_turn_into_a_volume_before_last_header(scene, tmp_path, m
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("known_gap", [False, True])
+def test_rejected_final_scan_keeps_published_preview_incomplete_after_reopen(qt_app, tmp_path, monkeypatch, known_gap):
+    from voxplane.core.volume_manager import VolumeBuildError, VolumeManager
+    from voxplane.core.workspace_document import load_referenced_series, read_document
+    from voxplane.i18n import message
+    from voxplane.ui.app_controller import AppController
+    from voxplane.ui.dicom_image_provider import DicomImageProvider
+
+    prior = phantom_series(tmp_path, 2, "A", "1.2.3.2", "20260102")
+    preview = phantom_series(tmp_path, 1, "A", "1.2.3.1", "20260101")
+    unseen = phantom_series(tmp_path, 3, "B", "1.2.3.3", "20260103")
+    key = preview.series_instance_uid
+    prefix = [i.path for i in preview.instances]
+    extra = tmp_path / "extra.dcm"
+    conflict = tmp_path / "conflict.dcm"
+    conflict.write_bytes(corrupt_header(prior.first_file.read_bytes()))
+    ds = dcmread(preview.first_file)
+    ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = uid.generate_uid()
+    ds.ImagePositionPatient = [0, 0, -2]
+    extra.write_bytes(encoded(ds))
+    paths = [*prefix, conflict, extra, unseen.first_file]
+    if known_gap:
+        ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = uid.generate_uid()
+        ds.ImagePositionPatient = [0, 0, 1]
+        damaged = tmp_path / "damaged.dcm"
+        damaged.write_bytes(corrupt_header(encoded(ds)))
+        paths.append(damaged)
+    release = Event()
+    scan_files = DicomFolderScanner.scan_files
+
+    def pause_after_preview(scanner, files, **kwargs):
+        # Select the same publication boundary independently of worker speed.
+        kwargs["can_publish"] = lambda: False
+        yield from scan_files(scanner, files[:len(prefix)], **kwargs)
+        assert release.wait(10)
+        yield from scan_files(scanner, files, **kwargs)
+
+    app = AppController(DicomImageProvider(), settings_path=False)
+    panel, ws = app.panelController, app.workspaceController
+    try:
+        publish(panel, prior, tmp_path)
+        panel.openSeriesView(prior.series_instance_uid, "mpr")
+        wait_until(lambda: ws.activeLoadState and ws.activeLoadState.status == "ready")
+        with monkeypatch.context() as patch:
+            patch.setattr(DicomFolderScanner, "scan_files", pause_after_preview)
+            # The existing MPR vetoes the final batch after a new study has been shown.
+            assert panel._start_import(paths)
+            wait_until(lambda: app._series_catalog.get_series(key) is not None)
+            panel.openSeriesView(key, "2d")
+            wait_until(lambda: ws.activeTabType == "2d" and committed(ws.activeViewport, 0))
+            view = ws.activeViewport
+            release.set()
+            wait_until(lambda: not panel.scanning)
+        assert panel.importConflict and message("import.keepReconstruction") in panel.statusMessage
+        assert message("import.unverifiedSeries") in panel.statusMessage
+        assert app._series_catalog.get_series(prior.series_instance_uid) is prior
+        assert app._series_catalog.get_series(unseen.series_instance_uid) is None
+        current = app._series_catalog.get_series(key)
+        assert [i.path for i in current.instances] == prefix
+        gaps = {("", "")}
+        if known_gap:
+            gaps.add((ds.SOPInstanceUID, ds.SOPInstanceUID))
+        assert set(current.unreadable_instances) == gaps
+        assert bool(current.unreadable_evidence) == known_gap and not current.phases
+        assert ws.activeViewport is view and committed(view, 0)
+        assert view.seriesNoticeKey == "import.unverifiedSeries"
+        doc, path = app.workspaceDocumentController, tmp_path / "conflict.vxp"
+        assert doc.save_to(path)
+        wait_until(lambda: not doc.busy)
+        assert not doc.isError, doc.message
+        loaded, missing = load_referenced_series(read_document(path), path, panel._import_store)
+        assert not missing
+        restored = next(s for s in loaded.series if s.series_instance_uid == key)
+        assert not view_capabilities(restored).permits("mpr")
+        with pytest.raises(VolumeBuildError):
+            VolumeManager.plan_reconstruction(restored)
+    finally:
+        release.set()
+        app.shutdown()
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_missing_final_scan_keeps_unknown_gap_and_additional_evidence(qt_app, tmp_path, conflict):
+    from voxplane.application.series_catalog import SeriesCatalog
+    from voxplane.application.view_capabilities import ScanPreview
+    from voxplane.i18n import message
+    from voxplane.ui.controller.panel_controller import PanelController
+
+    catalog = SeriesCatalog()
+    panel = PanelController(series_catalog=catalog, favorite_path=False, recent_path=False)
+    try:
+        original = phantom_series(tmp_path, 1, "A", "1.2.3.1", "20260101")
+        preview = ScanPreview.from_record(original)
+        if conflict:
+            preview = replace(preview, unreadable_instances=(("", ""),))
+        publish(panel, preview, tmp_path)
+        if conflict:
+            panel._refresh_error = message("import.keepReconstruction")
+            panel._handle_scan_finished(None)
+            assert panel.importConflict
+        panel._last_import_snapshot = DicomFolderScanSnapshot(tmp_path, 4, 3, 1, [missing_header(original)])
+        panel._handle_scan_finished(None)
+        assert panel.importError and panel.importConflict == conflict
+        assert set(catalog.get_series(original.series_instance_uid).unreadable_instances) == {
+            ("", ""), ("1.2.3.44", "1.2.3.44")}
+    finally:
+        panel.shutdown()
+
+
 def test_uncalibrated_ct_notice_does_not_identify_the_source_as_pet(scene, tmp_path):
     window, app, warnings = scene
     data = phantom_series(tmp_path, 1, "A", "1.2.3.1", "20260101")

@@ -5,12 +5,14 @@ import time
 from dataclasses import dataclass, replace
 from itertools import chain
 from pathlib import Path
+from stat import S_ISDIR
 from threading import Event
 
 from PySide6.QtCore import QObject, Slot, Signal, QThread
 
 from isotome_core.errors import IsotomeValueError
 from isotome_core.source_identity import FileRevision, file_revision
+from voxplane.application.series_catalog import ImportInputs
 from voxplane.core.dicom_scanner import DicomFolderScanner
 from voxplane.core.local_import import LocalImportStore, ImportCancelled, ImportErrorDetail
 from voxplane.core.series_import import SeriesImportIndex, merge_import_snapshot
@@ -93,8 +95,10 @@ class DicomScanWorker(QObject):
     finished = Signal(object)
     failed = Signal(object)
     process = Signal(object)
+    inputsResolved = Signal(object)
     status = Signal(object)
     progress = Signal(int, int, int, int)
+    first_preview_interval = 0.12
     process_report_interval = 0.75
 
     def __init__(self, paths, store=None, *, base_series=None, excluded_recent_roots=(), displayed_revisions=()):
@@ -120,6 +124,28 @@ class DicomScanWorker(QObject):
         self._phase_reference_series.update({s.series_instance_uid: s for s in merged.series})
         return merged
 
+    def _inspect_inputs(self, cancelled):
+        # Retain selection order for history. Reuse the root probes to guard
+        # pending inputs without enumerating or statting the tree on save.
+        selected, directories, identities = {}, set(), set()
+        for item in self.paths:
+            if cancelled():
+                raise ImportCancelled()
+            path = Path(item).expanduser().resolve()
+            if path in selected:
+                continue
+            selected[path] = None
+            try:
+                info = path.stat()
+            except OSError:
+                continue  # The import store reports missing/inaccessible inputs.
+            if info.st_ino:
+                identities.add((info.st_dev, info.st_ino))
+            if S_ISDIR(info.st_mode):
+                directories.add(path)
+        self.inputsResolved.emit(ImportInputs(frozenset(selected), frozenset(directories), frozenset(identities)))
+        return selected, directories
+
     @Slot()
     def run(self):
         latest = None
@@ -133,8 +159,7 @@ class DicomScanWorker(QObject):
 
         try:
             # Resolve/probe inputs here, never on startup or the GUI thread.
-            selected = dict.fromkeys(Path(path).expanduser().resolve() for path in self.paths)
-            directories = {path for path in selected if path.is_dir()}
+            selected, directories = self._inspect_inputs(cancelled)
             excluded = [Path(root).resolve() for root in self._excluded_recent_roots]
             found = set()
 
@@ -161,10 +186,20 @@ class DicomScanWorker(QObject):
 
                 self.status.emit(_msg('text.0546'))
                 last_progress = 0.0
+                last_preview = time.monotonic()
+                preview_due = False
+                interval = self.process_report_interval
+                first_interval = min(interval, self.first_preview_interval) if not self._base_series else interval
 
                 def report(processed, dicom, skipped):
-                    nonlocal last_progress
+                    nonlocal last_progress, preview_due
                     now = time.monotonic()
+                    # Offer a useful first row early only in an empty workspace
+                    # with most of the scan still ahead. The final snapshot is
+                    # unconditional, so don't rebuild it on the last file.
+                    early = latest is None and 2 * processed < len(files)
+                    preview_due = (dicom > 0 and processed < len(files)
+                                   and now - last_preview >= (first_interval if early else interval))
                     if now - last_progress >= 0.15 or processed == len(files):
                         last_progress = now
                         self.progress.emit(processed, len(files), dicom, skipped)
@@ -176,8 +211,9 @@ class DicomScanWorker(QObject):
                 deferred = result = None
                 for result in DicomFolderScanner().scan_files(
                     files, folder=Path(self.paths[0]).parent, cancelled=cancelled,
-                    snapshot_interval=self.process_report_interval,
-                    can_publish=lambda: deferred is None and not self._process_pending.is_set(), progress=report,
+                    snapshot_interval=first_interval,
+                    can_publish=lambda: preview_due and deferred is None and not self._process_pending.is_set(),
+                    progress=report,
                     image_found=image_found,
                 ):
                     # Extending an existing study can affect an open reconstruction
@@ -195,6 +231,7 @@ class DicomScanWorker(QObject):
                         self._process_pending.set()
                         retain_snapshot(latest)
                         self.process.emit(latest)
+                        last_preview = time.monotonic()
                 if deferred is not None and not cancelled():
                     latest = self._merge_snapshot(deferred)
                 retain_snapshot(latest)

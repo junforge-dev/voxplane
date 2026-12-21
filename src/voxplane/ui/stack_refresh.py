@@ -1,7 +1,7 @@
 """Keep existing 2D work on its original frames when an import adds slices."""
 from dataclasses import replace
 
-from voxplane.application.view_capabilities import original_only_reason
+from voxplane.application.view_capabilities import can_reopen_stack, original_only_reason
 from voxplane.core.workspace_state import dumps, loads
 from voxplane.i18n import message
 from voxplane.model import TabType
@@ -304,6 +304,8 @@ def prepare_refresh(workspace, replacements, *, recheck_sources=()):
         # before it reaches any derived view, including cached 2D planes.
         if restriction and (has_planes or kinds - {TabType.TWO_D, TabType.TAG}):
             raise ValueError(message(restriction) + "\n" + message("import.keepReconstruction"))
+        if any(not can_reopen_stack(current, kind) for kind in kinds):
+            raise ValueError(message("import.keepStackViews"))
         if previous.phases != current.phases:
             _validate_phases(previous, current, tabs, saved.values())
         same_instances = previous.instances == current.instances

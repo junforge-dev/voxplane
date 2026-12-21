@@ -18,6 +18,7 @@ from shiboken6 import isValid
 
 from isotome_core.source_identity import file_revision
 from voxplane import __version__
+from voxplane.application.view_capabilities import can_reopen_stack
 from voxplane.core.local_import import LocalImportStore, ImportCancelled
 from voxplane.core.workspace_document import (
     FORMAT, VERSION, MAX_TABS, SourceDigests, source_manifest, read_document_version,
@@ -727,6 +728,15 @@ class WorkspaceDocumentController(QObject):
                     cancelled=self._cancel.is_set, progress=self.progress.emit, missing_gap_groups=missing_groups)
                 if self._cancel.is_set():
                     raise ImportCancelled(_msg('text.0421'))
+                # Reject incompatible stack views before _begin_restore
+                # closes the user's current tabs and replaces the catalog.
+                if snapshot:
+                    available = {s.series_instance_uid: s for s in snapshot.series}
+                    views = {(uid, tab["type"]) for tab in document["tabs"]
+                             if "closedId" not in tab and all(u in available for u in tab["series"])
+                             for uid in tab["series"]}
+                    if any(not can_reopen_stack(available[uid], kind) for uid, kind in views):
+                        raise ValueError(_msg("workspace.unsupportedStack"))
                 return dict(kind="load", document=document, snapshot=snapshot, missing=missing, missing_groups=missing_groups,
                             store=store, path=str(path), identity=identity,
                             digest=digest, hashes=digests.by_revision)
@@ -990,9 +1000,13 @@ class WorkspaceDocumentController(QObject):
         self.restored.emit()
 
     def _begin_reopen(self, key, record):
-        if key in self.workspace._unresolved_tabs or any(
-                self.app._series_catalog.get_series(uid) is None for uid in record["series"]):
+        sources = [self.app._series_catalog.get_series(uid) for uid in record["series"]]
+        if key in self.workspace._unresolved_tabs or any(s is None for s in sources):
             self._message, self._error = _msg("cpr.missingSource" if record["type"] == "cpr" else "text.0430"), True
+            self.changed.emit()
+            return False
+        if any(not can_reopen_stack(s, record["type"]) for s in sources):
+            self._message, self._error = _msg("workspace.unsupportedStack"), True
             self.changed.emit()
             return False
         if self._pending is not None:

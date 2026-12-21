@@ -14,7 +14,7 @@ from voxplane.ui.workers.dicom_scan_worker import DicomScanWorker
 from test_local_import import make_series
 from test_pacs_qml import scene
 from test_dicom_tags import wait_until, qt_app
-from test_tag_qml import click, find
+from test_tag_qml import click, descendants, find
 
 
 def test_twenty_thousand_files_do_not_rebuild_all_series_per_file(tmp_path, monkeypatch):
@@ -66,6 +66,22 @@ def test_empty_directory_tree_can_be_cancelled(tmp_path, monkeypatch):
     with pytest.raises(ImportCancelled):
         LocalImportStore().prepare([tmp_path], cancelled=lambda: visited == 20, progress=messages.append)
     assert visited == 20 and "枚举" in messages[0]
+
+
+def test_file_selection_can_be_cancelled_while_resolving_roots(tmp_path):
+    worker = DicomScanWorker([tmp_path / str(i) for i in range(300)])
+    calls = 0
+    resolved = []
+    worker.inputsResolved.connect(resolved.append)
+
+    def stop():
+        nonlocal calls
+        calls += 1
+        return calls >= 3
+
+    with pytest.raises(ImportCancelled):
+        worker._inspect_inputs(stop)
+    assert calls == 3 and not resolved
 
 
 def test_unreadable_directory_is_reported_instead_of_silently_skipped(tmp_path, monkeypatch):
@@ -121,6 +137,55 @@ def test_scan_releases_only_unpublished_archives(tmp_path, monkeypatch, mode):
         assert list(store.root.iterdir()) == [previous_file.parent]
 
 
+@pytest.mark.parametrize("study, count, skipped, expected", [
+    ("new", 104, 0, [8, 56, 104]),  # fast first row, normal interval thereafter
+    ("new", 104, 10, [11, 59, 104]),  # wait for the first usable file
+    ("new", 104, 56, [57, 104]),  # no empty sidebar update
+    ("new", 16, 0, [16]),  # nearly done at the early deadline
+    ("other", 104, 0, [48, 96, 104]),  # leave an occupied workspace at the normal cadence
+    ("same", 104, 0, []),  # supplement only after validating the complete study
+])
+def test_worker_fast_first_preview_only_for_long_new_imports(tmp_path, monkeypatch, study, count, skipped, expected):
+    from types import SimpleNamespace
+    from voxplane.ui.workers import dicom_scan_worker
+
+    series = make_series(tmp_path, 1)
+    template = series.instances[0]
+    clock = SimpleNamespace(now=0.)
+    clock.monotonic = lambda: clock.now
+    monkeypatch.setattr(scanner, "time", clock)
+    monkeypatch.setattr(dicom_scan_worker, "time", clock)
+
+    def read(path):
+        clock.now += 1 / 64
+        index = int(path.stem)
+        if index <= skipped:
+            return []
+        return [replace(template, path=path, sop_instance_uid=f"1.2.3.{index}",
+                        study_instance_uid="1.2.99" if study == "other" else series.study_instance_uid,
+                        series_instance_uid="1.2.4")]
+
+    monkeypatch.setattr(scanner, "_read_frames", read)
+    store = LocalImportStore()
+    paths = [tmp_path / f"{i}.dcm" for i in range(1, count + 1)]
+    monkeypatch.setattr(store, "prepare", lambda *a, **k: paths)
+    base = {} if study == "new" else {series.series_instance_uid: series}
+    worker = DicomScanWorker([tmp_path], store, base_series=base)
+    previews, final = [], []
+
+    def display(snapshot):
+        previews.append(snapshot.total_file_count)
+        clock.now += 0.25  # aggregation and display work must not shorten the next interval
+        worker.acknowledge_process()
+
+    worker.process.connect(display)
+    worker.finished.connect(final.append)
+    worker.run()
+    assert len(final) == 1 and final[0].total_file_count == count
+    assert final[0].dicom_file_count == count - skipped
+    assert previews == expected
+
+
 def test_worker_only_queues_one_preview_and_logs_unexpected_failures(tmp_path, monkeypatch, caplog):
     instance = make_series(tmp_path, 1).instances[0]
     monkeypatch.setattr(scanner, "_read_frames", lambda p: [replace(instance, path=p, sop_instance_uid=f"1.2.3.{int(p.stem) + 1}")])
@@ -157,6 +222,98 @@ def dismiss_import_result(window, panel):
         assert button.isVisible() and button.isEnabled()
         click(button.window(), button)
         wait_until(lambda: not panel.importTaskOpen and not dialog.property("visible"))
+
+
+@pytest.mark.parametrize("popup_first", [False, True])
+@pytest.mark.parametrize("cancel", [False, True])
+def test_reading_while_scanning_keeps_progress_off_the_image(scene, tmp_path, monkeypatch, popup_first, cancel):
+    window, app, warnings = scene
+    panel, ws = app.panelController, app.workspaceController
+    instances = make_series(tmp_path, 4).instances
+    files = [i.path for i in reversed(instances)]
+    monkeypatch.setattr(DicomScanWorker, "process_report_interval", 0.)
+    entered, release = Event(), Event()
+    read = scanner._read_frames
+
+    def paused(path):
+        if path == files[1]:
+            entered.set()
+            assert release.wait(15)
+        return read(path)
+
+    monkeypatch.setattr(scanner, "_read_frames", paused)
+    panel._progress_delay.setInterval(30_000)
+    dialog = window.findChild(QObject, "importTaskDialog")
+    try:
+        assert panel.importUrls([QUrl.fromLocalFile(str(p)) for p in files])
+        wait_until(lambda: entered.is_set() and panel.hasSeries)
+        if popup_first:
+            panel._progress_delay.stop()
+            panel._progress_delay.timeout.emit()
+            task_dialog(window)
+        uid = panel.seriesItems[0]["seriesInstanceUid"]
+        row = find(window, "series-" + uid)
+        assert row.isEnabled() and QMetaObject.invokeMethod(row, "activate")
+        wait_until(lambda: ws.activeViewport and ws.activeViewport.loadState == "ready")
+        assert ws.activeTabType == "2d"
+        view = ws.activeViewport
+        assert view.sliceCount == 1 and view.sliceIndex == 0
+        first = view._modality_pixel.copy()
+        assert not panel._progress_delay.isActive()
+        assert not panel.importTaskOpen and not dialog.property("visible")
+        bar = find(window, "sidebarImportProgress")
+        assert bar.isVisible() and bar.property("value") == pytest.approx(.25)
+        stop = find(window, "sidebarOpenFolder")
+        assert stop.isEnabled() and panel.scanning
+        if cancel:
+            # A local import can outlive a change to PACS-only settings.
+            sidebar = find(window, "sidebarContainer")
+            sidebar.setProperty("compactRequired", False)
+            sidebar.setProperty("collapsed", popup_first)
+            app.pacsController.setSources(False, True)
+            assert not app.pacsController.localEnabled
+            name = "compactSidebarImport" if popup_first else "sidebarOpenFolder"
+
+            def visible_stop():
+                return next((i for i in descendants(window.contentItem())
+                             if i.objectName() == name and i.isVisible()), None)
+
+            wait_until(visible_stop)
+            stop = visible_stop()
+            assert stop and stop.isEnabled() and stop.parentItem().property("iconName") == "close"
+            click(window, stop)
+            wait_until(lambda: panel._scan_thread.isInterruptionRequested())
+        else:
+            status = next((i for i in descendants(window.contentItem())
+                           if i.objectName() == "sidebarImportSummary" and i.isVisible()), None)
+            assert status and "25%" in status.property("text")
+            top = row.mapToScene(QPointF()).y()
+            panel._handle_import_progress(999, 1000, 1, 0)
+            QTest.qWait(30)
+            assert "99%" in status.property("text") and "100%" not in status.property("text")
+            assert row.mapToScene(QPointF()).y() == pytest.approx(top)
+            panel._handle_import_progress(1000, 1000, 1, 0)
+            assert "%" not in status.property("text") and "导入中" in status.property("text")
+    finally:
+        release.set()
+        wait_until(lambda: not panel.scanning)
+    assert ws.activeViewport is view
+    wait_until(lambda: not view.render_pending and view.loadState == "ready")
+    if cancel:
+        assert 1 <= view.sliceCount < 4
+    else:
+        assert view.sliceCount == 4
+    assert view.sliceIndex == view.sliceCount - 1
+    if view.sliceCount > 1:
+        assert int(find(window, "sliceControl").property("value")) == view.sliceCount
+    assert (view._modality_pixel == first).all()
+    assert dialog.property("visible") == panel.importTaskOpen == cancel
+    if cancel:
+        dismiss_import_result(window, panel)
+        wait_until(lambda: not visible_stop())
+    else:
+        assert "%" not in status.property("text")
+    assert not warnings
 
 
 def test_import_task_reports_limit_and_retry_without_restoring_banner(scene, tmp_path):

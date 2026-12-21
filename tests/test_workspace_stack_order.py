@@ -97,6 +97,59 @@ def test_saved_order_cannot_repeat_a_frame_or_override_scanned_geometry(store, t
     assert raised.value.args[0].key == "results.changedSource"
 
 
+def test_saved_classic_ct_id_survives_a_capture_sorted_before_all_slices(store, tmp_path):
+    from dataclasses import replace
+    from voxplane.core.ct import legacy_classic_ct_uid
+    from voxplane.core.series_import import merge_import_snapshot
+
+    classic = scanned_ct(tmp_path)
+    saved = legacy_classic_ct_uid(classic)
+    assert saved and saved != classic.series_instance_uid
+    first = pydicom.dcmread(classic.instances[0].path)
+    first.SOPClassUID = first.file_meta.MediaStorageSOPClassUID = pydicom.uid.SecondaryCaptureImageStorage
+    first.SOPInstanceUID = first.file_meta.MediaStorageSOPInstanceUID = pydicom.uid.generate_uid()
+    first.InstanceNumber = 0
+    first.ImagePositionPatient = [0, 0, -1000]
+    extra = tmp_path / "capture.dcm"
+    first.save_as(extra, enforce_file_format=True)
+    change = next(DicomFolderScanner().scan_files([extra], folder=tmp_path, can_publish=lambda: False))
+    updated, = merge_import_snapshot(change, {saved: replace(classic, series_instance_uid=saved)}).series
+    assert updated.instances[0].path == extra
+    path = tmp_path / "archive.vxp"
+    doc = {"series": [source_manifest(updated, store, path)]}
+    loaded, missing = load_referenced_series(doc, path, store)
+    assert not missing
+    assert loaded.series == [updated]
+
+
+def test_unsaved_capture_cannot_hide_a_saved_legacy_mr_echo_during_relocation(store, tmp_path):
+    from test_mr import write_mr_series
+    from voxplane.core.dicom_scanner import _build_series_record
+    from voxplane.core.series_import import merge_import_snapshot
+
+    folder = tmp_path / "echo"
+    write_mr_series(folder, count=3, change=lambda ds, i: setattr(ds, "EchoTime", 50 if i < 2 else 10))
+    paths = [folder / f"{n}.dcm" for n in range(3)]
+
+    def scan(items):
+        return next(DicomFolderScanner().scan_files(items, folder=folder, can_publish=lambda: False))
+
+    old = _build_series_record(scan(paths[:2]).series[0].instances)
+    catalog = {old.series_instance_uid: old}
+    catalog.update((s.series_instance_uid, s) for s in merge_import_snapshot(scan(paths[2:]), catalog).series)
+    assert len(catalog) == 2
+    path = tmp_path / "echo.vxp"
+    doc = {"series": [source_manifest(r, store, path) for r in catalog.values()]}
+    capture = pydicom.dcmread(paths[0])
+    capture.SOPClassUID = capture.file_meta.MediaStorageSOPClassUID = pydicom.uid.SecondaryCaptureImageStorage
+    capture.SOPInstanceUID = capture.file_meta.MediaStorageSOPInstanceUID = pydicom.uid.generate_uid()
+    extra = folder / "unexpected.dcm"
+    capture.save_as(extra, enforce_file_format=True)
+    loaded, missing = load_referenced_series(doc, path, store, extra_paths=[extra])
+    assert not missing
+    assert {r.series_instance_uid: r for r in loaded.series} == catalog
+
+
 def test_independent_series_reusing_an_sop_do_not_overwrite_each_other(store, tmp_path):
     first = _stack(tmp_path / "first")
     second = _stack(tmp_path / "second")

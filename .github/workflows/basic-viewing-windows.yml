@@ -2,7 +2,7 @@ name: Basic DICOM viewing on Windows
 
 on:
   push:
-    branches: ['codex/basic-dicom-viewing', 'codex/phase1-voxplane', 'codex/phase1-voxplane-integrated', 'codex/phase1-voxplane-reviewed']
+    branches: ['codex/basic-dicom-viewing', 'codex/phase1-voxplane', 'codex/phase1-voxplane-integrated', 'codex/phase1-voxplane-reviewed', 'codex/phase1-voxplane-results']
 
 permissions:
   contents: read
@@ -151,6 +151,7 @@ jobs:
         run: >-
           .venv\Scripts\python.exe tests/run_isolated.py --timeout 900 --fail-on-skip
           tests/test_projection_review.py tests/test_photo_review.py
+          tests/test_bulk_import.py
           tests/test_static_ultrasound.py tests/test_multiframe_review.py
           tests/test_cine_review.py tests/test_projection_cine.py tests/test_voi_lut_qml.py
           tests/test_modality_ui.py tests/test_view_capabilities.py
@@ -160,6 +161,7 @@ jobs:
           tests/test_open_view_shortcuts.py tests/test_workspace_document_qml.py
           tests/test_mpr_refresh.py tests/test_pet_workspace_qml.py tests/test_workspace_persistence.py
           tests/test_water_qa_controller.py tests/test_measurement_report_pdf.py
+          tests/test_workspace_stack_order.py
           tests/test_view_opening.py tests/test_four_d_tools.py tests/test_four_d_qml.py tests/test_measurement_results_qml.py
           tests/test_right_toolbar_groups.py tests/test_ct_analysis_source_ownership.py
           tests/test_water_qa_report.py tests/test_report_presets.py tests/test_report_dialog_qml.py

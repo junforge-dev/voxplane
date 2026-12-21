@@ -23,19 +23,30 @@ ColumnLayout {
         return analysis && tab ? analysis.taskStates(tab) : ({})
     }
     readonly property var resultTasks: {
-        const dep = context
         if (aiEnabled) return catalog
+        if (playingPhases) return []
+        const dep = context
         return catalog.filter(t => tab && analysis.runsFor(tab, t.id).length > 0)
     }
     onResultTasksChanged: {
-        if (!resultTasks.some(t => t.id === task)) task = resultTasks[0]?.id ?? ""
+        if (!playingPhases && !resultTasks.some(t => t.id === task)) task = resultTasks[0]?.id ?? ""
     }
     property string returnTask: ""
     onReturnTaskChanged: if (returnTask) task = returnTask
     property var selected: []
     property string task: returnTask || resultTasks[0]?.id || ""
-    readonly property var runs: { const dep = context; return task && tab ? analysis.runsFor(tab, task) : [] }
-    readonly property var report: { const dep = context; return task && tab ? analysis.resultFor(tab, task) : ({}) }
+    // Only a stopped phase has a reviewable result. Do not rebuild the history
+    // and candidate controls on every playback tick.
+    readonly property var runs: {
+        if (playingPhases) return []
+        const dep = context
+        return task && tab ? analysis.runsFor(tab, task) : []
+    }
+    readonly property var report: {
+        if (playingPhases) return ({})
+        const dep = context
+        return task && tab ? analysis.resultFor(tab, task) : ({})
+    }
     readonly property var rows: report.lesions ?? report.candidates ?? []
     function chooseLesion(index) {
         if (index < 0 || index >= rows.length) return
@@ -79,9 +90,20 @@ ColumnLayout {
     signal backRequested()
     signal editRequested()
     signal radiomicsRequested()
-    onTaskChanged: notice = ""
-    onLesionIndexChanged: notice = ""
+    // A rerun can select a different result between pointer press and release.
+    // Only change this token when the target changes, not on progress updates.
+    readonly property string runKey: report.runId ?? (report.completed ? "legacy:" + report.series + ":" + report.phase : "")
+    readonly property var reviewTarget: [tab, task, runKey, lesionIndex]
+    onReviewTargetChanged: {
+        notice = ""
+        for (const control of [runPicker, lesionPicker, reviewPicker])
+            if (control?.popup.visible) control.popup.close()
+    }
     spacing: 6
+
+    // Reserve the same line height for Latin and taller fallback glyphs.
+    FontMetrics { id: noteMetrics; font: sourceLabel.font }
+    readonly property int noteHeight: Math.ceil(Math.max(noteMetrics.height, sourceLabel.font.pixelSize * 1.5))
 
     component Note: Text {
         Layout.fillWidth: true
@@ -94,6 +116,12 @@ ColumnLayout {
     component Button: Components.AppButton {
         compact: true
         Layout.fillWidth: true
+    }
+    component LesionButton: Button {
+        property var targetAtPress
+        signal apply()
+        onPressed: targetAtPress = panel.reviewTarget
+        onClicked: if (targetAtPress === panel.reviewTarget) apply()
     }
     RowLayout {
         Layout.fillWidth: true
@@ -127,12 +155,31 @@ ColumnLayout {
             width: Math.max(0, scroll.width - 9)
             spacing: 6
             Note {
+                id: sourceLabel
                 objectName: "ctAiSource"
-                text: {
-                    const dep = panel.context
-                    return panel.tab ? panel.analysis.sourceTitle(panel.tab) : ""
+                // Keep the source row while a 4D phase is only partially rendered.
+                // Never show a previous phase as the current analysis target.
+                visible: panel.playingPhases || panel.aiEnabled || panel.resultTasks.length > 0
+                Layout.preferredHeight: panel.noteHeight
+                verticalAlignment: Text.AlignVCenter
+                wrapMode: Text.NoWrap
+                elide: Text.ElideMiddle
+                property int identityRevision: 0
+                Connections {
+                    target: appController.workspaceController
+                    function onTabPresentationChanged() { sourceLabel.identityRevision++ }
                 }
-                visible: !!text && (panel.aiEnabled || panel.resultTasks.length > 0)
+                text: {
+                    if (panel.playingPhases) return qsTrId("tools.pauseFirst")
+                    const dep = [panel.context, identityRevision]
+                    return (panel.tab && panel.analysis.sourceTitle(panel.tab)) || qsTrId("ctAi.waitingForImages")
+                }
+                HoverHandler { id: sourceHover }
+                Components.AppToolTip {
+                    objectName: "ctAiSourceTip"
+                    requested: sourceLabel.truncated && sourceHover.hovered
+                    text: sourceLabel.text
+                }
             }
             Note {
                 objectName: "ctAiOptInHelp"
@@ -204,6 +251,7 @@ ColumnLayout {
                 onActivated: i => panel.task = panel.resultTasks[i].id
             }
             Components.AppComboBox {
+                id: runPicker
                 objectName: "ctAiRuns"
                 visible: panel.runs.length > 0
                 Layout.fillWidth: true
@@ -218,7 +266,7 @@ ColumnLayout {
             }
             Note {
                 objectName: "ctAiResultSummary"
-                visible: panel.resultTasks.length > 0
+                visible: !panel.playingPhases && panel.resultTasks.length > 0
                 text: panel.report.completed ? [qsTrId("ctAi.model." + panel.task), panel.report.bundle_version ?? panel.report.version,
                     panel.report.device, qsTrId("ctAi.lesionCount").replace("{count}", String(panel.rows.length))].filter(Boolean).join(" · ")
                     : qsTrId("ctAi.noRuns")
@@ -228,6 +276,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 5
                 Components.AppComboBox {
+                    id: lesionPicker
                     objectName: "ctAnalysisRows"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
@@ -251,17 +300,17 @@ ColumnLayout {
                 RowLayout {
                     Layout.fillWidth: true
                     visible: panel.rows.length > 1
-                    Button {
+                    LesionButton {
                         objectName: "ctAiPrevious"
                         text: qsTrId("ctAi.previous")
                         enabled: panel.lesionIndex > 0
-                        onClicked: panel.chooseLesion(panel.lesionIndex - 1)
+                        onApply: panel.chooseLesion(panel.lesionIndex - 1)
                     }
-                    Button {
+                    LesionButton {
                         objectName: "ctAiNext"
                         text: qsTrId("ctAi.next")
                         enabled: panel.lesionIndex + 1 < panel.rows.length
-                        onClicked: panel.chooseLesion(panel.lesionIndex + 1)
+                        onApply: panel.chooseLesion(panel.lesionIndex + 1)
                     }
                 }
                 Components.AppCheckBox {
@@ -270,9 +319,15 @@ ColumnLayout {
                     Layout.fillWidth: true
                     text: qsTrId("ctAi.showMask")
                     checked: !!panel.renalMask?.visible && !!panel.tab?.voiController?.enabled
-                    onClicked: panel.analysis.setLesionVisible(panel.tab, panel.task, panel.lesionIndex, checked)
+                    property var targetAtPress
+                    onPressed: targetAtPress = panel.reviewTarget
+                    nextCheckState: () => targetAtPress !== panel.reviewTarget ? checkState
+                        : checked ? Qt.Unchecked : Qt.Checked
+                    onClicked: if (targetAtPress === panel.reviewTarget)
+                        panel.analysis.setLesionVisible(panel.tab, panel.task, panel.lesionIndex, checked)
                 }
                 Components.AppComboBox {
+                    id: reviewPicker
                     objectName: "ctAiReview"
                     Layout.fillWidth: true
                     readonly property var choices: ["pending", "accepted", "dismissed"]
@@ -282,35 +337,35 @@ ColumnLayout {
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    Button {
+                    LesionButton {
                         objectName: "ctAiLocate"
                         text: qsTrId("ctAi.locate")
-                        onClicked: panel.analysis.locateLesion(panel.tab, panel.task, panel.lesionIndex)
+                        onApply: panel.analysis.locateLesion(panel.tab, panel.task, panel.lesionIndex)
                     }
-                    Button {
+                    LesionButton {
                         objectName: "ctAiEditCandidate"
                         enabled: !panel.missingMask
                         text: qsTrId("ctAi.drawLesion")
-                        onClicked: {
+                        onApply: {
                             if (panel.analysis.editLesion(panel.tab, panel.task, panel.lesionIndex)) panel.editRequested()
                             else panel.notice = qsTrId("ctAi.waitForSlice")
                         }
                     }
                 }
-                Button {
+                LesionButton {
                     objectName: "ctAiLesionRadiomics"
                     enabled: !panel.missingMask
                     text: qsTrId("ctAi.radiomics")
-                    onClicked: {
+                    onApply: {
                         if (panel.analysis.selectLesionMask(panel.tab, panel.task, panel.lesionIndex)) panel.radiomicsRequested()
                         else panel.notice = qsTrId(panel.analysis.canAnalyzeNow(panel.tab) ? "ctAi.editMaskFirst" : "ctAi.waitForSlice")
                     }
                 }
-                Button {
+                LesionButton {
                     objectName: "ctAiHideBox"
                     visible: panel.task === "nodules"
                     text: qsTrId("ctAi.hideBox")
-                    onClicked: panel.analysis.hideBox(panel.tab)
+                    onApply: panel.analysis.hideBox(panel.tab)
                 }
                 Note {
                     objectName: "ctAiLesionNotice"
@@ -340,8 +395,7 @@ ColumnLayout {
         text: ownsMessage ? panel.analysis.statusMessage : panel.busy ? qsTrId("ctAi.otherJob") : ""
         // A shorter message would enlarge the Flickable and clamp its bottom
         // offset, moving the previous run's review buttons under the pointer.
-        FontMetrics { id: statusMetrics; font: statusLabel.font }
-        Layout.minimumHeight: panel.ownsJob ? maximumLineCount * Math.ceil(statusMetrics.height) : 0
+        Layout.minimumHeight: panel.ownsJob ? maximumLineCount * panel.noteHeight : 0
         maximumLineCount: 2
         elide: Text.ElideRight
         HoverHandler { id: statusHover }

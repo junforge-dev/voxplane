@@ -185,6 +185,7 @@
         "ctAi.next": "Next",
         "ctAi.showMask": "Show lesion mask",
         "ctAi.workspace": "CT AI analysis",
+        "ctAi.waitingForImages": "Waiting for CT images…",
         "ctAi.back": "Back",
         "ctAi.optInHelp": "Enable local AI to look for lung nodules or renal cysts on this CT. Models download when you choose Install in Settings → AI or Install and analyze here. Images stay on this device.",
         "ctAi.enable": "Enable local AI",

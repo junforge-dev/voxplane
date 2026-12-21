@@ -185,6 +185,7 @@
         "ctAi.next": "下一个",
         "ctAi.showMask": "显示病灶分割",
         "ctAi.workspace": "CT AI 分析",
+        "ctAi.waitingForImages": "正在等待 CT 图像…",
         "ctAi.back": "返回",
         "ctAi.optInHelp": "启用本地 AI 后，可在当前 CT 中检测肺结节或分割肾囊肿。在“设置 → AI”中点击“一键安装”，或在此点击“安装并分析”时，才会下载所需模型。影像始终保留在本机。",
         "ctAi.enable": "启用本地 AI",

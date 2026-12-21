@@ -369,26 +369,10 @@ def test_saved_renal_mask_visibility_and_deleted_mask_actions(sidebar_scene):
     assert not warnings, warnings
 
 
-@pytest.mark.parametrize("compact", [False, True])
-def test_return_to_saved_run_and_candidate_after_edit_and_radiomics(sidebar_scene, tmp_path, compact, monkeypatch):
-    from PySide6.QtCore import QObject, QRect, QSize
+def _add_nodule_history(tab):
     from voxplane.core.ct_analysis_state import group_key
     from voxplane.core.nodule_detection import validate_candidates
 
-    window, app, records, warnings = sidebar_scene
-    app.languageController.selectLanguage("en-US")
-    if compact:
-        geometry = app.windowManager._window_geometry["main"]
-        desktop = QRect(geometry.client_area())
-        desktop.setSize(QSize(800, 600))
-        monkeypatch.setattr(geometry, "client_area", lambda: desktop)
-        geometry.fit()
-    else:
-        window.resize(1280, 800)
-    workspace = app.workspaceController
-    workspace.createTab(records[0].series_instance_uid, "Follow-up review", "mpr")
-    wait_until(lambda: workspace.activeLoadState.status == "ready")
-    tab = workspace.activeTab
     volume = tab.activeViewport._voi_volume
     affine = volume.geometry.voxel_to_patient
     shape = list(volume.modality_pixels.shape)
@@ -405,6 +389,73 @@ def test_return_to_saved_run_and_candidate_after_edit_and_radiomics(sidebar_scen
         report["candidates"] = validate_candidates(report, affine, shape)
         reports.append(report)
     tab._ct_analysis = {group_key(volume, None): dict(runs={"nodules": reports})}
+
+
+@pytest.mark.parametrize("name", ["ctAiReview", "ctAiRuns", "ctAnalysisRows", "ctAiEditCandidate"])
+def test_changing_ct_results_cancels_an_unfinished_review(sidebar_scene, name):
+    from test_tag_qml import settled_point
+
+    window, app, records, warnings = sidebar_scene
+    window.resize(1280, 800)
+    app.settingsController.setValue("services", "aiEnabled", True)
+    ws = app.workspaceController
+    ws.createTab(records[0].series_instance_uid, "Follow-up review", "mpr")
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    tab = ws.activeTab
+    _add_nodule_history(tab)
+    ctrl = app.ctAnalysisController
+    panel_click(window, "ctAiOpen")
+    ctrl.selectRun(tab, "nodules", "old")
+    item = find(window, name)
+    item.forceActiveFocus(Qt.TabFocusReason)
+    editing = name == "ctAiEditCandidate"
+    if editing:
+        point = settled_point(item)
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, point)
+        assert item.property("pressed")
+    else:
+        click(window, item)
+        wait_until(lambda: item.property("highlightedIndex") >= 0)
+
+    # The newly selected run has the same candidate index and geometry.
+    ctrl.selectRun(tab, "nodules", "new")
+    if editing:
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, point)
+        assert not tab.voiController._record()
+    else:
+        wait_until(lambda: item.property("highlightedIndex") == -1)
+    assert ctrl.resultFor(tab, "nodules")["runId"] == "new"
+    review = find(window, "ctAiReview")
+    assert review.property("currentIndex") == 0
+    review.forceActiveFocus()
+    QTest.keyClick(window, Qt.Key_Down)
+    assert ctrl.resultFor(tab, "nodules")["candidates"][0]["review"] == "accepted"
+    ctrl.selectRun(tab, "nodules", "old")
+    assert review.property("currentIndex") == 0
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_return_to_saved_run_and_candidate_after_edit_and_radiomics(sidebar_scene, tmp_path, compact, monkeypatch):
+    from PySide6.QtCore import QObject, QRect, QSize
+    from voxplane.core.ct_analysis_state import group_key
+
+    window, app, records, warnings = sidebar_scene
+    app.languageController.selectLanguage("en-US")
+    if compact:
+        geometry = app.windowManager._window_geometry["main"]
+        desktop = QRect(geometry.client_area())
+        desktop.setSize(QSize(800, 600))
+        monkeypatch.setattr(geometry, "client_area", lambda: desktop)
+        geometry.fit()
+    else:
+        window.resize(1280, 800)
+    workspace = app.workspaceController
+    workspace.createTab(records[0].series_instance_uid, "Follow-up review", "mpr")
+    wait_until(lambda: workspace.activeLoadState.status == "ready")
+    tab = workspace.activeTab
+    volume = tab.activeViewport._voi_volume
+    _add_nodule_history(tab)
     ctrl = app.ctAnalysisController
     panel_click(window, "ctAiOpen")
     wait_until(lambda: find(window, "ctAnalysisRows").property("count") == 2)

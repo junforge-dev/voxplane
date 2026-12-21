@@ -99,13 +99,18 @@ def tab_hides_identity(tab, *, default=False):
     return any(display.hide_sensitive_info for display in displays) if displays else default
 
 
+def private_ct_title(uid, phase):
+    hidden_title = f"CT [{source_code(uid)}]"
+    if phase is not None:
+        hidden_title += ' · ' + _msg('autoSeg.phase', phase=phase + 1)
+    return hidden_title
+
+
 def job_source_label(tab, uid, phase, connections, notify):
     """Keep the source's last privacy choice when its tab closes before its worker exits."""
     from weakref import ref
     owner = ref(tab)
-    hidden_title = f"CT [{source_code(uid)}]"
-    if phase is not None:
-        hidden_title += ' · ' + _msg('autoSeg.phase', phase=phase + 1)
+    hidden_title = private_ct_title(uid, phase)
     def hidden(scope):
         return any(getattr(view, 'hideSensitiveInfo', False)
                    for view in getattr(scope, 'viewports_by_id', {}).values())

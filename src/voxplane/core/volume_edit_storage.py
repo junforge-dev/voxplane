@@ -78,6 +78,13 @@ class PackedEditMask:
             object.__setattr__(self, "_bits", data)
         return self._bits
 
+    def byte_planes(self):
+        """Read-only packed planes. Unaligned masks share bytes across planes."""
+        depth, rows, cols = self.shape
+        if (rows * cols) % 8:
+            return None
+        return np.frombuffer(self._data(), dtype=np.uint8).reshape(depth, -1)
+
     def __getitem__(self, key):
         """Read one plane or adjacent planes, including non-byte-aligned offsets."""
         depth, rows, cols = self.shape

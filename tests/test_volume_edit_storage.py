@@ -99,6 +99,35 @@ def test_packed_layers_match_dense_vtk_coverage(qt_app, tiny_packing, shape, pai
     np.testing.assert_array_equal(prepare_edit_mask(packed, grid, shape, valid), expected)
 
 
+@pytest.mark.parametrize("shape", [(13, 7, 16), (6, 7, 16), (8, 4, 8)])
+@pytest.mark.parametrize("paired", [False, True])
+def test_intersect_byte_aligned_edits_before_unpacking(qt_app, tiny_packing, monkeypatch, shape, paired):
+    from voxplane.ui.volume_texture import resize_grid
+
+    grid = (13, 7, 16)
+    rng = np.random.default_rng(885)
+    crop, bed = (rng.random(grid) > .09 for _ in range(2))
+    valid = rng.integers(0, 256, shape, dtype=np.uint8)
+    packed = (produce(crop), produce(bed, "bed")) if paired else produce(crop)
+    expected = resize_grid(np.logical_and(crop, bed if paired else True), shape)
+    expanded = []
+    unpack = np.unpackbits
+
+    def recorded(*args, **kwargs):
+        values = unpack(*args, **kwargs)
+        expanded.append(values.size)
+        return values
+
+    monkeypatch.setattr(np, "unpackbits", recorded)
+    target = prepare_edit_mask(packed, grid, shape, valid)
+    np.testing.assert_array_equal(target, np.where(expected, valid, 0))
+    assert sum(expanded) == shape[0] * grid[1] * grid[2]
+    if paired:
+        mixed = (packed[0], bed)
+        np.testing.assert_array_equal(prepare_edit_mask(mixed, grid, shape, valid), target)
+    np.testing.assert_array_equal((packed[0] if paired else packed)[:], crop)
+
+
 def test_dense_volume_edits_survive_undo_workspace_reopen_and_another_crop(
         qt_app, tmp_path, tiny_packing, monkeypatch):
     from voxplane.core.volume_edit import crop_keep_mask

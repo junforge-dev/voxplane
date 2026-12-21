@@ -12,6 +12,7 @@ import numpy as np
 from isotome_core.volume_storage import empty_voxel_grid
 from voxplane.i18n import message as _msg
 from voxplane.core.render_cancellation import check_render_cancelled
+from voxplane.core.volume_edit_storage import PackedEditMask
 from voxplane.core.volume_render_data import (
     PreparedVolumeData, fusion_padding_parameters, masked_padding_parameters, validate_render_grid,
 )
@@ -202,27 +203,40 @@ def prepare_edit_mask(mask, source_shape, shape, validity):
         raise ValueError(_msg('text.0018'))
     check_render_cancelled()
     depth, rows, cols = source_shape
+    # Only byte-aligned planes can be intersected directly in packed form.
+    # Select source neighbours before unpacking, just like the dense path.
+    packed = all(isinstance(layer, PackedEditMask) for layer in layers)
+    if packed:
+        planes = tuple(layer.byte_planes() for layer in layers)
+        packed = all(plane is not None for plane in planes)
+        if packed:
+            layers = planes
     target = empty_voxel_grid((shape[0], rows, cols), dtype=np.uint8)
     in_plane = (rows, cols) == shape[1:]
 
     def write(index, inputs):
         out = target[index]
         factor = validity[index] if in_plane and validity is not None else np.uint8(255)
-        if len(inputs) == 1 and inputs[0].dtype == np.bool_:
-            np.multiply(inputs[0], factor, out=out, dtype=np.uint8)
-            return
-        # Normalize both binary encodings before applying the padding mask.
-        bits = out.view(np.bool_)
-        if len(inputs) == 1:
-            np.not_equal(inputs[0], 0, out=bits)
+        if packed:
+            merged = inputs[0]
+            if len(inputs) > 1:
+                merged = np.bitwise_and(merged, inputs[1])
+                for extra in inputs[2:]:
+                    np.bitwise_and(merged, extra, out=merged)
+            bits = np.unpackbits(merged).reshape(out.shape)
+        elif len(inputs) == 1:
+            bits = inputs[0] if inputs[0].dtype == np.bool_ else np.not_equal(inputs[0], 0)
         else:
-            np.logical_and(inputs[0], inputs[1], out=bits)
+            # Keep a bounded Boolean slab separate from the output. Rewriting
+            # the whole VTK buffer in place serializes two large memory passes.
+            bits = np.logical_and(inputs[0], inputs[1])
             for extra in inputs[2:]:
                 np.logical_and(bits, extra, out=bits)
-        np.multiply(out, factor, out=out)
+        np.multiply(bits, factor, out=out, dtype=np.uint8)
 
     if depth == shape[0]:
-        count = max(1, (4 << 20) // (rows * cols))
+        # Limit the temporary intersection to 1 MiB or one source plane.
+        count = max(1, (1 << 20) // (rows * cols))
         for start in range(0, depth, count):
             check_render_cancelled()
             sl = slice(start, start + count)

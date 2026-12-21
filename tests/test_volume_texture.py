@@ -1007,6 +1007,26 @@ def test_prepared_edit_masks_preserve_all_contributors(shape, bed, encoded):
         prepare_edit_mask((crop, body[1:]), original, shape, padding)
 
 
+@pytest.mark.parametrize("shape", [(15, 9, 18), (7, 9, 18), (8, 5, 13)])
+def test_edit_mask_truth_does_not_depend_on_bool_bit_patterns(shape):
+    from voxplane.ui.volume_texture import prepare_edit_mask
+
+    grid = (15, 9, 18)
+    raw = np.resize(np.array([0, 2, 4, 3, 1, 255, 16], dtype=np.uint8), grid)
+    flipped = raw[:, ::-1, ::-1]
+    pad = np.resize(np.array([0, 35, 128, 255], dtype=np.uint8), shape)
+    for x in (raw, flipped, pad):
+        x.flags.writeable = False
+    for layers in (raw.view(bool), (raw.view(bool), flipped.view(bool)), (raw, flipped.view(bool))):
+        expected = raw != 0
+        if isinstance(layers, tuple):
+            expected &= flipped != 0
+        expected = resize_grid(expected, shape)
+        result = prepare_edit_mask(layers, grid, shape, pad)
+        assert result.dtype == np.uint8 and result.flags.c_contiguous
+        np.testing.assert_array_equal(result, np.where(expected, pad, 0))
+
+
 def test_depth_mask_intersection_does_not_materialize_the_full_source(volume, monkeypatch):
     from voxplane.ui import volume_texture
     from test_volume_view import make_tab

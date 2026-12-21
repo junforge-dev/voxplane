@@ -2509,6 +2509,7 @@
         "report.analysisNoFingerprint": "O resultado {id} não tem uma assinatura dos pixels salva. Recalcule-o na imagem original ou desmarque-o.",
         "results.changedPlane": "A imagem medida mudou. Confira a origem e repita a medição.",
         "import.keepReconstruction": "As novas imagens alterariam a grade de reconstrução. A série original foi mantida. Salve o espaço atual e importe a série completa em um novo espaço.",
+        "output.importPending": "As origens da importação ainda estão em verificação. Escolha um novo nome ou aguarde o fim da importação antes de substituir este arquivo.",
         "output.protectSource": "Escolha outro destino para preservar a imagem ou o arquivo compactado original.",
         "report.protectSource": "Escolha outro destino. O relatório não pode substituir a imagem de origem.",
         "report.analysisUnavailable": "A imagem de origem de {id} está ausente, ilegível ou foi alterada. Restaure a imagem original, recalcule o resultado ou desmarque-o.",

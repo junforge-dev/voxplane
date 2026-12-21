@@ -11,10 +11,37 @@ class DisplaySeries(SeriesDisplayMeta):
     clip_index: ClipIndex = EMPTY
 
 
+@dataclass(frozen=True, slots=True)
+class ImportInputs:
+    """A local selection is at risk before its first catalogue update."""
+    paths: frozenset[Path] | None = None
+    directories: frozenset[Path] = frozenset()
+    identities: frozenset[tuple[int, int]] = frozenset()
+
+    def covers(self, path, info):
+        if self.paths is None:
+            return True  # Still resolving. Only new destinations are safe.
+        if path in self.paths or (info.st_dev, info.st_ino) in self.identities:
+            return True
+        if self.directories:
+            # A hard link may refer to an unvisited member of the tree.
+            if info.st_nlink > 1:
+                return True
+            # Also catch alternate spellings of a directory on case-insensitive volumes.
+            for parent in path.parents:
+                if parent in self.directories:
+                    return True
+                directory = parent.stat()
+                if (directory.st_dev, directory.st_ino) in self.identities:
+                    return True
+        return False
+
+
 class SeriesCatalog:
     def __init__(self) -> None:
         self._series_by_uid: dict[str, DicomSeriesRecord] = {}
         self._archives = frozenset()
+        self.import_inputs: ImportInputs | None = None
         self._workspace_generation = 0
 
     @property
@@ -61,6 +88,9 @@ class SeriesCatalog:
         except FileNotFoundError:
             return  # The usual new export needs no catalog walk.
         resolved = target.resolve()
+        pending = self.import_inputs
+        if pending is not None and pending.covers(resolved, destination):
+            raise ValueError(message("output.importPending"))
         error = message("output.protectSource")
 
         def matches(path, revision=None):

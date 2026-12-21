@@ -15,7 +15,7 @@ from voxplane.ui.file_location import reveal_path
 def screenshot_error(error, *, saving=False):
     """Only show known, parameter-free messages. Paths can contain patient names."""
     code = error_code(error)
-    if code in {"output.protectSource", "errors.outOfMemory"}:
+    if code in {"output.protectSource", "output.importPending", "errors.outOfMemory"}:
         return _msg(code)
     if saving:
         if isinstance(error, OSError) and error.errno == errno.ENOSPC:

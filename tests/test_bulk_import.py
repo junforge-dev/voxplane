@@ -68,6 +68,22 @@ def test_empty_directory_tree_can_be_cancelled(tmp_path, monkeypatch):
     assert visited == 20 and "枚举" in messages[0]
 
 
+def test_file_selection_can_be_cancelled_while_resolving_roots(tmp_path):
+    worker = DicomScanWorker([tmp_path / str(i) for i in range(300)])
+    calls = 0
+    resolved = []
+    worker.inputsResolved.connect(resolved.append)
+
+    def stop():
+        nonlocal calls
+        calls += 1
+        return calls >= 3
+
+    with pytest.raises(ImportCancelled):
+        worker._inspect_inputs(stop)
+    assert calls == 3 and not resolved
+
+
 def test_unreadable_directory_is_reported_instead_of_silently_skipped(tmp_path, monkeypatch):
     def walk(*args, onerror=None, **kwargs):
         onerror(PermissionError("blocked"))

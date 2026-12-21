@@ -2651,6 +2651,7 @@
         "report.analysisNoFingerprint": "结果 {id} 未保存原图像素指纹。请在原图上重新计算，或取消选择此项。",
         "results.changedPlane": "测量所在的图像已改变，请核对来源后重新测量。",
         "import.keepReconstruction": "新增切片会改变重建网格，已保留原序列。请先保存当前工作区，再新建工作区导入完整序列。",
+        "output.importPending": "正在检查导入来源。请选择新文件名，或等导入结束后再替换。",
         "output.protectSource": "此位置已有原始影像或压缩包，请选择其他保存位置。",
         "report.protectSource": "报告不能覆盖原始影像，请更换保存位置。",
         "report.analysisUnavailable": "结果 {id} 的原图缺失、无法读取或与记录不符。请恢复原图、重新计算或取消选择此项。",

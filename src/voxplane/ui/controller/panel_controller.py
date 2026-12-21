@@ -11,7 +11,7 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 from voxplane.ui.dialogs.local_import_dialog import select_import_paths
 
 from voxplane.model import DicomFolderScanSnapshot, DicomSeriesRecord
-from voxplane.application.series_catalog import SeriesCatalog
+from voxplane.application.series_catalog import ImportInputs, SeriesCatalog
 from voxplane.ui.workers.dicom_scan_worker import (
     DicomScanWorker,
 )
@@ -188,8 +188,14 @@ class PanelController(QObject):
         thread.finished.connect(self._clean_scan_thread)
 
         worker.process.connect(self._handle_scan_process)
+        worker.inputsResolved.connect(self._handle_import_inputs)
         worker.status.connect(self._set_status)
         worker.progress.connect(self._handle_import_progress)
+
+    @Slot(object)
+    def _handle_import_inputs(self, inputs):
+        if self._scanning and self._series_catalog is not None:
+            self._series_catalog.import_inputs = inputs
 
     @Slot(object)
     def _handle_scan_process(self, result:DicomFolderScanSnapshot) -> None:
@@ -403,6 +409,8 @@ class PanelController(QObject):
             return
 
         self._scanning = scanning
+        if self._series_catalog is not None:
+            self._series_catalog.import_inputs = ImportInputs() if scanning else None
         self.scanningChanged.emit()
         if not scanning and not self._closing and self._thumbnail_service is not None:
             self._thumbnail_timer.start()

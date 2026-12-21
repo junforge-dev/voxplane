@@ -3,11 +3,13 @@ from voxplane.i18n import message as _msg
 import logging
 import time
 from pathlib import Path
+from stat import S_ISDIR
 from threading import Event
 
 from PySide6.QtCore import QObject, Slot, Signal, QThread
 
 from isotome_core.errors import IsotomeValueError
+from voxplane.application.series_catalog import ImportInputs
 from voxplane.core.dicom_scanner import DicomFolderScanner
 from voxplane.core.local_import import LocalImportStore, ImportCancelled, ImportErrorDetail
 from voxplane.core.series_import import merge_import_snapshot
@@ -19,6 +21,7 @@ class DicomScanWorker(QObject):
     finished = Signal(object)
     failed = Signal(object)
     process = Signal(object)
+    inputsResolved = Signal(object)
     status = Signal(object)
     progress = Signal(int, int, int, int)
     first_preview_interval = 0.12
@@ -45,14 +48,35 @@ class DicomScanWorker(QObject):
         self._phase_reference_series.update({s.series_instance_uid: s for s in merged.series})
         return merged
 
+    def _inspect_inputs(self, cancelled):
+        # Retain selection order for history. Reuse the root probes to guard
+        # pending inputs without enumerating or statting the tree on save.
+        selected, directories, identities = {}, set(), set()
+        for item in self.paths:
+            if cancelled():
+                raise ImportCancelled()
+            path = Path(item).expanduser().resolve()
+            if path in selected:
+                continue
+            selected[path] = None
+            try:
+                info = path.stat()
+            except OSError:
+                continue  # The import store reports missing/inaccessible inputs.
+            if info.st_ino:
+                identities.add((info.st_dev, info.st_ino))
+            if S_ISDIR(info.st_mode):
+                directories.add(path)
+        self.inputsResolved.emit(ImportInputs(frozenset(selected), frozenset(directories), frozenset(identities)))
+        return selected, directories
+
     @Slot()
     def run(self):
         latest = None
         cancelled = QThread.currentThread().isInterruptionRequested
         try:
             # Resolve/probe inputs here, never on startup or the GUI thread.
-            selected = dict.fromkeys(Path(path).expanduser().resolve() for path in self.paths)
-            directories = {path for path in selected if path.is_dir()}
+            selected, directories = self._inspect_inputs(cancelled)
             excluded = [Path(root).resolve() for root in self._excluded_recent_roots]
             found = set()
 

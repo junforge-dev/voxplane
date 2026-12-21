@@ -172,6 +172,8 @@ jobs:
           tests/test_ct_radiomics_qml.py::test_radiomics_save_dialog_rechecks_the_reviewed_result
           tests/test_nodule_detection_qml.py::test_ct_panel_opt_in_queue_cancel_retry_and_zero
           tests/test_loading_responsiveness.py::test_native_main_window_switches_during_preparation
+          tests/test_mpr_layout.py::test_reference_outline_does_not_reuse_a_retired_grid_address
+          tests/test_mpr_layout.py::test_partial_reference_update_is_rebuilt_on_retry
           tests/test_water_qa_controller.py::test_closed_quality_review_cannot_save_after_the_dialog_returns
           tests/test_water_qa_qml.py::test_qa_report_excludes_custom_names_and_rejects_changed_captures
           tests/test_water_qa_qml.py::test_anonymous_qa_stops_before_capture_of_an_embedded_overlay

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QPoint, QPointF, Qt, QUrl
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt, QUrl
 from PySide6.QtQuick import QQuickView
 from PySide6.QtTest import QTest
 from shiboken6 import delete
@@ -133,6 +133,9 @@ def qa_workspace(qt_app, qa_view, request):
     finally:
         window.hide()
         delete(window)
+        # Orphaned delegates can still have an animation scheduled. Process
+        # their queued deletion before the next QQuickView starts its timer.
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
 @pytest.mark.parametrize("qa_workspace", [(1200, 820), (760, 560)], indirect=True)

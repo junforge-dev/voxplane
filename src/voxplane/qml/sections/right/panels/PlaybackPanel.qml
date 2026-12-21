@@ -219,9 +219,8 @@ ColumnLayout {
                 )
                 stepSize: 1
                 snapMode: Basic.Slider.SnapAlways
-                value: playbackPanel.tabController
-                    ? playbackPanel.tabController.currentPhaseIndex + 1
-                    : 1
+                value: playbackPanel.tabController?.requestedPhaseNumber
+                    || (playbackPanel.tabController?.currentPhaseIndex ?? 0) + 1
 
                 onMoved: {
                     playbackPanel.tabController?.setPhaseIndex(
@@ -300,6 +299,18 @@ ColumnLayout {
                         ? Basic.ScrollBar.AsNeeded
                         : Basic.ScrollBar.AlwaysOff
                 }
+            }
+
+            Text {
+                objectName: "phaseLoadError"
+                readonly property int failedPhase: playbackPanel.tabController?.failedPhaseNumber ?? 0
+                visible: failedPhase > 0
+                Layout.fillWidth: true
+                text: visible ? qsTrId("playback.phaseFailed").arg(failedPhase) : ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.warningColor
+                font.pixelSize: 12
             }
         }
     }

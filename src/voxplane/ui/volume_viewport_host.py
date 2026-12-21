@@ -451,7 +451,8 @@ class VolumeViewportHost(QWidget):
                 if not hasattr(self.backend, "mpr_reference"):
                     self.backend.mpr_reference = MprReferenceOverlay(self.backend.renderer)
                 settings = owner._tools.settingsController.values["crosshair"]
-                self.backend.mpr_reference.configure_title(owner._tools.settingsController.values["corners"])
+                self.backend.mpr_reference.configure_title(
+                    owner._tools.settingsController.values["corners"], owner.reference_title)
                 self.backend.mpr_reference.update(self.controller.volume.geometry,
                     owner.tab._target_mpr_state, owner.referenceMode,
                     [settings[key + "Color"] for key in ("axial", "coronal", "sagittal")])

@@ -85,6 +85,7 @@ def test_stale_window_results_cannot_publish_pixels_or_overwrite_latest_values(l
     provider = DicomImageProvider()
     workspace = WorkspaceController(SeriesCatalog(), provider)
     workspace._tab_dict[tab.tab_config.tab_id] = tab
+    workspace.connect_signal(tab)
     source = tab.activeViewport
     source.applyWindowPreset(10, 80)
     old_requests = requests[:]
@@ -92,16 +93,30 @@ def test_stale_window_results_cannot_publish_pixels_or_overwrite_latest_values(l
     source.apply_window_level(WindowLevelChange(WindowLevel(-250, 650), True))
     source.applyWindowPreset(12.5, 1250)
     expected = WindowLevelChange(WindowLevel(12.5, 1250), True)
+    # Window previews can already have populated both the image and the LUT.
+    previews = {key: image.cacheKey() for key, image in provider._images.items()}
     for request in old_requests:
-        result = replace(result_for(tab, request, frame), image=np.full((3, 4), 255, dtype=np.uint8))
+        stale = np.full((3, 4), 255, dtype=np.uint8)
+        result = replace(result_for(tab, request, frame), image=stale, modality_pixel=stale.astype(np.float32))
         workspace.handleRenderResult(result)
-        assert request.viewport_id not in provider._images
+        assert {key: image.cacheKey() for key, image in provider._images.items()} == previews
+        assert not provider._scalar_frames[request.viewport_id].pixels.any()
         assert_window(tab, expected)
     assert len(requests) == 3
-    finish(tab, requests, frame, workspace.handleRenderResult)
+    # Each fresh plane goes through the same publication path as in a real
+    # workspace. The earlier 255 pixels must never reach any of these keys.
+    published = set()
+    for value, request in enumerate(requests.copy(), start=1):
+        image = np.full((3, 4), value, dtype=np.uint8)
+        result = replace(result_for(tab, request, frame), image=image, modality_pixel=image.astype(np.float32))
+        workspace.handleRenderResult(result)
+        key = request.viewport_id
+        published.add(key)
+        assert provider._images[key].pixelColor(0, 0).red() == value
+        np.testing.assert_array_equal(provider._scalar_frames[key].pixels, image)
     assert_window(tab, expected)
     assert not tab._active_mpr_requests and not tab._dirty_mpr_viewport_ids
-    assert len(provider._images) == 3
+    assert len(published) == 3
 
 
 def test_rapid_phase_and_window_updates_keep_latest_target(linked_tab):

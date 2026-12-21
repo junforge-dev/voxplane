@@ -100,7 +100,8 @@ jobs:
           tests/test_measurement_controller.py tests/test_measurement_precision.py tests/test_pending_stack_edits.py
           tests/test_report_failure_privacy.py tests/test_source_integrity.py
           tests/test_save_scope.py tests/test_draft_integrity.py
-          tests/test_four_d.py tests/test_workspace_integrity.py tests/test_workspace_results.py tests/test_series_export.py
+          tests/test_four_d.py tests/test_linked_ct_window.py tests/test_workspace_integrity.py
+          tests/test_workspace_results.py tests/test_series_export.py
           tests/test_startup_loading.py tests/test_window_template_scroll.py
           tests/test_manual.py tests/test_manual_tasks.py --output build/controls
       - name: Verify Windows replacement and rollback in disposable test directories
@@ -137,7 +138,7 @@ jobs:
           tests/test_export_qml.py tests/test_anonymous_view_export.py tests/test_capture_integrity.py
           tests/test_open_view_shortcuts.py tests/test_workspace_document_qml.py
           tests/test_mpr_refresh.py tests/test_pet_workspace_qml.py tests/test_workspace_persistence.py
-          tests/test_view_opening.py tests/test_four_d_tools.py tests/test_measurement_results_qml.py
+          tests/test_view_opening.py tests/test_four_d_tools.py tests/test_four_d_qml.py tests/test_measurement_results_qml.py
           tests/test_window_chrome.py tests/test_windows_volume_fallback.py
           tests/test_reading_menu_shortcuts.py tests/test_resizable_view_layout.py
           tests/test_workspace_dialog_layout.py tests/test_annotation_export_reset_keys.py

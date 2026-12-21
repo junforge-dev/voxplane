@@ -72,6 +72,12 @@ class ReferenceToolController(ToolController):
 
 class ReferenceVolumeMixin:
     """Navigation uses the existing native host; dragging the marker edits MPR."""
+    def _marker_ready(self):
+        owner = self._layout_owner
+        return (self.volume is not None and self.loadState == "ready" and
+                (not owner.tab.temporalPlayback or
+                 (not owner.tab.requestedPhaseNumber and not owner.awaiting_playback_frame)))
+
     def _capture_context_ready(self):
         tab = self._layout_owner.tab
         return not tab.temporalPlayback or (
@@ -105,13 +111,18 @@ class ReferenceVolumeMixin:
             screen = np.array((size[0]/2 + np.dot(delta, basis[:, 0])*scale,
                                size[1]/2 - np.dot(delta, basis[:, 1])*scale))
             if np.linalg.norm(screen - point) <= 14:
-                self._marker_drag = (np.asarray(point), center, basis, scale)
+                # A press on the old marker must not become a camera rotation.
+                if self._marker_ready():
+                    self._marker_drag = (np.asarray(point), center, basis, scale)
                 return
         super().begin_drag(point, size, buttons)
 
     def update_drag(self, point):
         drag = getattr(self, "_marker_drag", None)
         if drag is not None:
+            if not self._marker_ready():
+                self._marker_drag = None
+                return
             start, center, basis, scale = drag
             delta = np.asarray(point) - start
             target = center + (delta[0]*basis[:, 0] - delta[1]*basis[:, 1])/scale
@@ -180,6 +191,8 @@ class MprLayoutController(QObject):
         self._last_frame = None
         self._disposed = False
         self._pending_volume = None
+        self._pending_phase_identifier = None
+        self.reference_title = "3D"
         self._pending_pet = {}
         meta = tab.tab_config.series_metas[0]
         self._supports_reference_volume = True
@@ -292,7 +305,7 @@ class MprLayoutController(QObject):
             return
         self._layout = value
         if value == "quad" and self._pending_volume is not None:
-            self.accept_volume(self._pending_volume)
+            self.accept_volume(self._pending_volume, self._pending_phase_identifier)
         if value != "quad":
             self._view.setNativeVisible(False)
         self.changed.emit()
@@ -351,6 +364,8 @@ class MprLayoutController(QObject):
         view = self._view
         if isinstance(view, StandalonePetVolumeController) and view.volume is not None:
             self._pending_pet = self.snapshot()["pet"]
+        view._marker_drag = None
+        self._pending_phase_identifier = None
         self._pending_volume = view.volume = view._window_scalar_range = None
         view.viewport_config = replace(view.viewport_config, series_meta=meta)
         view._set_status("loading")
@@ -363,14 +378,25 @@ class MprLayoutController(QObject):
         if self._pending_volume is None and self._view.loadState == "loading":
             self._view._set_status("error", message)
 
-    def accept_volume(self, volume):
+    def accept_volume(self, volume, phase_identifier=None):
         if self._disposed or volume is None:
             return
         self._pending_volume = volume
+        self._pending_phase_identifier = phase_identifier
         if self._layout != "quad" and self._view.loadState == "error" and self._view.volume is None:
             self._view._set_status("idle")
-        if self._layout != "quad" or self._view.volume is volume:
+        if self._layout != "quad":
             return
+        # The MPR selection can change before VTK presents its next buffer.
+        # Bind the caption to the actual volume and draw it with that buffer.
+        title = "3D"
+        if self.tab.temporalPlayback and phase_identifier is not None:
+            number = self.tab._phase_identifiers.index(phase_identifier) + 1
+            title = f"3D  {number} / {self.tab.phaseCount}"
+        if self._view.volume is volume and self.reference_title == title:
+            return
+        self._view._marker_drag = None
+        self.reference_title = title
         self._view._request_id = "shared-mpr-volume"
         self._view.handleRenderResult(VolumeLoadResult(response_id="shared-mpr-volume",
             viewport_id=self._view.viewportId, series_uid=self._view.viewport_config.series_uid, volume=volume))

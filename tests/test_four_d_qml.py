@@ -265,3 +265,54 @@ def test_unloaded_four_d_play_buttons_are_disabled(four_d_panel):
     assert not _find(view, 'compactTool-play').isEnabled()
     assert not _find(view, 'compactTool-slice-play').isEnabled()
     assert not controller.playing and not warnings
+
+
+@pytest.mark.parametrize("action", ["click", "key", "button", "play"])
+def test_failed_phase_restores_slider_and_shows_retry(four_d_panel, action):
+    from test_four_d import _finish_requests
+    from voxplane.model import MprFrame, RenderFailure
+
+    window, tab, warnings = four_d_panel
+    _click(window, _find(window, "primaryTool-play"))
+    tab.pausePlayback()
+    slider = _find(window, "phaseSlider")
+    label = _find(window, "phasePositionLabel")
+    sent = []
+    tab.renderRequested.connect(sent.append)
+    if action == "click":
+        point = slider.mapToScene(QPointF(slider.width() - 16, slider.height() / 2)).toPoint()
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
+    elif action == "key":
+        slider.forceActiveFocus()
+        QTest.keyClick(window, Qt.Key_Right)
+    elif action == "button":
+        _click(window, _find(window, "phaseButton-1"))
+    else:
+        tab.setPlaying(True)
+        tab._phase_timer.stop()
+        tab._phase_timer.timeout.emit()
+
+    target = tab._rendering_phase_index
+    assert len(sent) == 3 and target is not None and target > 0
+    assert label.property("text") == "1 / 6"
+    assert slider.property("value") == target + 1
+    denied = sent.pop(1)
+    tab.handleRenderFailure(RenderFailure(request_id=denied.request_id, viewport_id=denied.viewport_id,
+                                          error=OSError("internal details")))
+    assert slider.property("value") == 1
+    frame = MprFrame.standard_lps((10., 20., 30.))
+    _finish_requests(tab, sent, frame)
+    QTest.qWait(40)
+    assert not tab.playing and not tab._active_mpr_requests and tab.currentPhaseIndex == 0
+    assert label.property("text") == "1 / 6" and slider.property("value") == 1
+    assert _find(window, "phaseButton-0").property("checked")
+    error = _find(window, "phaseLoadError")
+    assert error.height() > 0 and str(target + 1) in error.property("text")
+    assert "internal details" not in error.property("text")
+
+    _click(window, _find(window, f"phaseButton-{target}"))
+    _finish_requests(tab, sent, frame)
+    assert label.property("text") == f"{target + 1} / 6"
+    assert slider.property("value") == target + 1 and tab.currentPhaseIndex == target
+    assert not error.isVisible()
+    assert not warnings, warnings

@@ -679,3 +679,90 @@ def test_mr_workspace_preserves_active_series_with_multiple_selected(qt_app, tmp
         assert panel.activeSeriesUid == records[-1].series_instance_uid
     finally:
         app.shutdown()
+
+
+@pytest.mark.parametrize("replies,legacy", [(0, None), (1, None), (2, None), (3, None),
+                                           (0, "manifest"), (0, "no-manifest")])
+def test_locating_measurement_saves_only_one_complete_phase(qt_app, tmp_path, replies, legacy):
+    from test_four_d import _cross_series_four_d
+    from test_four_d_tools import draw, settle
+    from voxplane.i18n import message
+    from voxplane.ui.workspace_snapshot import view_key
+
+    records = _cross_series_four_d(tmp_path)
+    app = AppController(DicomImageProvider(), settings_path=False)
+    try:
+        snapshot = DicomFolderScanSnapshot(tmp_path, 6, 6, 0, records)
+        app.panelController.update_series_session(snapshot)
+        app.panelController._update_series_record(snapshot)
+        ws, doc = app.workspaceController, app.workspaceDocumentController
+        ws.createTab(records[0].series_instance_uid, "4D", "4d")
+        tab = ws.activeTab
+        wait_until(lambda: ws.activeLoadState.status == "ready" and not tab._active_mpr_requests)
+        length = draw_length(tab.activeViewport)
+        key = tab.measurementResults.items[0]["key"]
+        tab.setPhaseIndex(1)
+        wait_until(lambda: tab.currentPhaseIndex == 1 and not tab._active_mpr_requests)
+        region = draw(tab, "voi")
+        assert tab.voiController.evaluations[region].metrics["mean"] == 20
+        tab.mprLayout.setLayout("quad")
+
+        held = []
+        ws.renderRequested.disconnect(app.render_service.submit)
+        ws.renderRequested.connect(held.append)
+        tab.measurementResults.locate(key)
+        assert len(held) == 3
+        view = tab.activeViewport
+        source = view._independent_measurement_source
+        assert source["parameters"]["phase_identifier"] == tab._phase_identifiers[0]
+        for request in held[:replies]:
+            app.render_service.submit(request)
+            wait_until(lambda: request.request_id not in tab._active_mpr_requests)
+
+        path = tmp_path / "locate.voxworkspace"
+        assert doc.save_to(path), doc.message
+        wait_until(lambda: not doc.busy)
+        assert not doc.isError, doc.message
+        document = read_document(path)
+        record = document["tabs"][0]
+        plane = record["views"][view_key(view)]
+        phase = 0 if replies == 3 else 1
+        assert record["phase"] == phase
+        if legacy:
+            # Previous versions could save a pending target with the prior phase.
+            plane["independentSource"] = source
+            if legacy == "no-manifest":
+                del record["phaseIdentifiers"]
+            path.write_bytes(dumps(document))
+        else:
+            assert ("independentSource" in plane) == (replies == 3)
+        original = path.read_bytes()
+        ws.renderRequested.disconnect(held.append)
+        ws.renderRequested.connect(app.render_service.submit)
+        assert doc.restore_from(path)
+        wait_until(lambda: not doc.busy, timeout=20000)
+        assert not doc.isError, doc.message
+        restored = ws.activeTab
+        assert restored is not tab
+        wait_until(lambda: ws.activeLoadState.status == "ready" and not restored._active_mpr_requests)
+        settle(restored.voiController)
+        expected = 10 if phase == 0 else 20
+        assert restored.currentPhaseIndex == phase
+        for plane in restored.viewports_by_id.values():
+            assert plane._modality_pixel.mean() == plane._voi_volume.modality_pixels.mean() == expected
+            assert plane._voi_phase == phase
+            assert plane.overlayInfo["phaseNumber"] == phase + 1
+        assert restored.mprLayout.volumeViewport.volume.modality_pixels.mean() == expected
+        assert length in restored.activeViewport.measurementController._measurements
+        assert (message("workspace.phaseAligned") in doc.message) == bool(legacy)
+        if phase == 1:
+            assert restored.voiController.evaluations[region].metrics["mean"] == 20
+            results = restored.measurementResults
+            results.locate(results.items[0]["key"])
+            wait_until(lambda: restored.currentPhaseIndex == 0 and not restored._active_mpr_requests)
+            assert all(view._modality_pixel.mean() == 10 for view in restored.viewports_by_id.values())
+        else:
+            assert restored.activeViewport._independent_measurement_source is not None
+        assert path.read_bytes() == original
+    finally:
+        app.shutdown()

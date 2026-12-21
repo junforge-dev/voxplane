@@ -109,6 +109,7 @@ class Batch:
 
 class CtAnalysisController(QObject):
     changed = Signal()
+    preparingPackageChanged = Signal()
     resultsChanged = Signal()
     lesionReviewRequested = Signal(QObject, str)
     _finished = Signal(object)
@@ -170,9 +171,16 @@ class CtAnalysisController(QObject):
     def installationTool(self):
         return self._installation_tool
 
-    @Property(str, notify=changed)
+    @Property(str, notify=preparingPackageChanged)
     def preparingPackage(self):
         return self._preparing_package
+
+    def _set_preparing_package(self, package):
+        # Model status reads the filesystem. Notify its consumers at the
+        # installation boundary even if the same tool continues into analysis.
+        if self._preparing_package != package:
+            self._preparing_package = package
+            self.preparingPackageChanged.emit()
 
     @Slot(result=str)
     def preparationElapsed(self):
@@ -216,7 +224,7 @@ class CtAnalysisController(QObject):
             return
         self._download_percent = percent
         if state == 'running':
-            self._preparing_package = ''
+            self._set_preparing_package('')
         if self._batch:
             self._batch.states[self._tool] = dict(state=state, message=text)
         self._set_message(text)
@@ -311,7 +319,8 @@ class CtAnalysisController(QObject):
 
     @Slot(QObject, str, result=bool)
     def ownsMessage(self, tab, tool):
-        if self._message_tool != tool:
+        # Settings-only installs have no source tab or mask to own the action.
+        if self._installation_tool or self._message_tool != tool:
             return False
         if self._message_scope is None:
             return True
@@ -428,8 +437,8 @@ class CtAnalysisController(QObject):
             self._source_title = ''
         package = next((t['tool'] for t in self.taskCatalog if t['id'] == tool), tool)
         self._preparation_start = monotonic()
-        self._preparing_package = package
         self._download_percent = -1
+        self._set_preparing_package(package)
         if self._batch:
             self._batch.states[tool] = dict(state='installing', message=message('ctAi.preparing'))
         self._set_message(message('ctAi.preparing'))
@@ -493,8 +502,8 @@ class CtAnalysisController(QObject):
         source_series, self._source_series = self._source_series, None
         self._tool, self._target = '', None
         self._footer_label = None
-        self._preparing_package = ''
         self._download_percent = -1
+        self._set_preparing_package('')
         batch = self._batch
         cancelled = self._cancel.is_set()
         if cancelled:

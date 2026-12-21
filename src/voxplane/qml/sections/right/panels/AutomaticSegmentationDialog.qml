@@ -14,7 +14,7 @@ Components.AppDialog {
     property var controller: null
     readonly property var analysis: typeof appController !== "undefined" ? appController.ctAnalysisController ?? null : null
     readonly property string installation: {
-        const dependencies = [analysis?.activeTool, controller?.aiEnabled]
+        const dependencies = [analysis?.preparingPackage, controller?.aiEnabled]
         return analysis?.installationState("totalseg") ?? "unsupported"
     }
     readonly property bool installing: analysis?.activeTool === "totalseg" && analysis.installationTool === "totalseg"

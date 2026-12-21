@@ -19,7 +19,7 @@ ColumnLayout {
         required property string tool
         readonly property var info: root.analysis?.requirements(tool) ?? ({})
         readonly property string installation: {
-            const dependencies = [root.analysis?.activeTool, root.aiEnabled]
+            const dependencies = [root.analysis?.preparingPackage, root.aiEnabled]
             return root.analysis?.installationState(tool) ?? "unsupported"
         }
         readonly property var capabilities: {

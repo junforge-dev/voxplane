@@ -5,8 +5,9 @@ import QtQuick.Window
 import "../../../components" as Components
 import "../../../theme"
 
-Item {
+Rectangle {
     id: page
+    color: Theme.workspaceBackground
     objectName: "cprPage"
     required property var controller
     property bool capturingPng: false

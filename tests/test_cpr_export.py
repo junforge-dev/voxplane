@@ -88,6 +88,7 @@ def test_three_scopes_write_real_anonymous_pngs_and_reject_changed_scope(cpr_app
             assert target.exists(), app.exportController.message
             image = QImage(str(target))
             assert not image.isNull() and not image.textKeys()
+            assert image.convertToFormat(QImage.Format_RGB32).convertToFormat(image.format()) == image, scope
             images[scope] = image
             assert not window.rootObject().property('anonymousExport')
         # PNG captures physical pixels; the fixture window uses logical units.

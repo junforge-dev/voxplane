@@ -79,7 +79,12 @@ def test_anonymous_pet_capture_sanitizes_registration_errors(scene, paired_serie
         assert "PRIVATE-" not in text
     tab.save_registration_to(tmp_path / "retry.json")
     assert tab.warning == message("text.0149")
-    assert _preview(center, export, anonymous=True, scope=scope) == before
+    restored = _preview(center, export, anonymous=True, scope=scope)
+    # The two private filenames above must produce identical pixels. When the
+    # second line disappears, Metal can round a glyph edge by one color level.
+    assert restored.size() == before.size() and restored.format() == before.format()
+    np.testing.assert_allclose(np.frombuffer(restored.constBits(), dtype=np.uint8),
+                               np.frombuffer(before.constBits(), dtype=np.uint8), rtol=0, atol=1)
     assert not warnings, warnings
 
 

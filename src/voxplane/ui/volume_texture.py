@@ -11,7 +11,7 @@ import numpy as np
 
 from isotome_core.volume_storage import empty_voxel_grid
 from voxplane.core.render_cancellation import check_render_cancelled
-from voxplane.core.volume_render_data import PreparedVolumeData
+from voxplane.core.volume_render_data import PreparedVolumeData, masked_padding_parameters
 
 
 def _texture_range(pixels):
@@ -80,6 +80,48 @@ def supported_texture_edge(shape, accepts):
     return good if good >= 2 else None
 
 
+def _sample_position(index, length, count):
+    # Exact source planes must never include their neighbour (even if its
+    # value is NaN). Integer division also fixes both endpoints exactly.
+    plane, remainder = divmod(index * (length - 1), count - 1)
+    return plane, remainder / (count - 1)
+
+
+def _blend_planes(first, second, weight, dest, temp):
+    np.multiply(first, 1.0 - weight, out=dest)
+    np.multiply(second, weight, out=temp)
+    np.add(dest, temp, out=dest)
+
+
+def masked_depth_preview(volume, padding, shape):
+    """Reduce a padded stack directly, without three full-size display copies."""
+    source = volume.modality_pixels
+    low, high, fill = masked_padding_parameters(volume, source, padding)
+    pixels = empty_voxel_grid(shape)
+    valid = empty_voxel_grid(shape, dtype=np.bool_)
+    mask = empty_voxel_grid(shape, dtype=np.uint8)
+    other = np.empty(shape[1:], dtype=np.float32)
+    visible = np.empty(shape[1:], dtype=np.bool_)
+
+    def read(index, values, finite):
+        np.isfinite(source[index], out=finite)
+        values[:] = source[index]
+        np.copyto(values, fill, where=~finite)
+
+    for j, plane in enumerate(pixels):
+        check_render_cancelled()
+        i, weight = _sample_position(j, source.shape[0], shape[0])
+        read(i, plane, valid[j])
+        if weight:
+            # Substitute before blending, matching the full texture even at
+            # masked neighbours that contribute to GPU linear interpolation.
+            read(i + 1, other, visible)
+            _blend_planes(plane, other, weight, plane, other)
+            np.logical_and(valid[j], visible, out=valid[j])
+        np.multiply(valid[j], np.uint8(255), out=mask[j])
+    return PreparedVolumeData(pixels, valid, mask, valid_range=(low, high))
+
+
 def resize_grid(values, shape):
     """Separable linear interpolation at matching physical positions, bounded temporary storage.
 
@@ -109,16 +151,13 @@ def resize_grid(values, shape):
         temp = None if binary else np.empty(source.shape[1:], dtype=source.dtype)
         for j, plane in enumerate(target):
             check_render_cancelled()
-            i, remainder = divmod(j * (length - 1), count - 1)
-            if not remainder:
+            i, weight = _sample_position(j, length, count)
+            if not weight:
                 plane[:] = source[i]
             elif binary:
                 np.minimum(source[i], source[i+1], out=plane)
             else:
-                weight = remainder / (count - 1)
-                np.multiply(source[i], 1.0 - weight, out=plane)
-                np.multiply(source[i+1], weight, out=temp)
-                np.add(plane, temp, out=plane)
+                _blend_planes(source[i], source[i+1], weight, plane, temp)
         values = result
     return values
 

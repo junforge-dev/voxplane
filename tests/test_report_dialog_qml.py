@@ -31,6 +31,9 @@ def test_report_dialog_preview_save_cancel(scene, tmp_path, theme, width):
     from test_tag_qml import descendants
     options = next(i for i in descendants(dialog.property('contentItem')) if i.objectName() == 'reportOptionsScroll')
     assert options.isVisible() is (width >= 650)
+    notice = next(i for i in descendants(dialog.property('contentItem')) if i.objectName() == 'reportPrivacyNotice')
+    assert notice.isVisible() and notice.width() > 0 and notice.height() >= notice.property("contentHeight")
+    assert "report." not in notice.property("text") and notice.property("text")
     footer = dialog.property('footer')
     for button in descendants(footer):
         if button.property('minimumButtonWidth') is None:
@@ -76,6 +79,12 @@ def test_image_columns_only_visible_for_measurement_report(scene,qa):
     content=dialog.property('contentItem')
     control=next(i for i in descendants(content) if i.objectName()=='reportOption_imageColumns')
     assert control.isVisible() is (not qa)
+    notice = next(i for i in descendants(content) if i.objectName() == 'reportPrivacyNotice')
+    anonymous = notice.property("text")
+    assert notice.isVisible() and anonymous and "report." not in anonymous
+    dialog.setProperty("options", {"anonymous": False})
+    identified = notice.property("text")
+    assert identified and identified != anonymous and "report." not in identified
     QMetaObject.invokeMethod(dialog,'close');dialog.deleteLater();QTest.qWait(20)
     assert not warnings,warnings
 
@@ -257,4 +266,63 @@ def test_compact_export_preview_uses_reading_window(sidebar_scene, button_name, 
         wait_until(lambda: not dialog.property("visible"))
     else:
         QMetaObject.invokeMethod(dialog, "close")
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("width", [540, 980])
+def test_report_zoom_keeps_review_position_and_frozen_output(scene, tmp_path, width):
+    from test_dicom_tags import wait_until
+    from test_tag_qml import descendants
+
+    window, app, warnings = scene
+    engine = QQmlEngine.contextForObject(window).engine()
+    qml = Path("src/voxplane/qml/sections/right/panels/ReportDialog.qml").resolve()
+    component = QQmlComponent(engine, QUrl.fromLocalFile(str(qml)))
+    report = app.exportController.measurementReport
+    dialog = component.createWithInitialProperties(dict(reportController=report,
+        settingsController=app.settingsController, parent=window.contentItem()))
+    assert dialog, component.errors()
+    dialog.setProperty("width", width)
+    dialog.setProperty("height", 700)
+    QMetaObject.invokeMethod(dialog, "open")
+    wait_until(lambda: dialog.property("opened"))
+    preview = report.previewController
+    data = pdf_bytes([dict(patient="P", series="S", view="2D", modality="CT",
+                           id=f"M{i:03}", kind="ROI", mean=i, unit="HU")
+                      for i in range(68)])
+    assert preview.set_pdf(data) and len(preview.pages) > 1
+
+    def items(name):
+        return [i for i in descendants(dialog.property("contentItem")) if i.objectName() == name]
+
+    QTest.qWait(80)
+    zoom, = items("reportPreviewZoom")
+    scroll, = items("reportPreviewScroll")
+    notice, = items("reportPrivacyNotice")
+    first, *_, last = items("reportPreviewPage")
+    assert zoom.isVisible() and not zoom.property("checked")
+    assert first.width() == pytest.approx(scroll.width())
+    assert notice.isVisible() and notice.height() >= notice.property("contentHeight")
+    y = last.y() + 8
+    assert 0 < y < scroll.property("contentHeight") - scroll.height()
+    scroll.setProperty("contentY", y)
+    QMetaObject.invokeMethod(zoom, "click")
+    wait_until(lambda: first.width() == 2 * scroll.width())
+    assert scroll.property("contentY") == pytest.approx(last.y()+16, abs=1)
+    assert notice.isVisible()
+    scroll.setProperty("contentX", scroll.property("contentWidth") - scroll.width())
+    scroll.setProperty("contentY", scroll.property("contentHeight") - scroll.height())
+    corner = last.mapToItem(scroll, QPointF(last.width(), last.height()))
+    assert corner.x() == pytest.approx(scroll.width(), abs=1)
+    assert corner.y() == pytest.approx(scroll.height(), abs=1)
+    assert preview.save_to(tmp_path/"enlarged.pdf")
+    assert (tmp_path/"enlarged.pdf").read_bytes() == data
+    assert preview.set_pdf(data)
+    wait_until(lambda: len(items("reportPreviewPage")) == len(preview.pages))
+    assert scroll.property("contentX") == scroll.property("contentY") == 0
+    assert not zoom.property("checked")
+    assert items("reportPreviewPage")[0].width() == pytest.approx(scroll.width())
+    QMetaObject.invokeMethod(dialog, "close")
+    wait_until(lambda: not dialog.property("visible"))
+    dialog.deleteLater()
     assert not warnings, warnings

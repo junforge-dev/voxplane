@@ -17,7 +17,7 @@ METRICS = (("water_ct_hu", "text.1079"), ("noise_hu", "qa.noiseSd"), ("noise_per
 def pdf_bytes(result, *, slice_number, spacing, screenshot, software_name="",
               calculated_at="", decimal_places=2, translations=None, report_kind="water", options=None, content=None):
     """Never silently create a report without its image or add a default brand."""
-    from voxplane.core.report_options import validate_options, validate_content, fitting_prefix
+    from voxplane.core.report_options import validate_options, validate_content, wrapped_lines, wrapped_label
     options = validate_options(options if options is not None else {'softwareName': software_name, 'tableDetail': 'detailed'})
     content = validate_content(content)
     software_name = options['softwareName']
@@ -52,7 +52,6 @@ def pdf_bytes(result, *, slice_number, spacing, screenshot, software_name="",
         painter.setRenderHint(hint)
     width, height = writer.width(), writer.height()
     page, y = 0, 0
-    bottom = height-90
 
     def font(size=9, bold=False):
         f = QFont()
@@ -73,27 +72,32 @@ def pdf_bytes(result, *, slice_number, spacing, screenshot, software_name="",
         page += 1
         y = 0
         painter.setPen(QColor("#d5dfe5"))
-        painter.drawLine(0, height-72, width, height-72)
-        text(software_name, QRectF(0, height-66, width-70, 60), size=8, color="#596f7e")
-        text(str(page) if options["pageNumbers"] else "", QRectF(width-60, height-66, 60, 60), size=8, align=Qt.AlignRight)
+        painter.drawLine(0, int(footer_y - 6), width, int(footer_y - 6))
+        text(footer, QRectF(0, footer_y, width-70, footer_height), size=8, color="#596f7e")
+        text(str(page) if options["pageNumbers"] else "", QRectF(width-60, footer_y, 60, footer_height),
+             size=8, align=Qt.AlignRight)
 
-    def heading(value, minimum_following=40):
-        nonlocal y
-        if y+44+minimum_following > bottom:
-            new_page()
-        text(value, QRectF(0, y, width, 40), size=11, bold=True)
-        y += 44
-
-    def table(headers, rows, weights, *, left=0, extent_width=None):
+    def table(title, headers, rows, weights, *, left=0, extent_width=None):
         nonlocal y
         extent_width = width if extent_width is None else extent_width
         widths = [extent_width*w/sum(weights) for w in weights]
-        metrics = font()
-        flags = Qt.TextWordWrap | Qt.AlignLeft
-        def row_height(values):
-            return max(34, max(metrics.boundingRect(QRectF(0, 0, w-20, 10000), flags, str(v)).height()+12
-                               for v, w in zip(values, widths)))
-        header_height = row_height(headers)
+        metrics, strong = font(), font(bold=True)
+        # Share spare width with long localized headings and signed numbers.
+        minima = []
+        for index, label in enumerate(headers):
+            longest = max(strong.horizontalAdvance(word) for word in label.split())
+            if index:
+                longest = max(longest, *(metrics.horizontalAdvance(str(r[index])) for r in rows))
+            minima.append(longest + 24)
+        spare = [max(w - minimum, 0) for w, minimum in zip(widths, minima)]
+        if sum(minima) < extent_width and sum(spare):
+            scale = (extent_width - sum(minima)) / sum(spare)
+            widths = [minimum + space * scale for minimum, space in zip(minima, spare)]
+
+        def cells(values, face):
+            labels = [wrapped_label(v, face, w-20, 28) for v, w in zip(values, widths)]
+            return [v for v, _ in labels], max(h for _, h in labels) + 6
+
         def row(values, extent, header=False, shaded=False):
             nonlocal y
             painter.fillRect(QRectF(left, y, extent_width, extent), QColor("#e9f0f4" if header else "#f5f8fa" if shaded else "white"))
@@ -104,20 +108,30 @@ def pdf_bytes(result, *, slice_number, spacing, screenshot, software_name="",
             painter.setPen(QColor("#d5dfe5"))
             painter.drawLine(round(left), round(y+extent), round(left+extent_width), round(y+extent))
             y += extent
-        if y+header_height+(row_height(rows[0]) if rows else 0) > bottom:
+
+        title, title_height = wrapped_label(title, font(11, True), extent_width, 40)
+        headers, header_height = cells(headers, strong)
+        body = [cells(values, metrics) for values in rows]
+        if y + title_height + 4 + header_height + body[0][1] > bottom:
             new_page()
+        text(title, QRectF(left, y, extent_width, title_height), size=11, bold=True)
+        y += title_height + 4
         row(headers, header_height, header=True)
-        for i, values in enumerate(rows):
-            extent = row_height(values)
+        for i, (values, extent) in enumerate(body):
             if y+extent > bottom:
                 new_page()
                 row(headers, header_height, header=True)
+            if y+extent > bottom:
+                raise ValueError(tr("text.0182"))
             row(values, extent, shaded=i % 2 == 1)
         y += 14
 
     try:
+        footer, footer_height = wrapped_label(software_name, font(8), width - 70, 60)
+        footer_y = height - footer_height - 6
+        bottom = footer_y - 24
         new_page()
-        title_height = max(60, font(18, True).boundingRect(QRectF(0, 0, width, 10000), Qt.TextWordWrap, title).height()+8)
+        title, title_height = wrapped_label(title, font(18, True), width, 60)
         text(title, QRectF(0, y, width, title_height), size=18, bold=True)
         y += title_height+6
         stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -126,13 +140,17 @@ def pdf_bytes(result, *, slice_number, spacing, screenshot, software_name="",
         text(f"CT · {tr('qa.reportSlice')} {slice_number} · {stamp}", QRectF(0, y, width, 30))
         y += 32
         details = f"{tr('qa.pixelSpacing')}: {fmt(spacing[0])} × {fmt(spacing[1])} mm"
+        face = font()
         if result.phantom is not None and not air_report:
-            details += f"   ·   {tr('qa.phantomDiameter')}: {fmt(result.phantom.radius_mm*2)} mm"
-        text(details, QRectF(0, y, width, 34))
-        y += 42
+            diameter = f"{tr('qa.phantomDiameter')}: {fmt(result.phantom.radius_mm*2)} mm"
+            joined = f"{details}   ·   {diameter}"
+            details = joined if face.horizontalAdvance(joined) <= width-4 else details + "\n" + diameter
+        details, details_height = wrapped_label(details, face, width, 34)
+        text(details, QRectF(0, y, width, details_height))
+        y += details_height+8
         # Fit the whole screenshot without stretching or cropping its ROI overlays.
         image_height, image_width = 460, width*.49
-        section_top = y
+        section_page, section_top = page, y
         ih = 0
         if options['includeImages']:
             scale = min(image_width/screenshot.width(), image_height/screenshot.height(), (bottom-y-100)/screenshot.height())
@@ -146,22 +164,23 @@ def pdf_bytes(result, *, slice_number, spacing, screenshot, software_name="",
                          ('SD', fmt(rois[0].std_hu), 'HU')]
         if available:
             left = width*.53 if options["includeImages"] else 0
-            text(tr('qa.reportSummary'), QRectF(left, y, width-left, 40), size=11, bold=True)
-            y += 44
-            table([tr('qa.reportMetric'), tr('qa.reportValue'), tr('qa.reportUnit')], available,
+            table(tr('qa.reportSummary'), [tr('qa.reportMetric'), tr('qa.reportValue'), tr('qa.reportUnit')], available,
                   [2.5, 1.3, .8], left=left, extent_width=width-left)
-        y = max(y, section_top+ih)+10
-        text(tr("qa.reportImageHint"), QRectF(0, y, width, 32), size=8, color="#596f7e")
-        y += 38
-        heading(tr('text.1085'), 90)
-        table(["ROI", tr('text.0173')+"\nHU", "SD\nHU", tr('text.0174')+"\nHU",
+        if options["includeImages"]:
+            if page == section_page:
+                y = max(y, section_top+ih) + 10
+            note, note_height = wrapped_label(tr("qa.reportImageHint"), font(8), width, 32)
+            if y + note_height > bottom:
+                new_page()
+            text(note, QRectF(0, y, width, note_height), size=8, color="#596f7e")
+            y += note_height+6
+        table(tr('text.1085'), ["ROI", tr('text.0173')+"\nHU", "SD\nHU", tr('text.0174')+"\nHU",
                tr('text.0175')+"\nHU", tr('qa.reportPixels')] + ([] if air_report else ["Δ"+tr('qa.reportCenter')+"\nHU"]),
               [[localize(r.label, translations), fmt(r.mean_hu), fmt(r.std_hu), fmt(r.minimum_hu),
                 fmt(r.maximum_hu), str(r.pixel_count)] + ([] if air_report else [fmt(r.delta_center_hu)]) for r in rois],
               [1.3, 1, 1, 1, 1, 1] + ([] if air_report else [1]))
         if options['tableDetail'] == 'detailed':
-            heading(tr('qa.reportGeometry'), 90)
-            table(["ROI / "+tr("qa.reportGroup"), "X\npx", "Y\npx", tr('qa.reportDiameter')+"\nmm", tr('qa.reportArea')+"\nmm²"],
+            table(tr('qa.reportGeometry'), ["ROI / "+tr("qa.reportGroup"), "X\npx", "Y\npx", tr('qa.reportDiameter')+"\nmm", tr('qa.reportArea')+"\nmm²"],
                   [[localize(r.label, translations)+" / "+tr({"uniformity":"qa.uniformityGroup", "noise":"qa.noiseGroup", "air":"qa.airTab"}[r.group]), fmt(r.column), fmt(r.row), fmt(r.radius_mm*2),
                     fmt(r.area_mm2)] for r in rois], [2.3, 1, 1, 1, 1.5])
         if y+54 > bottom:
@@ -171,16 +190,16 @@ def pdf_bytes(result, *, slice_number, spacing, screenshot, software_name="",
             if not label: continue
             metrics = font(9)
             line_height = metrics.height()+10
-            for paragraph in str(label).splitlines():
-                while paragraph:
-                    count = fitting_prefix(paragraph, metrics, width)
-                    if y+line_height > bottom: new_page()
-                    text(paragraph[:count], QRectF(0, y, width, line_height))
-                    y += line_height
-                    paragraph = paragraph[count:]
+            for line in wrapped_lines(label, metrics, width-4):
+                if y+line_height > bottom:
+                    new_page()
+                text(line, QRectF(0, y, width, line_height))
+                y += line_height
             y += 10
-        if y+54 > bottom: new_page()
-        text(tr('qa.reportFootnote'), QRectF(0, y, width, 54), size=8, color="#596f7e")
+        note, note_height = wrapped_label(tr("qa.reportFootnote"), font(8), width, 54)
+        if y+note_height > bottom:
+            new_page()
+        text(note, QRectF(0, y, width, note_height), size=8, color="#596f7e")
     finally:
         painter.end()
     data = bytes(buffer.data())

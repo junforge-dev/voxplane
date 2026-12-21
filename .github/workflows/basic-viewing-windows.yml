@@ -129,6 +129,8 @@ jobs:
         run: >-
           .venv\Scripts\python.exe -m pytest -q --tb=short
           tests/test_volume_texture.py tests/test_standalone_pet_volume.py tests/test_volume_display.py
+          tests/test_volume_gpu_failures.py
+          tests/test_loading_responsiveness.py::test_initial_texture_probe_waits_for_active_surface_and_uses_current_input
           tests/test_pet_projection.py tests/test_pet_volume.py
           tests/test_pet_render_transactions.py tests/test_pet_navigation.py
           --deselect tests/test_volume_texture.py::test_preview_mapping_survives_until_the_last_view_is_released
@@ -152,6 +154,7 @@ jobs:
           tests/test_water_qa_controller.py tests/test_measurement_report_pdf.py
           tests/test_view_opening.py tests/test_four_d_tools.py tests/test_four_d_qml.py tests/test_measurement_results_qml.py
           tests/test_right_toolbar_groups.py tests/test_ct_analysis_source_ownership.py
+          tests/test_water_qa_report.py tests/test_report_presets.py tests/test_report_dialog_qml.py
           tests/test_window_chrome.py
           tests/test_reading_menu_shortcuts.py tests/test_resizable_view_layout.py
           tests/test_workspace_dialog_layout.py tests/test_annotation_export_reset_keys.py
@@ -167,6 +170,7 @@ jobs:
           tests/test_mtf_qml.py::test_failed_stack_return_clears_the_profile_overlay_and_recovers_it
           tests/test_ct_radiomics_qml.py::test_radiomics_save_dialog_rechecks_the_reviewed_result
           tests/test_nodule_detection_qml.py::test_ct_panel_opt_in_queue_cancel_retry_and_zero
+          tests/test_loading_responsiveness.py::test_native_main_window_switches_during_preparation
           tests/test_water_qa_controller.py::test_closed_quality_review_cannot_save_after_the_dialog_returns
           tests/test_water_qa_qml.py::test_qa_report_excludes_custom_names_and_rejects_changed_captures
           tests/test_feedback_qml.py::test_feedback_attachment_selection_review_export_and_remove

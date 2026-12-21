@@ -324,6 +324,15 @@ class VolumeViewportHost(QWidget):
                 self.stack.setCurrentWidget(self.vtk_widget)
                 self.request_render()
                 return
+            if (self._prepared_key is None and self._active
+                    and self.backend.needs_texture_probe(self.controller.volume)):
+                # The actual device limit is available only on the exposed VTK
+                # child. There are no previous pixels on this first attachment.
+                if self._prepare_task is not None:
+                    self._cancel_preparation()
+                self.stack.setCurrentWidget(self.vtk_widget)
+                self.request_render()
+                return
             # During temporal playback retain the last completed 3D frame
             # while preparing the next phase. Showing the loading page for
             # every phase makes the native surface flash throughout playback.
@@ -423,7 +432,8 @@ class VolumeViewportHost(QWidget):
         if (self._disposed or not self._active or not self._dirty
                 or self.controller.loadState != "ready"):
             return
-        if self._prepared_key != self.backend.preparation_key(self.controller.volume):
+        probe = self._prepared_key is None and self.backend.needs_texture_probe(self.controller.volume)
+        if not probe and self._prepared_key != self.backend.preparation_key(self.controller.volume):
             self.sync_status()
             return
         if not self.surface_ready():
@@ -445,6 +455,10 @@ class VolumeViewportHost(QWidget):
         self._dirty = False
         self._rendering = True
         try:
+            if probe:
+                self.backend.probe_texture_capacity(self.controller.volume)
+                self.sync_status()
+                return
             owner = getattr(self.controller, "_layout_owner", None)
             if owner is not None:
                 from voxplane.ui.mpr_reference_overlay import MprReferenceOverlay

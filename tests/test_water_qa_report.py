@@ -140,3 +140,36 @@ def test_report_numeric_values_stay_associated_with_labels_and_units(qt_app, tmp
     assert ('Pixelspacing(row×column):0.62×0.88mm' if precision == 2 else 'Pixelspacing(row×column):0.625×0.875mm') in compact
     assert ('Waterphantomdiameter:100.25mm' if precision == 2 else 'Waterphantomdiameter:100.250mm') in compact
     doc.close()
+
+
+@pytest.mark.parametrize("language", ["pt-BR", "en-US", "zh-CN"])
+def test_qa_summary_and_signed_results_fit_printed_cells(qt_app, tmp_path, monkeypatch, language):
+    from PySide6.QtGui import QPainter
+    from voxplane.i18n.messages import builtin
+    from voxplane.qt_export import water_qa_report
+
+    # Extracted PDF text alone can contain glyphs clipped at the cell boundary.
+    overflows = []
+
+    class MeasuredPainter(QPainter):
+        def drawText(self, rect, flags, text):
+            actual = self.boundingRect(rect, flags, text)
+            if actual.width() > rect.width()+1 or actual.height() > rect.height()+1:
+                overflows.append((text, rect.size(), actual.size()))
+            return super().drawText(rect, flags, text)
+
+    monkeypatch.setattr(water_qa_report, "QPainter", MeasuredPainter)
+    result = analyze_water_phantom(water_image(), (1, 1))
+    signed = replace(result.rois[0], mean_hu=-1024.125, minimum_hu=-2018.125,
+                     maximum_hu=3071.375, delta_center_hu=-1200.375)
+    result = replace(result, water_ct_hu=-1024.125, rois=(signed, *result.rois[1:]))
+    data = pdf_bytes(result, slice_number=1123, spacing=(.625, .875), screenshot=picture(),
+                     decimal_places=3, translations=builtin(language)["messages"],
+                     options={"tableDetail": "detailed", "fontSize": "large"})
+    assert not overflows
+    doc, text = read_pdf(tmp_path, data)
+    try:
+        for expected in ("-1024.125", "-2018.125", "3071.375", "-1200.375"):
+            assert expected in text
+    finally:
+        doc.close()

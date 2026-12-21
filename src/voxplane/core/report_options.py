@@ -41,3 +41,23 @@ def fitting_prefix(text, metrics, width):
         else:
             hi = middle-1
     return lo
+
+
+def wrapped_lines(value, metrics, width):
+    """Prefer word boundaries, but keep IDs and words wider than a column."""
+    for part in str(value).splitlines():
+        while part:
+            count = fitting_prefix(part, metrics, width)
+            if count < len(part) and not part[count].isspace():
+                split = part.rfind(" ", 0, count)
+                if split > 0:
+                    count = split
+            yield part[:count]
+            part = part[count:].lstrip()
+
+
+def wrapped_label(value, metrics, width, minimum):
+    """Return explicit lines and space for font ascenders and descenders."""
+    lines = list(wrapped_lines(value, metrics, width - 4))
+    line_height = max(metrics.lineSpacing(), metrics.height())
+    return "\n".join(lines), max(minimum, len(lines)*line_height + 8)

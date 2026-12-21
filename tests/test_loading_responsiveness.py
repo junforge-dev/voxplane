@@ -617,3 +617,44 @@ def test_four_d_preparation_preserves_last_frame_without_loading_flash(host, mon
         release.set()
         if hasattr(c, '_layout_owner'):
             del c._layout_owner
+
+
+@pytest.mark.parametrize("close", [True, False])
+def test_initial_texture_probe_waits_for_active_surface_and_uses_current_input(host, monkeypatch, close):
+    h, c = host
+    monkeypatch.setattr(c, "_host", h)
+    monkeypatch.setattr(h.backend, "_PROBE_MIN_BYTES", 1)
+    probes = []
+
+    def probe(source):
+        probes.append(source)
+        assert h.backend.volume is None and not c.exportReady
+        h.backend._initialized = True
+
+    monkeypatch.setattr(h.backend, "probe_texture_capacity", probe)
+    exposed = False
+    monkeypatch.setattr(h, "surface_ready", lambda: exposed)
+    h.sync_status()
+    h._render()
+    assert not probes and not h.frame_ready and h._prepare_task is None
+    h.set_active(False)
+    c.volume = replace(c.volume, modality_pixels=c.volume.modality_pixels.copy())
+    exposed = True
+    h.sync_status()
+    h._render()
+    assert not probes and h._prepare_task is None
+    if close:
+        h.dispose()
+        h._render()
+        assert not probes
+        return
+    h.set_active(True)
+    h.sync_status()
+    h._render()
+    assert len(probes) == 1 and probes[0] is c.volume
+    assert not h.frame_ready and not c.exportReady
+    wait_until(lambda: h.data_ready)
+    h._timer.stop()
+    h._render()
+    assert c.exportReady and h.frame_ready
+    assert h.backend.volume is c.volume and len(probes) == 1

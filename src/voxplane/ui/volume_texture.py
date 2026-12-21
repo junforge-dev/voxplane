@@ -14,6 +14,28 @@ from voxplane.core.render_cancellation import check_render_cancelled
 from voxplane.core.volume_render_data import PreparedVolumeData
 
 
+def _texture_range(pixels):
+    """Read both extrema while each block is hot, without flattening strided views."""
+    if pixels.dtype != np.float32 or not pixels.size:
+        return None
+    block_size = 1 << 20
+    if not pixels.flags.c_contiguous or pixels.size <= block_size:
+        check_render_cancelled()
+        low, high = float(pixels.min()), float(pixels.max())
+        return (low, high) if math.isfinite(low) and math.isfinite(high) else None
+    flat = pixels.reshape(-1)
+    low, high = math.inf, -math.inf
+    for start in range(0, flat.size, block_size):
+        check_render_cancelled()
+        block = flat[start:start + block_size]
+        a, b = float(block.min()), float(block.max())
+        # Python's min/max can silently discard a NaN in a later block.
+        if not (math.isfinite(a) and math.isfinite(b)):
+            return None
+        low, high = min(a, low), max(b, high)
+    return low, high
+
+
 @dataclass(frozen=True, slots=True)
 class DisplayTexture(PreparedVolumeData):
     # Compute bounds on the worker, after any padding and resampling. They
@@ -33,11 +55,7 @@ class DisplayTexture(PreparedVolumeData):
         return None
 
     def __post_init__(self):
-        if self.pixels.dtype != np.float32 or not self.pixels.size:
-            return
-        low, high = float(self.pixels.min()), float(self.pixels.max())
-        if math.isfinite(low) and math.isfinite(high):
-            object.__setattr__(self, "finite_range", (low, high))
+        object.__setattr__(self, "finite_range", _texture_range(self.pixels))
 
 
 def texture_shape(shape, limit):

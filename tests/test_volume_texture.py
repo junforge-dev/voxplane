@@ -780,3 +780,64 @@ def test_ct_worker_preserves_exact_drag_span_even_if_preview_skips_the_peak(
         assert initial.center - view.display_state.window.center == pytest.approx(span / 10)
     finally:
         tab.dispose()
+
+
+@pytest.mark.parametrize("tail", [9000., np.nan, np.inf, -np.inf])
+def test_texture_bounds_cover_last_block_and_strided_input(tail):
+    from voxplane.ui.volume_texture import DisplayTexture
+
+    source = np.zeros((9, 512, 512), np.float32)
+    source[0, 0, 0], source[4, 25, 47], source[-1, -1, -1] = -2000., -3100., tail
+    source.flags.writeable = False
+    for pixels in (source, source[:, ::-1]):
+        texture = DisplayTexture(pixels)
+        assert texture.pixels is pixels
+        assert texture.finite_range == ((-3100., 9000.) if np.isfinite(tail) else None)
+
+
+def test_texture_bounds_can_stop_during_a_large_scan(monkeypatch):
+    from voxplane.ui import volume_texture
+
+    cancel = Mock(side_effect=[None, InterruptedError])
+    monkeypatch.setattr(volume_texture, "check_render_cancelled", cancel)
+    with pytest.raises(InterruptedError):
+        volume_texture.DisplayTexture(np.zeros((9, 512, 512), np.float32))
+
+
+def test_reduced_ct_shares_finite_scan_but_keeps_the_original_window_span(volume, monkeypatch):
+    from isotome_core import volume_render_data
+    from voxplane.ui.volume_render_backend import _prepare_texture
+
+    source = volume.modality_pixels.astype(np.float32, copy=True)
+    source.fill(0.)
+    source[0, 0, 0], source[1, 1, 1] = -1000., 4000.
+    target = replace(volume, modality_pixels=source)
+    with monkeypatch.context() as patch:
+        patch.setattr(volume_render_data, "_finite_mask",
+                      lambda pixels: pytest.fail("Repeating a full scan of an already validated CT"))
+        texture = _prepare_texture(target, "ct", limit=2)
+    assert texture.finite_range == (-1000., 0.)
+    assert texture.span_for(source) == 5000.
+    assert texture.span_for(source.copy()) is None
+    with pytest.raises(ValueError):
+        _prepare_texture(replace(target, geometry=replace(target.geometry, slice_spacing=0.)), "ct", limit=2)
+    # A single non-finite value between sampled planes must not be missed.
+    source[1, 1, 1] = np.inf
+    with pytest.raises(ValueError):
+        _prepare_texture(target, "ct", limit=2)
+    source[1, 1, 1] = np.nan
+    padded = _prepare_texture(target, "ct", limit=2)
+    assert padded.mask_pixels is not None and padded.span_for(source) == 1000.
+    assert np.isnan(source[1, 1, 1])
+
+
+def test_reduced_mr_uses_mr_rules_with_the_default_ct_backend(volume):
+    from voxplane.model.dicom_types import MrParameters
+    from voxplane.ui.volume_render_backend import _prepare_texture
+
+    meta = replace(volume.representative_instance_meta, mr_parameters=MrParameters())
+    source = volume.modality_pixels.astype(np.float32, copy=True)
+    target = replace(volume, modality_pixels=source, representative_instance_meta=meta)
+    texture = _prepare_texture(target, "ct", limit=2)
+    assert texture.span_for(source) is None
+    assert texture.finite_range == (float(source.min()), float(source.max()))

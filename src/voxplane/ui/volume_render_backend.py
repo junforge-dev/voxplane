@@ -124,16 +124,20 @@ def volume_to_vtk(volume, prepared=None, *, scalar_name=None):
 
 def _prepare_texture(volume, padding, limit):
     pixels = volume.modality_pixels
-    # Native float textures need both extrema anyway. NumPy min/max propagate
-    # NaN and infinities. A padded corner can go straight to mask preparation.
+    if volume.representative_instance_meta.mr_parameters is not None:
+        padding = "mr"
+    # Native textures and reduced CT windowing both need the source extrema.
+    # A padded corner can go straight to mask preparation.
+    native = texture_shape(pixels.shape, limit) == pixels.shape
     if (pixels.dtype == np.float32 and pixels.flags.c_contiguous and pixels.size
-            and np.isfinite(pixels.flat[0]) and texture_shape(pixels.shape, limit) == pixels.shape):
+            and np.isfinite(pixels.flat[0]) and (native or padding == "ct")):
         validate_render_grid(volume.geometry, pixels.shape)
         texture = DisplayTexture(pixels)
         if texture.finite_range is not None:
-            return texture
-    if volume.representative_instance_meta.mr_parameters is not None:
-        padding = "mr"
+            if native:
+                return texture
+            source = PreparedVolumeData(pixels, valid_range=texture.finite_range)
+            return fit_texture(source, limit, window_source=pixels)
     return fit_texture(prepare_volume_data(volume, padding, masked=True), limit,
                        window_source=pixels if padding == "ct" else None)
 

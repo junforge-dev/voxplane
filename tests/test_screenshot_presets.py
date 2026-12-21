@@ -304,6 +304,48 @@ def test_native_3d_whole_tab_composes_frame_and_restores_flags(scene, paired_ser
     print('Native screenshot evidence:', path)
 
 
+@pytest.mark.skipif(os.environ.get("VOXPLANE_NATIVE_QA") != "1", reason="Requires a native desktop OpenGL window")
+def test_native_preview_cannot_follow_a_camera_change_during_source_check(scene, paired_series, tmp_path, monkeypatch):
+    from threading import Event
+    from test_dicom_tags import wait_until
+    from test_tag_qml import find
+    from voxplane.model import DicomFolderScanSnapshot
+
+    window, app, warnings = scene
+    _, ct, pet = paired_series
+    ws, export = app.workspaceController, app.exportController
+    app.panelController.acceptPacsImport(DicomFolderScanSnapshot(tmp_path, 6, 6, 0, [ct, pet]))
+    wait_until(lambda: ws.activeLoadState.status == "ready", timeout=20000)
+    ws.createTab(ct.series_instance_uid, "Camera", "3d")
+    view = ws.activeViewport
+    wait_until(lambda: view.exportReady and export.canExportPng, timeout=30000)
+    before = view.snapshot_image()
+    center = find(window, "centerPanel")
+    item = center.property("exportItem")
+    entered, release = Event(), Event()
+
+    def delayed_check(_):
+        entered.set()
+        assert release.wait(10)
+
+    with monkeypatch.context() as patch:
+        patch.setattr("voxplane.core.dicom_anonymizer.check_pixel_identity", delayed_check)
+        try:
+            export.previewScreenshot(item, center.property("tabExportItem"), dict(anonymous=True))
+            wait_until(entered.is_set)
+            view.setViewFace("L")
+            assert view.snapshot_image() != before
+        finally:
+            release.set()
+        wait_until(lambda: not export.busy)
+    assert export.isError and not export.screenshotPreview.ready
+    assert not export.screenshotPreview.source and export.canExportPng
+    export.previewScreenshot(item, center.property("tabExportItem"), dict(anonymous=True))
+    wait_until(lambda: not export.busy)
+    assert export.screenshotPreview.ready and not export.isError
+    assert not warnings
+
+
 def test_integer_fields_accept_qml_whole_numbers_only():
     from voxplane.settings.screenshot_presets import validate_options
     values=validate_options({'longEdge':4096.0,'jpegQuality':90.0})

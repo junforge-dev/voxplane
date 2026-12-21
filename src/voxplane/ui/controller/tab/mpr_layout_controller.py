@@ -72,6 +72,13 @@ class ReferenceToolController(ToolController):
 
 class ReferenceVolumeMixin:
     """Navigation uses the existing native host; dragging the marker edits MPR."""
+    def _capture_context_ready(self):
+        tab = self._layout_owner.tab
+        return not tab.temporalPlayback or (
+            tab.phasePlaybackAvailable and tab._rendering_phase_index is None
+            and tab._pending_phase_index is None and not tab._active_mpr_requests
+            and not tab._dirty_mpr_viewport_ids)
+
     def request_render(self):
         # The MPR loader owns decoding, phase selection and request cancellation.
         if self.volume is not None:
@@ -184,6 +191,9 @@ class MprLayoutController(QObject):
         self._view = cls(ViewportConfig(tab.tab_config.tab_id + ":mpr-reference",
             tab.tab_config.tab_id, VolumeViewType.VOLUME, meta.series_uid, meta), self._tools, tab)
         self._view._layout_owner = self
+        self._view.referenceChanged.connect(self._view._invalidate_capture)
+        if tab.temporalPlayback:
+            tab.playbackAvailabilityChanged.connect(self._view.exportReadinessChanged.emit)
         self._view.loadStateChanged.connect(self._reference_load_changed)
         self._previous_camera = self._view.state
         self._view.stateChanged.connect(self._camera_changed)
@@ -344,6 +354,10 @@ class MprLayoutController(QObject):
         self._pending_volume = view.volume = view._window_scalar_range = None
         view.viewport_config = replace(view.viewport_config, series_meta=meta)
         view._set_status("loading")
+
+    def begin_volume_request(self):
+        if self.canRetryReference:
+            self._view._set_status("loading")
 
     def fail_missing_volume(self, message):
         if self._pending_volume is None and self._view.loadState == "loading":

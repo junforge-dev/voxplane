@@ -77,12 +77,30 @@ class VolumeViewportController(ViewportController):
         self._selection_state = None
         self._drawing = False
         self._crop_mode = "inside"
+        self._capture_revision = 0
+        for signal in (self.loadStateChanged, self.stateChanged, self.displayStateChanged,
+                       self.maskChanged, self.selectionChanged):
+            signal.connect(self._invalidate_capture)
         self._tools.activeInteractionChanged.connect(self._tool_changed)
+
+    @Slot()
+    def _invalidate_capture(self):
+        self._capture_revision += 1
+
+    @property
+    def exportRevision(self):
+        # An asynchronous capture must not follow a camera rotation, a new
+        # volume/phase or a crop, even when window and zoom are unchanged.
+        return self._capture_revision
 
     @Property(bool, notify=exportReadinessChanged)
     def exportReady(self):
         host = self._host
-        return bool(host and host._active and host.frame_ready and host.surface_ready())
+        return bool(host and host._active and host.frame_ready and host.surface_ready()
+                    and self._capture_context_ready())
+
+    def _capture_context_ready(self):
+        return True
 
     def snapshot_image(self, *, directions=True):
         """Capture the native frame; optional marker suppression never changes reading state."""

@@ -643,7 +643,9 @@ class WorkspaceController(QObject):
             for frame in result.frames:
                 if frame.image is not None:
                     self._image_provider.set_array(frame.viewport_id, frame.image, frame.content_key)
-        elif not isinstance(result, VolumeLoadResult) and result.image is not None:
+        elif (not isinstance(result, VolumeLoadResult) and result.image is not None
+              and tab.tab_config.tab_type != TabType.FOUR_D):
+            # A 4D tab releases its images together with the committed phase.
             image_key = getattr(result, "image_key", result.viewport_id)
             self._image_provider.set_array(image_key, result.image)
 

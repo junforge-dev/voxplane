@@ -328,6 +328,84 @@ def test_volume_edits_wait_for_the_reconstructed_plane(temporal, kind):
     assert len(c.records) == 1
 
 
+@pytest.mark.parametrize("hidden", [False, True])
+def test_4d_switch_waits_for_all_planes_before_publishing_the_phase(temporal, hidden):
+    tab, requests, (worker, ws) = temporal
+    layout = tab.mprLayout
+    layout.setLayout("quad")
+    previous = layout.volumeViewport.volume
+    if hidden:
+        layout.setLayout("right")
+    ws.renderRequested.disconnect(worker.handleRenderRequest)
+    requests.clear()
+    views = tab.viewports_by_id
+
+    def images():
+        return {key: (view.imageSource, ws._image_provider._images[key].cacheKey())
+                for key, view in views.items()}
+
+    displayed = images()
+    tab.setPhaseIndex(1)
+    assert len(requests) == 3
+    for _ in range(2):
+        worker.handleRenderRequest(requests.pop())
+        assert tab.currentPhaseIndex == 0 and not tab.voiController._phase_ready
+        assert layout._pending_volume is previous and layout.volumeViewport.volume is previous
+        assert all((v._modality_pixel == 10).all() and v.overlayInfo["phaseNumber"] == 1
+                   and v.reconstructionPending for v in views.values())
+        assert images() == displayed
+    worker.handleRenderRequest(requests.pop())
+    if hidden:
+        layout.setLayout("quad")
+    assert tab.currentPhaseIndex == 1 and tab.voiController._phase_ready
+    assert all((v._modality_pixel == 20).all() and v.overlayInfo["phaseNumber"] == 2
+               and not v.reconstructionPending for v in views.values())
+    assert all(value != displayed[key] for key, value in images().items())
+    assert (layout.volumeViewport.volume.modality_pixels == 20).all()
+
+
+@pytest.mark.parametrize("failure_index", [0, 1, 2])
+def test_rejected_4d_phase_never_enters_reference_or_old_voi_after_failed_rollback(temporal, failure_index):
+    tab, requests, (worker, ws) = temporal
+    region = draw(tab, "voi")
+    c = tab.voiController
+    tab.mprLayout.setLayout("quad")
+    reference = tab.mprLayout.volumeViewport
+    ws.renderRequested.disconnect(worker.handleRenderRequest)
+    requests.clear()
+    tab.setPhaseIndex(1)
+    incoming = list(requests)
+    requests.clear()
+
+    def fail(request):
+        ws.handleRenderFailure(RenderFailure(request_id=request.request_id,
+            viewport_id=request.viewport_id, error=OSError("unavailable")))
+
+    for i, request in enumerate(incoming):
+        if i == failure_index:
+            fail(request)
+        else:
+            worker.handleRenderRequest(request)
+    assert len(requests) == 3
+    for request in list(requests):
+        assert request.phase_identifier == 0
+        fail(request)
+    settle(c)
+    assert tab.currentPhaseIndex == c.phaseIndex == 0
+    assert all(v.loadState == "error" and not v.imageSource for v in tab.viewports_by_id.values())
+    assert all((v.modality_pixels == 10).all() for v in c.sources.values())
+    assert region not in c.evaluations or c.evaluations[region].metrics["mean"] == pytest.approx(10)
+    assert (reference.volume.modality_pixels == 10).all()
+    requests.clear()
+    tab.retry_initial_load()
+    assert len(requests) == 3
+    while requests:
+        worker.handleRenderRequest(requests.pop())
+    settle(c)
+    assert c.evaluations[region].metrics["mean"] == pytest.approx(10)
+    assert tab.phasePlaybackAvailable
+
+
 def test_partial_phase_cannot_be_measured_or_exported_before_rollback(temporal):
     from voxplane.model import MeasurementKind
     from voxplane.ui.controller.export_controller import ExportController

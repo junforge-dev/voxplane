@@ -278,6 +278,9 @@ def test_unspecified_ct_qml_window_phase_and_volume(scene, tmp_path):
     wait_until(lambda: ws.activeTabType == '4d' and ws.activeLoadState.status == 'ready')
     tab = ws.activeTab
     assert tab.currentPhaseIndex == 1 and not tab.voiController.canDraw
+    assert not tab.offersCtAnalysis
+    assert not any(item.objectName() == "ctAiOpen" and item.isVisible()
+                   for item in descendants(window.contentItem()))
     plane = tab.activeViewport
     assert plane.overlayInfo["seriesDescription"] == "Breathing_ph1"
     plane.applyWindowPreset(15, 80)

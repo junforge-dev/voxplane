@@ -166,6 +166,15 @@ class TabController(QObject):
     def analysisSourceRevision(self):
         return self._analysis_source_revision
 
+    @Property(bool, constant=True)
+    def offersCtAnalysis(self) -> bool:
+        """Reserve the CT tools for this series while a phase is being rendered."""
+        config = self._tab_config
+        if config.tab_type not in (TabType.MPR, TabType.FOUR_D) or len(config.series_metas) != 1:
+            return False
+        meta, = config.series_metas
+        return meta.modality.upper() == "CT" and meta.supports_ct_analysis and not meta.is_color
+
     @Property(QObject, constant=True)
     def measurementResults(self):
         if self._measurement_results is None:

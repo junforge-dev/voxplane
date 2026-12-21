@@ -22,6 +22,8 @@ Rectangle {
     readonly property bool workspaceOpen: workspacePage !== ""
     readonly property var analysis: typeof appController !== "undefined" ? appController.ctAnalysisController ?? null : null
     readonly property bool ctSupported: {
+        // Keep the action disabled between frames as well as during rendering.
+        if (tabController?.playing && tabController.playbackMode === "phase") return false
         const dependencies = [tabController?.analysisSourceRevision, tabController?.loadState?.status]
         return !!tabController && !!analysis && analysis.supportsAnalysis(tabController)
     }
@@ -143,7 +145,10 @@ Rectangle {
         }
         Components.AppButton {
             objectName: "ctAiOpen"
-            visible: rightPanel.ctSupported && !rightPanel.workspaceOpen
+            // Changing phase temporarily clears the analysis source. Keep
+            // the playback controls below this button under the pointer.
+            visible: !!rightPanel.analysis && !!rightPanel.tabController?.offersCtAnalysis && !rightPanel.workspaceOpen
+            enabled: rightPanel.ctSupported
             Layout.fillWidth: true
             compact: true
             text: rightPanel.collapsed ? "AI" : qsTrId("ctAi.workspace")

@@ -58,6 +58,43 @@ def test_phase_change_keeps_ct_action_and_reading_tools_in_place(sidebar_scene, 
     assert not warnings, warnings
 
 
+def test_open_ct_task_page_keeps_its_source_row_during_phase_change(sidebar_scene, tmp_path, monkeypatch):
+    from voxplane.infrastructure import managed_ai
+
+    window, app, ws, tab, warnings = _open_ct_phases(sidebar_scene, tmp_path)
+    monkeypatch.setattr(managed_ai, "status", lambda *args, **kwargs: "ready")
+    app.settingsController.setValue("services", "aiEnabled", True)
+    click(window, find(window, "ctAiOpen"))
+    click(window, find(window, "ctAiTask_nodules"))
+    ai = app.ctAnalysisController
+    source = find(window, "ctAiSource")
+    run = find(window, "ctAiAnalyze")
+    controls = [source, find(window, "ctAiTask_nodules"), find(window, "ctAiTask_renalCysts"),
+                find(window, "ctAiResultsTask"), run]
+
+    def layout():
+        QTest.qWait(50)
+        return [(item.mapToScene(QPointF()), item.height()) for item in controls]
+
+    before, original = layout(), ai.sourceTitle(tab)
+    assert run.isEnabled() and original and source.property("text") == original
+    pending = []
+    ws.renderRequested.disconnect(app.render_service.submit)
+    ws.renderRequested.connect(pending.append)
+    tab.setPhaseIndex(1)
+    assert len(pending) == 3
+    for request in tuple(pending):
+        assert layout() == before
+        assert not run.isEnabled() and not ai.sourceTitle(tab)
+        assert source.isVisible() and source.property("text") not in ("", original)
+        app.render_service.submit(request)
+        wait_until(lambda: request.request_id not in tab._active_mpr_requests)
+    wait_until(lambda: tab.currentPhaseIndex == 1 and ai.canAnalyzeNow(tab))
+    assert layout() == before and run.isEnabled()
+    assert source.property("text") == ai.sourceTitle(tab) != original
+    assert not warnings, warnings
+
+
 @pytest.mark.parametrize("opted_in", [False, True])
 def test_pending_phase_keeps_segmentation_actions_in_place(sidebar_scene, tmp_path, opted_in):
     window, app, ws, tab, warnings = _open_ct_phases(sidebar_scene, tmp_path)
@@ -133,6 +170,7 @@ def test_open_analysis_page_rejects_playing_phase_and_keeps_the_active_job_still
     click(window, find(window, "ctAiOpen"))
     click(window, find(window, "ctAiTask_nodules"))
     run = find(window, "ctAiAnalyze")
+    source = find(window, "ctAiSource")
     reading = find(window, "workspaceLoader")
     panel = find(window, "rightPanel")
     footer = window.findChild(QObject, "cancelGlobalAnalysis")
@@ -144,12 +182,15 @@ def test_open_analysis_page_rejects_playing_phase_and_keeps_the_active_job_still
     try:
         wait_until(lambda: tab.currentPhaseIndex == 1 and ai.supportsAnalysis(tab))
         assert tab.playing and not run.isEnabled() and not ai.canAnalyzeNow(tab)
+        paused_prompt = source.property("text")
+        assert source.isVisible() and paused_prompt and paused_prompt != ai.sourceTitle(tab)
         assert len(checked_models) == 0, checked_models
         ai.runTasks(tab, ["nodules"])
         assert not ai.activeTool and not entered.is_set()
         assert not app.localSegmentationController.prepare(tab)
         tab.pausePlayback()
         wait_until(run.isEnabled)
+        assert source.property("text") == ai.sourceTitle(tab)
         heights = []
 
         def record():
@@ -167,6 +208,7 @@ def test_open_analysis_page_rejects_playing_phase_and_keeps_the_active_job_still
         for phase in (2, 0, 1, 2):
             wait_until(lambda: tab.currentPhaseIndex == phase and ai.supportsAnalysis(tab))
             assert tab.playing and not footer.isVisible() and not run.isEnabled()
+            assert source.isVisible() and source.property("text") == paused_prompt
             cancel = find(window, "cancelPanelAnalysis")
             assert cancel.isEnabled() and cancel.property("hintText").endswith(title)
         assert len(checked_models) == 0, checked_models

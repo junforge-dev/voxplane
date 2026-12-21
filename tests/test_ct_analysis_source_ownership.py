@@ -224,6 +224,32 @@ def test_install_progress_belongs_to_its_origin_and_refreshes_when_ready(sidebar
     assert not warnings, warnings
 
 
+def test_ct_source_text_and_tooltip_follow_identity_settings(sidebar_scene, monkeypatch):
+    from voxplane.ui.reading_identity import source_code
+
+    window, app, records, warnings = sidebar_scene
+    monkeypatch.setattr(managed_ai, "status", lambda *args, **kwargs: "ready")
+    app.settingsController.setValue("services", "aiEnabled", True)
+    workspace, analysis = app.workspaceController, app.ctAnalysisController
+    record = records[0]
+    workspace.createTab(record.series_instance_uid, "Local analysis", "mpr")
+    tab = workspace.activeTab
+    wait_until(lambda: analysis.canAnalyzeNow(tab))
+    click(window, find(window, "ctAiOpen"))
+    title = find(window, "ctAiSource")
+    assert record.series_description and record.series_description in title.property("text")
+    code = source_code(record.series_instance_uid)
+    for global_hide, local_hide in ((True, False), (False, True), (False, False)):
+        app.settingsController.setValue("privacy", "hideIdentity", global_hide)
+        tab.activeViewport.setViewportSetting("hide-sensitive-info", local_hide)
+        text = title.property("text")
+        assert (code in text) == (global_hide or local_hide)
+        assert (record.series_description in text) != (global_hide or local_hide)
+        assert title.findChild(QObject, "ctAiSourceTip").property("text") == text
+        assert analysis.sourceTitle(tab) == text
+    assert not warnings, warnings
+
+
 @pytest.mark.parametrize("task", ["nodules", "radiomics"])
 def test_analysis_cancel_stays_in_place_and_follows_the_visible_owner(sidebar_scene, monkeypatch, task):
     from test_ct_radiomics_qml import add_mask

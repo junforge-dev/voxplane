@@ -21,7 +21,7 @@ from voxplane.i18n import error_message, localize, message
 from voxplane.i18n.qt import translated_property
 from voxplane.i18n.widgets import QFileDialog
 from voxplane.infrastructure.local_inference_process import run_process
-from voxplane.ui.reading_identity import job_source_label
+from voxplane.ui.reading_identity import job_source_label, private_ct_title, tab_hides_identity
 from .tab.analysis_source import analysis_source, analysis_start_source, same_source
 from .tab.disposal import disconnect_disposal, watch_disposal
 
@@ -368,6 +368,8 @@ class CtAnalysisController(QObject):
         if not context:
             return ''
         voi, volume = context
+        if (self._settings and self._settings.section('privacy').get('hideIdentity')) or tab_hides_identity(tab):
+            return localize(private_ct_title(volume.series_uid, voi._phase))
         series = self.catalog.get_series(volume.series_uid)
         return localize(_source_title(series, voi._phase))
 

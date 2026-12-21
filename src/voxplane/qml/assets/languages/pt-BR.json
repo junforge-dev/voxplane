@@ -118,6 +118,7 @@
         "ctAi.next": "Próximo",
         "ctAi.showMask": "Exibir máscara da lesão",
         "ctAi.workspace": "Análise de TC com IA",
+        "ctAi.waitingForImages": "Aguardando as imagens de TC…",
         "ctAi.back": "Voltar",
         "ctAi.optInHelp": "Ative a IA local para procurar nódulos pulmonares ou cistos renais nesta TC. Os modelos são baixados ao escolher Instalar em Configurações → IA ou Instalar e analisar aqui. As imagens permanecem neste dispositivo.",
         "ctAi.enable": "Ativar IA local",

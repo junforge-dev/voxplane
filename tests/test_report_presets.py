@@ -220,3 +220,53 @@ def test_each_report_setting_changes_rendered_output(qt_app,tmp_path,key,value):
             pages.append(bytes(pixels.constBits()))
         doc.close();return pages
     assert rendered(DEFAULTS,'base.pdf')!=rendered(dict(DEFAULTS,**{key:value}),'changed.pdf')
+
+
+@pytest.mark.parametrize("kind", ["measurement", "qa"])
+@pytest.mark.parametrize("orientation", ["portrait", "landscape"])
+def test_long_pdf_heading_and_reference_titles_fit_the_printable_page(qt_app, tmp_path, kind, orientation):
+    from PySide6.QtGui import QImage, QColor
+    from voxplane.i18n.messages import builtin
+
+    options = dict(DEFAULTS, anonymous=False, fontSize="large", orientation=orientation, imageColumns=2,
+                   softwareName="W"*72 + "LABELEND")
+    title = "W" * 112 + "TITLEEND"
+    assert len(title) == 120
+    image = QImage(220, 144, QImage.Format_RGB32)
+    image.fill(QColor("#963041"))
+    common = dict(content={"title": title}, options=options, translations=builtin("en-US")["messages"])
+    captions = ["W" * 116 + value for value in ("LEFTEND", "RIGHTEND")]
+    if kind == "measurement":
+        data = pdf_bytes([], images=[(caption, image) for caption in captions], **common)
+    else:
+        from test_water_qa_report import water_image
+        from voxplane.core.water_qa import analyze_water_phantom
+        from voxplane.core.water_qa_report import pdf_bytes as qa_pdf
+        data = qa_pdf(analyze_water_phantom(water_image(), (1, 1)), slice_number=1, spacing=(1, 1),
+                      screenshot=image, **common)
+    dest = tmp_path/"labels.pdf"
+    dest.write_bytes(data)
+    doc = QPdfDocument()
+    try:
+        assert doc.load(str(dest)) == QPdfDocument.Error.None_
+        pages = ["".join(doc.getAllText(i).text().split()) for i in range(doc.pageCount())]
+        def check_visible(page, marker, left=0, right=1):
+            # PDF text extraction also returns text clipped by the page or column.
+            raw = doc.getAllText(page).text()
+            indices = [i for i, c in enumerate(raw) if not c.isspace()]
+            index = indices[pages[page].index(marker) + len(marker) - 1]
+            selected = doc.getSelectionAtIndex(page, index, 1)
+            rect = selected.boundingRectangle()
+            page_width = doc.pagePointSize(page).width()
+            assert selected.text() == marker[-1]
+            assert page_width * left < rect.left() < rect.right() <= page_width * right
+
+        check_visible(0, "LABELEND")
+        assert title in pages[0]
+        check_visible(0, "TITLEEND")
+        if kind == "measurement":
+            assert len(pages) == 2
+            check_visible(1, "LEFTEND", right=.5)
+            check_visible(1, "RIGHTEND", left=.5)
+    finally:
+        doc.close()

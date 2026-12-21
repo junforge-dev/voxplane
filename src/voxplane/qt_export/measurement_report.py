@@ -1,10 +1,11 @@
 """Data-only measurement export; formatted values never replace source statistics."""
 from voxplane.i18n import message as _msg
-from voxplane.i18n.messages import localize, snapshot
+from voxplane.i18n.messages import Message, localize, snapshot
 import csv
 from datetime import datetime
 import io
 import math
+import re
 from voxplane.application.measurement_values import format_length_mm
 from voxplane.core.measurement_format import DEFAULT_DECIMAL_PLACES, format_measurement
 
@@ -71,12 +72,62 @@ def csv_bytes(rows, *, translations=None, decimal_places=DEFAULT_DECIMAL_PLACES)
     return output.getvalue().encode("utf-8-sig")
 
 
+def _anonymous_pdf_labels(rows, images):
+    """Defend automatic labels at print time, before translation erases their origin.
+
+    Captures supply numbered Message objects. Research inventories use stable
+    P/S codes. A raw name must never be mistaken for one of those labels.
+    The caller remains responsible for supplied images and free-form content.
+    """
+    def aliases(field, key):
+        def number(value):
+            if isinstance(value, Message) and value.key == key:
+                index = value.values.get("value1")
+                if type(index) is int and index > 0:
+                    return index
+            return None
+
+        reserved = {number(row[field]) for row in rows}
+        assigned = {}
+        next_index = 1
+
+        def label(value):
+            nonlocal next_index
+            index = number(value)
+            if index is None:
+                if value not in assigned:
+                    while next_index in reserved:
+                        next_index += 1
+                    assigned[value] = next_index
+                    next_index += 1
+                index = assigned[value]
+            return _msg(key, value1=index)
+        return label
+
+    patient = aliases("patient", "text.0381")
+    series = aliases("series", "text.0382")
+    for row in rows:
+        if (row.get("research") and re.fullmatch(r"P[0-9]{3,}", row["patient"])
+                and re.fullmatch(r"S[0-9]{3,}", row["series"])):
+            continue
+        row["patient"] = patient(row["patient"])
+        row["series"] = series(row["series"])
+    for i, (caption, image) in enumerate(images):
+        if isinstance(caption, Message) and caption.key == "text.0389":
+            values = dict(caption.values)
+            values.update(value1=patient(values["value1"]), value2=series(values["value2"]))
+            images[i] = _msg(caption.key, **values), image
+
+
 def pdf_bytes(rows, *, anonymous=True, images=(), created=None, translations=None, decimal_places=DEFAULT_DECIMAL_PLACES, options=None, content=None):
     """Use the Qt runtime already shipped with VoxPlane; no extra packaging cost."""
-    from voxplane.core.report_options import validate_options, validate_content, fitting_prefix
+    from voxplane.core.report_options import validate_options, validate_content, wrapped_lines, wrapped_label
     options, content = validate_options(options if options is not None else {"anonymous": anonymous}), validate_content(content)
-    anonymous = options["anonymous"] if options else anonymous
-    images = images if options["includeImages"] else ()
+    anonymous = options["anonymous"]
+    images = list(images) if options["includeImages"] else []
+    if anonymous:
+        rows = [dict(row) for row in rows]
+        _anonymous_pdf_labels(rows, images)
     translations = snapshot() if translations is None else translations
     rows = localize(rows, translations)
     from PySide6.QtCore import QBuffer, QIODevice, QRectF, Qt, QMarginsF
@@ -87,7 +138,6 @@ def pdf_bytes(rows, *, anonymous=True, images=(), created=None, translations=Non
     writer.setResolution(144)
     writer.setPageSize(QPageSize(QPageSize.A4))
     writer.setPageMargins(QMarginsF(16, 16, 16, 16), QPageLayout.Millimeter)
-    writer.setTitle(localize(_msg('text.0181'), translations).replace('VoxPlane', '').strip(' /'))
     writer.setCreator(options["softwareName"])
     writer.setPageOrientation(QPageLayout.Landscape if options["orientation"] == "landscape" else QPageLayout.Portrait)
     writer.setTitle(content.get("title") or localize(_msg('text.0181'), translations).replace('VoxPlane', '').strip(' /'))
@@ -101,47 +151,57 @@ def pdf_bytes(rows, *, anonymous=True, images=(), created=None, translations=Non
     page, y = 0, 0
     stamp = created or datetime.now().strftime("%Y-%m-%d %H:%M")
 
-    def text(value, x, yy, w, h, size=10, bold=False, color="#213443", single=False):
-        value = localize(value, translations)
+    def report_font(size, bold=False):
         font = QFont()
         font.setPointSizeF(size * (1.2 if options["fontSize"] == "large" else 1))
         font.setBold(bold)
-        painter.setFont(font)
+        return font
+
+    def text(value, x, yy, w, h, size=10, bold=False, color="#213443", single=False):
+        value = localize(value, translations)
+        painter.setFont(report_font(size, bold))
         painter.setPen(QColor(color))
-        value = QFontMetricsF(font, writer).elidedText(str(value), Qt.ElideRight, w) if single else str(value)
-        painter.drawText(QRectF(x, yy, w, h), Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap, value)
+        flags = Qt.TextSingleLine if single else Qt.TextWordWrap
+        painter.drawText(QRectF(x, yy, w, h), Qt.AlignLeft | Qt.AlignVCenter | flags, str(value))
+
+    def wrap(value, metrics):
+        return wrapped_lines(localize(value, translations), metrics, width - 28)
+
+    normal = QFontMetricsF(report_font(10), writer)
+    bold = QFontMetricsF(report_font(10, True), writer)
+    small = QFontMetricsF(report_font(9), writer)
+    content_top = 0
 
     def new_page():
-        nonlocal page, y
+        nonlocal page, y, content_top
         if page:
             writer.newPage()
         page += 1
         title = content.get('title') or localize(_msg('text.0183'), translations).replace('VoxPlane', '').strip(' /')
-        font = QFont(); font.setPointSizeF(17 * (1.2 if options['fontSize'] == 'large' else 1))
-        title_height = max(46, QFontMetricsF(font, writer).boundingRect(QRectF(0, 0, width, 10000), Qt.TextWordWrap, title).height()+8)
+        font = report_font(17, True)
+        title, title_height = wrapped_label(title, QFontMetricsF(font, writer), width, 46)
         text(title, 0, 0, width, title_height, 17, True)
         text(_msg('text.0184', value1=stamp, value2=_msg('text.0185') if anonymous else _msg('text.0186'), value3=len(rows)),
              0, title_height+4, width, 35, 9, color="#596f7e")
         painter.setPen(QColor("#c8d4db"))
         painter.drawLine(0, int(title_height+50), width, int(title_height+50))
-        text(" · ".join(v for v in (options["softwareName"], str(page) if options["pageNumbers"] else "") if v), 0, height - 28, width, 28, 9, color="#596f7e")
-        y = title_height+70
+        text(footer, 0, height - footer_height, width - 72, footer_height, 9, color="#596f7e")
+        if options["pageNumbers"]:
+            text(page, width - 60, height - footer_height, 60, footer_height, 9, color="#596f7e")
+        y = content_top = title_height+70
 
     try:
+        footer, footer_height = wrapped_label(options["softwareName"], small, width - 72, 28)
+        bottom = height - footer_height - 27
         new_page()
         entries = [options['organization'], options['department']] + [localize(_msg('report.'+key), translations)+': '+content[key] for key in ('operator', 'reviewer', 'notes', 'conclusion') if content.get(key)]
         for label in entries:
             if not label: continue
-            # Wrap user content into measured lines and paginate each paragraph.
-            for paragraph in str(label).splitlines():
-                font = QFont(); font.setPointSizeF(12 if options['fontSize'] == 'large' else 10)
-                metrics = QFontMetricsF(font, writer)
-                while paragraph:
-                    count = fitting_prefix(paragraph, metrics, width-24)
-                    if y+38 > height-55: new_page()
-                    text(paragraph[:count], 12, y, width-24, 38)
-                    y += 38
-                    paragraph = paragraph[count:]
+            for line in wrap(label, normal):
+                if y + 38 > bottom:
+                    new_page()
+                text(line, 12, y, width - 24, 38, single=True)
+                y += 38
         for row in rows:
             metrics = [(localize(label, translations), _report_cell(row, key, decimal_places)) for key, label in (*COLUMNS[9:22], COLUMNS[-3])
                        if row.get(key) is not None and row.get(key) != ""]
@@ -166,36 +226,67 @@ def pdf_bytes(rows, *, anonymous=True, images=(), created=None, translations=Non
                     lines.append(f"{key}  {format_measurement(value, decimal_places)} {row['feature_units'][key]}")
             if row.get("reference_status"):
                 lines.append(row["reference_status"])
-            if row.get("text"):
-                lines.append(_msg('text.0187') + row["text"][:180])
+            if not anonymous and row.get("text"):
+                lines.append(_msg('text.0187') + row["text"])
             if options['tableDetail'] == 'detailed':
-                for key in ('origin', 'orientation'):
-                    if row.get(key): lines.append(key+': '+str(row[key]))
-            block = 96 + len(lines) * 38
-            if y + block > height - 55:
-                new_page()
-            painter.fillRect(QRectF(0, y, width, 40), QColor("#edf3f6"))
-            text(f"{row['id']}  {row.get('name') or row['kind']}  ·  {row['patient']} / {row['series']}",
-                 12, y, width-24, 40, 10, True, single=True)
+                for key, label in (("origin", _msg("text.0178")), ("orientation", _msg("text.0179"))):
+                    if row.get(key):
+                        lines.append(f"{localize(label, translations)}: {row[key]}")
+            name = row["kind"] if anonymous else row.get("name") or row["kind"]
+            header = list(wrap(f"{row['id']}  {name}  ·  {row['patient']} / {row['series']}", bold))
             location = f"{row['modality']} · {row['view']}"
-            if row.get("slice"): location += _msg('text.0188', value1=row['slice'])
-            if row.get("phase"): location += _msg('text.0189', value1=row['phase'])
-            text(location, 12, y + 44, width - 24, 34, 9, color="#596f7e")
-            for i, line in enumerate(lines):
-                text(line, 12, y + 78 + i * 38, width - 24, 38, 10, single=True)
-            y += block + 14
+            if row.get("slice"):
+                location += _msg('text.0188', value1=row['slice'])
+            if row.get("phase"):
+                location += _msg('text.0189', value1=row['phase'])
+            body = [part for line in lines for part in wrap(line, normal)]
+            heading_height = len(header) * 40 + 38
+            if y > content_top and y + heading_height + len(body) * 38 > bottom:
+                new_page()
+            while True:
+                # Repeat the identity and location on each continuation page.
+                # Reject an unprintable heading instead of looping or clipping.
+                capacity = int((bottom - y - heading_height) // 38)
+                if capacity < 0 or (body and not capacity):
+                    raise ValueError(_msg('text.0182'))
+                painter.fillRect(QRectF(0, y, width, len(header) * 40), QColor("#edf3f6"))
+                for label in header:
+                    text(label, 12, y, width - 24, 40, 10, True, single=True)
+                    y += 40
+                text(location, 12, y + 4, width - 24, 34, 9, color="#596f7e")
+                y += 38
+                for line in body[:capacity]:
+                    text(line, 12, y, width - 24, 38, single=True)
+                    y += 38
+                if len(body) <= capacity:
+                    break
+                body = body[capacity:]
+                new_page()
+            y += 32
         if not rows:
+            if y + 40 > bottom:
+                new_page()
             text(_msg('text.0190'), 0, y, width, 40)
         columns = options['imageColumns']
-        for index, (caption, image) in enumerate(images):
-            if index % columns == 0:
-                new_page()
-            column_width = width / columns
-            left = (index % columns) * column_width
-            text(caption, left, y, column_width-12, 80, 10, True)
-            target = image.size().scaled(int(column_width-12), int(height-y-150), Qt.KeepAspectRatio)
-            painter.drawImage(QRectF(left+(column_width-target.width())/2, y+90, target.width(), target.height()), image)
-            text(_msg('text.0191'), 0, height-64, width, 30, 9)
+        column_width = width / columns
+        for index in range(0, len(images), columns):
+            new_page()
+            group = images[index:index + columns]
+            headers = [wrapped_label(localize(caption, translations), bold, column_width - 12, 80)
+                       for caption, image in group]
+            caption_height = max(h for _, h in headers)
+            note, note_height = wrapped_label(localize(_msg('text.0191'), translations), small, width, 30)
+            image_y = y + caption_height + 10
+            note_y = height - footer_height - note_height - 8
+            if note_y - image_y < 16:
+                raise ValueError(_msg('text.0182'))
+            for col, ((_, image), (caption, _)) in enumerate(zip(group, headers, strict=True)):
+                left = col * column_width
+                text(caption, left, y, column_width - 12, caption_height, 10, True)
+                target = image.size().scaled(int(column_width - 12), int(note_y - image_y - 12), Qt.KeepAspectRatio)
+                painter.drawImage(QRectF(left + (column_width - target.width())/2, image_y,
+                                         target.width(), target.height()), image)
+            text(note, 0, note_y, width, note_height, 9)
 
     finally:
         painter.end()

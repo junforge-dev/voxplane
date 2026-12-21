@@ -140,40 +140,16 @@ Components.AppDialog {
                 }
             }
         }
-        Basic.ScrollView {
-            id: previewScroll
-            contentWidth: availableWidth
+        ReportPreview {
             Layout.minimumWidth: 100
             Layout.minimumHeight: 100
             Layout.fillWidth: true
             Layout.fillHeight: true
-            clip: true
-            Column {
-                width: previewScroll.availableWidth
-                spacing: 12
-                Repeater {
-                    model: root.preview?.pages ?? []
-                    delegate: Image {
-                        required property string modelData
-                        width: parent.width
-                        height: width * (sourceSize.height / Math.max(1, sourceSize.width))
-                        source: modelData
-                        fillMode: Image.PreserveAspectFit
-                        cache: false
-                    }
-                }
-                Text {
-                    objectName: "reportPreviewStatus"
-                    width: parent.width
-                    wrapMode: Text.Wrap
-                    textFormat: Text.PlainText
-                    visible: !root.preview?.error && text.length > 0
-                    text: root.previewRequested
-                          ? (root.reportController?.message || root.reportController?.reportMessage || "")
-                          : (root.preview?.ready ? "" : qsTrId("report.previewHint"))
-                    color: Theme.textSecondary
-                }
-            }
+            pages: root.preview?.pages ?? []
+            anonymous: root.options.anonymous !== false
+            statusText: root.preview?.error ? "" : root.previewRequested
+                ? (root.reportController?.message || root.reportController?.reportMessage || "")
+                : (root.preview?.ready ? "" : qsTrId("report.previewHint"))
         }
     }
     footer: Item {

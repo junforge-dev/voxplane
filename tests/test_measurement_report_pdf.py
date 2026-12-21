@@ -5,6 +5,7 @@ This catches blank/tofu glyphs; typography still needs native visual review.
 import os
 from pathlib import Path
 import sys
+import unicodedata
 
 import pytest
 from PySide6.QtCore import QSize
@@ -107,3 +108,110 @@ def test_native_chinese_pdf_preserves_glyphs_and_phase_data(qt_app):
         assert '强度单位: HU' in first and '强度单位: HU' in second
     finally:
         document.close()
+
+
+@pytest.mark.parametrize("orientation", ["portrait", "landscape"])
+@pytest.mark.parametrize("anonymous", [False, True])
+def test_pdf_keeps_complete_annotation_only_when_requested(qt_app, tmp_path, orientation, anonymous):
+    note = "BEGIN" + "W"*185 + "FINALCHECK"
+    name = "NAME" + "A"*108 + "ENDLABEL"
+    assert len(note) == 200 and len(name) == 120
+    rows = [dict(patient="IDENTITY", series="SERIESLABEL", modality="CT", view="2D",
+                 id="M001", kind="Text", name=name, text=note, slice=7)]
+    dest = tmp_path / "annotation.pdf"
+    dest.write_bytes(pdf_bytes(rows, options=dict(anonymous=anonymous, orientation=orientation,
+                                                  fontSize="large"),
+                                translations=builtin("en-US")["messages"]))
+    document = QPdfDocument()
+    try:
+        assert document.load(str(dest)) == QPdfDocument.Error.None_
+        pages = ["".join(document.getAllText(i).text().split()) for i in range(document.pageCount())]
+        assert len(pages) == 1 and "M001" in pages[0]
+        if anonymous:
+            assert "Patient1/Series1" in pages[0]
+            assert not any(marker in pages[0] for marker in
+                           ("BEGIN", "FINALCHECK", "NAME", "ENDLABEL", "IDENTITY", "SERIESLABEL"))
+        else:
+            assert "IDENTITY/SERIESLABEL" in pages[0]
+            assert note in pages[0] and name in pages[0]
+    finally:
+        document.close()
+
+
+def test_pdf_continues_multiline_results_with_their_identifiers(qt_app, tmp_path):
+    notes = [f"R{i:02}" for i in range(50)]
+    rows = [dict(patient="P001", series="S001", modality="CT", view="2D",
+                 id="M001", kind="Text", text="\n".join(notes), slice=7),
+            dict(patient="P001", series="S002", modality="CT", view="2D",
+                 id="M002", kind="Circle", mean=732.25, unit="HU", slice=9)]
+    dest = tmp_path / "continuation.pdf"
+    dest.write_bytes(pdf_bytes(rows, options=dict(anonymous=False, orientation="landscape",
+                                                  fontSize="large"),
+                                translations=builtin("en-US")["messages"]))
+    document = QPdfDocument()
+    try:
+        assert document.load(str(dest)) == QPdfDocument.Error.None_
+        pages = ["".join(document.getAllText(i).text().split()) for i in range(document.pageCount())]
+        assert len(pages) > 1
+        seen = []
+        for text in pages:
+            marks = [mark for mark in notes if mark in text]
+            if marks:
+                assert "M001" in text and "P001/S001" in text
+                seen.extend(marks)
+            assert marks or "M002" in text
+        assert seen == notes
+        assert "M002" in pages[-1] and "732.25" in pages[-1]
+    finally:
+        document.close()
+
+
+def test_anonymous_pdf_keeps_numbered_aliases_consistent_in_reference_captions(qt_app, tmp_path):
+    from voxplane.i18n import message
+    patient, series = "PERSONALNAME", "IDENTIFYINGSERIES"
+    raw = dict(patient=patient, series=series, modality="CT", view="2D", id="M001", kind="ROI")
+    numbered = dict(raw, id="M002", patient=message("text.0381", value1=7),
+                    series=message("text.0382", value1=9))
+    rows = [raw, numbered]
+    image = QImage(240, 144, QImage.Format_RGB32)
+    image.fill(QColor("gray"))
+    captions = [(message("text.0389", value1=r["patient"], value2=r["series"],
+                         value3=r["view"], value4=13), image) for r in rows]
+    target = tmp_path/"references.pdf"
+    target.write_bytes(pdf_bytes(rows, images=captions, options={"anonymous": True, "imageColumns": 2},
+                                 translations=builtin("en-US")["messages"]))
+    doc = QPdfDocument()
+    try:
+        assert doc.load(str(target)) == QPdfDocument.Error.None_
+        assert doc.pageCount() == 2
+        for i in range(2):
+            compact = "".join(doc.getAllText(i).text().split())
+            assert patient not in compact and series not in compact
+            assert "Patient1/Series1" in compact and "Patient7/Series9" in compact
+        assert "Slice13" in compact and raw["patient"] == patient
+    finally:
+        doc.close()
+
+
+@pytest.mark.parametrize("language, origin, orientation", [
+    ("en-US", "PlaneoriginLPSmm", "Planeorientation"),
+    ("zh-CN", "平面原点LPSmm", "平面方向"),
+    ("pt-BR", "OrigemdoplanoLPSmm", "Orientaçãodoplano"),
+])
+def test_detailed_pdf_translates_plane_geometry_with_units(qt_app, tmp_path, language, origin, orientation):
+    if language == "zh-CN" and sys.platform == "win32" and qt_app.platformName() == "offscreen":
+        pytest.skip("Native Windows font fallback is required for CJK text")
+    row = dict(patient="Person", series="Study", view="2D", id="M001", modality="CT", kind="ROI",
+               origin="123 / 456 / -78", orientation="1 / 0 / 0 / 0 / 1 / 0")
+    target = tmp_path / "geometry.pdf"
+    target.write_bytes(pdf_bytes([row], options={"tableDetail": "detailed"},
+                                 translations=builtin(language)["messages"]))
+    doc = QPdfDocument()
+    try:
+        assert doc.load(str(target)) == QPdfDocument.Error.None_
+        # Native PDF extraction may map 面 and 方 to compatibility radicals.
+        text = "".join(unicodedata.normalize("NFKC", doc.getAllText(0).text()).split())
+        assert origin + ":123/456/-78" in text
+        assert orientation + ":1/0/0/0/1/0" in text
+    finally:
+        doc.close()

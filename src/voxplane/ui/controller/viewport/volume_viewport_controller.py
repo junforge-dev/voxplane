@@ -110,6 +110,8 @@ class VolumeViewportController(ViewportController):
         import numpy as np
         if not self.exportReady:
             raise ValueError(_msg('text.0551'))
+        # A capture can precede the host's next coalesced paint.
+        self._host.sync_reference()
         backend = self._host.backend
         window = backend.window
         marker_enabled = bool(backend.marker.GetEnabled())

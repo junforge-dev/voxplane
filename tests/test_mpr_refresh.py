@@ -851,6 +851,45 @@ def test_native_mpr_reference_waits_for_new_grid_after_retry(scene, paired_serie
 
 
 @pytest.mark.skipif(os.environ.get("VOXPLANE_NATIVE_QA") != "1", reason="Requires native desktop OpenGL")
+def test_native_reference_png_uses_current_outlines_before_next_draw(scene, tmp_path, monkeypatch):
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QFileDialog
+    from test_four_d import _cross_series_four_d
+    from voxplane.model import DicomFolderScanSnapshot
+
+    _, app, warnings = scene
+    records = _cross_series_four_d(tmp_path)
+    scan = DicomFolderScanSnapshot(tmp_path, 6, 6, 0, records)
+    app._series_catalog.update(scan)
+    app.panelController._update_series_record(scan)
+    ws, export = app.workspaceController, app.exportController
+    ws.createTab(records[0].series_instance_uid, "4D CT", "4d")
+    tab = ws.activeTab
+    ready(tab)
+    layout = tab.mprLayout
+    layout.setLayout("quad")
+    layout.setReferenceMode("planes")
+    layout.activate()
+    view = layout.volumeViewport
+    wait_until(lambda: view.exportReady and export.canExportPng and not view._host._dirty, timeout=30000)
+    assert ws.activeViewport is view
+
+    for mode, directions in (("hidden", True), ("point", False), ("planes", True)):
+        before = view.snapshot_image(directions=directions)
+        path = tmp_path / (mode + ".png")
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_a, **_k: (str(path), "PNG"))
+        # Stay in the same event turn. The coalesced VTK draw has not run.
+        layout.setReferenceMode(mode)
+        export.exportScreenshot(None, None, {"anonymous": False, "directions": directions})
+        assert path.is_file() and not export.isError
+        saved = QImage(str(path)).convertToFormat(before.format())
+        wait_until(lambda: not view._host._dirty and view.exportReady)
+        settled = view.snapshot_image(directions=directions)
+        assert before != settled and saved == settled
+    assert not warnings
+
+
+@pytest.mark.skipif(os.environ.get("VOXPLANE_NATIVE_QA") != "1", reason="Requires native desktop OpenGL")
 def test_native_reference_capture_waits_for_committed_phase(scene, tmp_path, monkeypatch):
     from test_four_d import _cross_series_four_d
     from voxplane.model import DicomFolderScanSnapshot

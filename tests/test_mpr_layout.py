@@ -262,6 +262,56 @@ def test_marker_move_and_bidirectional_optional_rotation(loaded):
     assert not failures
 
 
+def test_reference_outline_does_not_reuse_a_retired_grid_address(volume, monkeypatch):
+    from types import SimpleNamespace
+    from voxplane.model.dicom_core import MprFrame
+    from voxplane.ui import mpr_reference_overlay as overlay_module
+
+    grid = volume.geometry
+    state = SimpleNamespace(frame=MprFrame(center_patient=tuple(grid.center_patient)))
+    overlay = MprReferenceOverlay(vtkRenderer())
+    colors = ("#ff0000", "#00ff00", "#0000ff")
+    # Model CPython recycling an address without depending on the allocator.
+    monkeypatch.setattr(overlay_module, "id", lambda _: 42, raising=False)
+
+    def bounds(g):
+        overlay.update(g, state, "planes", colors)
+        return [data.GetBounds() for data, actor in overlay.planes if actor.GetVisibility()]
+
+    old = bounds(grid)
+    extended = replace(grid, columns=grid.columns + 4)
+    new = bounds(extended)
+    assert len(old) == len(new) == 3 and new != old
+    assert bounds(grid) == old
+
+
+def test_partial_reference_update_is_rebuilt_on_retry(volume, monkeypatch):
+    from types import SimpleNamespace
+    from voxplane.model.dicom_core import MprFrame
+    from voxplane.ui import mpr_reference_overlay as overlay_module
+
+    grid = volume.geometry
+    state = SimpleNamespace(frame=MprFrame(center_patient=tuple(grid.center_patient)))
+    overlay = MprReferenceOverlay(vtkRenderer())
+    colors = ("#ff0000", "#00ff00", "#0000ff")
+    calls = 0
+
+    def interrupted(*args):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("interrupted outline")
+        return plane_box_intersection(*args)
+
+    monkeypatch.setattr(overlay_module, "plane_box_intersection", interrupted)
+    with pytest.raises(RuntimeError, match="interrupted outline"):
+        overlay.update(grid, state, "planes", colors)
+    overlay.update(grid, state, "planes", colors)
+    assert all(actor.GetVisibility() for _, actor in overlay.planes)
+    overlay.update(grid, state, "planes", colors)
+    assert calls == 5
+
+
 def test_reference_planes_clip_to_oblique_anisotropic_volume(volume):
     g = volume.geometry
     center = np.asarray(g.center_patient)

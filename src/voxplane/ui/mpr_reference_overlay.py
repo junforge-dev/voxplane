@@ -11,6 +11,7 @@ from voxplane.core.mpr_layout import plane_box_intersection
 class MprReferenceOverlay:
     def __init__(self, renderer):
         self.renderer = renderer
+        self._geometry = None
         self._key = None
         self.center = None
         self.title = vtkTextActor()
@@ -46,10 +47,12 @@ class MprReferenceOverlay:
 
     def update(self, geometry, state, mode, colors):
         frame = state.frame if state is not None else None
-        key = (id(geometry), frame, mode, tuple(colors))
-        if key == self._key:
+        key = (frame, mode, tuple(colors))
+        if geometry is self._geometry and key == self._key:
             return
-        self._key = key
+        # Retain only the small geometry, never a recycled address or a
+        # volume. A failed update must not cache a partially drawn outline.
+        self._key = None
         self.center = frame.center_patient if frame is not None and mode != "hidden" else None
         # Axial normal W, coronal normal V, sagittal normal U.
         normals = (frame.w_direction_patient, frame.v_direction_patient, frame.u_direction_patient) if frame else ()
@@ -71,6 +74,7 @@ class MprReferenceOverlay:
             data.Modified()
             color = QColor(colors[index])
             actor.GetProperty().SetColor(color.redF(), color.greenF(), color.blueF())
+        self._geometry, self._key = geometry, key
 
     def configure_title(self, options, title="3D"):
         self.title.SetInput(title)

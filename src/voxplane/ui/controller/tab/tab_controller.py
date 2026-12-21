@@ -110,6 +110,7 @@ class TabController(QObject):
                 )
         self._rendering_phase_index: int | None = None
         self._pending_phase_index: int | None = None
+        self._failed_phase_number = 0
         self._phase_planes: dict[str, MprRenderResult] = {}
         self._fps = 15 if any(getattr(getattr(s, "clip_index", None), "clips", ()) for s in tab_config.series_metas) else 2
         self._cine = CinePlayback(self)
@@ -225,6 +226,7 @@ class TabController(QObject):
         self._pending_phase_index = None
         self._set_target_mpr_state(self._target_mpr_state)
         self._voi_controller.set_phase(phase, ready=False)
+        self._failed_phase_number = 0
         self._rendering_phase_index = phase
         navigation = source.get("navigation")
         if navigation is not None:
@@ -304,6 +306,18 @@ class TabController(QObject):
     @Property(int, notify=phaseChanged)
     def currentPhaseIndex(self) -> int:
         return self._current_phase_index
+
+    @Property(int, notify=playbackAvailabilityChanged)
+    def requestedPhaseNumber(self) -> int:
+        """One-based slider target, or zero when the displayed phase is current."""
+        index = self._pending_phase_index
+        if index is None:
+            index = self._rendering_phase_index
+        return index + 1 if index is not None else 0
+
+    @Property(int, notify=playbackAvailabilityChanged)
+    def failedPhaseNumber(self) -> int:
+        return self._failed_phase_number
 
     @Property(int, notify=fpsChanged)
     def fps(self) -> int:
@@ -511,6 +525,7 @@ class TabController(QObject):
             self._set_target_mpr_state(self._target_mpr_state)
         if self._voi_controller is not None:
             self._voi_controller.set_phase(index, ready=False)
+        self._failed_phase_number = 0
         self._rendering_phase_index = index
         self.playbackAvailabilityChanged.emit()
         self._dirty_mpr_viewport_ids.update(
@@ -1019,7 +1034,7 @@ class TabController(QObject):
             self.imageUpdateRequested.emit(result.viewport_id, result.image)
         self._viewport_dict[result.viewport_id].handleRenderResult(result)
         if self._mpr_layout is not None:
-            self._mpr_layout.accept_volume(result.volume)
+            self._mpr_layout.accept_volume(result.volume, result.phase_identifier)
 
     @Slot(object)
     def handleRenderResult(self, result: RenderResult) -> None:
@@ -1143,7 +1158,7 @@ class TabController(QObject):
             failure.error,
         )
         if self._rendering_phase_index is not None:
-            self.pausePlayback()
+            self._failed_phase_number = self._rendering_phase_index + 1
             # The remaining replies still carry the rejected phase. Retire
             # their IDs before restoring the previous phase's VOI context.
             self._discard_mpr_round()
@@ -1156,6 +1171,7 @@ class TabController(QObject):
                 self._dirty_mpr_viewport_ids.update(
                     self._mpr_viewport_ids()
                 )
+            self.playbackAvailabilityChanged.emit()
         elif isinstance(viewport, MprViewportController) and failure.viewport_id not in self._dirty_mpr_viewport_ids:
             # Phase changes re-render the last complete volume. Ordinary
             # failures have no such rollback and must retire the old plane.

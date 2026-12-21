@@ -72,7 +72,8 @@ class MprReferenceOverlay:
             color = QColor(colors[index])
             actor.GetProperty().SetColor(color.redF(), color.greenF(), color.blueF())
 
-    def configure_title(self, options):
+    def configure_title(self, options, title="3D"):
+        self.title.SetInput(title)
         self.title.SetVisibility(options.get("enabled", True))
         self._title_font_size = options.get("fontSize", 12)
         color = QColor(options.get("color", "#f8fafc")

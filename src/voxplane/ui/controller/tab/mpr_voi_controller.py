@@ -396,14 +396,16 @@ class MprVoiController(QObject):
         places = self.tools.settingsController.section("measurement")["decimalPlaces"]
         fmt = lambda value: format_measurement(value, places, missing="--")
         minimum, maximum = result.value_range if result else record.get("valueRange", (0., 1000.))
+        # Transformed points and automatic thresholds may carry NumPy scalars.
+        # PySide wraps those as objects instead of exposing numeric QML values.
         return dict(fixedMask="mask" in record, id=record["id"], kind=record["kind"], name=record["name"], color=record["color"],
-            visible=record["visible"], depth=record["region"].size[2], threshold=record["threshold"],
-            diameter=record["region"].size[0], depthAuto=record["depthAuto"],
+            visible=record["visible"], depth=float(record["region"].size[2]), threshold=float(record["threshold"]),
+            diameter=float(record["region"].size[0]), depthAuto=record["depthAuto"],
             percent=record["percent"], pet=record["pet"], unit=unit, unitId=record["unit"],
-            unitOptions=record["unitOptions"], depthMax=record["depthMax"],
+            unitOptions=record["unitOptions"], depthMax=float(record["depthMax"]),
             fraction=fmt(metrics.get("fraction")) + " %",
-            thresholdMin=min(minimum, record["threshold"]),
-            thresholdMax=max(maximum, minimum + 1, record["threshold"]),
+            thresholdMin=float(min(minimum, record["threshold"])),
+            thresholdMax=float(max(maximum, minimum + 1, record["threshold"])),
             rule=(_msg("seg.fixedMask") if "mask" in record else _msg('text.0566') if record["kind"] == "voi" else
                   f"{unit} ≥ {fmt(result.threshold) if result else '--'}"),
             metrics=[dict(label=label, value=value) for label, value in (

@@ -735,7 +735,7 @@ def test_native_mpr_reference_waits_for_new_grid_after_retry(scene, paired_serie
 
 
 @pytest.mark.skipif(os.environ.get("VOXPLANE_NATIVE_QA") != "1", reason="Requires native desktop OpenGL")
-def test_native_reference_capture_waits_for_committed_phase(scene, tmp_path):
+def test_native_reference_capture_waits_for_committed_phase(scene, tmp_path, monkeypatch):
     from test_four_d import _cross_series_four_d
     from voxplane.model import DicomFolderScanSnapshot
 
@@ -754,6 +754,22 @@ def test_native_reference_capture_waits_for_committed_phase(scene, tmp_path):
     wait_until(lambda: view.exportReady and export.canExportPng, timeout=30000)
     assert ws.activeViewport is view and (view.volume.modality_pixels == 10).all()
     assert not view.snapshot_image().isNull()
+    gate, entered = Event(), Event()
+    host = view._host
+    actual = host.backend.preparation_request
+
+    def delay(volume):
+        fn, args = actual(volume)
+
+        def prepare(*args):
+            entered.set()
+            if not gate.wait(15):
+                raise RuntimeError("Timed out waiting for the second 3D texture")
+            return fn(*args)
+
+        return prepare, args
+
+    monkeypatch.setattr(host.backend, "preparation_request", delay)
     ws.renderRequested.disconnect(app.render_service.submit)
     requests = []
     ws.renderRequested.connect(requests.append)
@@ -768,11 +784,27 @@ def test_native_reference_capture_waits_for_committed_phase(scene, tmp_path):
         view.snapshot_image()
     for request in requests:
         app.render_service.submit(request)
+    try:
+        wait_until(lambda: tab.currentPhaseIndex == 1 and entered.is_set(), timeout=10000)
+        assert not view.exportReady and not export.canExportPng
+        assert (host.backend.volume.modality_pixels == 10).all()
+        assert (view.volume.modality_pixels == 20).all()
+        old_title = host.backend.mpr_reference.title.GetInput()
+        view.begin_drag((300., 200.), (600., 400.))
+        blocked = view._marker_drag is None
+        view.cancel_drag()
+    finally:
+        gate.set()
     wait_until(lambda: tab.currentPhaseIndex == 1 and view.exportReady and export.canExportPng,
                timeout=30000)
     assert (view.volume.modality_pixels == 20).all()
     assert all((v._modality_pixel == 20).all() for v in tab.viewports_by_id.values())
     assert not view.snapshot_image().isNull() and not warnings
+    assert blocked
+    assert "1 / 3" in old_title and "2 / 3" in host.backend.mpr_reference.title.GetInput()
+    view.begin_drag((300., 200.), (600., 400.))
+    assert view._marker_drag is not None
+    view.cancel_drag()
 
 
 def test_registered_pet_cannot_silently_use_a_new_grid(qt_app, paired_series):

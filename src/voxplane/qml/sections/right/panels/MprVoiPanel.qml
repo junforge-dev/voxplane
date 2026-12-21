@@ -558,8 +558,9 @@ ColumnLayout {
                             anchors.margins: 6
                             spacing: 2
                             Text {
+                                objectName: "voiMetric-" + metric.modelData.label
                                 width: parent.width
-                                text: metric.modelData.label
+                                text: metric.modelData.label === "SD" ? qsTrId("voi.populationSd") : metric.modelData.label
                                 color: Theme.textMuted
                                 font.pixelSize: 9
                                 elide: Text.ElideRight

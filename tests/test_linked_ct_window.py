@@ -103,16 +103,18 @@ def test_stale_window_results_cannot_publish_pixels_or_overwrite_latest_values(l
 
     preview = images()
     for request in old_requests:
-        result = replace(result_for(tab, request, frame), image=np.full((3, 4), 255, dtype=np.uint8))
+        stale = np.full((3, 4), 255, dtype=np.uint8)
+        result = replace(result_for(tab, request, frame), image=stale, modality_pixel=stale.astype(np.float32))
         workspace.handleRenderResult(result)
         assert images() == preview
+        assert not provider._scalar_frames[request.viewport_id].pixels.any()
         assert_window(tab, expected)
     markers = {key: index + 1 for index, key in enumerate(tab.viewports_by_id)}
     assert len(requests) == len(markers) == 3
 
     def deliver(result):
         image = np.full((3, 4), markers[result.viewport_id], dtype=np.uint8)
-        workspace.handleRenderResult(replace(result, image=image))
+        workspace.handleRenderResult(replace(result, image=image, modality_pixel=image.astype(np.float32)))
 
     finish(tab, requests, frame, deliver)
     assert_window(tab, expected)
@@ -121,6 +123,7 @@ def test_stale_window_results_cannot_publish_pixels_or_overwrite_latest_values(l
         image = provider._images[key]
         assert (image.width(), image.height()) == (4, 3)
         assert image.pixelColor(0, 0).red() == marker
+        np.testing.assert_array_equal(provider._scalar_frames[key].pixels, np.full((3, 4), marker))
     workspace.shutdown()
 
 

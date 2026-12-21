@@ -96,6 +96,9 @@ def test_real_mpr_draw_edit_threshold_depth_and_voi(qt_app, paired_series, tmp_p
             view.rootObject().setProperty("rightPanelWidth", width)
             QTest.qWait(30)
             visual = {x.objectName(): x for x in _visual_children(view.rootObject()) if x.objectName()}
+            sd = visual["voiMetric-SD"]
+            assert sd.isVisible() and "SD" in sd.property("text")
+            assert sd.property("text") != "SD" and not sd.property("truncated")
             label = visual["voiThresholdLabel"]
             absolute = visual["voiThresholdAbsolute"]
             percent = visual["voiThresholdPercent"]

@@ -103,7 +103,8 @@ jobs:
           tests/test_measurement_controller.py tests/test_measurement_precision.py
           tests/test_report_failure_privacy.py tests/test_source_integrity.py
           tests/test_save_scope.py tests/test_draft_integrity.py
-          tests/test_four_d.py tests/test_workspace_integrity.py tests/test_workspace_results.py tests/test_series_export.py
+          tests/test_four_d.py tests/test_linked_ct_window.py tests/test_workspace_integrity.py
+          tests/test_workspace_results.py tests/test_series_export.py
           tests/test_mixed_study_recovery.py tests/test_incomplete_studies.py tests/test_workspace_import_gaps.py
           tests/test_stack_refresh.py tests/test_workspace_stack_order.py
           tests/test_pending_stack_display.py tests/test_pending_stack_edits.py
@@ -148,7 +149,7 @@ jobs:
           tests/test_open_view_shortcuts.py tests/test_workspace_document_qml.py
           tests/test_mpr_refresh.py tests/test_pet_workspace_qml.py tests/test_workspace_persistence.py
           tests/test_water_qa_controller.py tests/test_measurement_report_pdf.py
-          tests/test_view_opening.py tests/test_four_d_tools.py tests/test_measurement_results_qml.py
+          tests/test_view_opening.py tests/test_four_d_tools.py tests/test_four_d_qml.py tests/test_measurement_results_qml.py
           tests/test_window_chrome.py
           tests/test_reading_menu_shortcuts.py tests/test_resizable_view_layout.py
           tests/test_workspace_dialog_layout.py tests/test_annotation_export_reset_keys.py

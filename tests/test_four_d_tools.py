@@ -1,6 +1,7 @@
 """4D slice cine and phase-scoped quantitative regions use actual phase pixels."""
 from pathlib import Path
 
+import numpy as np
 import pytest
 from PySide6.QtCore import QObject, QUrl
 from PySide6.QtQuick import QQuickView
@@ -56,6 +57,23 @@ def draw(tab, kind):
     settle(c)
     assert c.selectedId in c.evaluations
     return c.selectedId
+
+
+@pytest.mark.parametrize("kind", ["segmentation", "voi"])
+def test_region_dimensions_from_transformed_points_are_qml_numbers(temporal, kind):
+    tab, _, _ = temporal
+    tab.toolController.activateTool(kind)
+    controller, view = tab.voiController, tab.activeViewport
+    controller.begin(view, *np.array([.5, .5]), .1)
+    controller.finish(view, *np.array([2.5, 1.5]))
+    settle(controller)
+    record = controller._record()
+    assert record["kind"] == kind
+    fields = controller.selected
+    assert fields["diameter"] == record["region"].size[0]
+    assert fields["depth"] == record["region"].size[2]
+    for key in ("diameter", "depth", "depthMax", "threshold", "thresholdMin", "thresholdMax"):
+        assert type(fields[key]) in (float, int), key
 
 
 def test_measurement_location_switches_phase_before_exposing_regions(temporal):
@@ -510,3 +528,45 @@ def test_four_d_optimized_volume_presets_and_regions_survive_restore(temporal):
     settle(tab.voiController)
     assert tab.voiController.evaluations[region].metrics['mean'] == pytest.approx(10)
     assert volume.display_state == display
+
+
+@pytest.mark.parametrize("gesture", ["new", "held", "late", "normal"])
+def test_reference_marker_drag_cannot_cross_phases(temporal, gesture):
+    tab, requests, (worker, workspace) = temporal
+    layout = tab.mprLayout
+    layout.setLayout("quad")
+    layout.activate()
+    view = layout.volumeViewport
+    size, center, moved = (600., 400.), (300., 200.), (318., 208.)
+    frame = tab._target_mpr_state.frame
+    workspace.renderRequested.disconnect(worker.handleRenderRequest)
+    start = len(requests)
+    if gesture in ("held", "late"):
+        view.begin_drag(center, size)
+        assert view._marker_drag is not None
+    if gesture != "normal":
+        tab.setPhaseIndex(1)
+        assert len(requests) == start + 3
+        if gesture == "late":
+            for request in requests[start:]:
+                worker.handleRenderRequest(request)
+            assert tab.currentPhaseIndex == 1
+    if gesture in ("normal", "new"):
+        view.begin_drag(center, size)
+    camera = view.state
+    view.update_drag(moved)
+    view.end_drag()
+    assert view.state == camera
+    if gesture == "normal":
+        assert frame != tab._target_mpr_state.frame
+        return
+    assert frame == tab._target_mpr_state.frame and view._marker_drag is None
+    if gesture != "late":
+        for request in requests[start:]:
+            worker.handleRenderRequest(request)
+        assert tab.currentPhaseIndex == 1
+    view.begin_drag(center, size)
+    assert view._marker_drag is not None
+    view.update_drag(moved)
+    view.end_drag()
+    assert frame != tab._target_mpr_state.frame

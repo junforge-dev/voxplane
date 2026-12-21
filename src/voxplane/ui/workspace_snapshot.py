@@ -219,7 +219,9 @@ def tab_snapshot(tab):
     for view in tab.viewports_by_id.values():
         state = {}
         independent = getattr(view, "_independent_measurement_source", None)
-        if independent:
+        # Locating a 4D measurement prepares its independent plane before any
+        # of the three replies. A workspace describes the last complete phase.
+        if independent and not (config.tab_type == TabType.FOUR_D and tab._rendering_phase_index is not None):
             state["independentSource"] = independent
         analyses = {}
         for name in ("mtf", "fwhm", "qa"):
@@ -287,16 +289,17 @@ def tab_snapshot(tab):
     return record
 
 
-def apply_tab_snapshot(tab, record):
-    """Publish restored runs, masks and their selection as one coherent VOI state."""
+def apply_tab_snapshot(tab, record) -> str | None:
+    """Restore VOI state atomically and return any notice for the workspace."""
     voi = getattr(tab, "_voi_controller", None)
     if voi is None or "views" not in record:
         return _apply_tab_snapshot(tab, record)
     with QSignalBlocker(voi):
-        _apply_tab_snapshot(tab, record)
+        notice = _apply_tab_snapshot(tab, record)
     voi.itemsChanged.emit()
     voi.changed.emit()
     voi.analysisChanged.emit(False)
+    return notice
 
 
 def _apply_tab_snapshot(tab, record):
@@ -311,9 +314,10 @@ def _apply_tab_snapshot(tab, record):
     if "views" not in record:
         return
     tab.pausePlayback()
-    if tab.tab_config.tab_type == TabType.FOUR_D and "phaseIdentifiers" in record:
-        identifiers = tuple(record["phaseIdentifiers"])
-        if identifiers != tab._phase_identifiers:
+    temporal = tab.tab_config.tab_type == TabType.FOUR_D
+    if temporal:
+        identifiers = tuple(record.get("phaseIdentifiers", tab._phase_identifiers))
+        if identifiers != tab._phase_identifiers or not 0 <= record.get("phase", 0) < len(identifiers):
             raise ValueError(_msg('results.changedSource'))
     if tab.tab_config.tab_type == TabType.COMPARE_MPR:
         tab.restore_comparison(record["mprCompare"])
@@ -358,13 +362,22 @@ def _apply_tab_snapshot(tab, record):
     # layout command exits maximization, so calling it last would erase focus.
     if tab.mprLayout is not None:
         tab.mprLayout.restore(record.get("mprLayout", {}))
+    notice = None
     for view in tab.viewports_by_id.values():
         state = record["views"].get(view_key(view))
         if state is None:
             continue
-        view._independent_measurement_source = state.get("independentSource")
-        if view._independent_measurement_source:
-            view._mpr_state = view._independent_measurement_source.get("navigation", tab._target_mpr_state)
+        independent = state.get("independentSource")
+        if temporal and independent:
+            # Older workspaces may contain a pending target in just one plane.
+            # Retain the actual measurements and their sources for later use.
+            phase_id = independent["parameters"].get("phase_identifier")
+            if type(phase_id) is not int or phase_id != tab._phase_identifiers[tab._current_phase_index]:
+                independent = None
+                notice = _msg("workspace.phaseAligned")
+        view._independent_measurement_source = independent
+        if independent:
+            view._mpr_state = independent.get("navigation", tab._target_mpr_state)
         elif isinstance(view, MprViewportController) and tab._target_mpr_state is not None:
             view.apply_mpr_state(tab._target_mpr_state)
         for name, analysis in state.get("analyses", {}).items():
@@ -459,6 +472,7 @@ def _apply_tab_snapshot(tab, record):
             tab.mprLayout.activate()
         if record.get("focusedView") == view_key(tab.mprLayout.volumeViewport):
             tab.focusSingleViewport(tab.mprLayout.volumeViewport.viewportId)
+    return notice
 
 
 def apply_fusion_source(tab, state):

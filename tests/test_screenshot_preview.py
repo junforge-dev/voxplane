@@ -459,3 +459,37 @@ def test_anonymous_rgb_capture_does_not_promote_unused_bytes_to_alpha(qt_app, tm
     assert saved.pixel(0, 0) == 0xff123456
     assert saved.pixel(1, 1) == 0xff102030
     preview.clear()
+
+
+@pytest.mark.parametrize("fmt", ["png", "jpeg"])
+@pytest.mark.parametrize("native_rgb", [False, True])
+@pytest.mark.parametrize("width", [128, 768])
+def test_scaled_opaque_capture_preserves_interpolated_levels(qt_app, tmp_path, fmt, native_rgb, width):
+    import numpy as np
+
+    height = width * 3 // 4
+    y, x = np.ogrid[:height, :width]
+    pixels = ((x * 9 + y * 17) % 256).astype(np.uint8)
+    image = QImage(pixels.data, width, height, width, QImage.Format_Grayscale8).copy()
+    # Same pixel reference for a gray source and a native opaque grab. The
+    # fourth byte of RGB32 is not an alpha sample, even when resizing.
+    reference = image.convertToFormat(QImage.Format_ARGB32).scaled(
+        512, 512, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    if native_rgb:
+        image = image.convertToFormat(QImage.Format_RGB32)
+        np.frombuffer(image.bits(), dtype=np.uint32)[::2] &= 0x00ffffff
+    image.setText("PatientName", "SYNTHETIC")
+    image.setDevicePixelRatio(2)
+    options = validate_options(dict(size="longEdge", longEdge=512, format=fmt))
+    expected = tmp_path / "expected"
+    assert reference.save(str(expected), fmt.upper(), options["jpegQuality"] if fmt == "jpeg" else -1)
+    preview = ScreenshotPreviewController(image_provider=DicomImageProvider())
+    preview.set_image(image, options, tmp_path / "preview")
+    target = tmp_path / "saved"
+    assert preview.save_to(target)
+    saved = QImage.fromData(target.read_bytes())
+    assert not saved.isNull() and not saved.textKeys()
+    assert saved.convertToFormat(QImage.Format_ARGB32) == (
+        QImage(str(expected)).convertToFormat(QImage.Format_ARGB32))
+    assert image.text("PatientName") == "SYNTHETIC" and image.devicePixelRatio() == 2
+    preview.clear()

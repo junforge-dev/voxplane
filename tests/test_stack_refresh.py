@@ -16,8 +16,14 @@ from voxplane.model import DicomFolderScanSnapshot, ToolType, WindowLevel
 
 
 @pytest.fixture
-def partial_stack(qt_app, tmp_path):
+def partial_stack(qt_app, tmp_path, request):
     full = scanned_ct(tmp_path)
+    if flag := getattr(request, "param", None):
+        import pydicom
+        path = full.instances[1].path
+        header = pydicom.dcmread(path)
+        setattr(header, flag, "YES")
+        header.save_as(path, enforce_file_format=True)
     app = AppController(DicomImageProvider(), settings_path=False)
     try:
         panel = app.panelController
@@ -640,6 +646,36 @@ def test_4d_export_checks_only_selected_phase(qt_app, tmp_path):
         assert path.read_bytes() == prior and changed in report.message
     finally:
         app.shutdown()
+
+
+@pytest.mark.parametrize("partial_stack,code", [
+    ("BurnedInAnnotation", "text.0155"), ("RecognizableVisualFeatures", "text.0156"),
+], indirect=["partial_stack"])
+def test_qa_anonymous_images_check_the_frozen_ct_header(partial_stack, tmp_path, code):
+    from test_water_qa_report import picture
+    from voxplane.i18n import message
+
+    app, full, view, mid = partial_stack
+    qa = view.qaController
+    qa.setRoiDiameterMm(5)
+    view._tool_controller.selectService("service:qa")
+    wait_until(lambda: qa.status in ("ready", "error"))
+    assert qa.status == "ready"
+    target = tmp_path / "quality.pdf"
+    qa.previewReport(None, {"includeImages": False}, {})
+    assert qa.previewController.ready and qa.previewController.save_to(target)
+    prior = target.read_bytes()
+    assert prior.startswith(b"%PDF")
+    frozen = qa._report_snapshot(picture())
+    assert frozen["_source_revision"] is not None
+    assert not qa.export_to(target, frozen=frozen)
+    assert qa.reportError and qa.reportMessage == message(code)
+    assert target.read_bytes() == prior
+    qa.previewReport(None, {"includeImages": True}, {})
+    assert not qa.previewController.ready and not qa.reportBusy
+    assert qa.reportError and qa.reportMessage == message(code)
+    assert qa.export_to(target, frozen=frozen, options={"anonymous": False})
+    assert target.read_bytes() != prior
 
 
 @pytest.mark.parametrize("timing", ["before", "preview", "save"])

@@ -35,9 +35,15 @@ def water_render(view, index=0, spacing=(1, 1), pixels=None):
 
 
 @pytest.fixture
-def qa_view(qt_app):
+def qa_view(qt_app, tmp_path):
+    from isotome_core.source_identity import file_revision
+    from test_dicom_tags import make_dicom
+
     view = _controller()
-    frame = water_render(view)
+    # The synthetic viewport also needs a real CT header for pixel privacy checks.
+    path = tmp_path / "qa-source.dcm"
+    make_dicom(path)
+    frame = replace(water_render(view), source_revision=file_revision(path))
     deliver_frame(view, frame)
     try:
         yield view, frame
@@ -546,6 +552,29 @@ def test_failed_qa_pdf_preview_can_be_generated_again(qa_view, qt_app, monkeypat
         assert not qa.previewController.ready and not qa.reportBusy and not qa.hasSavedReport
     qa.previewReport(None, {"includeImages": False}, {})
     assert not qa.reportError and qa.previewController.ready and not qa.reportMessage
+
+
+@pytest.mark.parametrize("missing", ["revision", "file", "changed"])
+def test_anonymous_qa_images_require_the_reviewed_source(qa_view, qt_app, tmp_path, missing):
+    from pathlib import Path
+    from test_water_qa_report import picture
+
+    view, frame = qa_view
+    qa = view.qaController
+    qa.activate()
+    wait_qa(qt_app, qa)
+    target = tmp_path / "qa.pdf"
+    target.write_bytes(b"prior")
+    path = Path(frame.source_revision.path)
+    if missing == "revision":
+        qa.set_frame(frame.series_uid, frame.frame_meta, frame.modality_pixel)
+    elif missing == "file":
+        path.unlink()
+    else:
+        path.write_bytes(b"replacement")
+    assert not qa.export_to(target, screenshot=picture())
+    assert qa.reportError and str(path) not in qa.reportMessage
+    assert target.read_bytes() == b"prior"
 
 
 def test_qa_exports_current_valid_result_as_pdf(qa_view, qt_app, tmp_path):

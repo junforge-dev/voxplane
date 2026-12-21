@@ -428,6 +428,20 @@ class VolumeViewportHost(QWidget):
                 and child.isExposed() and self.vtk_widget.isVisible()
                 and self.vtk_widget.width() > 0 and self.vtk_widget.height() > 0)
 
+    def sync_reference(self):
+        """Use the current MPR frame and preferences for a queued draw or a direct capture."""
+        owner = getattr(self.controller, "_layout_owner", None)
+        if owner is not None:
+            from voxplane.ui.mpr_reference_overlay import MprReferenceOverlay
+            if not hasattr(self.backend, "mpr_reference"):
+                self.backend.mpr_reference = MprReferenceOverlay(self.backend.renderer)
+            settings = owner._tools.settingsController.values["crosshair"]
+            self.backend.mpr_reference.configure_title(
+                owner._tools.settingsController.values["corners"], owner.reference_title)
+            self.backend.mpr_reference.update(self.controller.volume.geometry,
+                owner.tab._target_mpr_state, owner.referenceMode,
+                [settings[key + "Color"] for key in ("axial", "coronal", "sagittal")])
+
     def _render(self):
         if (self._disposed or not self._active or not self._dirty
                 or self.controller.loadState != "ready"):
@@ -459,17 +473,7 @@ class VolumeViewportHost(QWidget):
                 self.backend.probe_texture_capacity(self.controller.volume)
                 self.sync_status()
                 return
-            owner = getattr(self.controller, "_layout_owner", None)
-            if owner is not None:
-                from voxplane.ui.mpr_reference_overlay import MprReferenceOverlay
-                if not hasattr(self.backend, "mpr_reference"):
-                    self.backend.mpr_reference = MprReferenceOverlay(self.backend.renderer)
-                settings = owner._tools.settingsController.values["crosshair"]
-                self.backend.mpr_reference.configure_title(
-                    owner._tools.settingsController.values["corners"], owner.reference_title)
-                self.backend.mpr_reference.update(self.controller.volume.geometry,
-                    owner.tab._target_mpr_state, owner.referenceMode,
-                    [settings[key + "Color"] for key in ("axial", "coronal", "sagittal")])
+            self.sync_reference()
             drawn = self.backend.render(self.controller.state, self._interactive, self.controller.display_state,
                                         self.controller.visible_mask)
             if drawn is False:

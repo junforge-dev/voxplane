@@ -547,11 +547,14 @@ def test_pet_presets_show_full_clickable_values_in_each_unit(qt_app, paired_seri
         QTest.qWait(60)
         for unit in ("suvbw", "kbqml", "source"):
             if unit != "suvbw":
-                click(view, find(view, "petUnit-" + unit))
+                click(view, find(view, "petUnit-" + unit), ready=view.isExposed)
                 wait_until(lambda: controller.petActiveUnitId == unit)
             for custom in (None, 12567.625):
                 if custom is not None:
                     controller.setPetControlUpper(custom)
+                # A covered view can retain the old grid geometry even when
+                # its new delegates already report visible captions.
+                wait_until(view.isExposed)
                 QTest.qWait(60)
                 buttons = [item for item in _visual_children(view.rootObject())
                            if item.isVisible() and item.metaObject().indexOfProperty("displayedButtonCaption") >= 0
@@ -569,7 +572,7 @@ def test_pet_presets_show_full_clickable_values_in_each_unit(qt_app, paired_seri
                 assert all(0 <= b.mapToScene(QPointF()).x() <= width - b.width() + 1 for b in buttons)
                 target = buttons[1]
                 value = float(target.property("displayedButtonCaption"))
-                click(view, target)
+                click(view, target, ready=view.isExposed)
                 assert controller.petControlUpper == pytest.approx(value)
         assert not warnings, warnings
     finally:

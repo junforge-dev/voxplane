@@ -5,7 +5,7 @@ from threading import Event
 import numpy as np
 import pydicom
 import pytest
-from PySide6.QtCore import QPoint, QPointF, Qt, QUrl
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QImage
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtTest import QTest
@@ -204,6 +204,8 @@ def sidebar_scene(qt_app, tmp_path):
         # Dispose Qt-owned children on the GUI thread, before a later background
         # worker can trigger Python GC for this completed test's controller cycle.
         delete(app)
+        # No app.exec() runs between scenes to finish retiring QML delegates.
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
 def drag_width(window, target_width):

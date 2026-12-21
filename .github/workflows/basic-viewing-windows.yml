@@ -79,6 +79,7 @@ jobs:
           tests/test_pet_timing.py tests/test_local_import.py tests/test_mpr_sampling.py tests/test_mr_window.py
           tests/test_pet_mip.py tests/test_planar_sampling.py tests/test_temporal_cache.py
           tests/test_volume_render_data.py tests/test_segmentation_source.py tests/test_patient_identity.py
+          tests/test_encoded_metadata.py
           --junitxml=../kernel-tests.xml
       - name: Run isolated import, image, recovery and CT/MR/PET controls
         if: matrix.task == 'regression'
@@ -287,6 +288,23 @@ jobs:
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-es.jsonl --cases es --reference build/reference --repeats 6
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .venv\Scripts\python.exe tests/manual/benchmark_basic_images.py build/trace-cine.jsonl --cases us xa --repeats 3
+      - name: Read the comparison viewer for interleaved large CT checks
+        if: matrix.task == 'ct-study'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 887bd9bcbb1628854d085e562e39faa0ca97645b
+          sparse-checkout: src
+          path: build/ct-reference/voxplane
+      - name: Read its matching Isotome sources
+        if: matrix.task == 'ct-study'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          repository: junforge-dev/isotome
+          ref: 7824d9874361b722c5532f04d00a44511324f769
+          sparse-checkout: packages
+          path: build/ct-reference/isotome
       - name: Prepare Mesa for the calibrated CT study
         if: matrix.task == 'ct-study'
         run: ./scripts/prepare_windows_test_graphics.ps1
@@ -295,6 +313,7 @@ jobs:
         run: >-
           .venv\Scripts\python.exe tests/manual/benchmark_study.py build/hu-study.json
           --hu --slices 3600 1000 100 --routes 2d-mpr-3d mpr 3d --repeats 4
+          --reference build/ct-reference
       - name: Separate metadata cleanup from read and display delays on six fresh SC files
         if: matrix.task == 'attribute-io'
         run: |

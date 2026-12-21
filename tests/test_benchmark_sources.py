@@ -101,7 +101,8 @@ def test_study_rotates_views_and_balances_input_order_for_each_route(tmp_path, m
     seen = []
     routes = ["2d-mpr-3d", "2d-3d-mpr", "mpr", "3d"]
 
-    def fake_read(source, count, route, shots, profile):
+    def fake_read(source, count, route, shots, profile, *, baseline=None):
+        assert baseline is None
         seen.append((route, source.name))
         steps = [dict(view=view, ms=100, unit="a.u.") for view in route.split("-")]
         steps[0]["from_drop_ms"] = 350
@@ -285,3 +286,79 @@ def test_study_distinguishes_declared_hu_from_legacy_units(tmp_path, monkeypatch
         loaded = VolumeManager().get_or_build(snapshot.series[0])
         assert loaded.pixel_value_meta.unit == info["unit"] == unit
         assert loaded.modality_pixels[:, 256, 256].tolist() == [112, 112, 112]
+
+
+def test_longest_stack_balances_build_and_input_order_in_independent_profiles(tmp_path, monkeypatch):
+    from collections import Counter
+    import json
+    import sys
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "manual"))
+    import benchmark_study as study
+
+    seen = []
+    reference = tmp_path / "ref"
+    output = tmp_path / "result.json"
+    monkeypatch.setattr(study, "reference_revisions", lambda root: {"viewer": "a"*40, "isotome": "b"*40})
+
+    def make_case(root, count, *, calibrated):
+        assert calibrated
+        return root/"ct", root/"ct.zip", dict(slices=count, unit="HU", dicom_bytes=count*999, zip_bytes=count*222)
+
+    def read(source, count, route, shots, profile, *, baseline=None):
+        assert baseline in (None, reference.resolve())
+        seen.append((source, count, route, profile, baseline is not None))
+        steps = [dict(view=v, ms=10, unit="HU") for v in route.split("-")]
+        steps[0]["from_drop_ms"] = 135 if baseline else 129
+        return dict(slices=count, route=route, source="zip" if source.suffix else "folder",
+                    import_ms=110, list_ms=90, steps=steps, sampled_rss_bytes=2000)
+
+    routes = ["mpr", "2d-mpr", "3d"]
+    monkeypatch.setattr(study, "worker", read)
+    monkeypatch.setattr(study, "make_case", make_case)
+    monkeypatch.setattr(sys, "argv", ["bench", str(output), "--slices", "90", "32", "--repeats", "4",
+                                      "--routes", *routes, "--hu", "--reference", str(reference)])
+    study.main()
+    data = json.loads(output.read_text())
+    assert len(data["runs"]) == 48 and len(data["reference"]["runs"]) == 24
+    assert len({r[3] for r in seen}) == len(seen) == 72
+    assert all(not r[4] and r[1] == 32 for r in seen[48:])
+    for left, right in zip(seen[:48:2], seen[1:48:2], strict=True):
+        assert left[:3] == right[:3] and left[4] != right[4]
+    for prior, cohort in enumerate((data, data["reference"])):
+        actual = [(i, r) for i, r in enumerate(seen[:48]) if r[4] == bool(prior)]
+        for (i, r), row in zip(actual, cohort["runs"][:24], strict=True):
+            assert row["route"] == r[2] and row["slices"] == r[1]
+            assert row["source"] == ("zip" if r[0].suffix else "folder")
+            assert (row["repeat"], row["source_order"], row["build_order"]) == (i//12 + 1, i//2 % 2 + 1, i%2 + 1)
+        for route in routes:
+            for medium in ("folder", "zip"):
+                subset = [row for row in cohort["runs"][:24] if row["route"] == route and row["source"] == medium]
+                assert Counter((s["source_order"], s["build_order"]) for s in subset) == {
+                    (1, 1): 1, (1, 2): 1, (2, 1): 1, (2, 2): 1}
+
+
+def test_comparison_refuses_mismatched_kernel_or_wrong_import_location(tmp_path, monkeypatch):
+    import pytest
+    import subprocess
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "manual"))
+    import benchmark_study as study
+    from benchmark_study_worker import verify_reference
+
+    for part in ("voxplane", "isotome"):
+        (tmp_path / part / ".git").mkdir(parents=True)
+
+    def output(argv, **kwargs):
+        if "rev-parse" in argv:
+            return ("9" if Path(argv[2]).name == "isotome" else "8") * 40 + "\n"
+        return ""
+
+    monkeypatch.setattr(subprocess, "check_output", output)
+    (tmp_path/"voxplane"/"pyproject.toml").write_text("[tool.uv.sources]\n" + "".join(
+        f'isotome-{part} = {{rev = "' + ("7" if part == "core" else "9")*40 + '"}\n'
+        for part in ("core", "pacs", "ai")))
+    with pytest.raises(ValueError, match="kernel"):
+        study.reference_revisions(tmp_path)
+    with pytest.raises(RuntimeError, match="wrong voxplane"):
+        verify_reference(tmp_path)

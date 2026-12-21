@@ -8,6 +8,8 @@ Each route starts a new process with an empty workspace. The directory and ZIP
 hold exactly the same DICOM bytes. No clinical data, network, disk cache flush
 or time in a file chooser. Output includes individual runs and checked images.
 Use --hu for explicit CT calibration. The original fixture has unspecified units.
+Use --reference DIR with clean voxplane/ and isotome/ checkouts to pair the
+largest stack on this machine. Use a multiple of four repetitions for balance.
 """
 import argparse
 import json
@@ -19,6 +21,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from time import monotonic
+import tomllib
 import zipfile
 
 import psutil
@@ -71,12 +74,37 @@ def make_case(root, count, *, calibrated=False):
                                  dicom_bytes=raw, zip_bytes=archive.stat().st_size)
 
 
-def worker(source, count, route, shots, profile):
+def reference_revisions(root):
+    def revision(name):
+        folder = root / name
+        if not (folder / ".git").exists():
+            raise ValueError(f"Expected a Git checkout for {name}")
+        git = ["git", "-C", str(folder)]
+        if subprocess.check_output([*git, "status", "--porcelain"], text=True).strip():
+            raise ValueError(f"Expected a clean reference checkout for {name}")
+        return subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+
+    viewer, kernel = revision("voxplane"), revision("isotome")
+    config = tomllib.loads((root / "voxplane" / "pyproject.toml").read_text(encoding="utf-8"))
+    pins = config["tool"]["uv"]["sources"]
+    if any(pins.get("isotome-" + part, {}).get("rev") != kernel for part in ("core", "ai", "pacs")):
+        raise ValueError("The reference viewer and kernel revisions do not match")
+    return dict(viewer=viewer, isotome=kernel)
+
+
+def worker(source, count, route, shots, profile, *, baseline=None):
     script = Path(__file__).with_name("benchmark_study_worker.py")
     cmd = [sys.executable, str(script), str(source), str(count), route, str(shots or "")]
+    env = None
+    if baseline:
+        paths = [baseline / "voxplane" / "src"] + [
+            baseline / "isotome" / "packages" / f"isotome-{part}" / "src" for part in ("core", "ai", "pacs")
+        ]
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(str(p) for p in paths))
+        cmd.append(str(baseline))
     if shots:
         shots.mkdir(parents=True, exist_ok=True)
-    run = sample_process(cmd, profile, route)
+    run = sample_process(cmd, profile, route, environ=env)
     assert [s["view"] for s in run["steps"]] == route.split("-")
     assert run["slices"] == count and run["source"] == source_kind(source)
     return run
@@ -216,6 +244,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--slices", nargs="+", type=int, default=[100,500,1000])
     parser.add_argument("--repeats", type=int, default=6)
+    parser.add_argument("--reference", type=Path, help="Compare the largest stack against two matching Git checkouts")
     parser.add_argument("--hu", action="store_true", help="Use original axial CT with explicit HU calibration")
     parser.add_argument("--routes", nargs="+", choices=["2d-mpr-3d","2d-3d-mpr","2d-mpr","mpr","3d","2d"],
                         default=["2d-mpr-3d","2d-3d-mpr"])
@@ -224,6 +253,11 @@ def main():
         parser.error("Enable assertions. Use 32–4096 slices and at least one repetition.")
     if len(set(args.slices)) != len(args.slices) or len(set(args.routes)) != len(args.routes):
         parser.error("Each slice count and route must appear only once.")
+    if args.reference:
+        if args.repeats % 4:
+            parser.error("Paired runs need a multiple of four repetitions.")
+        args.reference = args.reference.resolve()
+        reference = reference_revisions(args.reference)
     if args.output.exists():
         parser.error("Choose a new output path.")
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -232,6 +266,8 @@ def main():
     dest.mkdir()
     result = dict(os=platform.platform(), cpu=platform.machine(), memory_bytes=psutil.virtual_memory().total,
                   python=platform.python_version(), runs=[], cases=[])
+    if args.reference:
+        result["reference"] = dict(**reference, runs=[])
     for count in args.slices:
         with TemporaryDirectory(prefix="study-data-") as root:
             folder, archive, case = make_case(Path(root), count, calibrated=args.hu)
@@ -242,20 +278,30 @@ def main():
                 for route in routes:
                     # Keep a stable route index. Using the rotated position here
                     # always tested one source first for an even number of routes.
-                    folder_first = (i + args.routes.index(route)) % 2 == 0
-                    for src in ((folder, archive) if folder_first else (archive, folder)):
-                        shots = dest / f"{count}-{src.suffix[1:] or 'folder'}-{route}" if i == 0 else None
-                        with TemporaryDirectory(prefix="study-profile-") as home:
-                            row = worker(src, count, route, shots, Path(home))
-                        assert all(step["unit"] == case["unit"] for step in row["steps"])
-                        row["repeat"] = i+1
-                        result["runs"].append(row)
-                        result["summary"] = summarize(result["runs"])
-                        draft.write_text(json.dumps(result, indent=2)+"\n")
-                        draft.replace(args.output)
-                        print(count, i+1, route, row["source"], "scan", round(row["import_ms"]),
-                              "then", [round(s["ms"]) for s in row["steps"]],
-                              "MB", round(row["sampled_rss_bytes"]/1e6), flush=True)
+                    route_index = args.routes.index(route)
+                    sources = (folder, archive) if (i + route_index) % 2 == 0 else (archive, folder)
+                    for source_order, src in enumerate(sources, 1):
+                        builds = [None]
+                        if args.reference and count == max(args.slices):
+                            builds.append(args.reference)
+                            # Flip the build order independently of folder/ZIP.
+                            if (i // 2 + route_index + (src == archive)) % 2:
+                                builds.reverse()
+                        for build_order, baseline in enumerate(builds, 1):
+                            current = result["reference"] if baseline else result
+                            frames = dest / "reference" if baseline else dest
+                            shots = frames / f"{count}-{src.suffix[1:] or 'folder'}-{route}" if i == 0 else None
+                            with TemporaryDirectory(prefix="study-profile-") as home:
+                                row = worker(src, count, route, shots, Path(home), baseline=baseline)
+                            assert all(step["unit"] == case["unit"] for step in row["steps"])
+                            row.update(repeat=i + 1, source_order=source_order, build_order=build_order)
+                            current["runs"].append(row)
+                            current["summary"] = summarize(current["runs"])
+                            draft.write_text(json.dumps(result, indent=2)+"\n")
+                            draft.replace(args.output)
+                            print("reference" if baseline else "candidate", count, i+1, route, row["source"],
+                                  "scan", round(row["import_ms"]), "then", [round(s["ms"]) for s in row["steps"]],
+                                  "MB", round(row["sampled_rss_bytes"]/1e6), flush=True)
 
     print(format_summary(result["cases"], result["summary"]))
 

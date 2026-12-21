@@ -204,9 +204,21 @@ def vtk_pixels(view, count):
     return QImage(pixels.data, width, height, pixels.strides[0], QImage.Format_RGB888).copy()
 
 
-def run(root, source, count, route, shots, *, measure=None):
+def verify_reference(root):
+    from importlib.util import find_spec
+
+    for name in ("voxplane", "isotome_core", "isotome_ai", "isotome_pacs"):
+        folder = root / "voxplane" if name == "voxplane" else root / "isotome" / "packages" / name.replace("_", "-")
+        origin = find_spec(name)
+        if not origin or not origin.origin or not Path(origin.origin).resolve().is_relative_to(folder / "src"):
+            raise RuntimeError(f"Reference process loaded the wrong {name}")
+
+
+def run(root, source, count, route, shots, *, measure=None, reference=None):
     report_worker_pid()
     _test_graphics = preload_test_graphics()  # retain both handles for the entire run
+    if reference is not None:
+        verify_reference(reference)
     from importlib.resources import files
     from PySide6 import __version__ as qt_version
     from PySide6.QtCore import QUrl, QTimer, Qt
@@ -422,5 +434,7 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Pixel checks require assertions")
     with TemporaryDirectory(prefix="vox-study-") as profile:
-        source, count, route, shots = sys.argv[1:]
-        print(json.dumps(run(Path(profile), Path(source), int(count), route, Path(shots) if shots else None)), flush=True)
+        source, count, route, shots, *extra = sys.argv[1:]
+        reference = Path(extra[0]).resolve() if extra else None
+        print(json.dumps(run(Path(profile), Path(source), int(count), route, Path(shots) if shots else None,
+                             reference=reference)), flush=True)

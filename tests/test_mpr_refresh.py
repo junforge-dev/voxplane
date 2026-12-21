@@ -1244,3 +1244,63 @@ def test_native_fusion_capacity_retry_reuses_host_before_preparing(scene, paired
     for port in (0, 1):
         assert host.backend.mapper.GetInputDataObject(port, 0).GetDimensions() == (3, 3, 3)
     assert not view.snapshot_image().isNull() and not warnings
+
+
+@pytest.mark.skipif(os.environ.get("VOXPLANE_NATIVE_QA") != "1", reason="Requires native desktop OpenGL")
+@pytest.mark.parametrize("modality", ["CT", "PT"])
+def test_native_crop_waits_for_new_mask_before_export(scene, paired_series, tmp_path, monkeypatch, modality):
+    import numpy as np
+    from PySide6.QtCore import QTimer
+    from vtkmodules.util.numpy_support import vtk_to_numpy
+    from voxplane.model import DicomFolderScanSnapshot
+    from voxplane.ui import volume_render_backend
+
+    window, app, warnings = scene
+    _, ct, pet = paired_series
+    series = ct if modality == "CT" else pet
+    scan = DicomFolderScanSnapshot(tmp_path, 6, 6, 0, [ct, pet])
+    app._series_catalog.update(scan)
+    app.panelController._update_series_record(scan)
+    ws, export = app.workspaceController, app.exportController
+    ws.createTab(series.series_instance_uid, modality, "3d")
+    view = ws.activeViewport
+    wait_until(lambda: view.exportReady and export.canExportPng, timeout=30000)
+    host = view._host
+    before = view.snapshot_image()
+    monkeypatch.setattr(host.backend, "_ASYNC_MASK_VOXELS", 1)
+    prepare = volume_render_backend.prepare_edit_mask
+    entered, release, tick = Event(), Event(), Event()
+
+    def delayed(*args):
+        entered.set()
+        assert release.wait(8)
+        return prepare(*args)
+
+    monkeypatch.setattr(volume_render_backend, "prepare_edit_mask", delayed)
+    try:
+        ws.activeTab.toolController.activateTool("volume-crop")
+        view.begin_drag((0, 0), (640, 480))
+        for point in ((320, 0), (320, 480), (0, 480)):
+            view.update_drag(point)
+        view.end_drag()
+        assert view.editBusy and not view.exportReady and not export.canExportPng
+        wait_until(entered.is_set)
+        QTimer.singleShot(0, tick.set)
+        wait_until(tick.is_set)
+        assert view.hasCrop and view.editBusy and not export.canExportPng
+        assert not host.frame_ready and not view.exportReady
+        with pytest.raises(ValueError):
+            view.snapshot_image()
+    finally:
+        release.set()
+    wait_until(lambda: view.exportReady and export.canExportPng, timeout=15000)
+    assert not view.editBusy and host.frame_ready
+    vtk_mask = host.backend.mapper.GetMaskInput().GetPointData().GetScalars()
+    expected = np.uint8(255) * view.crop_mask
+    assert expected.min() == 0 and expected.max() == 255
+    np.testing.assert_array_equal(vtk_to_numpy(vtk_mask), expected.ravel())
+    after = view.snapshot_image()
+    assert before != after and after.save(str(tmp_path / f"{modality}-cropped.png"))
+    view.resetCrop()
+    wait_until(lambda: host.backend.mapper.GetMaskInput() is None and view.exportReady)
+    assert view.snapshot_image() == before and not warnings

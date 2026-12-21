@@ -614,6 +614,7 @@ def test_host_never_publishes_or_exports_the_oversized_first_frame():
     from voxplane.ui.volume_viewport_host import VolumeViewportHost
     host = Mock(_disposed=False, _active=True, _dirty=True, _rendering=False,
                 _prepared_key="full", _presented_key=None)
+    host._prepare_mask.return_value = False
     host.controller.loadState = "ready"
     host.controller._layout_owner = None
     host.backend.preparation_key.return_value = "full"
@@ -976,3 +977,62 @@ def test_fusion_layers_accept_independent_shapes_and_refuse_empty_grids(volume, 
     with pytest.raises(ValueError):
         _prepare_fusion_textures(replace(ct, geometry=replace(ct.geometry, slice_spacing=0)),
                                  pet, ct_limit, pet_limit)
+
+
+@pytest.mark.parametrize("shape", [(13, 7, 11), (7, 7, 11), (6, 4, 5), (13, 4, 8)])
+@pytest.mark.parametrize("bed", [False, True])
+@pytest.mark.parametrize("encoded", [False, True])
+def test_prepared_edit_masks_preserve_all_contributors(shape, bed, encoded):
+    from voxplane.ui.volume_texture import prepare_edit_mask
+
+    rng = np.random.default_rng(34)
+    original = (13, 7, 11)
+    crop = rng.random(original) > .11
+    if encoded:
+        crop = np.where(crop, np.uint8(255), np.uint8(0))
+    crop = crop[:, :, ::-1]
+    crop.flags.writeable = False
+    body = np.broadcast_to(rng.random((13, 1, 11)) > .08, original)
+    layers = (body, crop) if bed else crop
+    padding = np.where(rng.random(shape) > .05, np.uint8(255), np.uint8(0))
+    before = crop.copy(), body.copy(), padding.copy()
+    for valid in (None, padding):
+        mask = prepare_edit_mask(layers, original, shape, valid)
+        reference = resize_grid(np.logical_and(crop, body if bed else True), shape)
+        assert mask.flags.c_contiguous and mask.dtype == np.uint8
+        np.testing.assert_array_equal(mask, np.where(reference, valid if valid is not None else 255, 0))
+    for data, expected in zip((crop, body, padding), before, strict=True):
+        np.testing.assert_array_equal(data, expected)
+    with pytest.raises(ValueError):
+        prepare_edit_mask((crop, body[1:]), original, shape, padding)
+
+
+def test_depth_mask_intersection_does_not_materialize_the_full_source(volume, monkeypatch):
+    from voxplane.ui import volume_texture
+    from test_volume_view import make_tab
+
+    tab = make_tab()
+    view = tab.activeViewport
+    shape = (117, 14, 12)
+    bed = np.ones(shape, dtype=bool)
+    bed[:, 2:6] = False
+    crop = np.broadcast_to(np.arange(12) % 3 != 1, shape)
+    view._bed_enabled, view._bed_mask, view.crop_mask = True, bed, crop
+    view._update_mask()
+    assert view.render_mask[0] is bed and view.render_mask[1] is crop
+    old = volume_texture.empty_voxel_grid
+    allocated = []
+
+    def allocate(dim, *args, **kwargs):
+        allocated.append(dim)
+        return old(dim, *args, **kwargs)
+
+    monkeypatch.setattr(volume_texture, "empty_voxel_grid", allocate)
+    ready = volume_texture.prepare_edit_mask(view.render_mask, shape, (53, *shape[1:]), None)
+    assert allocated == [ready.shape]
+    np.testing.assert_array_equal(ready[16], (bed[0] & crop[0]) * 255)
+    np.testing.assert_array_equal(view.visible_mask, bed & crop)
+    view.resetCrop()
+    assert view.render_mask is bed
+    view.dispose()
+    assert view.render_mask is None

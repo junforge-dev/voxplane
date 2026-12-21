@@ -10,6 +10,7 @@ from weakref import ReferenceType, ref
 import numpy as np
 
 from isotome_core.volume_storage import empty_voxel_grid
+from voxplane.i18n import message as _msg
 from voxplane.core.render_cancellation import check_render_cancelled
 from voxplane.core.volume_render_data import (
     PreparedVolumeData, fusion_padding_parameters, masked_padding_parameters, validate_render_grid,
@@ -188,6 +189,57 @@ def resize_grid(values, shape):
                 _blend_planes(source[i], source[i+1], weight, plane, temp)
         values = result
     return values
+
+
+def prepare_edit_mask(mask, source_shape, shape, validity):
+    """Intersect crop, bed and padding into a C-order VTK 0/255 mask.
+
+    Source masks may be read-only, flipped or broadcast. Reduce along depth
+    first so a long stack never needs another full-size combined mask.
+    """
+    layers = mask if isinstance(mask, tuple) else (mask,)
+    if any(layer.shape != source_shape for layer in layers):
+        raise ValueError(_msg('text.0018'))
+    check_render_cancelled()
+    depth, rows, cols = source_shape
+    target = empty_voxel_grid((shape[0], rows, cols), dtype=np.uint8)
+    in_plane = (rows, cols) == shape[1:]
+
+    def write(index, inputs):
+        out = target[index]
+        factor = validity[index] if in_plane and validity is not None else np.uint8(255)
+        if len(inputs) == 1 and inputs[0].dtype == np.bool_:
+            np.multiply(inputs[0], factor, out=out, dtype=np.uint8)
+            return
+        # Normalize both binary encodings before applying the padding mask.
+        bits = out.view(np.bool_)
+        if len(inputs) == 1:
+            np.not_equal(inputs[0], 0, out=bits)
+        else:
+            np.logical_and(inputs[0], inputs[1], out=bits)
+            for extra in inputs[2:]:
+                np.logical_and(bits, extra, out=bits)
+        np.multiply(out, factor, out=out)
+
+    if depth == shape[0]:
+        count = max(1, (4 << 20) // (rows * cols))
+        for start in range(0, depth, count):
+            check_render_cancelled()
+            sl = slice(start, start + count)
+            write(sl, [layer[sl] for layer in layers])
+    else:
+        for j in range(shape[0]):
+            check_render_cancelled()
+            i, weight = _sample_position(j, depth, shape[0])
+            inputs = [layer[i] for layer in layers]
+            if weight:
+                inputs.extend(layer[i+1] for layer in layers if layer.strides[0])
+            write(j, inputs)
+    if not in_plane:
+        target = resize_grid(target, shape)
+        if validity is not None:
+            np.minimum(target, validity, out=target)
+    return target
 
 
 def fit_texture(prepared, limit, *, fusion_source=None, window_source=None):

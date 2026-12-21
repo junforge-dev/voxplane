@@ -3,6 +3,7 @@ from voxplane.i18n.messages import error_message
 from voxplane.i18n import message as _msg
 from voxplane.i18n.qt import translated_property as _TextProperty
 from dataclasses import replace
+from functools import partial
 import uuid
 import logging
 import numpy as np
@@ -67,11 +68,12 @@ class VolumeViewportController(ViewportController):
         self._bed_enabled = False
         self._bed_mask = None
         self.crop_mask = None
-        self.visible_mask = None
+        self._render_mask = None
         self._edit_token = 0
         self._edit_kind = ""
         self._edit_message = ""
         self._edit_task = None
+        self._mask_pending = False
         self._selection = []
         self._selection_size = None
         self._selection_state = None
@@ -96,7 +98,7 @@ class VolumeViewportController(ViewportController):
     @Property(bool, notify=exportReadinessChanged)
     def exportReady(self):
         host = self._host
-        return bool(host and host._active and host.frame_ready and host.surface_ready()
+        return bool(not self.editBusy and host and host._active and host.frame_ready and host.surface_ready()
                     and self._capture_context_ready())
 
     def _capture_context_ready(self):
@@ -116,10 +118,15 @@ class VolumeViewportController(ViewportController):
         window = backend.window
         marker_enabled = bool(backend.marker.GetEnabled())
         suppress_marker = not directions and marker_enabled
+        deferred = False
         try:
             if suppress_marker:
                 backend.marker.SetEnabled(False)
-            backend.render(self.state, False, self.display_state, self.visible_mask)
+            if backend.render(self.state, False, self.display_state, self._render_mask) is False:
+                # No frame was drawn. The new texture limit needs a worker pass.
+                deferred = True
+                self._host.defer_presentation()
+                raise ValueError(_msg('text.0551'))
             capture = vtkWindowToImageFilter()
             capture.SetInput(window)
             capture.SetInputBufferTypeToRGB()
@@ -140,7 +147,8 @@ class VolumeViewportController(ViewportController):
             if suppress_marker:
                 backend.marker.SetEnabled(marker_enabled)
                 backend.marker.InteractiveOff()
-                backend.render(self.state, False, self.display_state, self.visible_mask)
+                if not deferred and backend.render(self.state, False, self.display_state, self._render_mask) is False:
+                    self._host.defer_presentation()
 
     @Property(QObject, notify=nativeWindowChanged)
     def nativeWindow(self):
@@ -276,10 +284,18 @@ class VolumeViewportController(ViewportController):
 
     @Property(bool, notify=editStateChanged)
     def editBusy(self):
-        return bool(self._edit_kind)
+        return bool(self._edit_kind) or self._mask_pending
+
+    def set_mask_pending(self, pending):
+        if self._mask_pending != pending:
+            self._mask_pending = pending
+            if not self._disposed:
+                self.editStateChanged.emit()
 
     @_TextProperty(str, notify=_i18n_editMessage, notify_name='_i18n_editMessage', source_notify='editStateChanged')
     def editMessage(self):
+        if self._mask_pending:
+            return _msg('text.0554') if self.hasCrop else _msg('text.0553')
         return self._edit_message
 
     @Property(bool, notify=editStateChanged)
@@ -349,12 +365,24 @@ class VolumeViewportController(ViewportController):
         self._edit_message = ""
         self._edit_task = None
 
+    @property
+    def render_mask(self):
+        """The immutable source masks for the current edit, kept separate for VTK."""
+        return self._render_mask
+
+    @property
+    def visible_mask(self):
+        """Materialize a full-resolution intersection only on an explicit array request."""
+        if isinstance(self._render_mask, tuple):
+            return np.logical_and(*self._render_mask)
+        return self._render_mask
+
     def _update_mask(self):
         bed = self._bed_mask if self._bed_enabled else None
         if bed is not None and self.crop_mask is not None:
-            self.visible_mask = bed & self.crop_mask
+            self._render_mask = bed, self.crop_mask
         else:
-            self.visible_mask = bed if bed is not None else self.crop_mask
+            self._render_mask = bed if bed is not None else self.crop_mask
         self.maskChanged.emit()
         self.editStateChanged.emit()
 
@@ -557,7 +585,7 @@ class VolumeViewportController(ViewportController):
             self._cancel_mr_windows()
             self._cancel_edit()
             self._bed_enabled = False
-            self._bed_mask = self.crop_mask = self.visible_mask = None
+            self._bed_mask = self.crop_mask = self._render_mask = None
             self._clear_crop_selection()
             self._update_mask()
         self.volume = result.volume
@@ -691,7 +719,7 @@ class VolumeViewportController(ViewportController):
                     and polygon_area(polygon) >= 9):
                 # Commit once on release. Workers retain the drawing camera,
                 # geometry and mode even if the user subsequently changes tools.
-                self._start_edit("crop", crop_keep_mask, self.volume.geometry,
+                self._start_edit("crop", partial(crop_keep_mask, compact=True), self.volume.geometry,
                                  state, size, polygon, self._crop_mode, self.crop_mask)
         self._drag = None
         if self._host is not None:
@@ -762,7 +790,7 @@ class VolumeViewportController(ViewportController):
         self._clear_crop_selection()
         self._dispose_native_host()
         self.volume = None
-        self._bed_mask = self.crop_mask = self.visible_mask = None
+        self._bed_mask = self.crop_mask = self._render_mask = None
 
     def _dispose_native_host(self):
         host, self._host = self._host, None

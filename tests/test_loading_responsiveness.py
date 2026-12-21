@@ -734,3 +734,192 @@ def test_fusion_retries_capacity_on_same_host_before_preparing_new_snapshot(
         assert image.GetDimensions() == (3, 3, 3)
         scalars = vtk_to_numpy(image.GetPointData().GetScalars())
         np.testing.assert_array_equal(scalars[[0, -1]], grid.modality_pixels.ravel()[[0, -1]])
+
+
+@pytest.fixture
+def mask_host(host, monkeypatch):
+    from voxplane.ui import volume_render_backend
+
+    h, c = host
+    monkeypatch.setattr(c, "_host", h)
+    monkeypatch.setattr(volume_render_backend.VolumeRenderBackend, "_ASYNC_MASK_VOXELS", 1)
+    h.sync_status()
+    wait_until(lambda: h.data_ready)
+    h._render()
+    assert h.frame_ready and c.exportReady
+    return h, c
+
+
+def test_mask_worker_keeps_ui_free_and_only_enables_capture_after_draw(mask_host, monkeypatch):
+    from voxplane.ui import volume_render_backend
+
+    h, c = mask_host
+    gui = get_ident()
+    entered, release = Event(), Event()
+    threads, bindings, ticks, notices = [], [], [], []
+    prepare, install = volume_render_backend.prepare_edit_mask, h.backend.install_edit_mask
+
+    def slow(*args):
+        threads.append(get_ident())
+        entered.set()
+        assert get_ident() != gui and release.wait(5)
+        return prepare(*args)
+
+    def bind(*args):
+        bindings.append(get_ident())
+        assert not c.exportReady
+        install(*args)
+
+    monkeypatch.setattr(volume_render_backend, "prepare_edit_mask", slow)
+    monkeypatch.setattr(h.backend, "install_edit_mask", bind)
+    c.exportReadinessChanged.connect(lambda: notices.append(c.exportReady))
+    mask = np.ones_like(c.volume.modality_pixels, dtype=bool)
+    mask[:, 0] = False
+    c.crop_mask = mask
+    try:
+        c._update_mask()
+        assert c.editBusy and c.editMessage and not c.exportReady
+        assert not h.frame_ready
+        with pytest.raises(ValueError):
+            c.snapshot_image()
+        wait_until(entered.is_set)
+        QTimer.singleShot(0, lambda: ticks.append(True))
+        wait_until(lambda: bool(ticks))
+        h._render()
+        assert not bindings and not h.frame_ready
+        release.set()
+        wait_until(lambda: c.exportReady)
+        assert not c.editBusy and not c.editMessage
+        assert notices == [False, True] and bindings == [gui]
+        assert len(threads) == 1 and threads[0] != gui
+        assert h.backend._mask_source is mask
+        assert h.backend.render.call_args.args[-1] is mask
+        np.testing.assert_array_equal(h.backend._mask_pixels, np.uint8(255) * mask)
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize("action", ["reset", "hide", "dispose", "replace", "reload"])
+def test_cancelled_mask_cannot_install_after_source_change(mask_host, monkeypatch, action):
+    from voxplane.ui import volume_render_backend
+
+    h, c = mask_host
+    entered, release, exited = Event(), Event(), Event()
+    initial = np.zeros_like(c.volume.modality_pixels, dtype=bool)
+    replacement = ~initial
+    prepare = volume_render_backend.prepare_edit_mask
+    install = Mock(wraps=h.backend.install_edit_mask)
+    gui = get_ident()
+
+    def slow(mask, *args):
+        result = prepare(mask, *args)
+        if mask is initial:
+            entered.set()
+            assert get_ident() != gui and release.wait(5)
+            exited.set()
+        return result
+
+    monkeypatch.setattr(volume_render_backend, "prepare_edit_mask", slow)
+    monkeypatch.setattr(h.backend, "install_edit_mask", install)
+    try:
+        c.crop_mask = initial
+        c._update_mask()
+        assert c.editBusy and not c.exportReady
+        wait_until(entered.is_set)
+        if action == "dispose":
+            h.dispose()
+        elif action == "hide":
+            h.set_active(False)
+        elif action == "replace":
+            c.crop_mask = replacement
+            c._update_mask()
+        elif action == "reload":
+            c.volume = replace(c.volume, modality_pixels=c.volume.modality_pixels.copy())
+            h.sync_status()
+            c.resetCrop()
+        else:
+            c.resetCrop()
+        if action != "replace":
+            assert not c.editBusy
+        release.set()
+        wait_until(exited.is_set)
+        QTest.qWait(35)
+        assert all(call.args[0] is not initial for call in install.call_args_list)
+        if action == "dispose":
+            assert not c.exportReady
+            return
+        if action == "hide":
+            assert not c.exportReady
+            h._active = True
+            h.request_render()
+        wait_until(lambda: c.exportReady)
+        if action == "replace":
+            assert h.backend._mask_source is replacement
+        elif action == "hide":
+            assert h.backend._mask_source is initial
+        else:
+            assert h.backend._mask_source is None
+    finally:
+        release.set()
+
+
+def test_failed_mask_worker_does_not_export_old_frame_and_allows_retry(mask_host, monkeypatch):
+    from voxplane.ui import volume_render_backend
+
+    h, c = mask_host
+    with monkeypatch.context() as blocked:
+        blocked.setattr(volume_render_backend, "prepare_edit_mask", Mock(side_effect=MemoryError("mask")))
+        c.crop_mask = np.zeros_like(c.volume.modality_pixels, dtype=bool)
+        c._update_mask()
+        assert not c.exportReady
+        wait_until(lambda: c.loadState == "error")
+        assert not c.editBusy and not h.frame_ready and not c.exportReady
+        assert c.errorMessage and h.backend._mask_source is None
+    c._set_status("ready")
+    assert not c.exportReady
+    wait_until(lambda: c.exportReady)
+    assert h.backend._mask_source is c.crop_mask
+
+
+def test_crop_calculation_itself_disables_capture_until_complete(mask_host):
+    h, c = mask_host
+    entered, release = Event(), Event()
+    notices = []
+    c.exportReadinessChanged.connect(lambda: notices.append(c.exportReady))
+    mask = np.ones_like(c.volume.modality_pixels, dtype=bool)
+
+    def crop():
+        entered.set()
+        assert release.wait(5)
+        return mask
+
+    try:
+        c._start_edit("crop", crop)
+        wait_until(entered.is_set)
+        assert not c.exportReady and c.editBusy
+        release.set()
+        wait_until(lambda: c.exportReady)
+        assert notices == [False, True] and h.backend._mask_source is mask
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize("directions", [False, True])
+def test_capture_rejects_deferred_draw_before_reading_old_buffer(mask_host, monkeypatch, directions):
+    from vtkmodules import vtkRenderingCore
+
+    h, c = mask_host
+    captured = Mock(side_effect=AssertionError("read previous frame"))
+    monkeypatch.setattr(vtkRenderingCore, "vtkWindowToImageFilter", captured)
+    marker = Mock()
+    marker.GetEnabled.return_value = True
+    monkeypatch.setattr(h.backend, "marker", marker)
+    h.backend.render.return_value = False
+    with pytest.raises(ValueError):
+        c.snapshot_image(directions=directions)
+    captured.assert_not_called()
+    if not directions:
+        marker.SetEnabled.assert_called_with(True)
+    assert not h.frame_ready and not c.exportReady
+    h.backend.render.return_value = True
+    wait_until(lambda: c.exportReady)

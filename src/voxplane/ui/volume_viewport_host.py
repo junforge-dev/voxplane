@@ -170,6 +170,9 @@ class VolumeViewportHost(QWidget):
         self._preparing_key = None
         self._prepare_token = 0
         self._prepare_task = None
+        self._mask_token = 0
+        self._mask_task = None
+        self._pending_mask = None
         self._exposed_windows = set()
         self._surface_wait_started = None
         self._rendering = False
@@ -221,7 +224,8 @@ class VolumeViewportHost(QWidget):
         self.vtk_widget.windowHandle().installEventFilter(self)
         controller.stateChanged.connect(self._state_changed)
         controller.displayStateChanged.connect(self._state_changed)
-        controller.maskChanged.connect(self._state_changed)
+        controller.maskChanged.connect(self._mask_changed)
+        controller.editStateChanged.connect(self._update_export_readiness)
         controller.selectionChanged.connect(self._selection_changed)
         controller.loadStateChanged.connect(self.sync_status)
         controller.activeInteractionChanged.connect(self._update_cursor)
@@ -268,6 +272,73 @@ class VolumeViewportHost(QWidget):
         self.request_render(True)
         self._settle.start()
 
+    def defer_presentation(self):
+        """A direct capture can discover a texture change before the next timer."""
+        self._presented_key = None
+        self._update_export_readiness()
+        self.request_render()
+
+    def _cancel_mask(self):
+        self._mask_token += 1
+        if self._mask_task is not None:
+            self._mask_task.cancel()
+            self._mask_task = None
+        self._pending_mask = None
+        self.controller.set_mask_pending(False)
+
+    def _mask_changed(self):
+        if self._disposed:
+            return
+        if not self._active or not self.data_ready:
+            self._presented_key = None
+        self._cancel_mask()
+        if self._active and self.data_ready:
+            self._prepare_mask()
+        self._state_changed()
+
+    def _prepare_mask(self):
+        if self._mask_task is not None:
+            return True
+        mask = self.controller.render_mask
+        if mask is None:
+            return False
+        request = self.backend.mask_preparation_request(mask)
+        if request is None:
+            return False
+        function, args = request
+        self._mask_token += 1
+        task = VolumeEditTask(self._mask_token, "mask", function, *args)
+        task.signals.finished.connect(self._mask_finished, Qt.QueuedConnection)
+        self._mask_task = task
+        self._pending_mask = mask
+        self._presented_key = None
+        self.controller.set_mask_pending(True)
+        if self._mask_task is task:
+            QThreadPool.globalInstance().start(task)
+        return True
+
+    @Slot(int, str, object, object)
+    def _mask_finished(self, token, kind, pixels, error):
+        if self._disposed or token != self._mask_token or self._mask_task is None:
+            return
+        mask, self._pending_mask = self._pending_mask, None
+        self._mask_task = None
+        if not self.data_ready or not self._active or mask is not self.controller.render_mask:
+            self.controller.set_mask_pending(False)
+            self.sync_status()
+            return
+        if error:
+            self.controller.render_failed(error)
+            return
+        try:
+            # Bind to VTK only on the GUI thread. Keep capture disabled until
+            # the native window has actually drawn this mask.
+            self.backend.install_edit_mask(mask, pixels)
+            self.request_render()
+        except Exception as error:
+            logger.exception("Could not install VTK mask")
+            self.controller.render_failed(error_message(error))
+
     def set_active(self, active):
         if self._disposed:
             return
@@ -281,6 +352,7 @@ class VolumeViewportHost(QWidget):
                 self.sync_status()
                 self.request_render()
         else:
+            self._cancel_mask()
             self._surface_wait_started = None
             self._set_wait_feedback(False)
             self._timer.stop()
@@ -305,6 +377,7 @@ class VolumeViewportHost(QWidget):
             self._feedback_timer.start()
 
     def _cancel_preparation(self):
+        self._cancel_mask()
         self._prepare_token += 1
         if self._prepare_task is not None:
             self._prepare_task.cancel()
@@ -473,13 +546,16 @@ class VolumeViewportHost(QWidget):
                 self.backend.probe_texture_capacity(self.controller.volume)
                 self.sync_status()
                 return
+            if self._prepare_mask():
+                return
             self.sync_reference()
             drawn = self.backend.render(self.controller.state, self._interactive, self.controller.display_state,
-                                        self.controller.visible_mask)
+                                        self.controller.render_mask)
             if drawn is False:
                 self.sync_status()
                 return
             self._presented_key = self._prepared_key
+            self.controller.set_mask_pending(False)
             self._update_export_readiness()
         except Exception as error:
             logger.exception("VTK rendering failed")
@@ -513,7 +589,8 @@ class VolumeViewportHost(QWidget):
         self._settle.stop()
         self.controller.stateChanged.disconnect(self._state_changed)
         self.controller.displayStateChanged.disconnect(self._state_changed)
-        self.controller.maskChanged.disconnect(self._state_changed)
+        self.controller.maskChanged.disconnect(self._mask_changed)
+        self.controller.editStateChanged.disconnect(self._update_export_readiness)
         self.controller.selectionChanged.disconnect(self._selection_changed)
         self.controller.loadStateChanged.disconnect(self.sync_status)
         self.controller.activeInteractionChanged.disconnect(self._update_cursor)

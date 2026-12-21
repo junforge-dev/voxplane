@@ -11,7 +11,8 @@ from test_pet_volume import fusion_scene
 from test_measurement_qml import qt_app
 from test_dicom_tags import wait_until
 from voxplane.model import RenderFailure
-from voxplane.core.volume_manager import VolumeManager
+from voxplane.core.volume_manager import VolumeBuildError, VolumeManager
+from voxplane.i18n import message
 from voxplane.service.render_serivce import RenderService
 from voxplane.ui.controller.workspace_controller import WorkspaceController
 from voxplane.ui.dicom_image_provider import DicomImageProvider
@@ -217,7 +218,7 @@ def test_slow_worker_never_delays_or_rewinds_locator(qt_app, paired_series, monk
         workspace.shutdown()
 
 
-@pytest.mark.parametrize("change", ["tool", "plane", "close", "failure"])
+@pytest.mark.parametrize("change", ["tool", "plane", "close", "failure", "decoder"])
 def test_locator_context_end_and_failure_rollback(fusion_scene, change):
     workspace, tab, renderer, requests = fusion_scene
     original = tab._last_result
@@ -233,9 +234,18 @@ def test_locator_context_end_and_failure_rollback(fusion_scene, change):
     elif change == "close": workspace.closeTab(tab._tab_config.tab_id)
     else:
         view.endInteraction(0, 0, True, center.x()+.5, center.y()+.5)
+        # The real volume loader uses a localized source-change diagnostic.
+        # A decoder's free text may include patient or file identifiers.
+        if change == "failure":
+            expected = message("results.changedSource")
+            error = VolumeBuildError(expected)
+        else:
+            expected = message("pet.renderFailed")
+            error = ValueError("source changed: PRIVATE-LOCATOR.dcm")
         workspace.handleRenderFailure(RenderFailure(request_id=requests[-1].request_id,
-            viewport_id=requests[-1].viewport_id, error=ValueError("source changed")))
-        assert tab._target_mpr_state == original.state and "source changed" in tab.warning
+            viewport_id=requests[-1].viewport_id, error=error))
+        assert tab._target_mpr_state == original.state
+        assert expected in tab.warning and "PRIVATE-LOCATOR" not in tab.warning
     assert not tab.accepts_render_result(stale)
     assert not tab._locator_timer.isActive() and not tab._locator_dragging
     assert view._locator_drag is None

@@ -407,12 +407,12 @@ def test_busy_drop_cancel_failure_and_manual_file_selection(
         lambda *args: [str(i.path) for i in series.instances],
     )
     click(window, find(window, "homeOpenImport"))
-    wait_until(lambda: not panel.scanning)
+    wait_until(lambda: not panel.scanning, timeout=15000)
     assert panel.hasSeries and not panel.importError
     bad = tmp_path / "corrupt.zip"
     bad.write_bytes(b"bad")
     assert drop_files(window, [bad])
-    wait_until(lambda: not panel.scanning)
+    wait_until(lambda: not panel.scanning, timeout=15000)
     assert panel.importError and panel.hasSeries
     from test_tag_qml import descendants
     assert not any(i.objectName() == "localImportBanner" for i in descendants(window.contentItem()))

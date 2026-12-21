@@ -15,7 +15,7 @@ from PySide6.QtGui import QPainter
 from shiboken6 import isValid
 from voxplane.core.series_export import ExportError, ExportSource, checked_source, verify_staged_sources, write_dicom
 from PySide6.QtQuick import QQuickItem
-from voxplane.ui.file_location import reveal_path
+from voxplane.ui.file_location import completed_path, reveal_path
 from voxplane.settings.screenshot_presets import DEFAULTS, validate_options
 from voxplane.i18n.widgets import QFileDialog
 from .screenshot_preview_controller import (
@@ -92,7 +92,7 @@ class _CopyJob(QRunnable):
         try:
             path, count = copy_dicom_series(self.series, self.destination, self.cancel, self.signals.progress.emit, anonymous=self.anonymous)
             message, error = _msg('text.0452', value1=count), False
-            result_path = str(path.resolve())
+            result_path = completed_path(path)
         except InterruptedError:
             message, error = _msg('text.0450'), False
         except ExportError as exc:
@@ -637,7 +637,7 @@ class ExportController(QObject):
         if not output.commit():
             self._finish(_msg('text.0470'), True)
             return
-        self._finish(_msg('text.0471'), path=str(Path(path).resolve()))
+        self._finish(_msg('text.0471'), path=completed_path(path))
         if options['revealAfter']:
             self.openResultLocation()
 

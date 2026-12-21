@@ -6,6 +6,15 @@ from PySide6.QtCore import QDir, QProcess, QUrl
 from PySide6.QtGui import QDesktopServices
 
 
+def completed_path(path: str | Path) -> str:
+    """Report a committed export without touching a possibly disconnected volume."""
+    try:
+        return str(Path(path).absolute())
+    except OSError:
+        # A relative destination can outlive its working directory.
+        return str(path)
+
+
 def reveal_path(path: str) -> bool:
     if not path:
         return False

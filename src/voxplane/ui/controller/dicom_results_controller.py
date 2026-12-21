@@ -11,7 +11,7 @@ from voxplane.i18n import message as _msg
 from voxplane.i18n.messages import error_message
 from voxplane.i18n.qt import translated_property as _TextProperty
 from voxplane.i18n.widgets import QFileDialog
-from voxplane.ui.file_location import reveal_path
+from voxplane.ui.file_location import completed_path, reveal_path
 from .tab.analysis_source import analysis_source, same_source
 
 
@@ -327,7 +327,7 @@ class DicomResultsController(QObject):
                 message = _msg("results.written", count=count)
                 if planar:
                     message += "\n" + _msg("results.slicerHint")
-                error, path = False, str(output.resolve())
+                error, path = False, completed_path(output)
             except InterruptedError:
                 message, error, path = _msg("results.cancelled"), False, ""
             except Exception as exc:

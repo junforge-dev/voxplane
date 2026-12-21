@@ -5,7 +5,7 @@ from voxplane.i18n.messages import snapshot
 from voxplane.i18n.qt import translated_property as _TextProperty
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Event, Lock
+from threading import Event
 from dataclasses import replace
 from copy import deepcopy
 from voxplane.ui.measurement_source import display_parameters, capture_request
@@ -23,7 +23,7 @@ from voxplane.ui.workspace_results import (
     evaluate_region, matches_report_sampling, region_metrics, report_frame_details, result_id, study_owner,
 )
 from voxplane.model.measure import LengthMeasurement, AngleMeasurement, RoiMeasurement
-from voxplane.ui.file_location import reveal_path
+from voxplane.ui.file_location import completed_path, reveal_path
 from voxplane.i18n.widgets import QFileDialog
 
 KINDS = {"curve": _msg("measurement.curve"), "freehand": _msg("measurement.freehand"), "length": _msg('text.0321'), "angle": _msg('text.0322'), "rect": _msg('text.0375'), "ellipse": _msg('text.0376'),
@@ -380,7 +380,6 @@ class MeasurementReportController(QObject):
         self._message = ""
         self._result_path = ""
         self._cancel = Event()
-        self._write_lock = Lock()
         self._progress = 0.0
         self.progressChanged.connect(self._set_progress)
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="measurement-report")
@@ -449,8 +448,7 @@ class MeasurementReportController(QObject):
 
     @Slot()
     def cancel(self):
-        with self._write_lock:
-            self._cancel.set()
+        self._cancel.set()
 
     @Property(bool, notify=changed)
     def busy(self): return self._busy
@@ -601,21 +599,33 @@ class MeasurementReportController(QObject):
                                  decimal_places=decimal_places, options=options, content=content)
             notice = _msg("report.missingImages", value1=len(warnings)) if warnings else ""
             saved = _msg('text.0399', value1=len(rows)) + ("\n" + notice if notice else "")
-            with self._write_lock:
+            def verify_before_commit():
                 if self._cancel.is_set():
                     raise InterruptedError()
-                if path is None:
-                    original.verify()
-                    self.previewReady.emit(data, saved, original.verify)
-                    return notice
-                atomic_write(path, data, before_replace=lambda: original.verify(path))
-            return saved
+                original.verify(path)
+                if self._cancel.is_set():
+                    raise InterruptedError()
+
+            if path is None:
+                verify_before_commit()
+                self.previewReady.emit(data, saved, original.verify)
+                return notice, ""
+            # Cancellation stays responsive through flush and source validation.
+            # Once the atomic replacement succeeds the file must be reported.
+            atomic_write(path, data, before_replace=verify_before_commit)
+            return saved, completed_path(path)
+
         def done(future):
-            try: message, error = future.result(), False
-            except InterruptedError: message, error = _msg("report.cancelled"), False
+            result_path = ""
+            try:
+                message, result_path = future.result()
+                error = False
+            except InterruptedError:
+                message, error = _msg("report.cancelled"), False
             except Exception as exc:
                 message, error = report_error(exc, saving=path is not None), True
-            if not self._closed: self.completed.emit(message, error, str(Path(path).resolve()) if path is not None and not error and not self._cancel.is_set() else "")
+            if not self._closed:
+                self.completed.emit(message, error, result_path)
         self._executor.submit(write).add_done_callback(done)
         return True
 

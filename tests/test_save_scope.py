@@ -1,7 +1,9 @@
 """The destination chosen in a native save dialog belongs to one document."""
 import csv
 from dataclasses import replace
+from pathlib import Path
 import shutil
+from threading import Event
 
 import numpy as np
 import pytest
@@ -36,6 +38,17 @@ def replace_source_files(catalog, uid, tmp_path):
     assert catalog.get_series(uid) is updated
 
 
+def disconnect_after_commit(monkeypatch, parent):
+    resolve = Path.resolve
+
+    def disconnected(path, *args, **kwargs):
+        if path.parent == parent and not path.name.startswith(".") and path.exists():
+            raise OSError("disconnected private destination")
+        return resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", disconnected)
+
+
 @pytest.mark.parametrize("channel", ["report", "sr"])
 @pytest.mark.parametrize("edit", ["unrelated", "measurement"])
 def test_planar_result_selection_ignores_other_imports(qt_app, source, tmp_path, monkeypatch, channel, edit):
@@ -52,6 +65,7 @@ def test_planar_result_selection_ignores_other_imports(qt_app, source, tmp_path,
         wait_until(lambda: app.workspaceController.activeLoadState.status == "ready")
         out = tmp_path / "output"
         out.mkdir()
+        disconnect_after_commit(monkeypatch, out)
         original = draw_length(app.workspaceController.activeViewport)
         chosen = []
 
@@ -77,6 +91,47 @@ def test_planar_result_selection_ignores_other_imports(qt_app, source, tmp_path,
         wait_until(lambda: not controller.busy)
         assert chosen and controller.isError == (edit == "measurement"), controller.message
         assert bool(list(out.iterdir())) == (edit == "unrelated")
+    finally:
+        app.shutdown()
+
+
+@pytest.mark.parametrize("channel", ["series", "capture", "preview"])
+def test_committed_export_needs_no_further_destination_access(qt_app, tmp_path, monkeypatch, channel):
+    from PySide6.QtGui import QImage
+    from voxplane.settings.screenshot_presets import validate_options
+    from voxplane.ui.controller.screenshot_preview_controller import ScreenshotPreviewController
+
+    app, series = populated_app(tmp_path)
+    try:
+        folder = tmp_path / "out"
+        folder.mkdir()
+        disconnect_after_commit(monkeypatch, folder)
+        controller = app.exportController
+        if channel == "series":
+            monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(folder))
+            controller.exportDicom(False)
+            wait_until(lambda: not controller.busy, timeout=10000)
+            assert not controller.isError and controller.resultPath
+            output = Path(controller.resultPath)
+            assert output.parent == folder
+            assert len(list(output.rglob("*.dcm"))) == len(series.instances)
+            return
+        target = folder / "saved.png"
+        image = QImage(100, 50, QImage.Format_RGB32)
+        image.fill(0xff887766)
+        options = validate_options({"anonymous": True, "revealAfter": False})
+        if channel == "capture":
+            controller._screenshot_options = options
+            controller._save_png(image, target)
+            assert not controller.isError and controller.resultPath == str(target)
+        else:
+            preview = ScreenshotPreviewController()
+            saved = []
+            preview.saved.connect(saved.append)
+            preview.set_image(image, options, target)
+            assert preview.save_to(target)
+            assert saved == [str(target)]
+        assert QImage(str(target)).pixel(0, 0) == 0xff887766
     finally:
         app.shutdown()
 
@@ -221,20 +276,95 @@ def test_csv_does_not_export_a_changed_measurement_set(qt_app, tmp_path, monkeyp
 
         def choose_report():
             report.exportReport("csv", scope != "tab", anonymous, False, scope == "study")
-            wait_until(lambda: not report.busy)
 
         monkeypatch.setattr(QFileDialog, "getSaveFileName", change_tab)
         choose_report()
+        assert not report.busy
         assert target.read_bytes() == b"existing"
         assert report.isError and not report.resultPath and report.message
         fresh = tmp_path / "other.csv"
         monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(fresh), "CSV"))
         choose_report()
+        # The legal export includes a worker-side flush and atomic replacement.
+        wait_until(lambda: not report.busy, timeout=15000)
         assert not report.isError and report.resultPath == str(fresh.resolve())
         rows = list(csv.DictReader(fresh.read_text("utf-8-sig").splitlines()))
         assert len(rows) == (2 if scope == "all" else 1)
         assert ("OTHER-ID" in fresh.read_text("utf-8-sig")) is not anonymous
     finally:
+        app.shutdown()
+
+
+def test_csv_completion_survives_unavailable_destination_after_replace(qt_app, tmp_path, monkeypatch):
+    app, _ = populated_app(tmp_path)
+    try:
+        report = app.exportController.measurementReport
+        draw_length(app.workspaceController.activeViewport)
+        folder = tmp_path / "out"
+        folder.mkdir()
+        target = folder / "saved.csv"
+        expected = str(target.resolve())
+        disconnect_after_commit(monkeypatch, folder)
+        assert report.export_to(target)
+        wait_until(lambda: not report.busy, timeout=10000)
+        assert not report.isError and report.resultPath == expected
+        assert len(list(csv.DictReader(target.read_text("utf-8-sig").splitlines()))) == 1
+        retry = tmp_path / "retry.csv"
+        assert report.export_to(retry)
+        wait_until(lambda: not report.busy, timeout=10000)
+        assert not report.isError and report.resultPath == str(retry.resolve())
+        assert retry.read_bytes() == target.read_bytes()
+    finally:
+        app.shutdown()
+
+
+@pytest.mark.parametrize("stage", ["flush", "verify", "committed"])
+def test_report_cancel_during_write_keeps_the_actual_outcome(qt_app, tmp_path, monkeypatch, stage):
+    from voxplane.core.report_sources import ReportSources
+    from voxplane.ui.controller import measurement_report_controller as module
+
+    entered, release, blocked = Event(), Event(), Event()
+    write, verify = module.atomic_write, ReportSources.verify
+
+    def pause():
+        entered.set()
+        if not release.wait(5):
+            blocked.set()
+
+    def delayed_write(path, data, **kwargs):
+        if stage == "flush":
+            pause()
+        write(path, data, **kwargs)
+        if stage == "committed":
+            pause()
+
+    def delayed_verify(self, target=None):
+        if stage == "verify":
+            pause()
+        verify(self, target)
+
+    monkeypatch.setattr(module, "atomic_write", delayed_write)
+    monkeypatch.setattr(ReportSources, "verify", delayed_verify)
+    app, _ = populated_app(tmp_path)
+    try:
+        report = app.exportController.measurementReport
+        draw_length(app.workspaceController.activeViewport)
+        target = tmp_path / "existing.csv"
+        target.write_bytes(b"original")
+        assert report.export_to(target)
+        wait_until(entered.is_set, timeout=10000)
+        report.cancel()
+        release.set()
+        wait_until(lambda: not report.busy, timeout=10000)
+        assert not blocked.is_set(), "GUI cancellation waited for the worker's disk access"
+        assert not report.isError and not list(tmp_path.glob(".isotome-*"))
+        if stage == "committed":
+            assert report.resultPath == str(target)
+            assert len(list(csv.DictReader(target.read_text("utf-8-sig").splitlines()))) == 1
+        else:
+            assert not report.resultPath and target.read_bytes() == b"original"
+    finally:
+        release.set()
         app.shutdown()
 
 

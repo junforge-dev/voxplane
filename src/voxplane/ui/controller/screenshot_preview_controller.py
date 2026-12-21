@@ -9,7 +9,7 @@ from voxplane.ui.dicom_image_provider import DicomImageProvider
 from voxplane.core.workspace_state import atomic_write
 from voxplane.i18n.widgets import QFileDialog
 from voxplane.i18n import localize, message as _msg
-from voxplane.ui.file_location import reveal_path
+from voxplane.ui.file_location import completed_path, reveal_path
 
 
 def screenshot_error(error, *, saving=False):
@@ -173,7 +173,7 @@ class ScreenshotPreviewController(QObject):
         if self._error:
             self._error = ''
             self.changed.emit()
-        self.saved.emit(str(Path(path).resolve()))
+        self.saved.emit(completed_path(path))
         return True
 
     @Slot(result=bool)

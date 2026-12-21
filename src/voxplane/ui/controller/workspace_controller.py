@@ -704,6 +704,9 @@ class WorkspaceController(QObject):
             return
         if isinstance(failure.error, OSError):
             failure = replace(failure, error=ValueError(_msg("viewer.sourceUnavailable")))
+        elif isinstance(tab, PetWorkspaceController):
+            # The opening page consumes the error before the PET panes do.
+            failure = replace(failure, error=ValueError(tab.render_failure_message(failure.error)))
         # Interactive PET previews can already be visible when refinement fails.
         # Restore pixels before the controller refreshes the committed frame URLs.
         if (isinstance(tab, PetWorkspaceController) and not tab._closed

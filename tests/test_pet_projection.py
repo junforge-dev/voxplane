@@ -41,6 +41,103 @@ def delayed_fusion(qt_app, paired_series):
         ws.shutdown()
 
 
+@pytest.mark.parametrize("case,expected", [
+    ("missing", "pet.registrationReadFailed"),
+    ("write", "pet.registrationSaveFailed"),
+    ("json", "pet.registrationInvalid"),
+    ("matrix", "pet.registrationInvalid"),
+    ("pivot", "pet.registrationInvalid"),
+    ("source", "output.protectSource"),
+    ("mismatch", "text.0266"),
+    ("rigid", "text.0263"),
+])
+def test_registration_failures_keep_private_paths_out_of_warning(
+        delayed_fusion, tmp_path, monkeypatch, case, expected):
+    import json
+    from unittest.mock import Mock
+
+    _, tab, _, export, requests, _ = delayed_fusion
+    private = "PRIVATE-PATIENT-ID"
+    path = tmp_path / (private + ".json")
+    before, request = tab._document(), requests[-1]
+    if case == "write":
+        file = Mock()
+        file.open.return_value = False
+        file.errorString.return_value = str(path)
+        monkeypatch.setattr("voxplane.ui.controller.tab.pet_workspace_controller.QSaveFile", lambda _: file)
+        tab.save_registration_to(path)
+        assert not path.exists()
+    elif case == "source":
+        source = tab.ct_series.instances[0].path
+        original = source.read_bytes()
+        tab.save_registration_to(source)
+        assert source.read_bytes() == original
+    else:
+        if case == "json":
+            path.write_text("{" + private, encoding="utf-8")
+        elif case != "missing":
+            document = tab._document()
+            if case == "pivot":
+                document["pivot"][0] = private
+            elif case == "matrix":
+                document["matrix"][1][0] = private
+            elif case == "mismatch":
+                document["ctGeometry"] = private
+            elif case == "rigid":
+                document["matrix"][1][1] = -1
+            path.write_text(json.dumps(document), encoding="utf-8")
+        tab.load_registration_from(path)
+    assert tab.warning and private not in tab.warning and str(tmp_path) not in tab.warning
+    assert getattr(tab._error, "key", None) == expected
+    if case == "mismatch":
+        assert "ctGeometry" in tab.warning
+    assert tab._document() == before and requests[-1] is request and export.canExportPng
+
+
+def test_pet_initial_failure_keeps_private_source_out_of_opening_and_retry(qt_app, paired_series):
+    from voxplane.i18n import message
+
+    catalog, ct, pet = paired_series
+    ws = WorkspaceController(catalog, DicomImageProvider())
+    requests = []
+    ws.renderRequested.connect(requests.append)
+    try:
+        ws.createFusionTab(ct.series_instance_uid, pet.series_instance_uid)
+        request = requests[-1]
+        ws.handleRenderFailure(RenderFailure(request_id=request.request_id, viewport_id=request.viewport_id,
+                                             error=ValueError("Inconsistent PixelSpacing: path=PRIVATE.dcm")))
+        assert ws.activeLoadState.status == "error"
+        assert ws.activeLoadState.errorMessage == ws.activeTab.warning == message("pet.renderFailed")
+        ws.retryActiveTab()
+        assert requests[-1] is not request
+        ws.handleRenderResult(PetReconstructor(catalog, VolumeManager()).render(requests[-1]))
+        assert ws.activeLoadState.status == "ready" and ws.activeTab.outputReady
+        assert not ws.activeLoadState.errorMessage and not ws.activeTab.warning
+    finally:
+        ws.shutdown()
+
+
+def test_pet_refinement_failure_keeps_diagnostic_without_raw_source(delayed_fusion):
+    from voxplane.i18n import message
+
+    ws, tab, views, export, requests, deliver = delayed_fusion
+    matrix = np.eye(4)
+    matrix[0, 3] = 100.
+    tab.set_registration(matrix)
+    deliver()
+    assert message("text.0149") in tab.warning  # No CT/PET overlap on this plane.
+    for failure, key in ((ValueError("path=PRIVATE-PATIENT-ID.dcm"), "pet.renderFailed"),
+                         (ValueError(message("results.changedSource")), "results.changedSource")):
+        tab.request_render()
+        request = requests[-1]
+        ws.handleRenderFailure(RenderFailure(request_id=request.request_id, viewport_id=request.viewport_id,
+                                             error=failure))
+        assert export.canExportPng and tab.outputReady
+        assert message("text.0149") in tab.warning and message(key) in tab.warning
+        assert "PRIVATE-PATIENT-ID" not in tab.warning
+        assert all(view.errorMessage == message(key) for view in views.values())
+
+
 @pytest.mark.parametrize("role", ["ct", "pet", "fusion", "mip"])
 def test_linked_cursor_waits_for_the_committed_plane(delayed_fusion, role):
     _, tab, views, _, _, deliver = delayed_fusion

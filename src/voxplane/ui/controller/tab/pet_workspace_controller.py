@@ -1,5 +1,5 @@
 """One transactional render state for PET MPR and registered PET/CT tabs."""
-from voxplane.i18n.messages import error_message
+from voxplane.i18n.messages import Message, builtin, error_message
 from voxplane.i18n import message as _msg
 from voxplane.i18n.qt import translated_property as _TextProperty
 from dataclasses import replace
@@ -26,6 +26,20 @@ from voxplane.ui.controller.viewport.image_2d.pet_viewport_controller import Lin
 from .tab_controller import TabController
 from .tool_controller import ToolController
 from voxplane.i18n.widgets import QFileDialog
+
+
+def _display_failure(error, fallback, *, registration_fields=()):
+    # These messages also appear in exported pixels. File and decoder errors
+    # can contain paths, and NumPy quotes invalid values from registration JSON.
+    notice = error_message(error)
+    if isinstance(notice, Message) and not notice.args:
+        if not notice.values and notice.key in builtin()["messages"]:
+            return notice
+        # The registration reader identifies a mismatched field, never its value.
+        field = notice.values.get("value1")
+        if notice.key == "text.0266" and isinstance(field, str) and field in registration_fields:
+            return _msg("text.0266", value1=field)
+    return _msg(fallback)
 
 
 class PetWorkspaceController(TabController):
@@ -257,6 +271,8 @@ class PetWorkspaceController(TabController):
 
     @_TextProperty(str, notify=_i18n_warning, notify_name='_i18n_warning', source_notify='settingsChanged')
     def warning(self):
+        if self._warning and self._error:
+            return self._warning + "\n" + self._error
         return self._error or self._warning
 
     @property
@@ -413,6 +429,10 @@ class PetWorkspaceController(TabController):
         if not intermediate and self._latest == request.request_id:
             self._set_output_state("ready")
 
+    @staticmethod
+    def render_failure_message(error):
+        return _display_failure(error, "pet.renderFailed")
+
     def handleRenderFailure(self, failure):
         if failure.request_id != self._latest or self._closed:
             return
@@ -452,7 +472,7 @@ class PetWorkspaceController(TabController):
                     v._ct_pixels = self._last_result.ct_samples if v.viewportRole == "fusion" else None
                     v.measurementController.secondary_pixels = v._ct_pixels
                 v.handleRenderResult(frame)
-        self._error = error_message(failure.error)
+        self._error = self.render_failure_message(failure.error)
         if self._last_result is None:
             if self._mpr_layout is not None:
                 self._mpr_layout.fail_missing_volume(self._error)
@@ -796,10 +816,10 @@ class PetWorkspaceController(TabController):
             data = json.dumps(self._document(), ensure_ascii=False, indent=2).encode()
             file = QSaveFile(str(path))
             if not file.open(QIODevice.WriteOnly) or file.write(data) != len(data) or not file.commit():
-                raise OSError(file.errorString())
+                raise OSError(_msg("pet.registrationSaveFailed"))
             self._error = ""
         except (ValueError, OSError) as error:
-            self._error = error_message(error)
+            self._error = _display_failure(error, "pet.registrationSaveFailed")
         self.settingsChanged.emit()
 
     @Slot()
@@ -808,17 +828,21 @@ class PetWorkspaceController(TabController):
             self.load_registration_from(path)
 
     def load_registration_from(self, path):
+        expected = {}
         try:
             with open(path, encoding="utf-8") as stream:
                 document = json.load(stream)
-            matrix, pivot = load_registration_document(document, self._document())
+            expected = self._document()
+            matrix, pivot = load_registration_document(document, expected)
             self.pivot = pivot
             self._error = ""
             self.set_registration(matrix)
+        except OSError:
+            self._error = _msg("pet.registrationReadFailed")
         except (OverflowError, RecursionError):
             self._error = _msg("text.0021")
-        except (ValueError, OSError, TypeError, AttributeError) as error:
-            self._error = error_message(error)
+        except (ValueError, TypeError, AttributeError) as error:
+            self._error = _display_failure(error, "pet.registrationInvalid", registration_fields=expected)
         self.settingsChanged.emit()
 
     def full_reset_scope(self):

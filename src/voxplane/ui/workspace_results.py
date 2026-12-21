@@ -13,6 +13,7 @@ import numpy as np
 
 from voxplane import __version__
 from voxplane.core.workspace_state import fingerprint, loads
+from voxplane.model import MprPlane
 from voxplane.model.measure import AngleMeasurement, RoiMeasurement
 from voxplane.ui.workspace_snapshot import view_key
 
@@ -166,6 +167,8 @@ def matches_report_sampling(row, frame, source):
     """
     uid, phase = row["_series_uid"], row["_phase_identifier"]
     kind = source.get("kind")
+    if phase is not None and row["phase"] is None:
+        return False  # This saved phase is absent from the current catalog.
     if frame is None:
         return not kind
     details = report_frame_details(frame, source)
@@ -180,7 +183,12 @@ def matches_report_sampling(row, frame, source):
     index = row["_stack_index"]
     if index is not None:
         return kind == "stack" and params.get("slice_index") == index
-    return kind == "mpr" and params.get("phase_identifier") == phase
+    if kind != "mpr" or params.get("phase_identifier") != phase:
+        return False
+    # Two orthogonal planes can have the same slice ordinal and no SOP UID.
+    # Compare the owning viewport, independent of display roll or obliquity.
+    plane = row["_view_type"]
+    return plane not in tuple(MprPlane) or (params.get("plane") == plane and source.get("cpr") is None)
 
 
 def _historical_hu_is_stale(row, series):
@@ -365,7 +373,7 @@ class _Inventory:
         plane = key.split("|")[1]
         row = self.add(item.series_uid, kind, (mid,), (key, item, frame, source, name, version),
                        identifier=identifier, slice=item.slice_index + 1,
-                       _stack_index=item.slice_index if plane == "stack" else None,
+                       _view_type=plane, _stack_index=item.slice_index if plane == "stack" else None,
                        _sop_uid=item.sop_instance_uid, _view_key=key, _measurement_id=mid,
                        _frame=frame, _source=source, _item=item, view=plane,
                        status="draft" if state.get("editing") == mid else "ready",

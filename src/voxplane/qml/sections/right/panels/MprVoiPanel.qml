@@ -29,7 +29,9 @@ ColumnLayout {
         target: panel.controller
         function onMasksChanged() { panel.refreshReviewExtent() }
     }
+    readonly property bool offersCtAnalysis: !!ctAnalysis && !!tabController?.offersCtAnalysis
     readonly property bool ctSupported: {
+        if (tabController?.playing && tabController.playbackMode === "phase") return false
         const revision = tabController?.analysisSourceRevision
         return !!tabController && !!ctAnalysis?.supportsAnalysis(tabController)
     }
@@ -93,7 +95,8 @@ ColumnLayout {
         Layout.fillWidth: true
         columns: 2
         Components.AppButton {
-            visible: panel.ctSupported
+            visible: panel.offersCtAnalysis
+            enabled: panel.ctSupported
             Layout.fillWidth: true
             Layout.columnSpan: 2
             compact: true
@@ -131,7 +134,8 @@ ColumnLayout {
         }
         Components.AppButton {
             objectName: "automaticSegmentationOptIn"
-            visible: panel.ctSupported && !!panel.automaticController && !panel.aiEnabled
+            visible: panel.offersCtAnalysis && !!panel.automaticController && !panel.aiEnabled
+            enabled: panel.ctSupported
             Layout.fillWidth: true
             Layout.columnSpan: 2
             compact: true
@@ -205,7 +209,8 @@ ColumnLayout {
                 spacing: 6
                 Controls.ToolActionButton {
                     objectName: "automaticSegmentationButton"
-                    visible: panel.ctSupported && panel.aiEnabled
+                    visible: panel.offersCtAnalysis && panel.aiEnabled
+                    enabled: panel.ctSupported
                     Layout.preferredWidth: 28
                     Layout.preferredHeight: 28
                     minimumButtonWidth: 28

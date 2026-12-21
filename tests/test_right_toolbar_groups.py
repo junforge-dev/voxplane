@@ -1,9 +1,107 @@
 """Grouped tools remain reachable while keeping the reading panel compact."""
+import pytest
 from PySide6.QtCore import QPointF
 from PySide6.QtTest import QTest
 from test_series_sidebar import sidebar_scene
 from test_tag_qml import find, click, descendants
 from test_dicom_tags import qt_app, wait_until
+
+
+def _open_ct_phases(sidebar_scene, tmp_path):
+    from test_four_d import _cross_series_four_d
+    from voxplane.model import DicomFolderScanSnapshot
+
+    window, app, _, warnings = sidebar_scene
+    records = _cross_series_four_d(tmp_path / "phases")
+    app._series_catalog.update(DicomFolderScanSnapshot(tmp_path, 6, 6, 0, records))
+    ws = app.workspaceController
+    ws.createTab(records[0].series_instance_uid, "4D", "4d")
+    tab = ws.activeTab
+    wait_until(lambda: app.ctAnalysisController.canAnalyzeNow(tab))
+    return window, app, ws, tab, warnings
+
+
+@pytest.mark.parametrize("width", [240, 300])
+def test_phase_change_keeps_ct_action_and_reading_tools_in_place(sidebar_scene, tmp_path, width):
+    window, app, ws, tab, warnings = _open_ct_phases(sidebar_scene, tmp_path)
+    app.settingsController.setValue("layout", "rightPanelWidth", width)
+    tab.toolController.activateTool("play")
+    panel = find(window, "rightPanel")
+    entry = find(window, "ctAiOpen")
+    toolbar = find(window, "primaryToolBar")
+    phase = find(window, "phaseButton-1")
+    assert entry.isVisible() and entry.isEnabled()
+
+    def layout():
+        QTest.qWait(40)
+        return [(item.mapToScene(QPointF()), item.width(), item.height())
+                for item in (panel, entry, toolbar, phase)]
+
+    baseline = layout()
+    assert panel.width() == width and toolbar.isVisible()
+    pending = []
+    ws.renderRequested.disconnect(app.render_service.submit)
+    ws.renderRequested.connect(pending.append)
+    click(window, phase)
+    assert len(pending) == 3
+    click(window, entry)
+    assert not panel.property("workspaceOpen")
+    for request in tuple(pending):
+        assert not app.ctAnalysisController.canAnalyzeNow(tab)
+        assert layout() == baseline
+        assert entry.isVisible() and not entry.isEnabled()
+        app.render_service.submit(request)
+        wait_until(lambda: request.request_id not in tab._active_mpr_requests)
+    wait_until(lambda: tab.currentPhaseIndex == 1 and app.ctAnalysisController.canAnalyzeNow(tab))
+    assert layout() == baseline
+    assert entry.isVisible() and entry.isEnabled()
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("opted_in", [False, True])
+def test_pending_phase_keeps_segmentation_actions_in_place(sidebar_scene, tmp_path, opted_in):
+    window, app, ws, tab, warnings = _open_ct_phases(sidebar_scene, tmp_path)
+    app.settingsController.setValue("services", "aiEnabled", opted_in)
+    click(window, find(window, "primaryTool-segmentation"))
+    auto = "automaticSegmentationButton" if opted_in else "automaticSegmentationOptIn"
+    actions = [find(window, name) for name in ("ctAiOpen_radiomics", auto)]
+    before = [item.mapToScene(QPointF()) for item in actions]
+    assert all(item.isEnabled() for item in actions)
+    pending = []
+    ws.renderRequested.disconnect(app.render_service.submit)
+    ws.renderRequested.connect(pending.append)
+    tab.setPhaseIndex(1)
+    QTest.qWait(60)
+    assert len(pending) == 3
+    assert all(item.isVisible() and not item.isEnabled() for item in actions)
+    assert [item.mapToScene(QPointF()) for item in actions] == before
+    for request in tuple(pending):
+        app.render_service.submit(request)
+    wait_until(lambda: tab.currentPhaseIndex == 1 and app.ctAnalysisController.canAnalyzeNow(tab))
+    assert all(item.isVisible() and item.isEnabled() for item in actions)
+    assert [item.mapToScene(QPointF()) for item in actions] == before
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("collapsed", [False, True])
+def test_ct_entry_stays_dimmed_until_phase_playback_stops(sidebar_scene, tmp_path, collapsed):
+    window, app, _, tab, warnings = _open_ct_phases(sidebar_scene, tmp_path)
+    app.settingsController.setValue("layout", "rightPanelCollapsed", collapsed)
+    tab.setFps(2)
+    play = find(window, "compactTool-play" if collapsed else "primaryTool-play")
+    entry = find(window, "ctAiOpen")
+    assert entry.isEnabled()
+    before = play.mapToScene(QPointF())
+    click(window, play)
+    try:
+        wait_until(lambda: tab.currentPhaseIndex == 1 and app.ctAnalysisController.canAnalyzeNow(tab))
+        assert tab.playing and entry.isVisible() and not entry.isEnabled()
+        assert play.mapToScene(QPointF()) == before
+    finally:
+        tab.pausePlayback()
+    wait_until(entry.isEnabled)
+    assert play.mapToScene(QPointF()) == before
+    assert not warnings, warnings
 
 
 def test_grouped_toolbar_more_and_width_stability(sidebar_scene, tmp_path):

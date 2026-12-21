@@ -1,0 +1,98 @@
+name: Calibrated CT paired recheck
+on:
+  push:
+    branches: ['codex/phase1-voxplane-ct-repeat']
+
+permissions:
+  contents: read
+
+jobs:
+  paired:
+    name: Windows x64 / ${{ matrix.route }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        route: ['2d', '2d-mpr-3d']
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      QT_QUICK_BACKEND: software
+      QT_QPA_PLATFORM: windows
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 9d8e3743b42e32df3c64b172f5e35e1c53d66816
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: '0.11.26'
+          python-version: '3.13'
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Use the locked source and a desktop large enough for the viewer
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          uv sync --locked --python 3.13 --group dev --group build
+      - name: Check the installed kernel revisions
+        id: kernel
+        run: |
+          @'
+          from importlib.metadata import distribution
+          from pathlib import Path
+          import json, os, re, tomllib
+          config = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          revisions = set()
+          for part in ["isotome-core", "isotome-ai", "isotome-pacs"]:
+              source = json.loads(distribution(part).read_text("direct_url.json"))
+              revision = source["vcs_info"]["commit_id"]
+              assert source["url"] == "https://github.com/junforge-dev/isotome.git"
+              assert source["subdirectory"] == f"packages/{part}"
+              assert re.fullmatch(r"[0-9a-f]{40}", revision)
+              assert config["tool"]["uv"]["sources"][part]["rev"] == revision
+              revisions.add(revision)
+          revision, = revisions
+          assert revision == "160f262e2bf1620ca3291044b232ea7fcaaf1c21"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print("revision=" + revision, file=out)
+          '@ | .venv\Scripts\python.exe -I -
+      - name: Read the comparison viewer for interleaved large CT checks
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 887bd9bcbb1628854d085e562e39faa0ca97645b
+          sparse-checkout: src
+          path: build/ct-reference/voxplane
+      - name: Read its matching Isotome sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          repository: junforge-dev/isotome
+          ref: 7824d9874361b722c5532f04d00a44511324f769
+          sparse-checkout: packages
+          path: build/ct-reference/isotome
+      - name: Prepare Mesa for the calibrated CT study
+        run: ./scripts/prepare_windows_test_graphics.ps1
+      - name: Alternate releases and sources on a fresh large CT study
+        run: |
+          if ((git rev-parse HEAD) -ne '9d8e3743b42e32df3c64b172f5e35e1c53d66816') { throw "Incorrect viewer" }
+          .venv\Scripts\python.exe tests/manual/benchmark_study.py build/hu-study.json --hu --slices 3600 --routes ${{ matrix.route }} --repeats 12 --reference build/ct-reference
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          from pathlib import Path
+          import json
+          path = Path("build/hu-study.json")
+          results = json.loads(path.read_text())
+          for dataset in (results, results["reference"]):
+              assert len(dataset["runs"]) == 24
+              assert all(r["ignored_inputs"] == 0 and r["slices"] == 3600 for r in dataset["runs"])
+              assert all(r["steps"][0]["unit"] == "HU" for r in dataset["runs"])
+          '@ | .venv\Scripts\python.exe -I -
+      - name: Keep timing and pixel checks
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: calibrated-ct-${{ matrix.route }}
+          path: build/hu-study.json
+          if-no-files-found: error
+          retention-days: 7

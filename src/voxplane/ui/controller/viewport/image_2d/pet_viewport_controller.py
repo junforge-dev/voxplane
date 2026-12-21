@@ -93,6 +93,10 @@ class LinkedPetViewport(MprViewportController):
     def _output_ready(self):
         return self.owner.outputReady
 
+    def discard_failed_frame(self):
+        self._ct_pixels = self.measurementController.secondary_pixels = None
+        super().discard_failed_frame()
+
     def _apply_specific_render_result(self, result):
         super()._apply_specific_render_result(result)
         # The linked plane is sampled on the CT grid. A coarser PET source
@@ -372,6 +376,11 @@ class PetMipViewport(Image2DViewportController):
     def _apply_specific_render_result(self, result):
         self._mip_result = result
         self._sampling_reduced = not result.preview and reduced_sampling(result.plane_geometry, result.volume)
+        self.crosshairImagePositionChanged.emit()
+
+    def discard_failed_frame(self):
+        self._mip_result = None
+        super().discard_failed_frame()
         self.crosshairImagePositionChanged.emit()
 
     def apply_slice_index(self, index):

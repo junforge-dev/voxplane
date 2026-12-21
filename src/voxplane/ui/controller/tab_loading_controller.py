@@ -83,7 +83,14 @@ class TabLoadingController(QObject):
         if self._closed:
             return
         for viewport in self._volumes:
-            if viewport.loadState == "loading" and self._status == "ready":
+            # Fusion volumes follow their source tab. They never receive
+            # a separate VolumeLoadResult to complete a refreshed grid.
+            linked = getattr(viewport, "isFusionVolume", False)
+            if linked and viewport.loadState == "ready" and self._status != "ready":
+                self.finish()
+                return
+            if viewport.loadState == "loading" and (self._status == "ready" or
+                                                    (linked and self._status == "error")):
                 self.restart()
             if viewport.loadState == "error":
                 self._status, self._error = "error", viewport._error

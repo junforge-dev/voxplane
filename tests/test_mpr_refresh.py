@@ -1,4 +1,5 @@
 """A supplemental CT slice must not move reconstructed results in patient space."""
+import os
 from threading import Event
 
 import pytest
@@ -7,7 +8,7 @@ from PySide6.QtCore import QUrl
 from test_dicom_tags import qt_app, wait_until
 from test_pet_fusion import paired_series
 from test_pacs_qml import scene
-from test_tag_qml import descendants, find
+from test_tag_qml import click, descendants, find
 from test_source_integrity import scanned_ct
 from test_stack_refresh import prepend, partial_stack
 from test_workspace_integrity import finish
@@ -602,6 +603,70 @@ def test_browsing_only_cpr_rebuilds_the_reference_volume(partial_mpr, retained):
     wait_until(lambda: tab.referencesReady)
     assert tab._volume.geometry.slice_count == 3 and not tab.sourceMismatch
     assert tab._fingerprint and original != tab._fingerprint
+
+
+@pytest.mark.skipif(os.environ.get("VOXPLANE_NATIVE_QA") != "1", reason="Requires native desktop OpenGL")
+@pytest.mark.parametrize("modality", ["CT", "PT"])
+def test_native_linked_volume_retires_old_capture_until_retry(scene, paired_series, tmp_path, modality):
+    from PySide6.QtCore import QObject, QMetaObject
+    from test_pet_projection import _extend_series
+    from voxplane.model import DicomFolderScanSnapshot, RenderFailure
+
+    window, app, warnings = scene
+    _, ct, pet = paired_series
+    ws, export = app.workspaceController, app.exportController
+    doc = app.workspaceDocumentController
+    scan = DicomFolderScanSnapshot(tmp_path, 6, 6, 0, [ct, pet])
+    app._series_catalog.update(scan)
+    app.panelController._update_series_record(scan)
+    ws.createFusionTab(ct.series_instance_uid, pet.series_instance_uid)
+    source = ws.activeTab
+    wait_until(lambda: source.outputReady, timeout=20000)
+    source.openVolumeView()
+    view = ws.activeViewport
+    wait_until(lambda: view.exportReady and export.canExportPng, timeout=30000)
+    assert not view.snapshot_image().isNull()
+    port = 0 if modality == "CT" else 1
+
+    def rendered_depth():
+        return view._host.backend.mapper.GetInputDataObject(port, 0).GetDimensions()[2]
+
+    assert rendered_depth() == 3
+    # Delay just the source worker. Keep a real, already rendered VTK host.
+    ws.renderRequested.disconnect(app.render_service.submit)
+    pending = []
+    ws.renderRequested.connect(pending.append)
+    previous = ct if modality == "CT" else pet
+    new = _extend_series(previous, tmp_path)
+    refresh = ws.prepare_series_refresh([(previous, new)])
+    app._series_catalog.update(DicomFolderScanSnapshot(tmp_path, 4, 4, 0, [new]))
+    refresh()
+    assert len(pending) == 1 and view.loadState == "loading"
+    assert not export.canExportPng and not view.exportReady
+    with pytest.raises(ValueError):
+        view.snapshot_image()
+    failed = pending.pop()
+    ws.handleRenderFailure(RenderFailure(request_id=failed.request_id, viewport_id=failed.viewport_id,
+                                         error=OSError("private-source")))
+    assert view.loadState == "error" and not export.canExportPng
+    saved = tmp_path / "reading.voxworkspace"
+    saved.write_bytes(b"previous")
+    assert not doc.save_to(saved) and saved.read_bytes() == b"previous"
+    # The failed save opens the workspace dialog over the retry control.
+    dialog = window.findChild(QObject, "workspaceDocumentDialog")
+    if dialog is not None:
+        QMetaObject.invokeMethod(dialog, "close")
+        wait_until(lambda: not window.property("shortcutPopupOpen"))
+    click(window, find(window, "retryLinkedVolume"), ready=lambda: not window.property("shortcutPopupOpen"))
+    assert len(pending) == 1 and not export.canExportPng
+    app.render_service.submit(pending.pop())
+    wait_until(lambda: source.outputReady and view.exportReady and export.canExportPng, timeout=30000)
+    assert view.scene is source._last_result and rendered_depth() == 4
+    assert not view.snapshot_image().isNull()
+    assert doc.save_to(saved)
+    wait_until(lambda: not doc.busy, timeout=20000)
+    assert not doc.isError and saved.read_bytes() != b"previous"
+    assert not warnings
 
 
 def test_registered_pet_cannot_silently_use_a_new_grid(qt_app, paired_series):

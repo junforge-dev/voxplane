@@ -203,6 +203,99 @@ def test_loading_surface_blocks_immediately_but_feedback_waits(opening_scene):
     assert not warnings
 
 
+@pytest.mark.parametrize("modality", ["CT", "PT"])
+@pytest.mark.parametrize("initial", [True, False])
+def test_late_mpr_result_cannot_fill_a_new_reference_grid(opening_scene, tmp_path, modality, initial):
+    from test_pet_projection import _extend_series
+
+    window, ws, ct, pet, requests, worker, warnings = opening_scene
+    old = ct if modality == "CT" else pet
+    ws.createTab(old.series_instance_uid, "MPR", "mpr")
+    tab = ws.activeTab
+    layout = tab.mprLayout
+    if not initial:
+        drain(requests, worker)
+        assert layout._pending_volume.geometry.slice_count == 3
+        tab.retry_initial_load()
+    # The worker finished reading before the supplement. Its results have
+    # not reached the GUI yet, just as with a queued signal.
+    delayed = []
+    worker.render_finished.disconnect(ws.handleRenderResult)
+    worker.render_finished.connect(delayed.append)
+    drain(requests, worker)
+    assert delayed
+    worker.render_finished.disconnect(delayed.append)
+    worker.render_finished.connect(ws.handleRenderResult)
+    new = _extend_series(old, tmp_path)
+    publish = ws.prepare_series_refresh([(old, new)])
+    ws._series_catalog.update(DicomFolderScanSnapshot(tmp_path, 4, 4, 0, [new]))
+    publish()
+    for response in delayed:
+        ws.handleRenderResult(response)
+    assert layout._pending_volume is None
+    assert layout.volumeViewport.volume is None
+    assert layout.volumeViewport.loadState == "loading"
+    drain(requests, worker)
+    assert ws.activeLoadState.status == "ready"
+    assert layout._pending_volume.geometry.slice_count == 4
+    layout.setLayout("quad")
+    assert layout.volumeViewport.loadState == "ready"
+    assert layout.volumeViewport.volume.geometry.slice_count == 4
+    assert not warnings
+
+
+@pytest.mark.parametrize("fusion", [True, False])
+def test_pet_supplement_retries_all_panes_together(opening_scene, tmp_path, fusion):
+    from test_pet_projection import _extend_series, banner
+
+    window, ws, ct, pet, requests, worker, warnings = opening_scene
+    if fusion:
+        ws.createFusionTab(ct.series_instance_uid, pet.series_instance_uid)
+    else:
+        ws.createTab(pet.series_instance_uid, "PET MPR", "mpr")
+    drain(requests, worker)
+    tab = ws.activeTab
+    wait_until(lambda: tab.outputReady)
+    views = list(tab.viewports_by_id.values())
+    notices = [banner(window, v) for v in views]
+    original = [n.property("text") for n in notices]
+    old = ct if fusion else pet
+    new = _extend_series(old, tmp_path)
+    apply = ws.prepare_series_refresh([(old, new)])
+    ws._series_catalog.update(DicomFolderScanSnapshot(tmp_path, 4, 4, 0, [new]))
+    apply()
+    assert len(requests) == 1 and not tab.outputReady
+    assert [n.property("text") for n in notices] == original
+    wait_until(lambda: all(n.isVisible() and n.property("text") != text for n, text in zip(notices, original)))
+
+    failed = requests.pop()
+    ws.handleRenderFailure(RenderFailure(request_id=failed.request_id, viewport_id=failed.viewport_id,
+                                         error=OSError("private-source")))
+    assert ws.activeLoadState.status == "ready"
+    buttons = {}
+    for view in views:
+        assert view.loadState == "error" and "private-source" not in view.errorMessage
+        assert not view.imageSource and view._modality_pixel is None
+        assert view.viewportId not in ws._image_provider._images
+        assert getattr(view, "_mip_result", None) is None
+        assert getattr(view, "_ct_pixels", None) is None
+        canvas = find(window, "imageViewport-" + view.viewportId)
+        button, = [i for i in descendants(canvas) if i.objectName() == "retryFailedReconstruction"]
+        buttons[view.viewportRole] = button
+    assert all(b.isVisible() and b.isEnabled() for b in buttons.values())
+    click(window, buttons["mip" if fusion else "axial"])
+    assert all(not b.isEnabled() for b in buttons.values())
+    assert len(requests) == 1 and not tab.outputReady
+    worker.handleRenderRequest(failed)
+    assert not tab.outputReady and all(not v.imageSource for v in views)
+    drain(requests, worker)
+    wait_until(lambda: tab.outputReady and all(not b.isVisible() for b in buttons.values()))
+    assert all(v.loadState == "ready" and v.imageSource for v in views)
+    assert all(not v.cursorController.cursorInfo["inside"] for v in views)
+    assert all(n.property("text") == text for n, text in zip(notices, original))
+    assert not warnings
+
+
 @pytest.mark.parametrize("view_type,pet_only", [("2d", False), ("mpr", False), ("montage", False),
                                                ("3d", False), ("2d", True), ("mpr", True), ("fusion", False)])
 def test_opening_waits_for_all_required_frames(opening_scene, view_type, pet_only, tmp_path):

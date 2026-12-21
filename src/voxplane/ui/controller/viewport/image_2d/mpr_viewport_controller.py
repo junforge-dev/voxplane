@@ -153,14 +153,10 @@ class MprViewportController(Image2DViewportController):
     def _clipboard_ready(self):
         return self._output_ready() and super()._clipboard_ready()
 
-    @Slot(object)
-    def handleRenderFailure(self, failure):
-        if (failure.viewport_id != self.viewportId or
-                (self._latest_request_id and failure.request_id != self._latest_request_id)):
-            return
+    def discard_failed_frame(self):
         self._plane_geometry = self._voi_volume = self._crosshair_image_position = None
         self._voi_frame_id = ""
-        super().handleRenderFailure(failure)
+        super().discard_failed_frame()
         self.voiChanged.emit()
         self.voiMasksChanged.emit()
         self.crosshairImagePositionChanged.emit()

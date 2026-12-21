@@ -27,6 +27,8 @@ Item {
     signal returnToVolumeRequested()
     required property var viewportController
     required property bool hasTabs
+    // Linked PET panes and the MIP share one render request and one retry.
+    readonly property var reconstructionTarget: viewportController?.reconstructionController ?? viewportController
     Accessible.role: Accessible.Pane
     Accessible.name: qsTrId("view.accessibleName").arg(viewportController?.viewportType ?? "2D")
     Accessible.description: viewportController?.pendingSliceText || (viewportController?.voiLutActive
@@ -716,7 +718,7 @@ Item {
             ? qsTrId("viewport.mipReduced") : qsTrId("viewport.mprReduced")
         readonly property string coverage: viewportRoot.viewportController?.coverageLimited
             ? qsTrId("viewport.mprPartial") : ""
-        readonly property bool pending: viewportRoot.viewportController?.reconstructionPending === true
+        readonly property bool pending: viewportRoot.reconstructionTarget?.reconstructionPending === true
             && viewportRoot.viewportController.loadState === "ready"
         property bool slow: false
         onPendingChanged: if (!pending) slow = false
@@ -783,8 +785,10 @@ Item {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
-                text: viewportRoot.viewportController?.retryReconstruction !== undefined
-                    ? qsTrId("viewport.mprFailed") : qsTrId("text.0992")
+                text: viewportRoot.viewportController?.reconstructionController
+                    ? qsTrId("pet.linkedFailed")
+                    : viewportRoot.viewportController?.retryReconstruction !== undefined
+                        ? qsTrId("viewport.mprFailed") : qsTrId("text.0992")
                 textFormat: Text.PlainText
                 color: Theme.warningOnCanvas
                 font.pixelSize: 16
@@ -805,10 +809,10 @@ Item {
             Components.AppButton {
                 objectName: "retryFailedReconstruction"
                 anchors.horizontalCenter: parent.horizontalCenter
-                visible: viewportRoot.viewportController?.retryReconstruction !== undefined
-                enabled: !viewportRoot.viewportController?.reconstructionPending
+                visible: viewportRoot.reconstructionTarget?.retryReconstruction !== undefined
+                enabled: !viewportRoot.reconstructionTarget?.reconstructionPending
                 text: qsTrId("text.0009")
-                onClicked: viewportRoot.viewportController.retryReconstruction()
+                onClicked: viewportRoot.reconstructionTarget.retryReconstruction()
             }
             Components.AppButton {
                 objectName: "returnToVerifiedSlice"

@@ -188,6 +188,14 @@ class ReconstructionRefresh:
                     self.refresh(group, meta, referenced)
             return
         tab._tab_config = replace(tab.tab_config, series_metas=(meta,))
+        if self.grew:
+            # No reply queued for the old grid can populate either the
+            # slice panes or the shared 3D reference after this point.
+            tab._active_mpr_requests.clear()
+            tab._mpr_request_window_revisions.clear()
+            tab._mpr_request_phase_identifiers.clear()
+            if tab.mprLayout is not None:
+                tab.mprLayout.invalidate_grid(meta)
         if self.grew and tab._target_mpr_state is not None:
             from voxplane.ui.workspace_snapshot import editable_state
             pinned = self._marked_planes(editable_state(tab), referenced)
@@ -205,8 +213,7 @@ class ReconstructionRefresh:
             voi._schedule()
         for view in tab.viewports_by_id.values():
             self.refresh_plane(view, meta)
-        tab._dirty_mpr_viewport_ids.update(tab._mpr_viewport_ids())
-        tab._try_start_next_mpr_render()
+        tab.retry_initial_load()
 
     def refresh_plane(self, view, meta, referenced=()):
         view.viewport_config = replace(view.viewport_config, series_meta=meta)

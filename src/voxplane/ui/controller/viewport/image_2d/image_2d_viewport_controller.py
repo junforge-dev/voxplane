@@ -622,22 +622,26 @@ class Image2DViewportController(PaletteViewportController):
         if rollback:
             self.refresh_window_image()
         else:
-            self._has_image = False
-            self._content_key = None
-            self._modality_pixel = self._frame_meta = None
-            self._refresh_scalar_display()
-            self._measure_controller.hide_frame()
-            self._text_annotation_controller.set_current_slice(None)
-            self._cursor_controller.clearPosition()
-            for service in (self._mtf_controller, self._fwhm_controller, self._qa_controller):
-                if service is not None:
-                    service.set_current_slice(self.sliceIndex)
-            self.imageSourceChanged.emit()
-            self.overlayChanged.emit()
-            self.imageDimensionChanged.emit()
-            self.directionLabelsChanged.emit()
+            self.discard_failed_frame()
         self._complete_request()
         self._set_load_state("ready" if rollback else "error", error_message(failure.error))
+
+    def discard_failed_frame(self):
+        """Retire the displayed frame when there is no valid rollback target."""
+        self._has_image = False
+        self._content_key = None
+        self._modality_pixel = self._frame_meta = None
+        self._refresh_scalar_display()
+        self._measure_controller.hide_frame()
+        self._text_annotation_controller.set_current_slice(None)
+        self._cursor_controller.clearPosition()
+        for service in (self._mtf_controller, self._fwhm_controller, self._qa_controller):
+            if service is not None:
+                service.set_current_slice(self.sliceIndex)
+        self.imageSourceChanged.emit()
+        self.overlayChanged.emit()
+        self.imageDimensionChanged.emit()
+        self.directionLabelsChanged.emit()
 
     def _set_load_state(self, state: str, message: str = "") -> None:
         if state == self._load_state and message == self._error_message:

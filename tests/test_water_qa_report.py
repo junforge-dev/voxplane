@@ -57,8 +57,18 @@ def test_custom_report_name_and_paginated_roi_tables(qt_app, tmp_path, report_la
     assert software_name in text and 'VoxPlane' not in text
     assert doc.metaData(QPdfDocument.MetaDataField.Creator) == software_name
     assert doc.pageCount() > 2 and 'ROI 59' in text
-    for i in range(1, doc.pageCount()):
-        assert 'ROI' in ''.join(doc.getAllText(i).text().split())  # PDF text runs may split glyphs.
+
+    def compact(value):
+        return ''.join(unicodedata.normalize('NFKC', value).split())
+
+    for i in range(doc.pageCount()):
+        # A printed continuation must identify the slice and the scope of
+        # the calculation. The disclaimer must not occupy a page on its own.
+        page = compact(doc.getAllText(i).text())
+        assert compact(translations['qa.reportFootnote']) in page
+        assert compact(translations['qa.reportSlice']) + '1' in page
+        if i:
+            assert 'ROI' in page  # PDF text runs may split glyphs.
     doc.close()
 
 

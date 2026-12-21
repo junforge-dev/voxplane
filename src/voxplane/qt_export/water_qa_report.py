@@ -71,6 +71,8 @@ def pdf_bytes(result, *, slice_number, spacing, screenshot, software_name="",
             writer.newPage()
         page += 1
         y = 0
+        # Keep the scope with the measurements even on a detached printout.
+        text(scope, QRectF(0, scope_y, width, scope_height), size=8, color="#596f7e")
         painter.setPen(QColor("#d5dfe5"))
         painter.drawLine(0, int(footer_y - 6), width, int(footer_y - 6))
         text(footer, QRectF(0, footer_y, width-70, footer_height), size=8, color="#596f7e")
@@ -129,7 +131,10 @@ def pdf_bytes(result, *, slice_number, spacing, screenshot, software_name="",
     try:
         footer, footer_height = wrapped_label(software_name, font(8), width - 70, 60)
         footer_y = height - footer_height - 6
-        bottom = footer_y - 24
+        source = f"CT · {tr('qa.reportSlice')} {slice_number}"
+        scope, scope_height = wrapped_label(f"{source}   ·   {tr('qa.reportFootnote')}", font(8), width, 32)
+        scope_y = footer_y - 14 - scope_height
+        bottom = scope_y - 10
         new_page()
         title, title_height = wrapped_label(title, font(18, True), width, 60)
         text(title, QRectF(0, y, width, title_height), size=18, bold=True)
@@ -137,7 +142,7 @@ def pdf_bytes(result, *, slice_number, spacing, screenshot, software_name="",
         stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
         if calculated_at:
             stamp = datetime.fromisoformat(calculated_at).astimezone().strftime("%Y-%m-%d %H:%M")
-        text(f"CT · {tr('qa.reportSlice')} {slice_number} · {stamp}", QRectF(0, y, width, 30))
+        text(f"{source} · {stamp}", QRectF(0, y, width, 30))
         y += 32
         details = f"{tr('qa.pixelSpacing')}: {fmt(spacing[0])} × {fmt(spacing[1])} mm"
         face = font()
@@ -183,8 +188,6 @@ def pdf_bytes(result, *, slice_number, spacing, screenshot, software_name="",
             table(tr('qa.reportGeometry'), ["ROI / "+tr("qa.reportGroup"), "X\npx", "Y\npx", tr('qa.reportDiameter')+"\nmm", tr('qa.reportArea')+"\nmm²"],
                   [[localize(r.label, translations)+" / "+tr({"uniformity":"qa.uniformityGroup", "noise":"qa.noiseGroup", "air":"qa.airTab"}[r.group]), fmt(r.column), fmt(r.row), fmt(r.radius_mm*2),
                     fmt(r.area_mm2)] for r in rois], [2.3, 1, 1, 1, 1.5])
-        if y+54 > bottom:
-            new_page()
         entries = [options['organization'], options['department']] + [tr('report.'+key)+': '+content[key] for key in ('operator', 'reviewer', 'notes', 'conclusion') if content.get(key)]
         for label in entries:
             if not label: continue
@@ -196,10 +199,6 @@ def pdf_bytes(result, *, slice_number, spacing, screenshot, software_name="",
                 text(line, QRectF(0, y, width, line_height))
                 y += line_height
             y += 10
-        note, note_height = wrapped_label(tr("qa.reportFootnote"), font(8), width, 54)
-        if y+note_height > bottom:
-            new_page()
-        text(note, QRectF(0, y, width, note_height), size=8, color="#596f7e")
     finally:
         painter.end()
     data = bytes(buffer.data())

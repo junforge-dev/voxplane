@@ -237,6 +237,8 @@ class PanelController(QObject):
 
     @Slot()
     def closeImportTask(self):
+        if not self._import_task_open:
+            return
         self._import_task_open = False
         self.importTaskChanged.emit()
 
@@ -384,7 +386,7 @@ class PanelController(QObject):
         self._scan_thread = None
         self._scan_worker = None
         self._set_scanning(False)
-        # A visible native progress window can close only once scanning is false.
+        # Review partial imports even if the reader moved progress to the sidebar.
         if not self._closing:
             if self._import_outcome == 'review':
                 self._show_import_task()
@@ -877,6 +879,11 @@ class PanelController(QObject):
         from voxplane.application.view_capabilities import view_capabilities
         if tab_type == "2d" and not view_capabilities(self._series_catalog.get_series(active_series_uid)).permits_tab("2d"):
             tab_type = "tag"
+        if self._scanning and not self._import_error:
+            # Opening a view is an explicit request to read while import runs.
+            # Keep progress and cancellation in the sidebar, clear of the image.
+            self._progress_delay.stop()
+            self.closeImportTask()
         self.tabCreateRequested.emit(active_series_uid, tab_type)
 
     @Slot(str, result=bool)

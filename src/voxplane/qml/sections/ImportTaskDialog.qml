@@ -86,7 +86,8 @@ Basic.Dialog {
         target: dialog.contentItem.Window.window
         function onClosing(event) {
             // Keep progress and its cancel action reachable while work is running.
-            if (dialog.visible && dialog.controller.scanning) event.accepted = false
+            if (dialog.visible && dialog.controller.scanning && dialog.controller.importTaskOpen)
+                event.accepted = false
         }
     }
     Connections {

@@ -159,6 +159,68 @@ def dismiss_import_result(window, panel):
         wait_until(lambda: not panel.importTaskOpen and not dialog.property("visible"))
 
 
+@pytest.mark.parametrize("popup_first", [False, True])
+@pytest.mark.parametrize("cancel", [False, True])
+def test_reading_while_scanning_keeps_progress_off_the_image(scene, tmp_path, monkeypatch, popup_first, cancel):
+    window, app, warnings = scene
+    panel, ws = app.panelController, app.workspaceController
+    instances = make_series(tmp_path, 4).instances
+    files = [i.path for i in reversed(instances)]
+    monkeypatch.setattr(DicomScanWorker, "process_report_interval", 0.)
+    entered, release = Event(), Event()
+    read = scanner._read_frames
+
+    def paused(path):
+        if path == files[1]:
+            entered.set()
+            assert release.wait(15)
+        return read(path)
+
+    monkeypatch.setattr(scanner, "_read_frames", paused)
+    panel._progress_delay.setInterval(30_000)
+    dialog = window.findChild(QObject, "importTaskDialog")
+    try:
+        assert panel.importUrls([QUrl.fromLocalFile(str(p)) for p in files])
+        wait_until(lambda: entered.is_set() and panel.hasSeries)
+        if popup_first:
+            panel._progress_delay.stop()
+            panel._progress_delay.timeout.emit()
+            task_dialog(window)
+        uid = panel.seriesItems[0]["seriesInstanceUid"]
+        row = find(window, "series-" + uid)
+        assert row.isEnabled() and QMetaObject.invokeMethod(row, "activate")
+        wait_until(lambda: ws.activeViewport and ws.activeViewport.loadState == "ready")
+        assert ws.activeTabType == "2d"
+        view = ws.activeViewport
+        assert view.sliceCount == 1 and view.sliceIndex == 0
+        first = view._modality_pixel.copy()
+        assert not panel._progress_delay.isActive()
+        assert not panel.importTaskOpen and not dialog.property("visible")
+        assert find(window, "sidebarImportProgress").isVisible()
+        stop = find(window, "sidebarOpenFolder")
+        assert stop.isEnabled() and panel.scanning
+        if cancel:
+            click(window, stop)
+            wait_until(lambda: panel._scan_thread.isInterruptionRequested())
+    finally:
+        release.set()
+        wait_until(lambda: not panel.scanning)
+    assert ws.activeViewport is view
+    wait_until(lambda: not view.render_pending and view.loadState == "ready")
+    if cancel:
+        assert 1 <= view.sliceCount < 4
+    else:
+        assert view.sliceCount == 4
+    assert view.sliceIndex == view.sliceCount - 1
+    if view.sliceCount > 1:
+        assert int(find(window, "sliceControl").property("value")) == view.sliceCount
+    assert (view._modality_pixel == first).all()
+    assert dialog.property("visible") == panel.importTaskOpen == cancel
+    if cancel:
+        dismiss_import_result(window, panel)
+    assert not warnings
+
+
 def test_import_task_reports_limit_and_retry_without_restoring_banner(scene, tmp_path):
     window, app, warnings = scene
     panel = app.panelController

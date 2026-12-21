@@ -127,7 +127,7 @@ def test_pet_refinement_failure_keeps_diagnostic_without_raw_source(delayed_fusi
     deliver()
     assert message("text.0149") in tab.warning  # No CT/PET overlap on this plane.
     for failure, key in ((ValueError("path=PRIVATE-PATIENT-ID.dcm"), "pet.renderFailed"),
-                         (ValueError(message("results.changedSource")), "results.changedSource")):
+                         (ValueError(message("text.0263")), "text.0263")):
         tab.request_render()
         request = requests[-1]
         ws.handleRenderFailure(RenderFailure(request_id=request.request_id, viewport_id=request.viewport_id,
@@ -136,6 +136,58 @@ def test_pet_refinement_failure_keeps_diagnostic_without_raw_source(delayed_fusi
         assert message("text.0149") in tab.warning and message(key) in tab.warning
         assert "PRIVATE-PATIENT-ID" not in tab.warning
         assert all(view.errorMessage == message(key) for view in views.values())
+
+
+@pytest.mark.parametrize("modality", ["CT", "PT"])
+@pytest.mark.parametrize("action", ["save", "read", "dialog", "render", "missing"])
+def test_registration_cannot_overwrite_after_source_change(
+        delayed_fusion, tmp_path, monkeypatch, modality, action):
+    from voxplane.i18n import message
+
+    ws, tab, views, export, requests, deliver = delayed_fusion
+    path = tmp_path / "registration.json"
+    tab.save_registration_to(path)
+    assert path.is_file() and not tab.warning
+    source = (tab.ct_series if modality == "CT" else tab.pet_series).instances[1].path
+    assert source.parent == tmp_path
+    target = tmp_path / "existing.json"
+    target.write_bytes(b"keep")
+    ws.createFusionVolumeTab(tab)
+    linked = ws.activeViewport
+    ws.activateTabId(tab.tab_config.tab_id)
+    assert linked.scene is not None
+
+    def change_file(*args):
+        with source.open("ab") as stream:
+            stream.write(b"\x00\x00")
+        return str(target), "JSON"
+
+    if action == "dialog":
+        monkeypatch.setattr("voxplane.ui.controller.tab.pet_workspace_controller.QFileDialog.getSaveFileName",
+                            change_file)
+        tab.saveRegistration()
+    elif action in ("render", "missing"):
+        tab.request_render()
+        request = requests[-1]
+        error = FileNotFoundError("PRIVATE") if action == "missing" else ValueError(message("results.changedSource"))
+        ws.handleRenderFailure(RenderFailure(request_id=request.request_id, viewport_id=request.viewport_id,
+                                             error=error))
+    else:
+        change_file()
+        if action == "read":
+            tab.load_registration_from(path)
+        else:
+            tab.save_registration_to(target)
+    assert not tab.ready and not tab.outputReady and not export.canExportPng
+    assert linked.scene is None and not linked.exportReady
+    assert all(view.loadState == "error" and not view.imageSource for view in views.values())
+    assert message("viewer.sourceUnavailable" if action == "missing" else "results.changedSource") in tab.warning
+    tab.save_registration_to(target)
+    assert target.read_bytes() == b"keep"
+    if action in ("render", "missing"):
+        tab.retryReconstruction()
+        deliver()
+        assert tab.ready and tab.outputReady and export.canExportPng and linked.scene is not None
 
 
 @pytest.mark.parametrize("role", ["ct", "pet", "fusion", "mip"])

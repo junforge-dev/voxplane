@@ -74,7 +74,17 @@ def test_anonymous_pet_capture_sanitizes_registration_errors(scene, paired_serie
         assert "PRIVATE-" not in text
     tab.save_registration_to(tmp_path / "retry.json")
     assert tab.warning == message("text.0149")
-    assert _preview(center, export, anonymous=True, scope=scope) == before
+    restored = _preview(center, export, anonymous=True, scope=scope)
+    assert restored.size() == before.size()
+    # Metal can round one channel of an antialiased glyph by one level
+    # after the warning changes height. The private-name pair above is exact.
+    def rgba(image):
+        pixels = image.convertToFormat(QImage.Format_RGBA8888)
+        return np.frombuffer(pixels.constBits(), np.uint8).astype(np.int16).reshape(-1, 4)
+
+    diff = np.abs(rgba(restored) - rgba(before))
+    assert not diff[:, 3].any() and diff.max() <= 1
+    assert np.count_nonzero(diff) < len(diff) // 500
     assert not warnings, warnings
 
 

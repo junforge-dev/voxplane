@@ -710,7 +710,8 @@ class WorkspaceController(QObject):
         # Interactive PET previews can already be visible when refinement fails.
         # Restore pixels before the controller refreshes the committed frame URLs.
         if (isinstance(tab, PetWorkspaceController) and not tab._closed
-                and failure.request_id == tab._latest and tab._last_result is not None):
+                and failure.request_id == tab._latest and tab._last_result is not None
+                and not tab.source_invalid(failure.error)):
             for frame in tab._last_result.frames:
                 if frame.image is not None:
                     self._image_provider.set_array(frame.viewport_id, frame.image)

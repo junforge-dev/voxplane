@@ -88,7 +88,7 @@ class EditHistoryController(QObject):
                 or getattr(self.tab, "_edit_transaction_active", False)):
             return False
         try:
-            state = editable_state(self.tab)
+            state = editable_state(self.tab, history=True)
             signature = edit_signature(state)
             snapshot = dumps(state) if signature != self._signature else self._current
         except Exception as error:

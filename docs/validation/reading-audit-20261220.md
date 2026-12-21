@@ -128,6 +128,16 @@ MR 计时从收到已建好的体数据开始，分别记录控制器返回、�
 
 在 [Windows 第 50603552086 次运行](https://github.com/junforge-dev/voxplane/actions/runs/50603552086) 中，100、1,000 和 3,600 层 CT 的文件夹及 ZIP 共完成 72 次独立进程测试。3,600 层 CT 的 16 次 3D 预览均为 512 × 512 × 1,791。相同上下文下再试 1,792 层被拒绝。MPR 保留 3,600 行，100 和 1,000 层 CT 的 3D 均使用原网格。这组上限只适用于该次运行的图形环境。
 
+### 3D 裁剪、融合预览与截图
+
+- [显示掩膜](../../tests/test_volume_texture.py)以参与插值的全部源体素为准。去床板与裁剪保持独立，按目标切片计算交集，再叠加无效区。PET 与 CT 预览各自使用本层的有效区和填充值。只有深度超限时，逐层生成融合预览，避免复制两套全分辨率数据。
+- [界面响应](../../tests/test_loading_responsiveness.py)用可控延迟验证后台计算、重置、切换数据、隐藏、销毁和失败重试。裁剪计算期间禁用截图。大型掩膜在后台生成，交回界面线程绑定 VTK，显示新帧后恢复导出。如果直接截图时显卡要求重建纹理，暂停本次导出。另在[原生窗口](../../tests/test_mpr_refresh.py)核对 CT 和 PET 的导出按钮、VTK 掩膜和重置前后的实际图片。
+- [工作区与撤销](../../tests/test_workspace_persistence.py)覆盖 3,600 × 512 × 512 的合成裁剪。仅在同一轴上全部体素投影完全重合时复用裁剪平面。原先能保存的文件沿用完整掩膜。原先因体素预算超限而无法保存的重复平面可用单平面和 `cropGrid` 记录，旧版无法恢复这种新记录。重开时用当前影像校验三轴尺寸与唯一可展开方向。普通斜向裁剪和去床板仍受工作区掩膜上限约束。
+
+### 斜向体绘制的已知风险
+
+一次 macOS 原生测试在反复打开斜向合成 CT 后因图形驱动报告 GPU 超时而退出。独立在 Mesa 软件渲染器中定位到部分边缘像素的射线参数为非有限值，可能让 [VTK 9.5.2 采样循环](https://github.com/Kitware/VTK/blob/v9.5.2/Rendering/VolumeOpenGL2/shaders/raycasterfs.glsl#L270-L310)无法正常终止。现在先丢弃这些无效射线，保留正常射线的采样距离和窗值。[复现测试](../../tests/manual/check_volume_rays.py)仅在隔离的软件渲染器运行。尚未确认这两次现象同因，也未在物理显卡上重复触发超时。
+
 ## 4D 重复播放与内存
 
 对同一组 10 期、每期 149 层的公开 4D Lung，分别按顺序、逆序和交替跳转。首次打开后再切换 40 次，每次将三切面使用的完整体积与 Slicer 的对应时相逐体素比较。缓存中保留的时相从 6 期增加到 10 期，重建从 34 次降到 10 次，两种模式的缓存计数同为 894 MiB。该数值不包括视图仍在引用的体积、图形缓冲、解压和绘制中的临时内存。
@@ -151,6 +161,10 @@ MR 计时从收到已建好的体数据开始，分别记录控制器返回、�
 [截图测试](../../tests/test_screenshot_preview.py)核对预览与保存、JPEG 质量、失败重试和失效的后台结果。用 `QT_QPA_PLATFORM=offscreen .venv/bin/python tests/manual/benchmark_screenshot_preview.py png 4096` 测量固定输入，另测 `jpeg 4096` 与 `png 8192`。每次独立启动进程，检查同版本 Qt 的输出哈希。计时从取得栅格到 QML 图像就绪，记录 5 ms 定时器最大事件间隔，不含窗口抓图、GPU 呈现或写盘。
 
 本地分割在长临时目录下可能只显示退出码 1。真实模型日志与最小用例均指向进程通信地址过长。[Python 多进程监听器](https://github.com/python/cpython/blob/3.12/Lib/multiprocessing/connection.py#L65-L74)会在临时目录下追加文件名，[macOS 的套接字路径](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/un.h#L77)受字节数限制。Isotome 只给受影响的 POSIX 任务创建短链接，实际数据放在所选临时目录中的私有子目录，进程组结束后清理。[回归用例](https://github.com/junforge-dev/isotome/blob/e1db900bb37da6ac083d47221f1fdd8a650bf2c1/tests/test_inference_tempdir.py)覆盖多字节路径、短路径及异常退出。
+
+### 报告和定位线
+
+对比匿名开关下重采样后的截图，校验同层号不同切面、时相和序列的测量与参考图。质控报告包含影像时，在后台读取压缩文件的来源标记，用户切换检查或修改测量后拒绝使用旧结果。直接导出 MPR 参考视图前刷新定位线。长表格检查末页正文和页脚，覆盖三种界面语言及横、竖版式。相关回归见[质控报告](../../tests/test_water_qa_qml.py)、[测量报告](../../tests/test_measurement_report_phases.py)和[参考视图](../../tests/test_mpr_layout.py)。
 
 ## 如何复验
 

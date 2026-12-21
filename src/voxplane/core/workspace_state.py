@@ -87,7 +87,9 @@ def _encode(value, *, fingerprint_masks, mask_budget=None):
             raise ValueError(_msg('text.0113'))
         return {k: descend(v) for k, v in value.items()}
     if isinstance(value, np.ndarray):
-        if value.dtype == np.bool_ and value.size <= MAX_MASK_VOXELS:
+        if value.dtype == np.bool_:
+            if value.size > MAX_MASK_VOXELS:
+                raise ValueError(_msg('text.0122'))
             # Match decode's whole-document limit before publishing a file that
             # could not be reopened. Fingerprints must still detect unsaved
             # edits when a workspace has grown beyond this storage limit.

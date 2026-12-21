@@ -766,3 +766,108 @@ def test_locating_measurement_saves_only_one_complete_phase(qt_app, tmp_path, re
         assert path.read_bytes() == original
     finally:
         app.shutdown()
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_repeated_crop_plane_preserves_history_and_roundtrips_beyond_budget(qt_app, tmp_path, monkeypatch, axis):
+    from voxplane.core import workspace_state as codec
+    from voxplane.ui.workspace_snapshot import tab_snapshot, view_key
+
+    app, series = populated_app(tmp_path)
+    try:
+        workspace = app.workspaceController
+        workspace.createTab(series.series_instance_uid, "3D", "3d")
+        view = workspace.activeViewport
+        wait_until(lambda: view.loadState == "ready")
+        tab = workspace.activeTab
+        shape = view.volume.modality_pixels.shape
+        reduced = list(shape)
+        reduced[axis] = 1
+        plane = np.arange(np.prod(reduced)).reshape(reduced) % 3 == 0
+        expected = np.broadcast_to(plane, shape)
+        view.crop_mask = expected
+        view._update_mask()
+        # A previously saveable document remains readable by earlier versions.
+        key = view_key(view)
+        original = loads(dumps(tab_snapshot(tab)))["edits"]["views"][key]
+        assert "cropGrid" not in original
+        np.testing.assert_array_equal(original["crop"], expected)
+        # Simulate a long series without consuming its materialized voxel budget.
+        monkeypatch.setattr(codec, "MAX_MASK_VOXELS", plane.size)
+        history = tab.historyController
+        assert history.capture(), history.error
+        history.undo()
+        assert not view.hasCrop and history.canRedo
+        history.redo()
+        assert view.hasCrop and view.crop_mask.strides[axis] == 0
+        assert not view.crop_mask.flags.writeable
+        np.testing.assert_array_equal(view.crop_mask, expected)
+        assert history.capture() and not history.canRedo
+        path = tmp_path / "thin.voxworkspace"
+        manager = app.workspaceDocumentController
+        assert manager.save_to(path)
+        wait_until(lambda: not manager.busy, timeout=15000)
+        assert not manager.isError, manager.message
+        saved = read_document(path)["tabs"][-1]["edits"]["views"][key]
+        assert tuple(saved["cropGrid"]) == shape and saved["crop"].shape == plane.shape
+        manager.restore_from(path)
+        wait_until(lambda: not manager.busy, timeout=20000)
+        assert not manager.isError, manager.message
+        restored = workspace.activeViewport
+        assert restored is not view and restored.hasCrop
+        assert restored.crop_mask.strides[axis] == 0
+        np.testing.assert_array_equal(restored.crop_mask, expected)
+    finally:
+        app.shutdown()
+
+
+def test_repeated_crop_rejects_wrong_grid_or_invalid_plane_before_install(qt_app, tmp_path):
+    from voxplane.ui.workspace_snapshot import apply_edits, view_key
+    app, series = populated_app(tmp_path)
+    try:
+        ws = app.workspaceController
+        ws.createTab(series.series_instance_uid, "3D", "3d")
+        view = ws.activeViewport
+        wait_until(lambda: view.loadState == "ready")
+        key = view_key(view)
+        shape = view.volume.modality_pixels.shape
+        original = view.crop_mask = np.zeros(shape, dtype=bool)
+        view._update_mask()
+        plane = original[:1]
+        for grid, mask in (
+                ((shape[0] + 1, *shape[1:]), plane),
+                ((10**14, *shape[1:]), plane),
+                ((float(shape[0]), *shape[1:]), plane),
+                (None, plane), (shape, None), (shape, original),
+                (shape, plane[:, :1]), (shape, plane.astype(np.float32)),
+                (shape, plane[:, :, :-1])):
+            with pytest.raises(ValueError):
+                apply_edits(ws.activeTab, {"views": {key: dict(crop=mask, cropGrid=grid)}})
+            assert view.crop_mask is original
+    finally:
+        app.shutdown()
+
+
+def test_history_uses_a_single_plane_for_a_3600_slice_crop(qt_app):
+    from types import SimpleNamespace
+    from test_volume_view import make_tab
+    from voxplane.ui.controller.edit_history_controller import EditHistoryController
+
+    tab = make_tab("crop")
+    history = tab._edit_history = EditHistoryController(tab)
+    try:
+        shape = (3600, 512, 512)
+        view = tab.activeViewport
+        view.volume = SimpleNamespace(modality_pixels=np.broadcast_to(np.float32(0), shape))
+        plane = np.arange(shape[0])[:, None, None] % 512 < np.arange(shape[2])
+        view.crop_mask = np.broadcast_to(plane, shape)
+        view._update_mask()
+        assert history.capture(), history.error
+        assert len(history._current) < 256 * 1024
+        history.undo()
+        assert not view.hasCrop
+        history.redo()
+        assert view.crop_mask.shape == shape and view.crop_mask.strides[1] == 0
+        np.testing.assert_array_equal(view.crop_mask[:, -1:], plane)
+    finally:
+        tab.dispose()

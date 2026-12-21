@@ -9,13 +9,13 @@ from vtkmodules.vtkRenderingCore import vtkVolume, vtkVolumeProperty, vtkColorTr
 from vtkmodules.vtkRenderingVolume import vtkMultiVolume
 
 from voxplane.core.pet_fusion import rigid_matrix
-from voxplane.core.volume_render_data import prepare_volume_data, prepare_fusion_data
+from voxplane.core.volume_render_data import prepare_volume_data
 from voxplane.core.pseudocolor import COLOR_MAP_SPECS
 from voxplane.model.dicom_core import VolumeGeometry
 from voxplane.volume_presets import VOLUME_PRESET_BY_ID
 from .volume_render_backend import VolumeRenderBackend, volume_to_vtk, create_transfer_functions
 from .volume_ray import guard_volume_rays
-from .volume_texture import fit_texture, preview_ray_step
+from .volume_texture import fit_texture, fusion_depth_preview, preview_ray_step, texture_shape
 
 
 def fusion_camera_geometry(ct, pet, transform):
@@ -53,12 +53,19 @@ def padding_safe_vtk(volume, pet=False, prepared=None):
     return volume_to_vtk(volume, prepared, scalar_name="Intensity")
 
 
+def _prepare_layer(volume, padding, limit):
+    source = volume.modality_pixels
+    shape = texture_shape(source.shape, limit)
+    if (shape != source.shape and shape[1:] == source.shape[1:] and source.size
+            and source.dtype == np.float32 and source.flags.c_contiguous):
+        return fusion_depth_preview(volume, padding, shape)
+    return fit_texture(prepare_volume_data(volume, padding), limit, fusion_source=source,
+                       window_source=source if padding == "ct" else None)
+
+
 def _prepare_fusion_textures(ct, pet, limit, pet_limit=None):
-    prepared = prepare_fusion_data(ct, pet)
-    limits = (limit, limit if pet_limit is None else pet_limit)
-    return tuple(fit_texture(data, edge, fusion_source=volume.modality_pixels,
-                             window_source=volume.modality_pixels if volume is ct else None)
-                 for data, volume, edge in zip(prepared, (ct, pet), limits, strict=True))
+    return (_prepare_layer(ct, "ct", limit),
+            _prepare_layer(pet, "pet", limit if pet_limit is None else pet_limit))
 
 
 class PetVolumeRenderBackend(VolumeRenderBackend):
@@ -104,8 +111,7 @@ class PetVolumeRenderBackend(VolumeRenderBackend):
             key = self._texture_key(volume)
             if key != self._sources[port]:
                 if prepared is None:
-                    data = prepare_volume_data(volume, "pet" if port else "ct")
-                    data = fit_texture(data, self.texture_limit_for(volume), fusion_source=volume.modality_pixels)
+                    data = _prepare_layer(volume, "pet" if port else "ct", self.texture_limit_for(volume))
                 else:
                     data = prepared[port]
                 image, pixels = padding_safe_vtk(volume, bool(port), data)

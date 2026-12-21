@@ -906,3 +906,73 @@ def test_padded_preview_validates_skipped_planes_and_whole_geometry(volume, bad)
     result = _prepare_texture(study, "ct", 2)
     assert result.mask_pixels.shape == (2, 2, 2) and np.all(result.mask_pixels == 255)
     assert np.all(result.pixels == 10)
+
+
+@pytest.mark.parametrize("ct_depth, pet_depth", [(2, 3), (4, 8), (7, 5), (12, 6)])
+@pytest.mark.parametrize("padded", [False, True])
+def test_fusion_depth_preview_needs_only_output_and_neighboring_planes(
+        volume, monkeypatch, ct_depth, pet_depth, padded):
+    from isotome_core import volume_render_data as core
+    from voxplane.ui.pet_volume_render_backend import _prepare_fusion_textures
+    from voxplane.ui.volume_texture import fit_texture
+
+    def make_layer(length, ct):
+        source = np.arange(length * 4, dtype=np.float32).reshape(length, 2, 2)
+        if ct:
+            source -= 1024
+            source[1, 0, 0] = -50000000.
+            source[-2, 0, 1] = 5000.
+            source[0, 1, 0] = -4096.
+        if padded:
+            source[0, 1, 1] = np.nan
+            source[-3, 1, 1] = np.inf
+            source[3, 0, 1] = -np.inf
+            source[-1, 0, 1] = np.nan
+        source.flags.writeable = False
+        return replace(volume, modality_pixels=source,
+                       geometry=replace(volume.geometry, slice_count=length, rows=2, columns=2))
+
+    ct, pet = make_layer(13, True), make_layer(11, False)
+    targets = ct, pet
+    inputs = [v.modality_pixels.copy() for v in targets]
+    expected = [fit_texture(layer, depth, fusion_source=v.modality_pixels,
+                            window_source=v.modality_pixels if v is ct else None)
+                for layer, v, depth in zip(core.prepare_fusion_data(ct, pet), targets,
+                                           (ct_depth, pet_depth), strict=True)]
+    monkeypatch.setattr(core, "_finite_mask",
+                        lambda *_: pytest.fail("allocated a complete mask before reducing a fusion layer"))
+    actual = _prepare_fusion_textures(ct, pet, ct_depth, pet_depth)
+    for old, new, v, original in zip(expected, actual, targets, inputs, strict=True):
+        assert new.pixels.flags.c_contiguous and new.pixels.dtype == np.float32
+        assert old.pixels.shape == new.pixels.shape and old.pixels.tobytes() == new.pixels.tobytes()
+        assert old.finite_range == new.finite_range and old.valid_range == new.valid_range
+        assert new.validity is None and new.mask_pixels is None
+        assert new.span_for(v.modality_pixels) == old.span_for(v.modality_pixels)
+        np.testing.assert_array_equal(v.modality_pixels, original)
+    assert actual[0].pixels[0, 1, 0] == -4096.
+    assert actual[0].span_for(ct.modality_pixels) == 50005000.
+    if padded:
+        assert actual[0].pixels[0, 1, 1] < -50000000.
+        assert actual[1].pixels[-1, 0, 1] == 0.
+
+
+@pytest.mark.parametrize("ct_limit, pet_limit", [(None, 5), (6, 30), (4, 3)])
+def test_fusion_layers_accept_independent_shapes_and_refuse_empty_grids(volume, ct_limit, pet_limit):
+    from voxplane.ui.pet_volume_render_backend import _prepare_fusion_textures
+
+    ct = replace(volume, modality_pixels=np.full((9, 4, 5), 50., np.float32),
+                 geometry=replace(volume.geometry, slice_count=9))
+    pet = replace(volume, modality_pixels=np.zeros((13, 4, 5), np.float32),
+                  geometry=replace(volume.geometry, slice_count=13))
+    c, p = _prepare_fusion_textures(ct, pet, ct_limit, pet_limit)
+    assert c.pixels.shape == texture_shape((9, 4, 5), ct_limit)
+    assert p.pixels.shape == texture_shape((13, 4, 5), pet_limit)
+    assert np.allclose(c.pixels, 50) and np.all(p.pixels == 0)
+    if ct_limit is None:
+        assert c.pixels is ct.modality_pixels
+    with pytest.raises(ValueError):
+        _prepare_fusion_textures(ct, replace(pet, modality_pixels=np.full_like(pet.modality_pixels, np.nan)),
+                                 ct_limit, pet_limit)
+    with pytest.raises(ValueError):
+        _prepare_fusion_textures(replace(ct, geometry=replace(ct.geometry, slice_spacing=0)),
+                                 pet, ct_limit, pet_limit)

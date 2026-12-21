@@ -103,7 +103,7 @@ jobs:
           tests/test_four_d.py tests/test_linked_ct_window.py tests/test_workspace_integrity.py
           tests/test_workspace_results.py tests/test_series_export.py
           tests/test_startup_loading.py tests/test_window_template_scroll.py
-          tests/test_manual.py tests/test_manual_tasks.py --output build/controls
+          tests/test_manual.py tests/test_manual_tasks.py tests/test_button_feedback.py --output build/controls
       - name: Verify Windows replacement and rollback in disposable test directories
         if: matrix.task == 'regression'
         run: >-

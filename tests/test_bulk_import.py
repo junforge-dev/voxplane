@@ -121,6 +121,55 @@ def test_scan_releases_only_unpublished_archives(tmp_path, monkeypatch, mode):
         assert list(store.root.iterdir()) == [previous_file.parent]
 
 
+@pytest.mark.parametrize("study, count, skipped, expected", [
+    ("new", 104, 0, [8, 56, 104]),  # fast first row, normal interval thereafter
+    ("new", 104, 10, [11, 59, 104]),  # wait for the first usable file
+    ("new", 104, 56, [57, 104]),  # no empty sidebar update
+    ("new", 16, 0, [16]),  # nearly done at the early deadline
+    ("other", 104, 0, [48, 96, 104]),  # leave an occupied workspace at the normal cadence
+    ("same", 104, 0, []),  # supplement only after validating the complete study
+])
+def test_worker_fast_first_preview_only_for_long_new_imports(tmp_path, monkeypatch, study, count, skipped, expected):
+    from types import SimpleNamespace
+    from voxplane.ui.workers import dicom_scan_worker
+
+    series = make_series(tmp_path, 1)
+    template = series.instances[0]
+    clock = SimpleNamespace(now=0.)
+    clock.monotonic = lambda: clock.now
+    monkeypatch.setattr(scanner, "time", clock)
+    monkeypatch.setattr(dicom_scan_worker, "time", clock)
+
+    def read(path):
+        clock.now += 1 / 64
+        index = int(path.stem)
+        if index <= skipped:
+            return []
+        return [replace(template, path=path, sop_instance_uid=f"1.2.3.{index}",
+                        study_instance_uid="1.2.99" if study == "other" else series.study_instance_uid,
+                        series_instance_uid="1.2.4")]
+
+    monkeypatch.setattr(scanner, "_read_frames", read)
+    store = LocalImportStore()
+    paths = [tmp_path / f"{i}.dcm" for i in range(1, count + 1)]
+    monkeypatch.setattr(store, "prepare", lambda *a, **k: paths)
+    base = {} if study == "new" else {series.series_instance_uid: series}
+    worker = DicomScanWorker([tmp_path], store, base_series=base)
+    previews, final = [], []
+
+    def display(snapshot):
+        previews.append(snapshot.total_file_count)
+        clock.now += 0.25  # aggregation and display work must not shorten the next interval
+        worker.acknowledge_process()
+
+    worker.process.connect(display)
+    worker.finished.connect(final.append)
+    worker.run()
+    assert len(final) == 1 and final[0].total_file_count == count
+    assert final[0].dicom_file_count == count - skipped
+    assert previews == expected
+
+
 def test_worker_only_queues_one_preview_and_logs_unexpected_failures(tmp_path, monkeypatch, caplog):
     instance = make_series(tmp_path, 1).instances[0]
     monkeypatch.setattr(scanner, "_read_frames", lambda p: [replace(instance, path=p, sop_instance_uid=f"1.2.3.{int(p.stem) + 1}")])

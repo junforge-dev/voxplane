@@ -21,6 +21,7 @@ class DicomScanWorker(QObject):
     process = Signal(object)
     status = Signal(object)
     progress = Signal(int, int, int, int)
+    first_preview_interval = 0.12
     process_report_interval = 0.75
 
     def __init__(self, paths, store=None, *, base_series=None, excluded_recent_roots=()):
@@ -78,10 +79,20 @@ class DicomScanWorker(QObject):
 
                 self.status.emit(_msg('text.0546'))
                 last_progress = 0.0
+                last_preview = time.monotonic()
+                preview_due = False
+                interval = self.process_report_interval
+                first_interval = min(interval, self.first_preview_interval) if not self._base_series else interval
 
                 def report(processed, dicom, skipped):
-                    nonlocal last_progress
+                    nonlocal last_progress, preview_due
                     now = time.monotonic()
+                    # Offer a useful first row early only in an empty workspace
+                    # with most of the scan still ahead. The final snapshot is
+                    # unconditional, so don't rebuild it on the last file.
+                    early = latest is None and 2 * processed < len(files)
+                    preview_due = (dicom > 0 and processed < len(files)
+                                   and now - last_preview >= (first_interval if early else interval))
                     if now - last_progress >= 0.15 or processed == len(files):
                         last_progress = now
                         self.progress.emit(processed, len(files), dicom, skipped)
@@ -90,8 +101,9 @@ class DicomScanWorker(QObject):
                 deferred = None
                 for result in DicomFolderScanner().scan_files(
                     files, folder=Path(self.paths[0]).parent, cancelled=cancelled,
-                    snapshot_interval=self.process_report_interval,
-                    can_publish=lambda: deferred is None and not self._process_pending.is_set(), progress=report,
+                    snapshot_interval=first_interval,
+                    can_publish=lambda: preview_due and deferred is None and not self._process_pending.is_set(),
+                    progress=report,
                     image_found=image_found,
                 ):
                     # Extending an existing study can affect an open reconstruction
@@ -106,6 +118,7 @@ class DicomScanWorker(QObject):
                         self._process_pending.set()
                         retain_snapshot(latest)
                         self.process.emit(latest)
+                        last_preview = time.monotonic()
                 if deferred is not None and not cancelled():
                     latest = self._merge_snapshot(deferred)
                 retain_snapshot(latest)

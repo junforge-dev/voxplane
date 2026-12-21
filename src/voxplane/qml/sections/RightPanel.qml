@@ -20,6 +20,7 @@ Rectangle {
     property bool collapsed: false
     property string workspacePage: ""
     readonly property bool workspaceOpen: workspacePage !== ""
+    readonly property bool hasAnalysisControls: visible && enabled && (!!taskPage.item || !!radiomicsPage.item)
     readonly property var analysis: typeof appController !== "undefined" ? appController.ctAnalysisController ?? null : null
     readonly property bool ctSupported: {
         // Keep the action disabled between frames as well as during rendering.
@@ -215,6 +216,7 @@ Rectangle {
         }
 
         Loader {
+            id: radiomicsPage
             active: rightPanel.workspacePage === "radiomics"
             visible: active
             Layout.fillWidth: true
@@ -227,6 +229,7 @@ Rectangle {
             }
         }
         Loader {
+            id: taskPage
             active: rightPanel.workspacePage === "ai"
             visible: active
             Layout.fillWidth: true

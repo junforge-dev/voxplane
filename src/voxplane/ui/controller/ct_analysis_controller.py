@@ -22,12 +22,12 @@ from voxplane.i18n.qt import translated_property
 from voxplane.i18n.widgets import QFileDialog
 from voxplane.infrastructure.local_inference_process import run_process
 from voxplane.ui.reading_identity import job_source_label
-from .tab.analysis_source import analysis_source, same_source
+from .tab.analysis_source import analysis_source, analysis_start_source, same_source
 from .tab.disposal import disconnect_disposal, watch_disposal
 
 
 def _context(tab, *, starting=False):
-    return analysis_source(tab, require_ready=starting)
+    return analysis_start_source(tab) if starting else analysis_source(tab, require_ready=False)
 
 
 def _source_title(series, phase):

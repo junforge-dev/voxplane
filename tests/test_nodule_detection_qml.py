@@ -210,12 +210,15 @@ def test_ct_panel_opt_in_queue_cancel_retry_and_zero(sidebar_scene, monkeypatch,
     analysis = app.ctAnalysisController
     entered, release = Event(), Event()
     calls = []
+    installed = set()
     fail_renal = True
 
     def install(tool, cancel, progress, **kwargs):
         calls.append(tool)
         entered.set()
         assert release.wait(10)
+        if not cancel.is_set():
+            installed.add(tool)
         return SimpleNamespace()
 
     def analyze(task, paths, volume, phase, mask, cancel):
@@ -227,7 +230,7 @@ def test_ct_panel_opt_in_queue_cancel_retry_and_zero(sidebar_scene, monkeypatch,
             return dict(model="total", version="test", lesions=[]), [], {}
         return dict(model="lung_nodule_ct_detection", candidates=[], checkpoint_sha256="fixture")
 
-    monkeypatch.setattr(managed_ai, "status", lambda *args, **kwargs: "available")
+    monkeypatch.setattr(managed_ai, "status", lambda tool, **kwargs: "ready" if tool in installed else "available")
     monkeypatch.setattr(managed_ai, "install", install)
     monkeypatch.setattr(ct_analysis, "_analyze", analyze)
     click(window, find(window, "primaryTool-segmentation"))
@@ -239,11 +242,22 @@ def test_ct_panel_opt_in_queue_cancel_retry_and_zero(sidebar_scene, monkeypatch,
     assert window.grabWindow().save(str(tmp_path / "task-opt-in.png"))
     panel_click(window, "ctAiEnable")
     assert not calls and not analysis.activeTool
-    panel_click(window, "ctAiTask_nodules")
-    panel_click(window, "ctAiTask_renalCysts")
     run = find(window, "ctAiAnalyze")
+    panel = find(window, "rightPanel")
+    reading = find(window, "workspaceLoader")
+
+    def action_layout():
+        QTest.qWait(40)
+        return [(item.mapToScene(QPointF()), item.width(), item.height()) for item in (panel, reading, run)]
+
+    initial = action_layout()
+    panel_click(window, "ctAiTask_nodules")
+    assert action_layout() == initial
+    panel_click(window, "ctAiTask_renalCysts")
+    assert action_layout() == initial
     assert run.property("text") == "Install and analyze"
-    needs = find(window, "ctAiDownloadSummary").property("text")
+    summary = find(window, "ctAiDownloadSummary")
+    needs = summary.property("text")
     assert "TotalSegmentator CT" in needs and "10 GiB" in needs
     assert "MONAI Lung Nodule CT Detection" in needs and "4 GiB" in needs
     try:
@@ -252,6 +266,7 @@ def test_ct_panel_opt_in_queue_cancel_retry_and_zero(sidebar_scene, monkeypatch,
         assert find(window, "ctAiState_renalCysts").property("text").startswith("Queued")
         assert find(window, "ctAiState_nodules").property("text").startswith("Installing")
         assert run.property("text") == "Cancel task" and run.isEnabled()
+        assert action_layout() == initial
         assert window.grabWindow().save(str(tmp_path / "task-queue.png"))
         panel_click(window, "ctAiAnalyze")
     finally:
@@ -260,16 +275,20 @@ def test_ct_panel_opt_in_queue_cancel_retry_and_zero(sidebar_scene, monkeypatch,
     assert calls == ["nodules"]
     assert find(window, "ctAiState_renalCysts").property("text").startswith("Cancelled")
     assert run.property("text") == "Retry unfinished tasks"
+    assert action_layout() == initial
     panel_click(window, "ctAiAnalyze")
     wait_until(lambda: not analysis.activeTool)
     assert calls == ["nodules", "nodules", "totalseg"]
     assert "temporary model failure" in find(window, "ctAiState_renalCysts").property("text")
     assert run.property("text") == "Retry unfinished tasks"
+    assert action_layout() == initial
     panel_click(window, "ctAiAnalyze")
     wait_until(lambda: not analysis.activeTool)
     assert calls == ["nodules", "nodules", "totalseg", "totalseg"]
     assert len(analysis.runsFor(tab, "nodules")) == 1
     assert run.property("text") == "Run selected tasks again"
+    assert action_layout() == initial
+    assert installed == {"nodules", "totalseg"} and not summary.isVisible()
     assert analysis.resultFor(tab, "renalCysts")["lesions"] == []
     assert "Findings: 0" in find(window, "ctAiResultSummary").property("text")
     assert find(window, "ctAiRuns").property("count") == 1

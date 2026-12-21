@@ -98,7 +98,10 @@ jobs:
               assert all(len(r['seeks_ms']) == 24 and r['graphics_api'] == 'Software' for r in records)
               photos = [r for r in records if r['route'] == 'es']
               assert len(photos) == 12 and all(r['slices'] == 100 for r in photos)
-              assert all(r['first_rgb'] == photos[0]['first_rgb'] and r['last_rgb'] == photos[0]['last_rgb'] for r in photos)
+              # ES validates the two color markers for each jump in the worker.
+              # A separate last-frame marker only exists for multi-frame inputs.
+              assert all(r['first_index'] == 0 and r['first_rgb'] == [[20,235,87],[40,215,87]] for r in photos)
+              assert all(r['last_rgb'] == [[212,85,170],[170,85,212]] for r in records if r['route'] == 'sc-rgb')
               assert all(('es_wait' in r) == diagnostic for r in records)
           '@ | .venv\Scripts\python.exe -I -
       - name: Keep results only

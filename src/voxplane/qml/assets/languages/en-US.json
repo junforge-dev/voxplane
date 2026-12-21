@@ -3144,6 +3144,7 @@
         "manual.tutorial.language-pack.caption": "After adding a language pack, reload it and select the language.",
         "workspace.invalidActiveTab": "The active tab index in the workspace is invalid.",
         "workspace.invalidBedRemoval": "The workspace has an invalid table removal setting or is missing its mask.",
+        "workspace.reopenMissingSource": "The source images for this tab are missing. Your edits are retained. Reopen the workspace and locate the original files.",
         "qa.fallbackNotice": "{reason}. Ordinary circular ROIs were created. Move, copy or delete them to choose sampling locations. Water-phantom five-point metrics are unavailable.",
         "qa.incompleteNotice": "The five baseline ROIs are incomplete. Only available metrics are shown; a retained center ROI still provides water CT number and noise.",
         "qa.fallbackTooSmall": "The image is too small for five circles at this diameter. Reduce the ROI diameter.",

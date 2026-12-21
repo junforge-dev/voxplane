@@ -694,3 +694,44 @@ def test_current_study_never_joins_unknown_or_conflicting_owners(
         assert legacy.isError and not legacy.busy
     else:
         assert len({r["_patient_key"] for r in ctrl.selected_results()}) == 1
+
+
+def test_inventory_skips_3d_display_layers_but_verifies_and_locates_closed_segmentation(
+        results, monkeypatch):
+    from voxplane.core import workspace_state as codec
+
+    app, series = results
+    ws, doc = app.workspaceController, app.workspaceDocumentController
+    reviewed = ws.activeTab.voiController.records[0]
+    expected = [(r["result_id"], r["revision"]) for r in collect_results(ws, app._series_catalog)]
+    assert ws.closeTab(ws.activeTabId)
+    ws.createTab(series.series_instance_uid, "3D", "3d")
+    reader = ws.activeViewport
+    wait_until(lambda: reader.loadState == "ready")
+    for kind in ("crop", "bed"):
+        reader._start_edit(kind, lambda: np.ones_like(reader.volume.modality_pixels, dtype=bool))
+        wait_until(lambda: not reader.editBusy)
+        assert not reader.editMessage
+    assert ws.closeTab(ws.activeTabId)
+    assert doc.closedTabCount == 2
+    decoded, decode = [], codec.decode_bits
+
+    def trace(value, length):
+        decoded.append(length)
+        return decode(value, length)
+
+    with monkeypatch.context() as m:
+        m.setattr(codec, "decode_bits", trace)
+        rows = collect_results(ws, app._series_catalog)
+    assert [(r["result_id"], r["revision"]) for r in rows] == expected
+    assert all(r["status"] == "ready" for r in rows)
+    assert decoded == [(reviewed["mask"].size + 7) // 8]
+    ctrl = app.workspaceResults
+    ctrl.refresh("workspace")
+    assert ctrl.locate(ctrl.rows[1]["key"])
+    wait_until(lambda: not doc.busy and not ws.activeTab._active_mpr_requests)
+    assert ws.activeTab.voiController.selectedId == reviewed["id"]
+    assert doc.closedTabCount == 1
+    assert doc.reopenLastClosed()
+    wait_until(lambda: not doc.busy)
+    assert ws.activeViewport.hasCrop and ws.activeViewport.bedRemovalEnabled

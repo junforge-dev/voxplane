@@ -272,3 +272,239 @@ def test_cancel_during_packing_stops_before_next_block_and_allows_retry(qt_app, 
     retry = produce(grid, kind)
     assert isinstance(retry, storage.PackedEditMask)
     assert retry[-1].all()
+
+
+@pytest.mark.parametrize("recovery", [False, True])
+def test_closed_volume_edits_save_off_ui_and_share_a_storage_budget(
+        qt_app, tmp_path, tiny_packing, monkeypatch, recovery):
+    from threading import get_ident
+    from test_volume_edit import wait_edit
+
+    app, series = populated_app(tmp_path, settings_path=tmp_path / "settings.json")
+    try:
+        ws, doc = app.workspaceController, app.workspaceDocumentController
+        doc._autosave.stop()
+        expected = []
+        for step in (2, 3):
+            ws.createTab(series.series_instance_uid, "3D", "3d")
+            view = ws.activeViewport
+            wait_until(lambda: view.loadState == "ready")
+            shape = view.volume.modality_pixels.shape
+            crop = np.arange(np.prod(shape)).reshape(shape) % step != 0
+            expected.append(crop)
+            view._start_edit("crop", lambda: crop)
+            wait_edit(qt_app, view)
+            assert ws.closeTab(ws.activeTabId)
+        assert doc.closedTabCount == 2
+        assert all(b'"$mask"' in data for data in ws._closed_tab_snapshots.values())
+        # Both tabs were small enough for a legacy record in isolation.
+        # The combined file has to budget their packed sizes together.
+        monkeypatch.setattr(codec, "MAX_MASK_VOXELS", crop.size)
+        threads = []
+        gui, decode = get_ident(), codec.decode_bits
+
+        def trace(*a, **kw):
+            threads.append(get_ident())
+            return decode(*a, **kw)
+
+        target = doc._recovery_path if recovery else tmp_path / "closed.voxworkspace"
+        with monkeypatch.context() as m:
+            m.setattr(codec, "decode_bits", trace)
+            assert doc.save_to(target, recovery=recovery)
+            wait_until(lambda: not doc.busy, timeout=15000)
+        assert not doc.isError, doc.message
+        assert gui not in threads
+        raw = target.read_bytes()
+        assert raw.count(b'"$volumeMask"') == 2
+        assert doc.restore_from(target)
+        wait_until(lambda: not doc.busy, timeout=15000)
+        assert not doc.isError and doc.closedTabCount == 2
+        for wanted in reversed(expected):
+            assert doc.reopenLastClosed()
+            wait_until(lambda: not doc.busy, timeout=15000)
+            assert not doc.isError, doc.message
+            np.testing.assert_array_equal(ws.activeViewport.visible_mask, wanted)
+    finally:
+        app.shutdown()
+
+
+def test_combining_closed_tabs_stops_before_exceeding_total_mask_budget(
+        qt_app, tmp_path, tiny_packing, monkeypatch):
+    from test_volume_edit import wait_edit
+
+    app, series = populated_app(tmp_path)
+    try:
+        ws, doc = app.workspaceController, app.workspaceDocumentController
+        doc._autosave.stop()
+        ws.createTab(series.series_instance_uid, "3D", "3d")
+        view = ws.activeViewport
+        wait_until(lambda: view.loadState == "ready")
+        shape = view.volume.modality_pixels.shape
+        crop = np.ones(shape, dtype=bool)
+        view._start_edit("crop", lambda: crop)
+        wait_edit(qt_app, view)
+        # Each snapshot fits individually. The combined budget allows two.
+        budget = 2 * ((crop.size + 7) // 8)
+        monkeypatch.setattr(codec, "MAX_MASK_VOXELS", budget)
+        assert ws.closeTab(ws.activeTabId)
+        packed, = ws._closed_tab_snapshots.values()
+        assert b'"$volumeMask"' in packed
+        ws._closed_tab_snapshots.update((str(i), packed) for i in range(5))
+        calls, decode = [], codec.decode_bits
+
+        def trace(value, length):
+            calls.append(length)
+            return decode(value, length)
+
+        target = tmp_path / "existing.voxworkspace"
+        target.write_bytes(b"original")
+        with monkeypatch.context() as m:
+            m.setattr(codec, "decode_bits", trace)
+            doc.save_to(target)
+            wait_until(lambda: not doc.busy, timeout=15000)
+        assert doc.isError and target.read_bytes() == b"original"
+        assert sum(calls) <= budget
+        assert doc.closedTabCount == 6
+    finally:
+        app.shutdown()
+
+
+def test_edits_while_saving_closed_volumes_stay_dirty_and_out_of_the_first_file(
+        qt_app, tmp_path, tiny_packing, monkeypatch):
+    from threading import Event, get_ident
+    from test_measurement_controller import _position, _drag
+    from test_workspace_persistence import draw_length
+    from test_volume_edit import wait_edit
+    from voxplane.model import MeasurementKind
+    from voxplane.core.workspace_document import read_document
+    from voxplane.ui.workspace_snapshot import view_key
+
+    app, series = populated_app(tmp_path)
+    started, resume = Event(), Event()
+    try:
+        ws, doc = app.workspaceController, app.workspaceDocumentController
+        doc._autosave.stop()
+        ws.createTab(series.series_instance_uid, "3D", "3d")
+        view = ws.activeViewport
+        wait_until(lambda: view.loadState == "ready")
+        crop = np.ones_like(view.volume.modality_pixels, dtype=bool)
+        view._start_edit("crop", lambda: crop)
+        wait_edit(qt_app, view)
+        assert ws.closeTab(ws.activeTabId)
+        reader = ws.activeViewport
+        first = draw_length(reader)
+        history = ws.activeTab.historyController
+        assert history.capture()
+        gui, decode = get_ident(), codec.decode_bits
+
+        def stall(*args):
+            assert get_ident() != gui
+            started.set()
+            assert resume.wait(15)
+            return decode(*args)
+
+        path = tmp_path / "pending.voxworkspace"
+        with monkeypatch.context() as m:
+            m.setattr(codec, "decode_bits", stall)
+            assert doc.save_to(path)
+            wait_until(started.is_set)
+            assert doc.busy
+            # Draw away from the first line so this is a new measurement.
+            tool = reader._measure_controller
+            tool.begin(_position(30, 32), reader._measurement_context(30, 32, kind=MeasurementKind.LENGTH))
+            tool.update(_drag(_position(30, 32), _position(53, 32)))
+            tool.end(_position(53, 32))
+            assert len(tool._measurements) == 2
+            assert history.capture() and doc.dirty
+            resume.set()
+            wait_until(lambda: not doc.busy, timeout=15000)
+        assert not doc.isError and doc.dirty
+        key = view_key(reader)
+        saved, closed = read_document(path)["tabs"]
+        assert set(saved["edits"]["views"][key]["measurements"]) == {first}
+        assert "closedId" in closed
+        assert doc.save_to(path)
+        wait_until(lambda: not doc.busy, timeout=15000)
+        assert not doc.isError and not doc.dirty
+        saved, closed = read_document(path)["tabs"]
+        assert len(saved["edits"]["views"][key]["measurements"]) == 2
+    finally:
+        resume.set()
+        app.shutdown()
+
+
+@pytest.mark.parametrize("outcome", ["cancel", "decode_error", "rescan", "replaced", "missing", "ok"])
+def test_reopen_volume_decodes_off_thread_and_checks_snapshot_before_restoring(
+        qt_app, tmp_path, tiny_packing, monkeypatch, outcome):
+    from dataclasses import replace
+    from threading import Event, get_ident
+    from test_volume_edit import wait_edit
+
+    app, series = populated_app(tmp_path)
+    started, resume = Event(), Event()
+    try:
+        ws, doc = app.workspaceController, app.workspaceDocumentController
+        doc._autosave.stop()
+        reader = ws.activeTab
+        ws.createTab(series.series_instance_uid, "3D", "3d")
+        view = ws.activeViewport
+        wait_until(lambda: view.loadState == "ready")
+        shape = view.volume.modality_pixels.shape
+        crop = np.arange(np.prod(shape)).reshape(shape) % 3 != 0
+        view._start_edit("crop", lambda: crop)
+        wait_edit(qt_app, view)
+        key = ws.activeTabId
+        assert ws.closeTab(key)
+        snapshot = ws._closed_tab_snapshots[key]
+        gui, decode = get_ident(), codec.decode_bits
+
+        def stall(*args):
+            assert get_ident() != gui
+            started.set()
+            assert resume.wait(15)
+            if outcome == "decode_error":
+                raise ValueError("decode failed")
+            return decode(*args)
+
+        catalog = app._series_catalog._series_by_uid
+        uid = series.series_instance_uid
+        original = catalog[uid]
+        finished = []
+        doc.restored.connect(lambda: finished.append(doc.isError))
+        with monkeypatch.context() as m:
+            m.setattr(codec, "decode_bits", stall)
+            if outcome == "missing":
+                ws._unresolved_tabs[key] = {uid}
+                attempted = []
+                m.setattr(codec, "decode_bits", lambda *a: attempted.append(True))
+                assert not doc.reopenLastClosed()
+                assert not attempted and doc.isError and not doc.busy
+                from voxplane.i18n import message
+                assert doc.message == message("workspace.reopenMissingSource")
+                assert doc.closedTabCount == 1 and ws.activeTab is reader
+                return
+            assert doc.reopenLastClosed()
+            wait_until(started.is_set)
+            assert doc.busy and doc.restoring and not doc.canReopenClosed
+            if outcome == "cancel":
+                doc.cancel()
+            elif outcome == "rescan":
+                catalog[uid] = replace(original)
+            elif outcome == "replaced":
+                ws._closed_tab_snapshots[key] = snapshot + b" "
+            resume.set()
+            wait_until(lambda: not doc.busy, timeout=15000)
+        assert finished == [outcome != "ok"]
+        if outcome != "ok":
+            assert doc.isError and doc.closedTabCount == 1
+            assert ws.activeTab is reader and len(ws.tabs) == 1
+            assert ws._closed_tab_snapshots[key] == (snapshot + b" " if outcome == "replaced" else snapshot)
+            catalog[uid] = original
+            assert doc.reopenLastClosed()
+            wait_until(lambda: not doc.busy, timeout=15000)
+            assert finished[-1] is False
+        assert not doc.isError and doc.closedTabCount == 0
+        np.testing.assert_array_equal(ws.activeViewport.visible_mask, crop)
+    finally:
+        resume.set()
+        app.shutdown()

@@ -436,7 +436,7 @@ def collect_results(workspace, catalog, scope="workspace", *, selection=None):
         registry = getattr(workspace, "registry", workspace)
         for key, data in registry._closed_tab_snapshots.items():
             if key not in registry._session_only_closed and (owners is None or ("", key) in owners):
-                inventory.collect(loads(data), closed_key=key, mask_ids=mask_ids,
+                inventory.collect(loads(data, results_only=True), closed_key=key, mask_ids=mask_ids,
                                   missing=key in registry._unresolved_tabs)
     counts = Counter(r["result_id"] for r in inventory.rows)
     for row in inventory.rows:

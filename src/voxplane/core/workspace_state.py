@@ -128,12 +128,14 @@ def _encode(value, *, fingerprint_masks, mask_budget=None, packed_masks=None):
     raise ValueError(_msg('text.0112', value1=type(value).__name__))
 
 
-def decode(value, depth=0, *, budget=None, volume_edit=False):
+def decode(value, depth=0, *, budget=None, volume_edit=False, retained_budget=None):
     if budget is None:
         budget = [MAX_MASK_VOXELS]
     if depth > 40:
         raise ValueError(_msg('text.0114'))
-    descend = lambda v: decode(v, depth + 1, budget=budget)
+    def descend(child, *, edit=False):
+        return decode(child, depth + 1, budget=budget, volume_edit=edit,
+                      retained_budget=retained_budget)
     if isinstance(value, list):
         return [descend(v) for v in value]
     if not isinstance(value, dict):
@@ -233,12 +235,19 @@ def decode(value, depth=0, *, budget=None, volume_edit=False):
         budget[0] -= required
         if budget[0] < 0:
             raise ValueError(_msg('text.0123'))
+        keep_packed = packed or (volume_edit and use_packed_edits(count))
+        if retained_budget is not None:
+            # Keep each snapshot's own format limit. Across snapshots count
+            # the actual storage, so legacy 3D edits can still fit together.
+            retained_budget[0] -= length if keep_packed else count
+            if retained_budget[0] < 0:
+                raise ValueError(_msg('text.0123'))
         encoded = value["$volumeMask" if packed else "$mask"]
         if not isinstance(encoded, str):
             raise ValueError(_msg('text.0124'))
         try:
             data = decode_bits(encoded, length)
-            if packed or (volume_edit and use_packed_edits(count)):
+            if keep_packed:
                 return PackedEditMask.validated(tuple(shape), data, encoded)
         except (ValueError, zlib.error) as exc:
             raise ValueError(_msg('text.0124')) from exc
@@ -250,8 +259,7 @@ def decode(value, depth=0, *, budget=None, volume_edit=False):
         # A legacy 3D edit is already packed on disk. Charge it at the old
         # full cost above, but do not unpack and recompress it on reopening.
         # A shared crop plane still needs NumPy strides for broadcasting.
-        return {k: decode(v, depth + 1, budget=budget,
-                          volume_edit=k == "bed" or (k == "crop" and "cropGrid" not in value))
+        return {k: descend(v, edit=k == "bed" or (k == "crop" and "cropGrid" not in value))
                 for k, v in value.items()}
     return {k: descend(v) for k, v in value.items()}
 
@@ -303,12 +311,37 @@ def fingerprint(value):
     return sha256(data).digest()
 
 
-def loads(data):
+def _result_fields(record):
+    # A result inventory needs measurements and real segmentation voxels.
+    # Only omit the display layers of a retained 3D view. Never use this
+    # projection for saving, reopening or validating an external document.
+    if "bedEnabled" in record and "crop" in record and "bed" in record:
+        for key in ("bedEnabled", "crop", "bed", "cropGrid"):
+            record.pop(key, None)
+    return record
+
+
+def loads(data, *, retained_budget=None, results_only=False):
     if len(data) > MAX_DOCUMENT_BYTES:
         raise ValueError(_msg('text.0127'))
     try:
-        return decode(json.loads(data))
+        record = json.loads(data, object_hook=_result_fields if results_only else None)
+        return decode(record, retained_budget=retained_budget)
     except (TypeError, KeyError, OverflowError, RecursionError, zlib.error) as exc:
         raise ValueError(_msg('text.0128')) from exc
+
+
+def retained_tabs(snapshots):
+    """Decode already closed tabs on the save worker with one shared limit."""
+    if sum(map(len, snapshots.values())) > MAX_DOCUMENT_BYTES:
+        raise ValueError(_msg('text.0126'))
+    budget = [MAX_MASK_VOXELS]
+    for key, data in snapshots.items():
+        yield dict(loads(data, retained_budget=budget), closedId=key)
+
+
+def needs_background_decode(snapshot: bytes):
+    """Only for compact snapshots produced by dumps, never external files."""
+    return len(snapshot) >= 1024**2 or b'"$mask":' in snapshot or b'"$volumeMask":' in snapshot
 
 

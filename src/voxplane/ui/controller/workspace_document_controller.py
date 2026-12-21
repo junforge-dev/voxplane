@@ -20,9 +20,9 @@ from isotome_core.source_identity import file_revision
 from voxplane import __version__
 from voxplane.core.local_import import LocalImportStore, ImportCancelled
 from voxplane.core.workspace_document import (
-    FORMAT, VERSION, SourceDigests, source_manifest, read_document_version,
+    FORMAT, VERSION, MAX_TABS, SourceDigests, source_manifest, read_document_version,
     validate_document, load_referenced_series)
-from voxplane.core.workspace_state import atomic_write, dumps, loads
+from voxplane.core.workspace_state import atomic_write, dumps, loads, needs_background_decode, retained_tabs
 from voxplane.model import TabType
 from voxplane.ui.workspace_snapshot import tab_snapshot, apply_tab_snapshot, apply_fusion_source
 from voxplane.ui.file_location import reveal_path
@@ -403,38 +403,44 @@ class WorkspaceDocumentController(QObject):
     def _capture(self, path):
         tabs = self.app.windowManager.ordered_tabs()
         sidebar = list(self.panel._scan_series_record)
-        retained = [dict(loads(value), closedId=key)
-                    for key, value in self.workspace._closed_tab_snapshots.items()
-                    if key not in self.workspace._session_only_closed]
-        ids = set(sidebar)
-        ids.update(uid for record in retained for uid in record["series"])
-        ids.update(m.series_uid for tab in tabs for m in tab.tab_config.series_metas)
-        records = [self.app._series_catalog.get_series(uid) for uid in sorted(ids)]
-        records = [record for record in records if record is not None]
+        retained = {key: value for key, value in self.workspace._closed_tab_snapshots.items()
+                    if key not in self.workspace._session_only_closed}
+        catalog = self.app._series_catalog.snapshot()
         if any(getattr(view, "editBusy", False) for tab in tabs for view in tab.viewports_by_id.values()):
             raise ValueError(_msg('text.0410'))
         document = {"format": FORMAT, "version": VERSION, "applicationVersion": __version__,
                     "savedAt": datetime.now(timezone.utc).isoformat(),
-                    "tabs": [tab_snapshot(tab) for tab in tabs] + retained,
+                    "tabs": [tab_snapshot(tab) for tab in tabs],
                     "activeTab": next((i for i, tab in enumerate(tabs) if tab is self.workspace.activeTab), 0),
                     "sidebar": sidebar, "selected": list(self.panel._selected_series_uids),
                     "activeSeries": self.panel._active_series_uid,
                     "search": self.panel._patient_search, "collapsed": list(self.panel._collapsed_groups),
                     "layout": dict(self.app.settingsController.values["layout"]),
                     "sidebarLayout": dict(self._sidebar_layout)}
-        available = {record.series_instance_uid for record in records}
-        if any(missing & available for missing in self.workspace._unresolved_tabs.values()):
+        if any(not missing.isdisjoint(catalog) for missing in self.workspace._unresolved_tabs.values()):
             # The manifest has only one slot per UID. An ordinary import must not
             # replace missing source signatures, even if an incoming UID matches.
             raise ValueError(_msg("results.changedSource"))
-        document["series"] = [dict(self._retained_source_manifests[uid], sources=[
-            dict(source, relative="") for source in self._retained_source_manifests[uid]["sources"]])
-            for uid in sorted(ids-available) if uid in self._retained_source_manifests]
+        manifests = dict(self._retained_source_manifests)
         # No live QObject crosses the worker boundary; source records and value
         # dataclasses are immutable, and source provenance gets its own index.
         resolver = LocalImportStore()
         resolver._archive_sources = dict(self.panel._import_store._archive_sources)
-        return document, records, resolver
+
+        def assemble():
+            # Closed tabs can hold multiple compressed grids. Reconstruct
+            # only the snapshot taken at Save, without blocking UI events.
+            if len(document["tabs"]) + len(retained) > MAX_TABS:
+                raise ValueError(_msg('workspace.tabLimit', limit=MAX_TABS))
+            document["tabs"].extend(retained_tabs(retained))
+            ids = set(sidebar)
+            ids.update(uid for tab in document["tabs"] for uid in tab["series"])
+            document["series"] = [dict(manifests[uid], sources=[
+                dict(source, relative="") for source in manifests[uid]["sources"]])
+                for uid in sorted(ids) if uid not in catalog and uid in manifests]
+            return document, [catalog[uid] for uid in sorted(ids) if uid in catalog]
+
+        return assemble, resolver
 
     def _claim_recovery(self, *, allow_read_only=False):
         if self._recovery_owner.isLocked():
@@ -457,7 +463,7 @@ class WorkspaceDocumentController(QObject):
                 raise ValueError(_msg("workspace.recovery.reserved"))
             initial = None if recovery else _file_identity(target)
             expected_digest = self._document_digest if not recovery and _same_workspace(target, self._path) else None
-            document, records, resolver = self._capture(path)
+            assemble, resolver = self._capture(path)
             if recovery:
                 self._claim_recovery()
         except (OSError, ValueError) as error:
@@ -487,6 +493,7 @@ class WorkspaceDocumentController(QObject):
 
         def save():
             check_output(target)
+            document, records = assemble()
             document["series"] += [source_manifest(record, resolver, path, digests=digests) for record in records]
             validate_document(document)
             data = dumps(document)
@@ -731,6 +738,9 @@ class WorkspaceDocumentController(QObject):
             if payload.get("store") is not None:
                 payload["store"].cleanup()
             return
+        if payload["kind"] == "reopen":
+            self._accept_reopen(payload)
+            return
         recovery_save = self._saving_recovery
         self._saving_recovery = False
         if "error" in payload:
@@ -913,12 +923,58 @@ class WorkspaceDocumentController(QObject):
     def reopen_closed(self, key):
         if not self.canReopenClosed or key not in self.workspace._closed_tab_snapshots:
             return False
+        if key in self.workspace._unresolved_tabs:
+            # An ordinary import with the same UID cannot prove that an
+            # unresolved tab belongs to this scan. Keep its snapshot intact.
+            self._message, self._error = _msg("workspace.reopenMissingSource"), True
+            self.changed.emit()
+            return False
+        data = self.workspace._closed_tab_snapshots[key]
+        if needs_background_decode(data):
+            catalog = self.app._series_catalog.snapshot()
+            generation = self.app._series_catalog.workspace_generation
+            self._busy = self._restoring = True
+            self._error = False
+            self._message = _msg('text.0420')
+            self._cancel.clear()
+            self.changed.emit()
+
+            def read():
+                record = loads(data)
+                return dict(kind="reopen", key=key, data=data, record=record, generation=generation,
+                            sources={uid: catalog.get(uid) for uid in record["series"]})
+
+            self._submit(read, "reopen")
+            return True
         try:
-            record = loads(self.workspace._closed_tab_snapshots[key])
+            record = loads(data)
         except Exception as error:
             self._message, self._error = error_message(error), True
             self.changed.emit()
             return False
+        return self._begin_reopen(key, record)
+
+    def _accept_reopen(self, payload):
+        self._busy = self._restoring = False
+        catalog = self.app._series_catalog
+        if self._cancel.is_set():
+            self._message = _msg('text.0425')
+        elif "error" in payload:
+            self._message = payload["error"]
+        elif (self.workspace._closed_tab_snapshots.get(payload["key"]) is not payload["data"]
+              or catalog.workspace_generation != payload["generation"]
+              or any(catalog.get_series(uid) is not source for uid, source in payload["sources"].items())):
+            self._message = _msg("results.changedSource")
+        else:
+            if self._begin_reopen(payload["key"], payload["record"]):
+                return
+            self.restored.emit()
+            return
+        self._error = True
+        self.changed.emit()
+        self.restored.emit()
+
+    def _begin_reopen(self, key, record):
         if key in self.workspace._unresolved_tabs or any(
                 self.app._series_catalog.get_series(uid) is None for uid in record["series"]):
             self._message, self._error = _msg("cpr.missingSource" if record["type"] == "cpr" else "text.0430"), True

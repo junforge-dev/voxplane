@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Window
 import QtQuick.Layouts
 import QtQuick.Controls.Basic as Basic
 import "../../../components" as Components
@@ -29,34 +28,16 @@ Components.AppDialog {
     }
     onClosed: if (preview?.ready) preview.clear()
     contentItem: ColumnLayout {
-        Flickable {
-            id: scroll
-            objectName: "previewScroll"
+        Components.PixelPreview {
+            id: previewImage
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: 0
-            clip: true
-            interactive: actualSize.checked
-            boundsBehavior: Flickable.StopAtBounds
-            contentWidth: Math.max(width, previewImage.width)
-            contentHeight: Math.max(height, previewImage.height)
-            Basic.ScrollBar.vertical: Basic.ScrollBar {}
-            Basic.ScrollBar.horizontal: Basic.ScrollBar {}
-            Image {
-                id: previewImage
-                readonly property bool ready: status === Image.Ready
-                objectName: "actualScreenshotPreview"
-                source: root.preview?.source ?? ""
-                // Inspect encoded pixels at physical display resolution, including Retina.
-                width: actualSize.checked ? sourceSize.width / Screen.devicePixelRatio : scroll.width
-                height: actualSize.checked ? sourceSize.height / Screen.devicePixelRatio : scroll.height
-                x: Math.max(0, (scroll.width - width) / 2)
-                y: Math.max(0, (scroll.height - height) / 2)
-                fillMode: Image.PreserveAspectFit
-                smooth: !actualSize.checked
-                cache: false
-                onSourceChanged: actualSize.checked = false
-            }
+            imageName: "actualScreenshotPreview"
+            scrollName: "previewScroll"
+            source: root.preview?.source ?? ""
+            actualSize: actualSizeButton.checked
+            onSourceChanged: actualSizeButton.checked = false
         }
         RowLayout {
             Layout.fillWidth: true
@@ -74,17 +55,12 @@ Components.AppDialog {
                 color: root.preview?.anonymous ? Theme.textSecondary : Theme.warningColor
             }
             Components.AppButton {
-                id: actualSize
+                id: actualSizeButton
                 objectName: "previewActualSize"
                 compact: true
                 checkable: true
                 enabled: previewImage.ready
                 text: checked ? qsTrId("text.0963") : qsTrId("text.0964") + " 1∶1"
-                onCheckedChanged: {
-                    scroll.cancelFlick()
-                    scroll.contentX = 0
-                    scroll.contentY = 0
-                }
             }
         }
         Text {

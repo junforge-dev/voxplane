@@ -81,6 +81,7 @@
         <file>src/voxplane/qml/components/AppButton.qml</file>
         <file>src/voxplane/qml/components/AppSlider.qml</file>
         <file>src/voxplane/qml/components/AppScrollBar.qml</file>
+        <file>src/voxplane/qml/components/PixelPreview.qml</file>
         <file>src/voxplane/qml/components/AppIcon.qml</file>
         <file>src/voxplane/qml/components/ToolbarAction.qml</file>
         <file>src/voxplane/qml/sections/CtBatchDialog.qml</file>

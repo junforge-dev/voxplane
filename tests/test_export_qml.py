@@ -381,3 +381,62 @@ def test_dicom_review_full_range_reveals_clipped_mark(scene, tmp_path, enhanced,
     png = QImage(str(next(Path(controller.outputDirectory).glob("*frame-000001.png"))))
     assert png.pixelColor(2, 3).red() == png.pixelColor(3, 3).red() == background
     assert not warnings, warnings
+
+
+@pytest.mark.parametrize("mode", ["dicom", "png"])
+def test_review_series_at_physical_resolution(scene, tmp_path, mode):
+    from test_dicom_tags import make_dicom
+    from test_enhanced_ct import save_and_scan
+
+    window, app, warnings = scene
+    window.resize(1280, 720)
+    ds = make_dicom(tmp_path / "enhanced-ct.dcm")
+    ds.Rows, ds.Columns = 1664, 2560
+    raw = np.zeros((2, ds.Rows, ds.Columns), np.uint16)
+    raw[0, :, ::2] = 2048
+    raw[1, :, 1::2] = 2048
+    ds.PixelData = raw.tobytes()
+    _, snapshot = save_and_scan(tmp_path, ds)
+    app.panelController.update_series_session(snapshot)
+    app.panelController._update_series_record(snapshot)
+    app.panelController.selectSeries(snapshot.series[0].series_instance_uid)
+    click(window, find(window, "sidebarExport"))
+    if mode == "png":
+        click(window, find(window, "exportFormat"))
+        QTest.keyClick(window, Qt.Key_End)
+        QTest.keyClick(window, Qt.Key_Return)
+    click(window, find(window, "reviewExportFrames"))
+    frame = find(window, "exportPreviewImage")
+    wait_until(lambda: frame.property("ready") and frame.width() > 0 and frame.height() > 0)
+    fit_ratio = frame.width() / frame.height()
+    aspect = app.seriesExportController.previewPixelAspect if mode == "dicom" else 1
+    assert fit_ratio == pytest.approx(ds.Columns / (ds.Rows * aspect), abs=.005)
+    toggle = find(window, "exportPreviewActualSize")
+    click(window, toggle)
+    dpr = window.devicePixelRatio()
+    wait_until(lambda: abs(frame.width() * dpr - ds.Columns) < 1)
+    assert abs(frame.height() * dpr - ds.Rows) < 1
+    assert not frame.property("smooth")
+    scroll = find(window, "exportPreviewScroll")
+
+    def samples():
+        origin = frame.mapToScene(QPointF(0, 0))
+        shot = window.grabWindow()
+        return [shot.pixelColor(round(origin.x() * dpr) + i,
+                                round(origin.y() * dpr) + 18).red() for i in range(16, 32)]
+
+    def sharp():
+        values = samples()
+        return all(abs(a - b) > 230 for a, b in zip(values, values[1:]))
+
+    wait_until(sharp)
+    first = samples()
+    click(window, find(window, "exportPreviewNext"))
+    wait_until(lambda: frame.property("ready") and abs(first[0] - samples()[0]) > 230)
+    assert toggle.property("checked") and abs(frame.width() * dpr - ds.Columns) < 1
+    click(window, toggle)
+    wait_until(lambda: frame.width() <= scroll.width() + 1 and frame.height() <= scroll.height() + 1)
+    assert frame.width() / frame.height() == pytest.approx(fit_ratio, abs=.005)
+    QTest.keyClick(window, Qt.Key_Escape)
+    wait_until(lambda: not app.seriesExportController.previewUrl)
+    assert not warnings, warnings

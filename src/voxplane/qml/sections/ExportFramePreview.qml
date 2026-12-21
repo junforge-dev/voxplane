@@ -21,7 +21,7 @@ Components.AppDialog {
     Components.DelayedActivity { id: feedback; active: preview.visible && preview.controller?.previewStatus === "loading" }
     onAboutToShow: {
         frameIndex = 0
-        actualSize.checked = false
+        actualSizeBox.checked = false
         fullRange.checked = false
         controller.previewFrame(fileFormat, frameIndex)
     }
@@ -40,29 +40,13 @@ Components.AppDialog {
             Layout.fillWidth: true
             Layout.fillHeight: true
             color: Theme.canvasBackground
-            Flickable {
-                id: viewport
+            Components.PixelPreview {
                 anchors.fill: parent
-                clip: true
-                contentWidth: Math.max(width, frame.width)
-                contentHeight: Math.max(height, frame.height)
-                boundsBehavior: Flickable.StopAtBounds
-                Image {
-                    id: frame
-                    objectName: "exportPreviewImage"
-                    readonly property bool ready: status === Image.Ready
-                    readonly property real pixelAspect: preview.fileFormat === "dicom" && !actualSize.checked
-                        ? preview.controller?.previewPixelAspect ?? 1 : 1
-                    readonly property real fit: Math.min(viewport.width / Math.max(1, implicitWidth),
-                                                         viewport.height / Math.max(1, implicitHeight * pixelAspect))
-                    width: actualSize.checked ? implicitWidth : fit * implicitWidth
-                    height: actualSize.checked ? implicitHeight : fit * implicitHeight * pixelAspect
-                    x: (viewport.contentWidth - width) / 2
-                    y: (viewport.contentHeight - height) / 2
-                    source: preview.controller?.previewUrl ?? ""
-                    fillMode: Image.Stretch
-                    cache: false
-                }
+                imageName: "exportPreviewImage"
+                scrollName: "exportPreviewScroll"
+                source: preview.controller?.previewUrl ?? ""
+                actualSize: actualSizeBox.checked
+                pixelAspect: preview.fileFormat === "dicom" ? preview.controller?.previewPixelAspect ?? 1 : 1
             }
         }
         Text {
@@ -132,7 +116,8 @@ Components.AppDialog {
                 onClicked: preview.controller.previewFrame(preview.fileFormat, preview.frameIndex, checked)
             }
             Components.AppCheckBox {
-                id: actualSize
+                id: actualSizeBox
+                objectName: "exportPreviewActualSize"
                 text: "1:1"
                 Accessible.name: qsTrId("initialDisplay.pixel")
             }

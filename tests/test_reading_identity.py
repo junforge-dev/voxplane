@@ -126,6 +126,58 @@ def test_mr_group_titles_match_sidebar_and_hide_with_private_tab(sidebar_scene, 
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("floating", [False, True])
+@pytest.mark.parametrize("change", ["hide-first", "insert-first", "hide-all-but-one"])
+def test_mr_group_follows_catalog_in_main_and_detached_views(sidebar_scene, tmp_path, floating, change):
+    from test_mr import write_mr_series
+    from voxplane.core.dicom_scanner import DicomFolderScanner
+    from voxplane.core.series_sidebar import series_sort_key
+
+    def diffusion(ds, i):
+        ds.DiffusionBValue = 1200
+        directions = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.], [-1., 0., 0.])
+        ds.DiffusionGradientOrientation = directions[i // 3]
+        ds.ImagePositionPatient = [0, 0, 2 * (i % 3)]
+
+    window, app, _, warnings = sidebar_scene
+    folder = tmp_path / "diffusion"
+    write_mr_series(folder, 12, change=diffusion)
+    scan = list(DicomFolderScanner().scan(folder))[-1]
+    records = sorted(scan.series, key=series_sort_key)
+    assert len(records) == 4
+    panel = app.panelController
+    panel.clearSeries()
+    initial = replace(scan, series=records[1:]) if change == "insert-first" else scan
+    assert panel.update_series_session(initial)
+    panel._update_series_record(initial)
+    target = records[1]
+    uid = target.series_instance_uid
+    (tab,) = open_tabs(app, [target])
+    session, host = detached(app, tab) if floating else (app.windowManager.mainWorkspace, window)
+
+    def labels():
+        row = next(r for r in panel.sidebarItems if r["seriesInstanceUid"] == uid)
+        title = find(host, "tabPrimary-" + tab.tab_config.tab_id)
+        side = find(window, "seriesTitle-" + uid)
+        return (row.get("groupName"), side.property("groupName"),
+                session.tabs[0].get("groupName"), title.property("groupName"),
+                app.workspaceController.tabs[0].get("groupName"))
+
+    before = labels()
+    assert before[0] and len(set(before)) == 1
+    if change == "insert-first":
+        assert panel.update_series_session(scan)
+        panel._update_series_record(scan)
+    else:
+        for record in records[:1] if change == "hide-first" else records:
+            if record is not target:
+                panel.removeSeries(record.series_instance_uid)
+    wait_until(lambda: len(set(labels())) == 1 and
+               (labels()[0] != before[0]) == (change == "insert-first"))
+    assert labels()[0]
+    assert not warnings, warnings
+
+
 def test_tab_without_patient_date_or_number_has_no_placeholder_second_row(sidebar_scene):
     window, app, records, warnings = sidebar_scene
     app.languageController.selectLanguage('en-US')

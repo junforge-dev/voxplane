@@ -20,7 +20,7 @@ from voxplane.ui.workers.dicom_scan_worker import (
     DicomScanWorker,
 )
 
-from voxplane.core.series_sidebar import build_sidebar_rows, series_sort_key
+from voxplane.core.series_sidebar import build_sidebar_rows, mr_group_labels, series_sort_key
 from voxplane.ui.controller.series_sidebar_model import SeriesSidebarModel
 from voxplane.service.thumbnail_service import ThumbnailRequest, ThumbnailService
 from voxplane.core.clip_index import thumbnail_instance
@@ -572,16 +572,26 @@ class PanelController(QObject):
         if self._thumbnail_service is not None:
             self._thumbnail_timer.start()
 
+    def _mr_labels(self):
+        # Removing a row doesn't remove its source or close the corresponding
+        # tab. The group index must refer to the same acquisition in both.
+        if not any(r.modality.upper() == "MR" for r in self._scan_series_record.values()):
+            return {}
+        sources = self._series_catalog.snapshot() if self._series_catalog is not None else {}
+        sources.update(self._scan_series_record)
+        return mr_group_labels(sources.values())
+
     @Slot()
     def _refresh_sidebar_model(self):
         # Models keep message IDs; only their data() method localizes values.
+        labels = self._mr_labels()
         rows = build_sidebar_rows(self._scan_series_record.values(), self._patient_search,
-                                  self._collapsed_groups, self._thumbnails)
+                                  self._collapsed_groups, self._thumbnails, mr_labels=labels)
         self._sidebar_model.update_rows(rows, self._patient_search)
         # The compact rail keeps the search scope but exposes series inside folded groups.
         if self._collapsed_groups and not self._patient_search.strip():
             rows = build_sidebar_rows(self._scan_series_record.values(), self._patient_search,
-                                      set(), self._thumbnails)
+                                      set(), self._thumbnails, mr_labels=labels)
         self._compact_sidebar_model.update_rows(
             [row for row in rows if row["kind"] == "series"], self._patient_search)
 
@@ -600,7 +610,7 @@ class PanelController(QObject):
     @_TextProperty('QVariantList', notify=_i18n_sidebarItems, notify_name='_i18n_sidebarItems', source_notify='sidebarItemsChanged')
     def sidebarItems(self):
         return build_sidebar_rows(self._scan_series_record.values(), self._patient_search,
-                                  self._collapsed_groups, self._thumbnails)
+                                  self._collapsed_groups, self._thumbnails, mr_labels=self._mr_labels())
 
     @Property(str, notify=selectionChanged)
     def activeSeriesUid(self):

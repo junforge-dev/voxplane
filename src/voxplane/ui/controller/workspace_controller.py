@@ -296,9 +296,8 @@ class WorkspaceController(QObject):
         sources = [*records, *metas]
         groups = {}
         if any(meta.modality.upper() == "MR" for meta in metas):
-            from voxplane.core.series_sidebar import mr_group_labels, series_sort_key
-            mr = (record for record in records if record.modality.upper() == "MR")
-            groups = mr_group_labels(sorted(mr, key=series_sort_key))
+            from voxplane.core.series_sidebar import mr_group_labels
+            groups = mr_group_labels(records)
         return [self.tab_presentation(tab, sources=sources, groups=groups) for tab in tabs]
 
     def tab_presentation(self, tab, *, sources=None, force_private=False, groups=None):
@@ -541,6 +540,12 @@ class WorkspaceController(QObject):
 
     @Slot(object)
     def check_review_sources(self, changed):
+        # A newly imported MR sibling can change the group shown for an
+        # already open series even if none of its source frames changed.
+        if (any(record.modality.upper() == "MR" for record in changed)
+                and any(meta and meta.modality.upper() == "MR"
+                        for tab in self._tab_dict.values() for meta in tab.tab_config.series_metas)):
+            self.tabPresentationChanged.emit()
         for tab in self._tab_dict.values():
             for view in tab.viewports_by_id.values():
                 document = getattr(view, "reviewDocument", None)

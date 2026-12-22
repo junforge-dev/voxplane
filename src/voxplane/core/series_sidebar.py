@@ -52,10 +52,10 @@ def series_sort_key(series: DicomSeriesRecord):
     return number, instance.series_instance_uid, (dimensions, series.series_instance_uid)
 
 
-def mr_group_labels(ordered):
+def mr_group_labels(records):
     """Label MR splits in sidebar order, scoped to one patient, study and acquisition."""
     siblings = {}
-    for record in ordered:
+    for record in records:
         if record.modality.upper() == "MR" and record.instances:
             source = record.instances[0].series_instance_uid
             if source:
@@ -65,6 +65,7 @@ def mr_group_labels(ordered):
     for group in siblings.values():
         if len(group) < 2:
             continue
+        group.sort(key=series_sort_key)
         # Compare only fields that vary across this source. A gradient, dimension,
         # or rounded floating-point value may still leave identical summaries.
         params = [record.instances[0].mr_parameters for record in group]
@@ -85,7 +86,7 @@ def mr_group_labels(ordered):
     return labels
 
 
-def build_sidebar_rows(records, query: str, collapsed: set[str], thumbnails: dict[str, str]):
+def build_sidebar_rows(records, query: str, collapsed: set[str], thumbnails: dict[str, str], *, mr_labels=None):
     patients = {}
     for series in records:
         key = patient_key(series)
@@ -123,7 +124,7 @@ def build_sidebar_rows(records, query: str, collapsed: set[str], thumbnails: dic
             if not expanded:
                 continue
             ordered = sorted(series_list, key=series_sort_key)
-            group_labels = mr_group_labels(ordered)
+            group_labels = mr_group_labels(ordered) if mr_labels is None else mr_labels
             for series in ordered:
                 item = row("series", series.series_instance_uid, series.series_description or _msg('text.0259'))
                 frames = sum(1 if i.frame_index is not None else max(1, i.number_of_frames) for i in series.instances)

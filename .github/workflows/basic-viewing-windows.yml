@@ -172,6 +172,7 @@ jobs:
           tests/test_series_sidebar.py::test_mr_sibling_labels_survive_sidebar_elision_and_reuse
           tests/test_sidebar_keyboard_access.py::test_emptying_focused_series_list_does_not_arm_a_later_import
           tests/test_reading_identity.py::test_mr_group_titles_match_sidebar_and_hide_with_private_tab
+          tests/test_reading_identity.py::test_mr_group_follows_catalog_in_main_and_detached_views
           tests/test_static_ultrasound.py tests/test_multiframe_review.py
           tests/test_cine_review.py tests/test_projection_cine.py tests/test_voi_lut_qml.py
           tests/test_modality_ui.py tests/test_view_capabilities.py

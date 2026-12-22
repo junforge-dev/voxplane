@@ -492,7 +492,21 @@ Rectangle {
                         Text {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
-                            text: entry.modelData.label
+                            id: seriesTitle
+                            objectName: entry.isSeries ? "seriesTitle-" + entry.modelData.seriesInstanceUid : ""
+                            FontMetrics { id: titleMetrics; font: seriesTitle.font }
+                            // Never elide a numeric parameter halfway through its value.
+                            text: {
+                                const row = entry.modelData
+                                if (!row.groupName) return row.label
+                                if (row.groupHint) {
+                                    if (titleMetrics.advanceWidth(row.groupHint + " · …") <= width)
+                                        return row.groupHint + " · " + row.label
+                                    const compact = row.groupHint.split(" · ").join("·")
+                                    if (Math.ceil(titleMetrics.advanceWidth(compact)) <= width) return compact
+                                }
+                                return row.groupName + " · " + row.label
+                            }
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
                             font.pixelSize: entry.modelData.kind === "patient" ? 14 : 12

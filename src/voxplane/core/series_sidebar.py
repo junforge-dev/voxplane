@@ -52,6 +52,38 @@ def series_sort_key(series: DicomSeriesRecord):
     return number, instance.series_instance_uid, (dimensions, series.series_instance_uid)
 
 
+def _mr_group_labels(ordered):
+    """Describe splits of one MR acquisition, without replacing its source label or UID."""
+    siblings = {}
+    for record in ordered:
+        if record.modality.upper() == "MR" and record.instances:
+            source = record.instances[0].series_instance_uid
+            if source:
+                siblings.setdefault(source, []).append(record)
+    labels = {}
+    for group in siblings.values():
+        if len(group) < 2:
+            continue
+        # Compare only fields that vary across this source. A gradient, dimension,
+        # or rounded floating-point value may still leave identical summaries.
+        params = [record.instances[0].mr_parameters for record in group]
+        parts = [[] for _ in group]
+        for key, prefix in (("temporal_position", "t="), ("echo_time", "TE="),
+                            ("b_value", "b="), ("component", ""), ("inversion_time", "TI="),
+                            ("repetition_time", "TR=")):
+            values = [getattr(p, key, None) for p in params]
+            if len(set(values)) < 2:
+                continue
+            for fields, value in zip(parts, values):
+                if value is not None and value != "":
+                    fields.append(prefix + (f"{value:g}" if prefix else value))
+        hints = [" · ".join(fields) for fields in parts]
+        distinct = all(hints) and len(set(hints)) == len(group)
+        for index, (record, hint) in enumerate(zip(group, hints), 1):
+            labels[record.series_instance_uid] = (_msg("series.mrGroup", index=index), hint if distinct else "")
+    return labels
+
+
 def build_sidebar_rows(records, query: str, collapsed: set[str], thumbnails: dict[str, str]):
     patients = {}
     for series in records:
@@ -89,7 +121,9 @@ def build_sidebar_rows(records, query: str, collapsed: set[str], thumbnails: dic
             rows.append(item)
             if not expanded:
                 continue
-            for series in sorted(series_list, key=series_sort_key):
+            ordered = sorted(series_list, key=series_sort_key)
+            group_labels = _mr_group_labels(ordered)
+            for series in ordered:
                 item = row("series", series.series_instance_uid, series.series_description or _msg('text.0259'))
                 frames = sum(1 if i.frame_index is not None else max(1, i.number_of_frames) for i in series.instances)
                 files = len({i.path for i in series.instances})
@@ -114,5 +148,9 @@ def build_sidebar_rows(records, query: str, collapsed: set[str], thumbnails: dic
                     shortCountLabel=label or _msg("series.shortFrameFileCount", frames=frames, files=files),
                     supports4D=series.supports_four_d and not original_only_reason(series),
                 )
+                if series.series_instance_uid in group_labels:
+                    name, hint = group_labels[series.series_instance_uid]
+                    item.update(groupName=name, groupHint=hint)
+                    item["subtitle"] += " · " + name
                 rows.append(item)
     return rows

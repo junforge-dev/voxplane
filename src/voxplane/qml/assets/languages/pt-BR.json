@@ -2231,6 +2231,7 @@
         "pixel.invalidRescale": "Calibração de pixels ausente ou inválida. Os valores armazenados estão disponíveis apenas para visualização.",
         "pet.nonzeroIntercept": "O intercepto de reescala do PET é diferente de zero. Não é possível usá-lo para calcular o SUV.",
         "pixel.invalidSamples": "A conversão dos pixels excede o intervalo numérico válido.",
+        "series.mrGroup": "Grupo {index}",
         "series.shortFrameFileCount": "{frames} q. · {files} arq.",
         "series.frameFileCount": "{frames} quadros · {files} arquivos",
         "ct.paletteHint": "As cores da paleta de origem são preservadas; o janelamento e a inversão afetam apenas os pixels em tons de cinza.",

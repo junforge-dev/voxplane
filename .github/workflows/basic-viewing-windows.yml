@@ -165,6 +165,8 @@ jobs:
           tests/test_local_import.py::test_native_volume_receives_file_drop
           tests/test_series_sidebar.py::test_context_fusion_uses_clicked_study_outside_the_selection
           tests/test_series_sidebar.py::test_open_context_menu_follows_same_uid_view_changes
+          tests/test_series_sidebar.py::test_mr_sidebar_distinguishes_only_siblings_without_renaming_sources
+          tests/test_series_sidebar.py::test_mr_sibling_labels_survive_sidebar_elision_and_reuse
           tests/test_static_ultrasound.py tests/test_multiframe_review.py
           tests/test_cine_review.py tests/test_projection_cine.py tests/test_voi_lut_qml.py
           tests/test_modality_ui.py tests/test_view_capabilities.py

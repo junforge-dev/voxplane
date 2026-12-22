@@ -6,7 +6,7 @@ import numpy as np
 import pydicom
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QImage
+from PySide6.QtGui import QDesktopServices, QFontMetricsF, QImage
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtTest import QTest
 from shiboken6 import delete
@@ -474,3 +474,71 @@ def test_mr_group_order_uses_numeric_time_echo_and_component_not_hashed_uid(tmp_
         records.append(replace(base, series_instance_uid=uid, instances=(instance,)))
     rows = build_sidebar_rows(records, '', set(), {})
     assert [row['seriesInstanceUid'] for row in rows if row['kind'] == 'series'] == ['5', '4', '3', '2', '1']
+
+
+def _mr_sibling(base, uid, **parameters):
+    from voxplane.model.dicom_types import MrParameters
+    first = replace(base.instances[0], modality="MR", mr_parameters=MrParameters(**parameters))
+    return replace(base, series_instance_uid=uid, modality="MR", instances=(first,), series_number=301,
+                   series_description="Long enhanced MR protocol that hides its parameters " + str(uid))
+
+
+def test_mr_sidebar_distinguishes_only_siblings_without_renaming_sources(tmp_path):
+    base = make_series(tmp_path, 1)
+    rows = [_mr_sibling(base, str(n), temporal_position=t, echo_time=te, component="MAGNITUDE")
+            for n, (t, te) in enumerate([(2, 23.165), (1, 23.165), (1, 8.203), (2, 8.203)])]
+
+    def series(items):
+        return [row for row in build_sidebar_rows(items, "", set(), {}) if row["kind"] == "series"]
+
+    result = series(rows)
+    assert [r["groupHint"] for r in result] == [
+        "t=1 · TE=8.203", "t=1 · TE=23.165", "t=2 · TE=8.203", "t=2 · TE=23.165"]
+    for row in result:
+        assert row["label"] == rows[int(row["seriesInstanceUid"])].series_description
+        assert row["groupName"] in row["subtitle"]
+    assert not series(rows[:1])[0].get("groupName")
+    other = replace(rows[1], instances=(replace(rows[1].instances[0], series_instance_uid="other"),))
+    assert not any(r.get("groupName") for r in series([rows[0], other]))
+    separate = replace(rows[1], study_instance_uid="separate")
+    assert not any(r.get("groupName") for r in series([rows[0], separate]))
+    assert not any(r.get("groupName") for r in series([replace(item, modality="CT") for item in rows]))
+    same_b = [_mr_sibling(base, str(i), b_value=1500, diffusion_direction=direction)
+              for i, direction in enumerate([("0", "0", "1"), ("1", "0", "0")])]
+    directions = series(same_b)
+    assert len({r["groupName"] for r in directions}) == 2
+    assert all(not r["groupHint"] for r in directions)
+    assert [r["groupName"] for r in directions] == [r["groupName"] for r in series(same_b[::-1])]
+
+
+def test_mr_sibling_labels_survive_sidebar_elision_and_reuse(sidebar_scene, tmp_path):
+    window, app, records, warnings = sidebar_scene
+    groups = [_mr_sibling(records[0], str(t), temporal_position=t, echo_time=79, b_value=b)
+              for t, b in [(1, 0), (2, 1500), (3, 1500)]]
+    panel = app.panelController
+    panel.clearSeries()
+    snapshot = DicomFolderScanSnapshot(tmp_path, 3, 3, 0, groups)
+    panel.update_series_session(snapshot)
+    panel._update_series_record(snapshot)
+    sidebar = find(window, "sidebarContainer")
+    for width in (300, 200, 350):
+        sidebar.setProperty("expandedWidth", width)
+        wait_until(lambda: sidebar.width() == width)
+        QTest.qWait(70)
+        texts = []
+        for row in (r for r in panel.sidebarItems if r["kind"] == "series"):
+            uid = row["seriesInstanceUid"]
+            title = find(window, "seriesTitle-" + uid)
+            text = title.property("text")
+            compact = row["groupHint"].replace(" · ", "·")
+            prefix = next(p for p in (row["groupHint"], row["groupName"], compact)
+                          if text == p + " · " + row["label"] or text == p == compact)
+            if width == 300:
+                assert prefix == row["groupHint"]
+            metrics = QFontMetricsF(title.property("font"))
+            assert metrics.elidedText(text, Qt.ElideRight, title.width()).startswith(prefix)
+            texts.append(prefix)
+        assert len(set(texts)) == len(groups)
+    click(window, find(window, "series-2"))
+    assert list(panel.selectedSeriesUids) == ["2"]
+    assert not warnings, warnings

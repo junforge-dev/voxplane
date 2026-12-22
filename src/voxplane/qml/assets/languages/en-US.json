@@ -2336,6 +2336,7 @@
         "pixel.invalidRescale": "Pixel calibration is missing or invalid. Stored values are available for viewing only.",
         "pet.nonzeroIntercept": "This PET rescale intercept is nonzero. It cannot be used to derive SUV.",
         "pixel.invalidSamples": "Pixel conversion exceeds the valid numeric range.",
+        "series.mrGroup": "Group {index}",
         "series.shortFrameFileCount": "{frames} fr · {files} files",
         "series.frameFileCount": "{frames} frames · {files} files",
         "ct.paletteHint": "Source palette colors are preserved; windowing and inversion affect only grayscale pixels.",

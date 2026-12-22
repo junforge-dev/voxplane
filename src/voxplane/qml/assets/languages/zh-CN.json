@@ -2336,6 +2336,7 @@
         "pixel.invalidRescale": "像素标定缺失或无效。可浏览原始值，无法使用该标定进行定量或重建。",
         "pet.nonzeroIntercept": "PET 标定截距不为零，不能据此换算 SUV。",
         "pixel.invalidSamples": "像素换算超出有效数值范围。",
+        "series.mrGroup": "第 {index} 组",
         "series.shortFrameFileCount": "{frames} 帧 · {files} 件",
         "series.frameFileCount": "{frames} 帧 · {files} 文件",
         "ct.paletteHint": "使用影像自带调色板；调窗和反白仅影响灰度区域。",

@@ -1,6 +1,7 @@
 """Recent paths are committed only after the existing local scan succeeds."""
 from copy import copy
 from functools import partial
+from itertools import chain
 
 from PySide6.QtCore import QObject, Property, QThreadPool, Signal, Slot
 
@@ -45,17 +46,23 @@ class RecentImagePathsController(QObject):
     def last_directory(self):
         return self._store.directory
 
+    def directory_flag(self, path):
+        return self._store.directory_flags.get(path)
+
     @translated_property(str, notify=_i18n_message, notify_name='_i18n_message', source_notify='messageChanged')
     def message(self):
         return self._message
 
-    def _commit(self, items, directory):
+    def _commit(self, items, directory, store=None):
         if self._closing or self._recording:
             return False
+        if store is None:
+            store = self._store
         try:
-            self._store.save(items, directory)
+            store.save(items, directory)
         except (OSError, ValueError, RuntimeError):
             return self._notify(False)
+        self._store = store
         return self._notify(True)
 
     def _notify(self, success):
@@ -77,23 +84,27 @@ class RecentImagePathsController(QObject):
         """Message token for the import summary, independent of the current locale."""
         return self._message
 
-    def record(self, paths, directory):
+    def record(self, paths, directory, *, directories):
         """Accept canonical scan inputs. A disk write finishes via recordFinished."""
         if self._closing or self._recording or not paths:
             return
         seen, items = set(), []
-        for path in [*paths, *self._store.items]:
+        store = copy(self._store)
+        store.directory_flags = self._store.directory_flags.copy()
+        for index, path in enumerate(chain(paths, self._store.items)):
             key = path_key(path)
             if key not in seen:
                 seen.add(key)
                 items.append(path)
+                if index < len(paths):
+                    store.directory_flags[path] = path in directories
                 if len(items) == MAX_RECENT_PATHS:
                     break
-        if self._store.path is None:
-            self._commit(items, directory)
+        if store.path is None:
+            self._commit(items, directory, store)
             return
         self._recording = True
-        self._pool.start(partial(_write_record, copy(self._store), items, directory, self._written))
+        self._pool.start(partial(_write_record, store, items, directory, self._written))
 
     @Slot(object)
     def _record_written(self, store):

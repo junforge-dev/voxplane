@@ -516,6 +516,16 @@ class LocalImportDialog(QDialog):
         row = max(0, self.recent_list.currentRow())
         self.recent_list.clear()
         paths = self._recent.items if self._recent is not None else []
+        if self._recent_request == self._navigation_id and self._recent_path not in paths:
+            if self._loading:
+                self._supersede_request()
+                self._end_loading()
+                self._selection_lost = True
+                if self.path_edit.text() == self._recent_path:
+                    self.path_edit.setText(self._directory)
+            self._recent_path = ""
+            self._recent_request = -1
+            self.update_selection()
         for source in paths:
             entry = Path(source)
             item = QListWidgetItem((entry.name or source) + '\n' + str(entry.parent))
@@ -552,9 +562,16 @@ class LocalImportDialog(QDialog):
         target = item.data(Qt.UserRole)
         if self._loading and self._recent_request == self._navigation_id and target == self._recent_path:
             return
-        self.navigate(target, typed=True, accept_after=True)
-        self._recent_request = self._navigation_id
         self._recent_path = target
+        directory = self._recent.directory_flag(target)
+        if directory is None:
+            # Old entries have no kind. Show what is there and let the user
+            # confirm it instead of automatically opening a whole directory.
+            self.navigate(target, typed=True)
+            self._recent_request = self._navigation_id
+        else:
+            # Validate just this source, without listing its siblings.
+            self._check_sources((LocalImportSource(target, directory),), recent=True)
 
     def _show_recent_menu(self, point):
         item = self.recent_list.itemAt(point)
@@ -905,7 +922,9 @@ class LocalImportDialog(QDialog):
                 self._end_loading()
                 if previous is not None and self.focusWidget() is self:
                     self.cancel_button.setFocus(Qt.OtherFocusReason)
-                if address_unchanged and not self._typed_navigation:
+                if request == self._recent_request:
+                    self._selection_lost = True
+                if address_unchanged and (not self._typed_navigation or request == self._recent_request):
                     self.path_edit.setText(self._directory)
                 self.update_selection()
                 self.selection_label.setText(
@@ -946,6 +965,8 @@ class LocalImportDialog(QDialog):
                     self.path_edit.setText(selected[0].path)
                 self.selection_label.setText(_msg('text.0545'))
                 continue
+            if request == self._recent_request and address_unchanged:
+                self.selection_label.setText(_msg('recent.confirmFile' if selected else 'recent.confirmFolder'))
             if accept_after:
                 self.accept()
 
@@ -1021,7 +1042,12 @@ class LocalImportDialog(QDialog):
         if not sources:
             self.selection_label.setText(_msg('text.0545'))
             return
+        self._check_sources(sources)
+
+    def _check_sources(self, sources, *, recent=False):
         request = self._begin_loading(self._directory, lock_address=True, restore_focus=self.focusWidget())
+        if recent:
+            self._recent_request = request
         self._selection_cancel = threading.Event()
         try:
             threading.Thread(target=_check_selection,
@@ -1034,7 +1060,14 @@ class LocalImportDialog(QDialog):
         self._selection_cancel = None
         self._refresh_focus = None
         self._end_loading()
-        if not result.valid or result.sources != self._import_sources() or self.path_edit.text() != self._directory:
+        if result.request == self._recent_request:
+            source, = result.sources
+            if not result.valid or self._recent.directory_flag(source.path) != source.directory:
+                self._selection_lost = True
+                self.update_selection()
+                self.selection_label.setText(_msg('recent.unavailable', path=source.path))
+                return
+        elif not result.valid or result.sources != self._import_sources() or self.path_edit.text() != self._directory:
             self.update_selection()
             self.selection_label.setText(_msg('text.0545'))
             if self.focusWidget() is self:

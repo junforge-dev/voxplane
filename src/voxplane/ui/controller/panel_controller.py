@@ -417,7 +417,8 @@ class PanelController(QObject):
                 self._import_outcome = 'complete' if self._import_restored_series else 'already-listed'
             if self._scan_worker and self._scan_worker.recent_paths:
                 self._last_import_directory = self._scan_worker.recent_directory
-                self._recent_image_paths.record(self._scan_worker.recent_paths, self._last_import_directory)
+                self._recent_image_paths.record(self._scan_worker.recent_paths, self._last_import_directory,
+                                                directories=self._scan_worker.recent_directories)
             if self._recent_image_paths.recording:
                 self._pending_import_result = final
                 self.importTaskChanged.emit()

@@ -163,6 +163,10 @@ jobs:
           tests/test_projection_review.py tests/test_photo_review.py tests/test_htj2k_workflows.py
           tests/test_technical_context_qml.py
           tests/test_bulk_import.py
+          tests/test_recent_image_paths.py::test_reopened_history_refuses_changed_source_kind
+          tests/test_recent_image_paths.py::test_untyped_history_previews_source_before_confirmation
+          tests/test_recent_image_paths.py::test_delayed_recent_check_cannot_open_a_removed_or_superseded_entry
+          tests/test_recent_image_paths.py::test_known_recent_entry_reopens_without_listing_siblings
           tests/test_import_selection.py
           tests/test_import_ui.py::test_picker_directory_refresh_preserves_keyboard_target
           tests/test_import_ui.py::test_picker_refresh_does_not_retarget_open_to_folder_when_file_disappears

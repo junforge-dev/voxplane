@@ -14,6 +14,7 @@ from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtTest import QTest
 
 from voxplane.application.series_catalog import SeriesCatalog
+from voxplane.i18n import localize, message
 from voxplane.ui.controller.panel_controller import PanelController
 from voxplane.ui.dialogs.local_import_dialog import LocalImportDialog
 from test_dicom_tags import make_dicom, qt_app, wait_until
@@ -101,6 +102,7 @@ def test_history_commit_keeps_reader_responsive_and_publishes_once(panel, tmp_pa
         assert not recent.clear() and not recent.remove(str(old))
         controller.triggerImportAction(controller.importActionRevision)
         assert recent.items == [str(old)] and target.read_bytes() == previous
+        assert recent.directory_flag(str(old)) is False and recent.directory_flag(str(new)) is None
         assert not notices and not changes
     finally:
         release.set()
@@ -110,10 +112,12 @@ def test_history_commit_keeps_reader_responsive_and_publishes_once(panel, tmp_pa
     if fail:
         assert controller.importTaskOpen and recent.message and recent.message in controller.statusMessage
         assert recent.items == [str(old)] and not changes
+        assert recent.directory_flag(str(new)) is None
         assert target.read_bytes() == previous
     else:
         assert not controller.importTaskOpen and not recent.message and changes == [reader]
         assert recent.items == [str(new), str(old)]
+        assert recent.directory_flag(str(new)) is False
         assert json.loads(target.read_text())["items"] == recent.items
 
 
@@ -175,6 +179,8 @@ def test_mixed_selection_records_valid_files_directories_and_outer_archives(pane
     empty.mkdir()
     complete_import(controller, [folder, image, archive, empty, text])
     assert controller.recentImagePaths.items == [str(folder), str(image), str(archive)]
+    restored = panel(tmp_path).recentImagePaths
+    assert [restored.directory_flag(p) for p in restored.items] == [True, False, False]
     assert controller.recentImagePaths.last_directory == str(folder)
     controller.cleanup_imports()
     assert archive.is_file() and image.is_file()
@@ -225,6 +231,176 @@ def test_loading_missing_history_does_not_probe_saved_paths_and_clear_preserves_
     assert not panel(tmp_path).recentImagePaths.items
     assert image.is_file()
     assert restored.recentImagePaths.last_directory == ''
+
+
+@pytest.mark.parametrize("was_directory", [False, True])
+@pytest.mark.parametrize("action", ["click", "enter"])
+def test_reopened_history_refuses_changed_source_kind(panel, tmp_path, was_directory, action):
+    root = tmp_path.resolve()
+    target = root / "previous"
+    if was_directory:
+        target.mkdir()
+    original = target / "slice.dcm" if was_directory else target
+    make_dicom(original)
+    controller = panel(root)
+    complete_import(controller, [target])
+    controller.cleanup_imports()
+    original.unlink()
+    if was_directory:
+        target.rmdir()
+        make_dicom(target)
+    else:
+        target.mkdir()
+        make_dicom(target / "other.dcm")
+
+    recent = panel(root).recentImagePaths
+    picker = LocalImportDialog(str(root), recent=recent)
+    picker.show()
+    try:
+        wait_until(lambda: not picker._loading)
+        listing = picker.recent_list
+        assert listing.item(0).data(Qt.UserRole) == str(target)
+        if action == "click":
+            QTest.mouseClick(listing.viewport(), Qt.LeftButton, pos=listing.visualItemRect(listing.item(0)).center())
+        else:
+            QTest.keyClick(listing, Qt.Key_Return)
+        wait_until(lambda: not picker._loading)
+        assert picker.isVisible() and not picker.paths
+        assert str(target) in picker.selection_label.text()
+        assert not picker.open_button.isEnabled()
+        picker.accept()
+        wait_until(lambda: not picker._loading)
+        assert picker.isVisible() and not picker.paths
+        assert recent.items == [str(target)]
+    finally:
+        picker.close()
+        picker.deleteLater()
+
+
+@pytest.mark.parametrize("folder", [True, False])
+@pytest.mark.parametrize("flags", [None, [], ["false"]])
+def test_untyped_history_previews_source_before_confirmation(panel, tmp_path, folder, flags):
+    root = tmp_path.resolve()
+    target = root / "source"
+    if folder:
+        target.mkdir()
+    make_dicom(target / "image.dcm" if folder else target)
+    record = {"version": 1, "items": [str(target)], "directory": str(root)}
+    if flags is not None:
+        record["directoryFlags"] = flags
+    (root / "recent.json").write_text(json.dumps(record), encoding="utf-8")
+    picker = LocalImportDialog(str(root), recent=panel(root).recentImagePaths)
+    picker.show()
+    try:
+        wait_until(lambda: not picker._loading)
+        QTest.keyClick(picker.recent_list, Qt.Key_Return)
+        wait_until(lambda: not picker._loading)
+        assert picker.isVisible() and not picker.paths
+        if folder:
+            assert picker.path_edit.text() == str(target) and not picker.selected_paths()
+        else:
+            assert picker.selected_paths() == [str(target)]
+        prompt = "recent.confirmFolder" if folder else "recent.confirmFile"
+        assert picker.selection_label.text() == localize(message(prompt))
+        picker.open_button.click()
+        wait_until(lambda: not picker._loading)
+        assert picker.paths == [str(target)] and picker.sources[0].directory is folder
+    finally:
+        picker.close()
+        picker.deleteLater()
+
+
+@pytest.mark.parametrize("action", ["remove", "clear", "cancel", "other"])
+def test_delayed_recent_check_cannot_open_a_removed_or_superseded_entry(panel, tmp_path, monkeypatch, action):
+    root = tmp_path.resolve()
+    first, second = root / "first.dcm", root / "second.dcm"
+    make_dicom(first, 1)
+    make_dicom(second, 2)
+    controller = panel(root)
+    complete_import(controller, [first, second])
+    recent = controller.recentImagePaths
+    picker = LocalImportDialog(str(root), recent=recent)
+    picker.show()
+    entered, release, finished = Event(), Event(), Event()
+    main, stat = get_ident(), Path.stat
+
+    def slow_stat(path, *args, **kwargs):
+        if path == first and get_ident() != main:
+            entered.set()
+            release.wait(10)
+            finished.set()
+        return stat(path, *args, **kwargs)
+
+    try:
+        wait_until(lambda: not picker._loading)
+        monkeypatch.setattr(Path, "stat", slow_stat)
+        listing = picker.recent_list
+        QTest.keyClick(listing, Qt.Key_Return)
+        wait_until(entered.is_set)
+        if action == "remove":
+            QTest.keyClick(listing, Qt.Key_Delete)
+        elif action == "clear":
+            picker.recent_clear_all.click()
+        elif action == "cancel":
+            picker.cancel_button.click()
+        else:
+            listing.setCurrentRow(1)
+            QTest.keyClick(listing, Qt.Key_Return)
+        wait_until(lambda: not picker._loading)
+        release.set()
+        wait_until(finished.is_set)
+        QTest.qWait(60)
+        assert picker.paths == ([str(second)] if action == "other" else [])
+        if action in ("remove", "clear"):
+            assert picker.isVisible() and not picker.open_button.isEnabled()
+            assert str(first) not in picker.selection_label.text()
+            assert str(first) not in recent.items and recent.directory_flag(str(first)) is None
+            assert str(first) not in panel(root).recentImagePaths.items
+        else:
+            assert not picker.isVisible()
+    finally:
+        release.set()
+        picker.close()
+        picker.deleteLater()
+
+
+@pytest.mark.parametrize("folder", [False, True])
+def test_known_recent_entry_reopens_without_listing_siblings(panel, tmp_path, monkeypatch, folder):
+    from voxplane.ui.dialogs import local_import_dialog
+
+    root = tmp_path.resolve()
+    target = root / "scan"
+    if folder:
+        target.mkdir()
+    make_dicom(target / "image.dcm" if folder else target)
+    other = root / "other.dcm"
+    make_dicom(other, 2)
+    controller = panel(root)
+    complete_import(controller, [other, target])
+    assert controller.recentImagePaths.remove(str(other))
+    recent = panel(root).recentImagePaths
+    assert recent.items == [str(target)] and recent.directory_flag(str(target)) is folder
+    picker = LocalImportDialog(str(root), recent=recent)
+    picker.show()
+    try:
+        wait_until(lambda: not picker._loading)
+        calls = []
+        scan = local_import_dialog.os.scandir
+
+        def count_entries(path):
+            if path in (str(root), str(target)):
+                calls.append(path)
+            return scan(path)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(local_import_dialog.os, "scandir", count_entries)
+            QTest.keyClick(picker.recent_list, Qt.Key_Return)
+            wait_until(lambda: not picker._loading)
+        assert picker.paths == [str(target)] and picker.sources[0].directory is folder
+        assert not calls
+    finally:
+        picker.close()
+        picker.deleteLater()
 
 
 def test_picker_reopens_history_and_missing_entry_can_be_removed(panel, tmp_path):

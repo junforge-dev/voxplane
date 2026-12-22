@@ -114,6 +114,7 @@ class DicomScanWorker(QObject):
         self._excluded_recent_roots = excluded_recent_roots
         self._displayed_revisions = displayed_revisions
         self.recent_paths = []
+        self.recent_directories = set()
         self.recent_directory = ''
         self.recheck_sources = ()
 
@@ -266,6 +267,7 @@ class DicomScanWorker(QObject):
                     self.recheck_sources = _RecheckSources.scanned(files, result, cancelled, selected=selected)
                 accepted = [path for path in selected if path in found]
                 self.recent_paths = [str(path) for path in accepted]
+                self.recent_directories = {str(path) for path in accepted if path in directories}
                 if accepted:
                     first = accepted[0]
                     self.recent_directory = str(first if first in directories else first.parent)

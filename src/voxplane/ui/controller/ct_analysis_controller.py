@@ -302,7 +302,8 @@ class CtAnalysisController(QObject):
     @Slot(QObject, str, result='QVariantList')
     def runsFor(self, tab, task):
         return [dict(id=r.get('runId', 'legacy'), completed=r.get('completed', ''),
-                     model=r.get('model', ''), version=r.get('bundle_version') or r.get('version', ''))
+                     model=r.get('model', ''), version=r.get('bundle_version') or r.get('version', ''),
+                     findingCount=len(review_rows(r, task)))
                 for r in reversed(task_runs(self._group(tab), task))]
 
     @Slot(QObject, str, str)

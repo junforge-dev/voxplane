@@ -330,7 +330,9 @@ ColumnLayout {
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: panel.rows.length > 1
+                    // A single finding still needs the same row when another
+                    // run has several. Both buttons are disabled in that case.
+                    visible: panel.runs.some(run => run.findingCount > 1)
                     LesionButton {
                         objectName: "ctAiPrevious"
                         text: qsTrId("ctAi.previous")
@@ -346,7 +348,9 @@ ColumnLayout {
                 }
                 Components.AppCheckBox {
                     objectName: "ctAiShowMask"
-                    visible: !!panel.renalMask
+                    // Removing a mask leaves its finding and review in place.
+                    visible: panel.task === "renalCysts"
+                    enabled: !!panel.renalMask
                     Layout.fillWidth: true
                     text: qsTrId("ctAi.showMask")
                     checked: !!panel.renalMask?.visible && !!panel.tab?.voiController?.enabled

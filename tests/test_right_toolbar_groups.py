@@ -134,7 +134,8 @@ def test_long_ct_task_names_fit_without_moving_the_results(sidebar_scene, tmp_pa
     assert not warnings, warnings
 
 
-def test_switching_ct_history_keeps_review_controls_in_place(sidebar_scene, monkeypatch):
+@pytest.mark.parametrize("old_count,new_count", [(2, 2), (1, 2), (2, 1), (1, 1)])
+def test_switching_ct_history_keeps_review_controls_in_place(sidebar_scene, monkeypatch, old_count, new_count):
     from test_nodule_detection_qml import _add_nodule_history, panel_click
     from voxplane.core.ct_analysis_state import group_key
     from voxplane.infrastructure import managed_ai
@@ -152,18 +153,25 @@ def test_switching_ct_history_keeps_review_controls_in_place(sidebar_scene, monk
     _add_nodule_history(tab)
     volume = tab.activeViewport._voi_volume
     old, new = tab._ct_analysis[group_key(volume, None)]["runs"]["nodules"]
+    old["candidates"] = old["candidates"][:old_count]
+    new["candidates"] = new["candidates"][:new_count]
     old["version"] = new["version"] = "0.6.8"
     new["device"] = "cpu"
     panel_click(window, "ctAiOpen")
     picker = find(window, "ctAiRuns")
     summary = find(window, "ctAiResultSummary")
     controls = [find(window, name) for name in ("ctAnalysisRows", "ctAiReview", "ctAiLocate")]
+    forward = next(item for item in descendants(window.contentItem()) if item.objectName() == "ctAiNext")
+    back = next(item for item in descendants(window.contentItem()) if item.objectName() == "ctAiPrevious")
 
     def positions(run):
         wait_until(lambda: app.ctAnalysisController.resultFor(tab, "nodules")["runId"] == run)
         QTest.qWait(40)
         assert ("cpu" in summary.property("text")) == (run == "new")
         assert summary.property("contentHeight") <= summary.height()
+        count = new_count if run == "new" else old_count
+        assert controls[0].property("count") == count
+        assert forward.isEnabled() == (count > 1) and not back.isEnabled()
         return [item.mapToScene(QPointF()) for item in controls]
 
     initial = positions("new")
@@ -174,10 +182,12 @@ def test_switching_ct_history_keeps_review_controls_in_place(sidebar_scene, monk
         QTest.keyClick(window, Qt.Key_Return)
         wait_until(lambda: picker.property("highlightedIndex") < 0)
         assert positions(run) == initial
+        assert forward.isVisible() == back.isVisible() == (max(old_count, new_count) > 1)
     assert not warnings, warnings
 
 
-def test_stepping_between_renal_findings_keeps_navigation_in_place(sidebar_scene):
+@pytest.mark.parametrize("removed", [False, True])
+def test_stepping_between_renal_findings_keeps_navigation_in_place(sidebar_scene, removed):
     from test_ct_radiomics_qml import add_mask
     from test_nodule_detection_qml import panel_click
     from voxplane.core.ct_analysis_state import group_key
@@ -199,22 +209,31 @@ def test_stepping_between_renal_findings_keeps_navigation_in_place(sidebar_scene
                          volume_ml=ml, review="pending"))
     report = dict(model="total-fast-297", version="2.18.0", completed="2026-11-24", runId="run", lesions=rows)
     tab._ct_analysis = {group_key(volume, None): {"runs": {"renalCysts": [report]}}}
+    if removed:
+        tab.voiController.remove(rows[1]["id"])
     panel_click(window, "ctAiOpen")
     caption = find(window, "ctAiLesionGeometry")
     picker = find(window, "ctAnalysisRows")
     controls = [find(window, name) for name in ("ctAiNext", "ctAiPrevious", "ctAiReview", "ctAiLocate")]
+    show_mask = find(window, "ctAiShowMask")
 
     def positions(index):
         wait_until(lambda: picker.property("currentIndex") == index)
         QTest.qWait(40)
         assert ("0.020 mL", "10.2 mL")[index] in caption.property("text")
         assert caption.property("contentHeight") <= caption.height()
+        assert controls[2].isEnabled() and controls[3].isEnabled()
+        assert find(window, "ctAiEditCandidate").isEnabled() == (not removed or index == 0)
         return [item.mapToScene(QPointF()) for item in controls]
 
     initial = positions(0)
     for name, index in (("ctAiNext", 1), ("ctAiPrevious", 0)):
         panel_click(window, name)
         assert positions(index) == initial
+        assert show_mask.isVisible() and show_mask.isEnabled() == (not removed or index == 0)
+        if removed and index == 1:
+            assert not show_mask.property("checked")
+            assert find(window, "ctAiLesionNotice").property("text")
     assert not warnings, warnings
 
 

@@ -2,7 +2,7 @@ name: Basic DICOM viewing on Windows
 
 on:
   push:
-    branches: ['codex/basic-dicom-viewing', 'codex/phase1-voxplane', 'codex/phase1-voxplane-integrated', 'codex/phase1-voxplane-reviewed', 'codex/phase1-voxplane-results']
+    branches: ['codex/basic-dicom-viewing', 'codex/phase1-voxplane', 'codex/phase1-voxplane-integrated', 'codex/phase1-voxplane-reviewed', 'codex/phase1-voxplane-results', 'codex/phase1-voxplane-inference']
 
 permissions:
   contents: read

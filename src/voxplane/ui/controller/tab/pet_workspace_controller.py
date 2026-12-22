@@ -3,13 +3,15 @@ from voxplane.i18n.messages import Message, builtin, error_message
 from voxplane.i18n import message as _msg
 from voxplane.i18n.qt import translated_property as _TextProperty
 from dataclasses import replace
+from functools import partial
 import json
+from pathlib import Path
 from uuid import uuid4
 from time import monotonic
 from math import ceil
 
 import numpy as np
-from PySide6.QtCore import QObject, Property, Signal, Slot, QSaveFile, QIODevice, QUrl, QTimer, Qt
+from PySide6.QtCore import QObject, Property, Signal, Slot, QSaveFile, QIODevice, QUrl, QTimer, Qt, QRunnable, QThreadPool
 from shiboken6 import isValid
 
 from voxplane.model import (MprPlane, TabType, ToolType, ViewportConfig,
@@ -18,6 +20,7 @@ from voxplane.model.render_models import PetBatchRenderRequest
 from voxplane.core.dicom_loader import DicomLoader
 from voxplane.core.volume_manager import VolumeBuildError, series_fingerprint
 from isotome_core.errors import error_code
+from isotome_core.source_identity import file_revision
 from voxplane.core.pet_fusion import blend_pet_ct, pet_rgb
 from voxplane.core.mpr_rotation import (move_mpr_state_center, rotate_mpr_state_3d,
                                               rotate_crosshair_state)
@@ -27,13 +30,40 @@ from voxplane.ui.controller.viewport.controller.pet_display_controller import Pe
 from voxplane.ui.controller.viewport.image_2d.pet_viewport_controller import LinkedPetViewport, PetMipViewport
 from .tab_controller import TabController
 from .tool_controller import ToolController
-from voxplane.i18n.widgets import QFileDialog
+from voxplane.i18n.widgets import QFileDialog, QMessageBox
 
 
 # A registration contains identifiers, two geometry fingerprints, a 4x4
 # matrix and a pivot. Keep loading a legacy, extensionless file on the UI
 # thread bounded even if a DICOM or an entire workspace is selected.
 _REGISTRATION_LIMIT = 1024 * 1024
+_REGISTRATION_BACKGROUND_BYTES = 8 * 1024 * 1024
+
+
+def _file_revision(path):
+    try:
+        return file_revision(Path(path))
+    except FileNotFoundError:
+        return None
+
+
+class _RegistrationSignals(QObject):
+    finished = Signal(object)
+
+
+class _RegistrationJob(QRunnable):
+    """Read only the captured series and grids. The GUI owns dialogs and commits."""
+    def __init__(self, build):
+        super().__init__()
+        self.build = build
+        self.signals = _RegistrationSignals()
+
+    def run(self):
+        try:
+            document = self.build()
+        except Exception:
+            document = None
+        self.signals.finished.emit(document)
 
 
 def _registration_object(pairs):
@@ -53,6 +83,8 @@ def _display_failure(error, fallback, *, registration_fields=()):
         # The registration reader identifies a mismatched field, never its value.
         field = notice.values.get("value1")
         if notice.key == "text.0266" and isinstance(field, str) and field in registration_fields:
+            if field in ("ctSource", "petSource"):
+                return _msg("pet.registrationSourceMismatch")
             return _msg("text.0266", value1=field)
     return _msg(fallback)
 
@@ -83,6 +115,7 @@ class PetWorkspaceController(TabController):
         self._committed_sources = (True, True)
         self._registration_active = False
         self._registration_changed = False
+        self._registration_file = None
         self._latest = None
         self._last_result = None
         self._requested = None
@@ -808,36 +841,94 @@ class PetWorkspaceController(TabController):
         self.settingsChanged.emit()
         self.request_render()
 
-    def _document(self):
+    def _registration_builder(self):
         if not self.isFusion or not self.ready:
             raise ValueError(_msg('text.0563'))
-        return registration_document(self._last_result.ct_volume, self._last_result.pet_volume,
-            self.ct_series.frame_of_reference_uid, self.pet_series.frame_of_reference_uid,
-            self.matrix, self.pivot)
+        return partial(registration_document, self._last_result.ct_volume, self._last_result.pet_volume,
+                       self.ct_series.frame_of_reference_uid, self.pet_series.frame_of_reference_uid,
+                       self.matrix.copy(), self.pivot.copy(), ct_series=self.ct_series, pet_series=self.pet_series)
 
-    def _registration_path(self, *, save):
-        if not self.isFusion or not self.outputReady:
-            return
+    def _document(self):
+        return self._registration_builder()()
+
+    @Property(bool, notify=settingsChanged)
+    def registrationFileBusy(self):
+        return self._registration_file is not None
+
+    def _registration_guard(self):
         request = self._committed_request
-        catalog = getattr(self.parent(), "_series_catalog", None)
+        # Entering manual registration can rebase the pivot without a new render.
+        tool_active = self.registrationActive
+        pivot = self.pivot.copy()
+        owner = self.parent()
+        was_active = getattr(owner, "activeTab", None) is self
+        catalog = getattr(owner, "_series_catalog", None)
         unchanged = catalog.source_check([request.series_uid, request.ct_series_uid]) if catalog else None
+        return lambda: (self.outputReady and self._committed_request is request
+                        and self.registrationActive == tool_active and np.array_equal(self.pivot, pivot)
+                        and (not was_active or getattr(owner, "activeTab", None) is self)
+                        and (not unchanged or unchanged()))
+
+    def _registration_dialog(self, *, save):
+        if not self.isFusion or not self.outputReady or self.registrationFileBusy:
+            return
+        current = self._registration_guard()
         if save:
             path = QFileDialog.getSavePath(None, _msg('text.0564'), "petct-registration.json",
                                            "JSON (*.json)", ".json")
         else:
             path, _ = QFileDialog.getOpenFileName(None, _msg('text.0565'), "", _msg("pet.registrationFilter"))
-        if not path or not isValid(self) or self._closed:
+        if not path or not isValid(self) or self._closed or self.registrationFileBusy:
             return
-        if not self.outputReady or self._committed_request is not request or (unchanged and not unchanged()):
+        if not current():
             self._error = _msg("pet.registrationChanged")
             self.settingsChanged.emit()
             return
-        return path
+        result = self._last_result
+        size = result.ct_volume.modality_pixels.nbytes + result.pet_volume.modality_pixels.nbytes
+        if (size < _REGISTRATION_BACKGROUND_BYTES and
+                len(self.ct_series.instances) + len(self.pet_series.instances) < 256):
+            if save:
+                self.save_registration_to(path)
+            else:
+                self.load_registration_from(path)
+            return
+        try:
+            revision = _file_revision(path)
+        except OSError:
+            self._error = _msg("pet.registrationSaveFailed" if save else "pet.registrationReadFailed")
+            self.settingsChanged.emit()
+            return
+        job = _RegistrationJob(self._registration_builder())
+        job.signals.finished.connect(self._registration_checked, Qt.QueuedConnection)
+        self._registration_file = path, save, current, revision
+        QThreadPool.globalInstance().start(job)
+        self.settingsChanged.emit()
+
+    @Slot(object)
+    def _registration_checked(self, document):
+        if self._closed or not self._registration_file:
+            return
+        path, save, current, revision = self._registration_file
+        try:
+            if not current() or _file_revision(path) != revision:
+                self._error = _msg("pet.registrationChanged")
+            elif document is None:
+                self._error = _msg("pet.registrationVerifyFailed")
+            elif save:
+                self.save_registration_to(path, document=document)
+            else:
+                self.load_registration_from(path, expected=document)
+        except OSError:
+            self._error = _msg("pet.registrationSaveFailed" if save else "pet.registrationReadFailed")
+        finally:
+            self._registration_file = None
+            if isValid(self) and not self._closed:
+                self.settingsChanged.emit()
 
     @Slot()
     def saveRegistration(self):
-        if path := self._registration_path(save=True):
-            self.save_registration_to(path)
+        self._registration_dialog(save=True)
 
     def _verify_registration_sources(self):
         # The file dialog can outlive an external replacement with no catalog
@@ -858,14 +949,14 @@ class PetWorkspaceController(TabController):
         self._retire_failed_result(notice)
         raise ValueError(notice)
 
-    def save_registration_to(self, path):
+    def save_registration_to(self, path, *, document=None):
         try:
             if not self.outputReady:
                 raise ValueError(_msg("pet.registrationChanged"))
             catalog = getattr(self.parent(), "_series_catalog", None)
             if catalog is not None:
                 catalog.check_output_path(path)
-            data = json.dumps(self._document(), ensure_ascii=False, indent=2).encode()
+            data = json.dumps(self._document() if document is None else document, ensure_ascii=False, indent=2).encode()
             if len(data) > _REGISTRATION_LIMIT:
                 raise ValueError(_msg("pet.registrationTooLarge"))
             file = QSaveFile(str(path))
@@ -881,29 +972,40 @@ class PetWorkspaceController(TabController):
 
     @Slot()
     def loadRegistration(self):
-        if path := self._registration_path(save=False):
-            self.load_registration_from(path)
+        self._registration_dialog(save=False)
 
-    def load_registration_from(self, path):
-        expected = {}
+    def load_registration_from(self, path, *, expected=None):
         try:
+            revision = _file_revision(path)
             with open(path, "rb") as stream:
                 data = stream.read(_REGISTRATION_LIMIT + 1)
             if len(data) > _REGISTRATION_LIMIT:
                 raise ValueError(_msg("pet.registrationTooLarge"))
             document = json.loads(data.decode("utf-8-sig"), object_pairs_hook=_registration_object)
-            expected = self._document()
-            matrix, pivot = load_registration_document(document, expected)
+            if expected is None:
+                expected = self._document()
+            matrix, pivot = load_registration_document(document, expected, allow_legacy=True)
+            if document["version"] == 1:
+                current = self._registration_guard()
+                choice = QMessageBox.question(None, _msg("text.0565"), _msg("pet.registrationLegacy"),
+                                              QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                if not isValid(self) or self._closed or choice != QMessageBox.Yes:
+                    return
+                if not current():
+                    raise ValueError(_msg("pet.registrationChanged"))
+            if _file_revision(path) != revision:
+                raise ValueError(_msg("pet.registrationChanged"))
             self._verify_registration_sources()
-            self.pivot = pivot
             self._error = ""
-            self.set_registration(matrix)
+            if not np.array_equal(self.matrix, matrix) or not np.array_equal(self.pivot, pivot):
+                self.pivot = pivot
+                self.set_registration(matrix)
         except OSError:
             self._error = _msg("pet.registrationReadFailed")
         except (OverflowError, RecursionError):
             self._error = _msg("text.0021")
         except (ValueError, TypeError, AttributeError) as error:
-            self._error = _display_failure(error, "pet.registrationInvalid", registration_fields=expected)
+            self._error = _display_failure(error, "pet.registrationInvalid", registration_fields=expected or ())
         self.settingsChanged.emit()
 
     def full_reset_scope(self):
@@ -951,6 +1053,7 @@ class PetWorkspaceController(TabController):
 
     def dispose(self):
         self._closed = True
+        self._registration_file = None
         self._clear_locator_context()
         self.sourceClosed.emit()
         self._refine_timer.stop()

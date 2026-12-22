@@ -19,8 +19,48 @@ from voxplane.service.render_serivce import RenderService
 from test_dicom_tags import wait_until
 
 
+def _check_registration_progress(view, tab, save, load, checking, tmp_path, monkeypatch):
+    import json
+    from threading import Event
+    from voxplane.i18n.widgets import QFileDialog
+    from voxplane.ui.controller.tab import pet_workspace_controller as module
+
+    path = tmp_path / "pair.json"
+    build = module.registration_document
+    gate = Event()
+
+    def delayed(*args, **kwargs):
+        assert gate.wait(10)
+        return build(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "_REGISTRATION_BACKGROUND_BYTES", 1)
+        patch.setattr(module, "registration_document", delayed)
+        patch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(path), ""))
+        patch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(path), ""))
+        for button in (save, load):
+            gate.clear()
+            position = button.mapToScene(QPointF())
+            try:
+                center = button.mapToScene(QPointF(button.width()/2, button.height()/2)).toPoint()
+                QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, center)
+                wait_until(lambda: tab.registrationFileBusy and checking.isVisible())
+                assert not checking.isEnabled() and checking.property("text")
+                assert not save.isVisible() and not load.isVisible()
+                assert checking.mapToScene(QPointF()).y() == pytest.approx(position.y(), abs=1)
+                if button is save:
+                    assert not path.exists()
+            finally:
+                gate.set()
+            wait_until(lambda: not tab.registrationFileBusy and tab.outputReady
+                       and button.isVisible() and button.isEnabled(), timeout=10000)
+            assert not checking.isVisible() and not tab._error
+            assert button.mapToScene(QPointF()) == position
+            assert json.loads(path.read_bytes()) == tab._document()
+
+
 @pytest.mark.parametrize("fusion", [False, True])
-def test_real_pet_workspace(qt_app, paired_series, tmp_path, fusion):
+def test_real_pet_workspace(qt_app, paired_series, tmp_path, fusion, monkeypatch):
     catalog, ct, pet = paired_series
     provider = DicomImageProvider()
     workspace = WorkspaceController(catalog, provider)
@@ -286,6 +326,11 @@ def test_real_pet_workspace(qt_app, paired_series, tmp_path, fusion):
                        and load.isEnabled() and tab.outputReady)
             assert not any(x.objectName() == "petWorkspacePanel" and x.isVisible() for x in registration_items)
             assert view.grabWindow().save(str(tmp_path / "petct-registration.png"))
+            checking = next(x for x in registration_items if x.objectName() == "checkingPetRegistration")
+            status = next(x for x in registration_items if x.objectName() == "petRegistrationStatus")
+            save_position = save.mapToScene(QPointF())
+            _check_registration_progress(view, tab, save, load, checking, tmp_path, monkeypatch)
+            assert not tab.registrationStatus and status.property("text")
             before = tab.matrix.copy()
             fusion_view = next(v for v in tab.viewports_by_id.values() if v.viewportRole == "fusion")
             before_image = provider._images[fusion_view.viewportId].copy()
@@ -299,9 +344,13 @@ def test_real_pet_workspace(qt_app, paired_series, tmp_path, fusion):
             assert provider._images[fusion_view.viewportId] != before_image
             assert "registrationPreview" in mip.overlayInfo
             assert not save.isEnabled() and not load.isEnabled() and not tab.outputReady
+            assert save.mapToScene(QPointF()) == save_position
+            assert status.property("text") == tab.registrationStatus
             QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, _scene(layers[2], 2., 1.))
             wait_until(lambda: not mip._mip_result.preview and save.isEnabled()
                        and load.isEnabled() and tab.outputReady)
+            assert save.mapToScene(QPointF()) == save_position
+            assert status.property("text") == tab.registrationStatus
             assert not np.allclose(tab.matrix, before)
             assert tuple(tab.matrix.ravel()) == tab._committed_request.transform
             before = tab.matrix.copy()

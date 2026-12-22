@@ -51,11 +51,13 @@ ColumnLayout {
         font.pixelSize: 12
     }
         Text {
+            objectName: "petRegistrationStatus"
             Layout.fillWidth: true
-            visible: text.length > 0
-            text: panel.controller?.registrationStatus ?? ""
-            color: Theme.textPrimary
+            readonly property string status: panel.controller?.registrationStatus ?? ""
+            text: status || qsTrId("pet.registrationOriginal")
+            color: status ? Theme.textPrimary : Theme.textMuted
             wrapMode: Text.Wrap
+            font.pixelSize: 12
         }
         Components.AppButton {
             objectName: "togglePetRegistration"
@@ -133,8 +135,12 @@ ColumnLayout {
         }
         RowLayout {
             Layout.fillWidth: true
-            Components.AppButton { objectName: "loadPetRegistration"; Layout.fillWidth: true; text: qsTrId("text.1066"); enabled: panel.controller?.outputReady === true; onClicked: panel.controller?.loadRegistration() }
-            Components.AppButton { objectName: "savePetRegistration"; Layout.fillWidth: true; text: qsTrId("text.1067"); enabled: panel.controller?.outputReady === true; onClicked: panel.controller?.saveRegistration() }
+            id: registrationFiles
+            readonly property bool checking: panel.controller?.registrationFileBusy === true
+            enabled: panel.controller?.outputReady === true && !checking
+            Components.AppButton { objectName: "loadPetRegistration"; visible: !registrationFiles.checking; Layout.fillWidth: true; text: qsTrId("text.1066"); onClicked: panel.controller?.loadRegistration() }
+            Components.AppButton { objectName: "savePetRegistration"; visible: !registrationFiles.checking; Layout.fillWidth: true; text: qsTrId("text.1067"); onClicked: panel.controller?.saveRegistration() }
+            Components.AppButton { objectName: "checkingPetRegistration"; visible: registrationFiles.checking; Layout.fillWidth: true; text: qsTrId("pet.registrationChecking") }
         }
 
 

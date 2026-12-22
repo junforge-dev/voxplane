@@ -813,6 +813,199 @@ def test_invalid_registration_file_keeps_render_and_current_matrix(delayed_fusio
     assert tab.outputReady and requests[-1] is committed and tab._document() == before
 
 
+@pytest.mark.parametrize("change", ["relocated", "patient", "ct-instance", "pet-pixels"])
+def test_reopen_registration_on_independently_scanned_pair(delayed_fusion, tmp_path, change):
+    import json
+    import pydicom
+    from test_pet_2d import _write_dataset
+    from voxplane.application.series_catalog import SeriesCatalog
+    from voxplane.core.dicom_scanner import _read_instance, _build_series_record
+
+    _, tab, _, _, _, deliver = delayed_fusion
+    movement = np.eye(4)
+    movement[:3, 3] = [1.25, -0.75, 2.]
+    tab.set_registration(movement)
+    deliver()
+    path = tmp_path / "alignment.json"
+    tab.save_registration_to(path)
+    document = json.loads(path.read_bytes())
+    assert document["version"] == 2 and document["matrix"] == movement.tolist()
+    # Use different paths and a fresh catalog, renderer and workspace. Reusing
+    # both series and frame-of-reference UIDs must not bypass source checks.
+    records = []
+    for series in (tab.ct_series, tab.pet_series):
+        frames = []
+        for i, instance in enumerate(series.instances):
+            ds = pydicom.dcmread(instance.path)
+            if change == "patient":
+                ds.PatientID = "OTHER-PRIVATE"
+            if change == "ct-instance" and ds.Modality == "CT" and i == 1:
+                ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = pydicom.uid.generate_uid()
+            if change == "pet-pixels" and ds.Modality == "PT" and i == 1:
+                ds.PixelData = np.flip(ds.pixel_array, axis=0).tobytes()
+            frames.append(_read_instance(_write_dataset(ds, tmp_path / f"new-{ds.Modality}-{2-i}.dcm")))
+        records.append(_build_series_record(frames))
+    catalog = SeriesCatalog()
+    catalog.update(DicomFolderScanSnapshot(tmp_path, 6, 6, 0, records))
+    ws = WorkspaceController(catalog, DicomImageProvider())
+    requests = []
+    ws.renderRequested.connect(requests.append)
+    renderer = PetReconstructor(catalog, VolumeManager())
+    try:
+        ws.createFusionTab(*(s.series_instance_uid for s in records))
+        first = requests[-1]
+        ws.handleRenderResult(renderer.render(first))
+        new = ws.activeTab
+        new.load_registration_from(path)
+        if change == "relocated":
+            assert requests[-1] is not first
+            ws.handleRenderResult(renderer.render(requests[-1]))
+            assert not new.warning
+            np.testing.assert_array_equal(new.matrix, movement)
+        else:
+            assert new._error.key == "pet.registrationSourceMismatch"
+            assert requests[-1] is first and "OTHER-PRIVATE" not in new.warning
+            np.testing.assert_array_equal(new.matrix, np.eye(4))
+        assert new.outputReady
+    finally:
+        ws.shutdown()
+
+
+@pytest.mark.parametrize("answer", ["yes", "no", "changed", "replaced", "mixed"])
+def test_geometry_only_registration_needs_review(delayed_fusion, tmp_path, monkeypatch, answer):
+    import json
+    from voxplane.i18n.widgets import QFileDialog, QMessageBox
+
+    _, tab, _, _, requests, deliver = delayed_fusion
+    checked = tab._document()
+    assert checked["version"] == 2
+    old = {k: v for k, v in checked.items() if k not in ("ctSource", "petSource")}
+    old["version"] = 1
+    old["matrix"][0][3] = 1.25
+    if answer == "mixed":
+        old["petSource"] = checked["petSource"]
+    path = tmp_path / "PRIVATE-OLD"
+    path.write_text(json.dumps(old), encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(path), ""))
+    prompts = []
+    previous = requests[-1]
+
+    def confirm(box):
+        assert box.defaultButton() == box.button(QMessageBox.No)
+        prompts.append(box.text())
+        if answer == "changed":
+            tab.request_render()
+            deliver()
+        if answer == "replaced":
+            path.write_bytes(b"not the reviewed file")
+        return int(QMessageBox.No if answer == "no" else QMessageBox.Yes)
+
+    monkeypatch.setattr(QMessageBox, "exec", confirm)
+    tab.loadRegistration()
+    assert len(prompts) == (0 if answer == "mixed" else 1)
+    assert path.name not in str(prompts) and path.name not in tab.warning
+    if answer == "yes":
+        assert requests[-1] is not previous
+        deliver()
+        assert tab.outputReady and tab.matrix[0, 3] == 1.25
+        tab.save_registration_to(path)
+        assert json.loads(path.read_bytes())["version"] == 2
+    else:
+        assert tab.outputReady and tab.matrix[0, 3] == 0.
+        assert bool(tab._error) == (answer != "no")
+
+
+@pytest.mark.parametrize("save", [False, True])
+@pytest.mark.parametrize("change", ["none", "file", "render", "failure", "source", "closed", "tool"])
+def test_registration_source_check_keeps_ui_responsive_and_revalidates(
+        delayed_fusion, tmp_path, monkeypatch, save, change):
+    import json
+    import threading
+    from voxplane.i18n.widgets import QFileDialog
+    from voxplane.ui.controller.tab import pet_workspace_controller as module
+    from test_save_scope import replace_source_files
+
+    ws, tab, _, _, requests, deliver = delayed_fusion
+    path = tmp_path / "pair.json"
+    record = tab._document()
+    record["matrix"][0][3] = 1.25
+    path.write_text(json.dumps(record), encoding="utf-8")
+    original = path.read_bytes()
+    choices = []
+    def choose(*args):
+        choices.append(path)
+        return str(path), ""
+
+    started, release = threading.Event(), threading.Event()
+    create = module.registration_document
+    ui_thread = threading.get_ident()
+
+    def slow(*args, **kwargs):
+        assert threading.get_ident() != ui_thread
+        started.set()
+        assert release.wait(5)
+        if change == "failure":
+            raise ValueError("PRIVATE-SOURCE")
+        return create(*args, **kwargs)
+
+    monkeypatch.setattr(module, "_REGISTRATION_BACKGROUND_BYTES", 1)
+    monkeypatch.setattr(module, "registration_document", slow)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName" if save else "getOpenFileName", choose)
+    action = tab.saveRegistration if save else tab.loadRegistration
+    try:
+        action()
+        wait_until(started.is_set)
+        assert tab.registrationFileBusy and path.read_bytes() == original
+        action()
+        assert choices == [path]
+        if change == "render":
+            tab.request_render()
+            deliver()
+        if change == "tool":
+            tab.setRegistrationActive(True)
+            assert tab.registrationActive
+        if change == "file":
+            original = b"replacement"
+            path.write_bytes(original)
+        if change == "source":
+            replace_source_files(ws._series_catalog, tab.ct_series.series_instance_uid, tmp_path)
+        if change == "closed":
+            ws.closeTab(tab.tab_config.tab_id)
+            assert tab._closed
+        current = requests[-1]
+    finally:
+        release.set()
+    if change == "closed":
+        assert module.QThreadPool.globalInstance().waitForDone(5000)
+        QTest.qWait(10)
+        assert path.read_bytes() == original and requests[-1] is current
+        return
+    wait_until(lambda: not tab.registrationFileBusy)
+    assert "PRIVATE" not in tab.warning
+    if change == "failure":
+        assert tab._error.key == "pet.registrationVerifyFailed"
+    if change != "none":
+        assert tab._error and path.read_bytes() == original
+        assert requests[-1] is current and tab.matrix[0, 3] == 0.
+    elif save:
+        assert not tab._error and json.loads(path.read_bytes())["matrix"][0][3] == 0.
+    else:
+        assert requests[-1] is not current and path.read_bytes() == original
+        deliver()
+        assert not tab._error and tab.matrix[0, 3] == 1.25
+
+
+def test_identical_registration_does_not_trigger_an_edit_or_render(delayed_fusion, tmp_path):
+    _, tab, _, _, requests, _ = delayed_fusion
+    path = tmp_path / "same.json"
+    tab.setRegistrationActive(True)
+    before = requests[-1]
+    tab.save_registration_to(path)
+    tab.load_registration_from(path)
+    assert tab.outputReady and not tab.warning and not tab.registrationStatus
+    assert requests[-1] is before and not tab.registration_pending
+
+
 def test_pending_registration_cannot_replace_a_saved_transform(delayed_fusion, tmp_path, monkeypatch):
     from voxplane.i18n.widgets import QFileDialog
     import json

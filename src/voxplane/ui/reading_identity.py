@@ -1,32 +1,9 @@
 """Source-derived reading labels; these values never identify tabs or studies."""
-from datetime import date
 from hashlib import sha256
-import re
 
+from voxplane.core.study_datetime import format_study_date, format_study_time
 from voxplane.i18n import message as _msg
 from voxplane.i18n.messages import JoinedMessage
-
-
-def format_study_date(value: str) -> str:
-    """Format a valid DICOM DA without guessing missing or invalid dates."""
-    value = str(value or '').strip()
-    if len(value) == 8 and value.isdigit():
-        try:
-            date(int(value[:4]), int(value[4:6]), int(value[6:]))
-        except ValueError:
-            pass
-        else:
-            return f'{value[:4]}/{value[4:6]}/{value[6:]}'
-    return ''
-
-
-def format_study_time(value: str) -> str:
-    """Preserve DICOM TM precision, including fractional seconds, for details."""
-    value = str(value or '').strip()
-    match = re.fullmatch(r"([0-9]{2})(?:([0-9]{2})(?:([0-9]{2}(?:\.[0-9]{1,6})?))?)?", value)
-    if match and int(match[1]) < 24 and (match[2] is None or int(match[2]) < 60) and (match[3] is None or float(match[3]) < 61):
-        return ':'.join(part for part in match.groups() if part is not None)
-    return value
 
 
 def _join(values, separator=' · '):

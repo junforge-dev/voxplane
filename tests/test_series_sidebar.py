@@ -22,6 +22,28 @@ from test_dicom_tags import qt_app, make_dicom, make_series, wait_until
 from test_tag_qml import find, click, type_text, descendants
 
 
+@pytest.mark.parametrize("date,time,expected", [
+    ("20260229", "2322", "[检查日期无效] 23:22"),
+    ("20241331", "248001", "[检查日期无效]"),
+    ("20240229", "091239.1", "2024/02/29 09:12:39"),
+    ("20220123", "0912.5", "2022/01/23"),
+    ("20220123", "12594", "2022/01/23"),
+    ("20220123", "240000", "2022/01/23"),
+    ("20220123", "125910.1234567", "2022/01/23"),
+    ("20220123", "214552.000013", "2022/01/23 21:45:52"),
+    ("20220123", "2045", "2022/01/23 20:45"),
+    ("20220123", "13", "2022/01/23 13"),
+    ("20220123", "", "2022/01/23"),
+    ("20220123", "125961", "2022/01/23"),
+    ("20161231", "235960", "2016/12/31 23:59:60"),
+    ("", "", "日期未知"),
+])
+def test_study_label_never_invents_or_repairs_invalid_times(tmp_path, date, time, expected):
+    record = replace(make_series(tmp_path, 1), study_date=date, study_time=time)
+    rows = build_sidebar_rows([record], "", set(), {})
+    assert next(row["label"] for row in rows if row["kind"] == "study") == expected
+
+
 def test_patient_study_series_grouping_identity_search_and_collapse(tmp_path):
     base = make_series(tmp_path, 1)
     a = replace(base, patient_name="同名患者", patient_id="A", study_instance_uid="study-1",

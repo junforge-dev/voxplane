@@ -5,6 +5,7 @@ from hashlib import sha1
 
 from voxplane.model import DicomSeriesRecord
 from voxplane.core.clip_index import clip_index
+from voxplane.core.study_datetime import format_study_date, format_study_time
 from voxplane.application.view_capabilities import original_only_reason, presentation_label
 
 
@@ -26,11 +27,10 @@ def patient_key(series: DicomSeriesRecord) -> str:
 
 
 def study_label(series: DicomSeriesRecord) -> str:
-    date, time = series.study_date, series.study_time.split(".")[0]
-    label = f"{date[:4]}/{date[4:6]}/{date[6:8]}" if len(date) == 8 and date.isdigit() else _msg('text.0257')
-    if len(time) >= 4 and time.isdigit():
-        label += f" {time[:2]}:{time[2:4]}" + (f":{time[4:6]}" if len(time) >= 6 else "")
-    return label
+    date = format_study_date(series.study_date)
+    label = date or _msg("reading.invalidDate" if series.study_date.strip() else "text.0257")
+    time = format_study_time(series.study_time, compact=True)
+    return label + " " + time if time else label
 
 
 

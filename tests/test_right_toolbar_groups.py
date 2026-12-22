@@ -134,18 +134,17 @@ def test_long_ct_task_names_fit_without_moving_the_results(sidebar_scene, tmp_pa
     assert not warnings, warnings
 
 
-@pytest.mark.parametrize("old_count,new_count", [(2, 2), (1, 2), (2, 1), (1, 1)])
-def test_switching_ct_history_keeps_review_controls_in_place(sidebar_scene, monkeypatch, old_count, new_count):
+def _open_ct_history(sidebar_scene, monkeypatch, old_count, new_count, *, compact=False):
     from test_nodule_detection_qml import _add_nodule_history, panel_click
     from voxplane.core.ct_analysis_state import group_key
     from voxplane.infrastructure import managed_ai
 
     window, app, records, warnings = sidebar_scene
-    monkeypatch.setattr(managed_ai, "status", lambda *a, **kw: "ready")
+    monkeypatch.setattr(managed_ai, "status", lambda *a, **kw: "available" if compact else "ready")
     app.languageController.selectLanguage("zh-CN")
-    app.settingsController.setValue("layout", "rightPanelWidth", 300)
+    app.settingsController.setValue("layout", "rightPanelWidth", 240 if compact else 300)
     app.settingsController.setValue("services", "aiEnabled", True)
-    window.resize(1420, 850)
+    window.resize(1420, 720 if compact else 850)
     ws = app.workspaceController
     ws.createTab(records[0].series_instance_uid, "CT", "mpr")
     wait_until(lambda: ws.activeLoadState.status == "ready")
@@ -158,6 +157,14 @@ def test_switching_ct_history_keeps_review_controls_in_place(sidebar_scene, monk
     old["version"] = new["version"] = "0.6.8"
     new["device"] = "cpu"
     panel_click(window, "ctAiOpen")
+    return window, app, tab, warnings
+
+
+@pytest.mark.parametrize("old_count,new_count", [(2, 2), (1, 2), (2, 1), (1, 1)])
+def test_switching_ct_history_keeps_review_controls_in_place(sidebar_scene, monkeypatch, old_count, new_count):
+    from test_nodule_detection_qml import panel_click
+
+    window, app, tab, warnings = _open_ct_history(sidebar_scene, monkeypatch, old_count, new_count)
     picker = find(window, "ctAiRuns")
     summary = find(window, "ctAiResultSummary")
     controls = [find(window, name) for name in ("ctAnalysisRows", "ctAiReview", "ctAiLocate")]
@@ -186,7 +193,36 @@ def test_switching_ct_history_keeps_review_controls_in_place(sidebar_scene, monk
     assert not warnings, warnings
 
 
-@pytest.mark.parametrize("removed", [False, True])
+def test_scrolled_ct_history_keeps_picker_in_place_on_empty_run(sidebar_scene, monkeypatch):
+    from test_nodule_detection_qml import panel_click
+
+    window, app, tab, warnings = _open_ct_history(sidebar_scene, monkeypatch, 0, 2, compact=True)
+    for task in ("renalCysts", "nodules"):
+        panel_click(window, "ctAiTask_" + task)
+    assert find(window, "ctAiDownloadSummary").property("text")
+    scroll = find(window, "ctAiTaskScroll")
+    picker = find(window, "ctAiRuns")
+    review = find(window, "ctAiReview")
+    QTest.qWait(60)
+    scroll.setProperty("contentY", max(0, scroll.property("contentHeight") - scroll.height()))
+    QTest.qWait(40)
+    initial = picker.mapToScene(QPointF())
+    for key, run in ((Qt.Key_Down, "old"), (Qt.Key_Up, "new"), (Qt.Key_Down, "old")):
+        click(window, picker)
+        wait_until(lambda: picker.property("highlightedIndex") >= 0)
+        QTest.keyClick(window, key)
+        QTest.keyClick(window, Qt.Key_Return)
+        wait_until(lambda: app.ctAnalysisController.resultFor(tab, "nodules")["runId"] == run)
+        QTest.qWait(50)
+        assert picker.mapToScene(QPointF()) == initial
+        assert review.isVisible() == (run == "new")
+    scroll.setProperty("contentY", 0)
+    QTest.qWait(40)
+    assert scroll.property("contentHeight") <= scroll.height()
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("removed", [None, 1, 0])
 def test_stepping_between_renal_findings_keeps_navigation_in_place(sidebar_scene, removed):
     from test_ct_radiomics_qml import add_mask
     from test_nodule_detection_qml import panel_click
@@ -194,8 +230,9 @@ def test_stepping_between_renal_findings_keeps_navigation_in_place(sidebar_scene
 
     window, app, records, warnings = sidebar_scene
     app.languageController.selectLanguage("pt-BR")
-    app.settingsController.setValue("layout", "rightPanelWidth", 400)
-    window.resize(1420, 850)
+    at_bottom = removed == 0
+    app.settingsController.setValue("layout", "rightPanelWidth", 240 if at_bottom else 400)
+    window.resize(1420, 720 if at_bottom else 850)
     ws = app.workspaceController
     ws.createTab(records[0].series_instance_uid, "CT", "mpr")
     wait_until(lambda: ws.activeLoadState.status == "ready")
@@ -209,13 +246,18 @@ def test_stepping_between_renal_findings_keeps_navigation_in_place(sidebar_scene
                          volume_ml=ml, review="pending"))
     report = dict(model="total-fast-297", version="2.18.0", completed="2026-11-24", runId="run", lesions=rows)
     tab._ct_analysis = {group_key(volume, None): {"runs": {"renalCysts": [report]}}}
-    if removed:
-        tab.voiController.remove(rows[1]["id"])
+    if removed is not None:
+        tab.voiController.remove(rows[removed]["id"])
     panel_click(window, "ctAiOpen")
     caption = find(window, "ctAiLesionGeometry")
     picker = find(window, "ctAnalysisRows")
     controls = [find(window, name) for name in ("ctAiNext", "ctAiPrevious", "ctAiReview", "ctAiLocate")]
     show_mask = find(window, "ctAiShowMask")
+    notice = next(item for item in descendants(window.contentItem()) if item.objectName() == "ctAiLesionNotice")
+    scroll = find(window, "ctAiTaskScroll")
+    if at_bottom:
+        QTest.qWait(55)
+        scroll.setProperty("contentY", max(0, scroll.property("contentHeight") - scroll.height()))
 
     def positions(index):
         wait_until(lambda: picker.property("currentIndex") == index)
@@ -223,17 +265,23 @@ def test_stepping_between_renal_findings_keeps_navigation_in_place(sidebar_scene
         assert ("0.020 mL", "10.2 mL")[index] in caption.property("text")
         assert caption.property("contentHeight") <= caption.height()
         assert controls[2].isEnabled() and controls[3].isEnabled()
-        assert find(window, "ctAiEditCandidate").isEnabled() == (not removed or index == 0)
-        return [item.mapToScene(QPointF()) for item in controls]
+        assert show_mask.isVisible() and show_mask.isEnabled() == (index != removed)
+        assert find(window, "ctAiEditCandidate").isEnabled() == (index != removed)
+        assert find(window, "ctAiLesionRadiomics").isEnabled() == (index != removed)
+        assert notice.isVisible() == (index == removed)
+        if index == removed:
+            assert not show_mask.property("checked")
+            assert notice.property("text") and notice.property("contentHeight") <= notice.height()
+        return scroll.property("contentY"), [item.mapToScene(QPointF()) for item in controls]
 
     initial = positions(0)
     for name, index in (("ctAiNext", 1), ("ctAiPrevious", 0)):
-        panel_click(window, name)
+        if at_bottom:
+            # Leave the viewport scrolled. Forcing focus would reveal the button first.
+            click(window, find(window, name))
+        else:
+            panel_click(window, name)
         assert positions(index) == initial
-        assert show_mask.isVisible() and show_mask.isEnabled() == (not removed or index == 0)
-        if removed and index == 1:
-            assert not show_mask.property("checked")
-            assert find(window, "ctAiLesionNotice").property("text")
     assert not warnings, warnings
 
 

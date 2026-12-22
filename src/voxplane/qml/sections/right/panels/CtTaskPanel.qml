@@ -50,6 +50,7 @@ ColumnLayout {
     readonly property var rows: report.lesions ?? report.candidates ?? []
     function chooseLesion(index) {
         if (index < 0 || index >= rows.length) return
+        scroll.holdReviewPosition()
         analysis.locateLesion(tab, task, index)
     }
     readonly property int lesionIndex: report.lesionIndex ?? 0
@@ -168,7 +169,21 @@ ColumnLayout {
         Layout.fillHeight: true
         clip: true
         contentWidth: width
-        contentHeight: body.implicitHeight
+        // Removing a warning or switching to an empty run can shorten the
+        // scroll range during the click. Preserve only the offset in use.
+        property real reviewOffset: 0
+        function holdReviewPosition() { reviewOffset = Math.max(0, contentY) }
+        contentHeight: Math.max(body.implicitHeight, reviewOffset > 0 ? height + reviewOffset : 0)
+        onContentYChanged: if (contentY < reviewOffset) reviewOffset = Math.max(0, contentY)
+        onHeightChanged: reviewOffset = 0
+        onWidthChanged: reviewOffset = 0
+        readonly property int reviewPhase: panel.tab?.voiController?.phaseIndex ?? -1
+        onReviewPhaseChanged: reviewOffset = 0
+        Connections {
+            target: panel
+            function onTabChanged() { scroll.reviewOffset = 0 }
+            function onTaskChanged() { scroll.reviewOffset = 0 }
+        }
         boundsBehavior: Flickable.StopAtBounds
         Basic.ScrollBar.vertical: Components.AppScrollBar {}
         Connections {
@@ -287,6 +302,7 @@ ColumnLayout {
                 model: panel.runs.map(r => panel.runCaption(r))
                 currentIndex: Math.max(0, panel.runs.findIndex(r => r.id === (panel.report.runId ?? "legacy")))
                 onActivated: i => {
+                    scroll.holdReviewPosition()
                     panel.notice = ""
                     panel.analysis.selectRun(panel.tab, panel.task, panel.runs[i].id)
                 }

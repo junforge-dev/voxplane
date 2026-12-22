@@ -361,6 +361,7 @@
         "workspace.save.replaced": "已切换工作区，本次另存为已取消。请为当前工作区重新选择保存位置。",
         "workspace.save.locked": "暂时无法独占保存此工作区。请稍后重试或另存到可写的文件夹。",
         "workspace.recovery.locked": "恢复副本可能正由另一个 VoxPlane 实例使用，或所在目录不可写。可先另存工作区。",
+        "workspace.recovery.changed": "恢复副本已更改或被移除。本次操作已停止。请核对当前副本后再选择是否恢复或放弃。",
         "seg.display": "显示",
         "seg.displayHelp": "作用于当前页签的所有分割，随工作区保存；不改变分割或统计。",
         "seg.displayMode": "分割显示方式",

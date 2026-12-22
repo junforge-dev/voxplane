@@ -218,6 +218,105 @@ def test_do_not_delete_or_replace_a_newer_recovery_from_another_session(qt_app, 
     assert path.read_bytes() == b'newer recovery'
 
 
+@pytest.mark.parametrize("stage", ["discard", "recover", "read", "apply", "skip", "locate"])
+def test_stale_recovery_offer_never_consumes_a_replacement(qt_app, tmp_path, monkeypatch, stage):
+    import json
+    from shutil import copytree
+    from voxplane.ui.controller import workspace_document_controller as controller
+
+    fixture = Path(__file__).parent / 'fixtures/upgrades/v2.5.0'
+    document = json.loads((fixture / 'workspace.voxworkspace').read_bytes())
+    for source in document["series"][0]["sources"]:
+        source["path"] = str(tmp_path / source["relative"])
+    original = json.dumps(document).encode()
+    path = tmp_path / 'workspace-recovery.voxworkspace'
+    path.write_bytes(original)
+    replacement = tmp_path / 'another.voxworkspace'
+    newer = original.replace(b'2026-11-12T', b'2026-11-13T', 1)
+    assert newer != original and len(newer) == len(original)
+    replacement.write_bytes(newer)
+    if stage not in ('skip', 'locate'):
+        copytree(fixture / 'images', tmp_path / 'images')
+    app = AppController(DicomImageProvider(), settings_path=tmp_path / 'display.json')
+    doc = app.workspaceDocumentController
+    try:
+        assert doc.recoveryAvailable
+        if stage in ('discard', 'recover'):
+            replacement.replace(path)
+        elif stage in ('read', 'apply'):
+            name = 'read_document_version' if stage == 'read' else 'load_referenced_series'
+            operation = getattr(controller, name)
+
+            def replace_during_load(*args, **kwargs):
+                result = operation(*args, **kwargs)
+                replacement.replace(path)
+                return result
+
+            monkeypatch.setattr(controller, name, replace_during_load)
+        if stage == 'discard':
+            doc.discardRecovery()
+        else:
+            doc.recover()
+            wait_until(lambda: not doc.busy)
+        if stage in ('skip', 'locate'):
+            assert doc.hasMissingSources, doc.message
+            replacement.replace(path)
+            if stage == 'skip':
+                doc.skipMissing()
+            else:
+                copytree(fixture / 'images', tmp_path / 'images')
+                monkeypatch.setattr('voxplane.ui.dialogs.local_import_dialog.select_import_paths',
+                                    lambda: [str(tmp_path / 'images')])
+                doc.locateMissing()
+            wait_until(lambda: not doc.busy)
+        assert path.is_file() and path.read_bytes() == newer
+        assert doc.isError and doc.recoveryAvailable and not doc.hasMissingSources
+        assert not doc.hasContent and not doc._recovery_owner.isLocked()
+        assert not replacement.exists()
+    finally:
+        app.shutdown()
+    assert path.read_bytes() == newer
+
+
+def test_recovery_identity_error_preserves_open_work_and_releases_the_lock(qt_app, tmp_path, monkeypatch):
+    from shutil import copytree
+    from voxplane.ui.controller import workspace_document_controller as controller
+
+    fixture = Path(__file__).parent / 'fixtures/upgrades/v2.5.0'
+    copytree(fixture / 'images', tmp_path / 'images')
+    path = tmp_path / 'workspace-recovery.voxworkspace'
+    backup = (fixture / 'workspace.voxworkspace').read_bytes()
+    path.write_bytes(backup)
+    app, _ = populated_app(tmp_path, settings_path=tmp_path / 'display.json')
+    doc = app.workspaceDocumentController
+    try:
+        tab = app.workspaceController.activeTab
+        view = app.workspaceController.activeViewport
+        mid = draw_length(view)
+        begin = doc._begin_restore
+        get_identity = controller._file_identity
+
+        def denied(candidate):
+            if candidate == path:
+                raise PermissionError("temporarily unavailable")
+            return get_identity(candidate)
+
+        def fail_before_replacing_tabs():
+            with monkeypatch.context() as patch:
+                patch.setattr(controller, "_file_identity", denied)
+                begin()
+
+        monkeypatch.setattr(doc, "_begin_restore", fail_before_replacing_tabs)
+        assert doc.restore_from(path)
+        wait_until(lambda: not doc.busy)
+        assert doc.isError and "temporarily unavailable" in doc.message
+        assert doc.recoveryAvailable and not doc._recovery_owner.isLocked() and doc._pending is None
+        assert app.workspaceController.activeTab is tab and mid in view._measure_controller._measurements
+    finally:
+        app.shutdown()
+    assert path.read_bytes() == backup
+
+
 def test_discard_failed_keeps_recovery_available(qt_app, tmp_path, monkeypatch):
     path = tmp_path / 'workspace-recovery.voxworkspace'
     path.write_bytes(b'previous workspace')

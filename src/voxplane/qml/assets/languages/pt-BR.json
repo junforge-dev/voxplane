@@ -291,6 +291,7 @@
         "workspace.save.replaced": "A operação Salvar como foi cancelada porque você mudou de espaço de trabalho. Escolha um local para o espaço atual.",
         "workspace.save.locked": "Não foi possível bloquear o espaço de trabalho para salvar. Tente novamente ou use Salvar como em uma pasta com permissão de escrita.",
         "workspace.recovery.locked": "Outra instância do VoxPlane pode estar usando a cópia de recuperação ou a pasta pode ser somente leitura. Use Salvar como para salvar o espaço de trabalho em outro local.",
+        "workspace.recovery.changed": "A cópia de recuperação foi alterada ou removida. A operação foi interrompida. Confira a cópia atual antes de decidir se deseja recuperá-la ou descartá-la.",
         "measurement.precision": "Precisão de medição",
         "measurement.precisionHelp": "Defina as casas decimais para medições, ROI / VOI, resultados de análise e relatórios de medição. O padrão é 2; as alterações são aplicadas imediatamente sem arredondar os valores subjacentes.",
         "measurement.integer": "Inteiro (0 decimais)",

@@ -49,6 +49,18 @@ def _file_identity(path):
         return None
 
 
+class _RecoveryChanged(Exception):
+    def __init__(self, current):
+        super().__init__(_msg("workspace.recovery.changed"))
+        self.current = current
+
+
+def _check_recovery(path, expected):
+    current = _file_identity(path)
+    if current is None or current != expected:
+        raise _RecoveryChanged(current)
+
+
 @contextmanager
 def _workspace_lock(path, *, recovery=True):
     # Serialize only the identity check and replacement, never the capture or
@@ -157,7 +169,15 @@ class WorkspaceDocumentController(QObject):
             elif self._recovery_owner.error() == QLockFile.LockFailedError:
                 self._previous_recovery = False
         self._owns_recovery = False
-        self._owned_identity = None
+        # An offer can outlive the process that created it. The owner lock
+        # serializes writers but does not identify the copy shown on startup.
+        self._recovery_identity = None
+        if self._previous_recovery:
+            try:
+                self._recovery_identity = _file_identity(self._recovery_path)
+            except OSError:
+                # Keep the offer. An unverifiable file cannot be discarded.
+                pass
         self._saving_recovery = False
         self._queued_manual_save = None
         self._recovery_error = ""
@@ -531,7 +551,7 @@ class WorkspaceDocumentController(QObject):
             self._recovery_error = ""
             self._recovery_dirty = False
 
-        expected = self._owned_identity if self._owns_recovery else None
+        expected = self._recovery_identity if self._owns_recovery else None
 
         check_output = self.app._series_catalog.check_output_path
 
@@ -550,7 +570,7 @@ class WorkspaceDocumentController(QObject):
                 with _workspace_lock(target):
                     current = _file_identity(target)
                     if current is not None and current != expected:
-                        return {"kind": "other-recovery"}
+                        return {"kind": "other-recovery", "identity": current}
 
                     def validate_recovery():
                         digests.verify_unchanged()
@@ -581,6 +601,8 @@ class WorkspaceDocumentController(QObject):
         def done(result):
             try:
                 payload = result.result()
+            except _RecoveryChanged as change:
+                payload = {"kind": "recovery-changed", "identity": change.current}
             except ImportCancelled:
                 # Archive preparation can report cancellation without a message.
                 payload = {"kind": kind, "error": _msg("text.0421")}
@@ -690,12 +712,13 @@ class WorkspaceDocumentController(QObject):
             return
         with _workspace_lock(self._recovery_path):
             current = _file_identity(self._recovery_path)
-            if current is not None and current != self._owned_identity:
+            if current is not None and current != self._recovery_identity:
                 self._previous_recovery = True
+                self._recovery_identity = current
             else:
                 self._recovery_path.unlink(missing_ok=True)
+                self._recovery_identity = None
             self._owns_recovery = False
-            self._owned_identity = None
         self._recovery_owner.unlock()
 
     def _replace_import_store(self, current):
@@ -787,10 +810,15 @@ class WorkspaceDocumentController(QObject):
             self.changed.emit()
             return False
         recovering = Path(path) == self._recovery_path
+        identity = None
         if recovering:
             try:
                 self._claim_recovery(allow_read_only=True)
+                identity = (self._recovery_identity if self._previous_recovery or self._owns_recovery
+                            else _file_identity(self._recovery_path))
             except OSError as error:
+                if not self._owns_recovery:
+                    self._recovery_owner.unlock()
                 self._message, self._error = error_message(error), True
                 self.changed.emit()
                 return False
@@ -802,8 +830,11 @@ class WorkspaceDocumentController(QObject):
         def load():
             store = LocalImportStore()
             try:
-                identity = _file_identity(Path(path)) if recovering else None
+                if recovering:
+                    _check_recovery(Path(path), identity)
                 document, digest = read_document_version(path)
+                if recovering:
+                    _check_recovery(Path(path), identity)
                 digests = SourceDigests(cancelled=self._cancel.is_set)
                 missing_groups = {}
                 snapshot, missing = load_referenced_series(document, path, store, extra_paths=extra_paths, digests=digests,
@@ -848,13 +879,13 @@ class WorkspaceDocumentController(QObject):
                 self._cancel_save_actions()
         elif payload["kind"] == "other-recovery":
             self._owns_recovery = False
-            self._owned_identity = None
+            self._recovery_identity = payload["identity"]
             self._recovery_owner.unlock()
             self._previous_recovery = self._recovery_dirty = True
         else:
             self._source_hashes = payload["hashes"]
             self._owns_recovery = Path(payload["path"]) == self._recovery_path
-            self._owned_identity = payload["identity"] if self._owns_recovery else None
+            self._recovery_identity = payload["identity"] if self._owns_recovery else None
             self._last_recovery_at = datetime.now().astimezone().strftime("%H:%M:%S")
             self._recovery_error = ""
         # Once queued, only the named save can approve a workspace change.
@@ -869,6 +900,9 @@ class WorkspaceDocumentController(QObject):
             return
         if payload["kind"] == "reopen":
             self._accept_reopen(payload)
+            return
+        if payload["kind"] == "recovery-changed":
+            self._reject_changed_recovery(payload["identity"])
             return
         if self._saving_recovery:
             self._finish_recovery(payload)
@@ -957,6 +991,23 @@ class WorkspaceDocumentController(QObject):
 
     def _begin_restore(self):
         payload = self._pending
+        # Resolving a missing source may leave this offer open for minutes.
+        # Check again before retiring any of the current workspace's tabs.
+        if payload.get("identity") is not None:
+            try:
+                _check_recovery(self._recovery_path, payload["identity"])
+            except _RecoveryChanged as change:
+                self._reject_changed_recovery(change.current)
+                return
+            except OSError as error:
+                payload["store"].cleanup()
+                self._pending = None
+                if not self._owns_recovery:
+                    self._recovery_owner.unlock()
+                self._busy = self._restoring = False
+                self._message, self._error = error_message(error), True
+                self.changed.emit()
+                return
         self._busy = self._restoring = True
         self._error = False
         # Parsing and UID/geometry checks finish before existing tabs are closed.
@@ -1274,7 +1325,7 @@ class WorkspaceDocumentController(QObject):
                 # autosave, a new workspace or an orderly shutdown.
                 self._previous_recovery = error
                 self._owns_recovery = not error and self._recovery_owner.isLocked()
-                self._owned_identity = payload["identity"] if self._owns_recovery else None
+                self._recovery_identity = payload["identity"]
             if not self._owns_recovery:
                 self._recovery_owner.unlock()
             self._busy = False
@@ -1316,22 +1367,39 @@ class WorkspaceDocumentController(QObject):
         if self.recoveryAvailable and self._confirm_replace(self._recovery_path):
             self.restore_from(self._recovery_path)
 
+    def _reject_changed_recovery(self, current):
+        if self._pending is not None and self._pending.get("identity") is not None:
+            self._pending["store"].cleanup()
+            self._pending = None
+        self._busy = self._restoring = self._owns_recovery = False
+        self._recovery_owner.unlock()
+        self._recovery_identity = current
+        self._previous_recovery = current is not None
+        self._message, self._error = _msg("workspace.recovery.changed"), True
+        self.changed.emit()
+
     @Slot()
     def discardRecovery(self):
         if not self._busy and self.recoveryAvailable:
             try:
                 self._claim_recovery()
                 with _workspace_lock(self._recovery_path):
-                    self._recovery_path.unlink(missing_ok=True)
+                    _check_recovery(self._recovery_path, self._recovery_identity)
+                    self._recovery_path.unlink()
+            except _RecoveryChanged as change:
+                self._reject_changed_recovery(change.current)
+                return
             except OSError as error:
+                self._recovery_owner.unlock()
                 self._message, self._error = error_message(error), True
                 self.changed.emit()
                 return
-            finally:
-                self._recovery_owner.unlock()
+            self._recovery_owner.unlock()
             self._previous_recovery = self._owns_recovery = False
-            self._owned_identity = None
+            self._recovery_identity = None
             self._last_recovery_at = self._recovery_error = ""
+            if getattr(self._message, "key", "") == "workspace.recovery.changed":
+                self._message, self._error = "", False
             self._recovery_dirty = True
             self.changed.emit()
 

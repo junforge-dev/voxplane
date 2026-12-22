@@ -1,5 +1,6 @@
 """Selected files must stay a bounded, explicit set during a live directory refresh."""
 
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Event, current_thread
@@ -28,6 +29,53 @@ def picker(directory):
     finally:
         dialog.close()
         delete(dialog)
+
+
+@pytest.mark.parametrize("trigger", ["enter", "open"])
+@pytest.mark.parametrize("failure", ["empty", "unknown_home", "thread_start"])
+def test_invalid_address_recovers_without_opening_old_selection(qt_app, tmp_path, monkeypatch, trigger, failure):
+    root = tmp_path.resolve()
+    previous, retry = root / "previous.dcm", root / "retry.dcm"
+    previous.touch()
+    retry.touch()
+    with picker(root) as dialog:
+        dialog.view.selectRow(dialog.model.index(str(previous)).row())
+        dialog.path_edit.setFocus()
+        with monkeypatch.context() as patch:
+            address = ""
+            if failure == "unknown_home":
+                address = "~unknown/ct.dcm"
+                expand = Path.expanduser
+
+                def expand_home(path):
+                    if path == Path(address):
+                        raise RuntimeError("Cannot determine home directory")
+                    return expand(path)
+
+                patch.setattr(Path, "expanduser", expand_home)
+            elif failure == "thread_start":
+                address = str(retry)
+                start = threading.Thread.start
+
+                def start_thread(thread):
+                    if thread.name == "import-directory":
+                        raise RuntimeError("Cannot start thread")
+                    return start(thread)
+
+                patch.setattr(threading.Thread, "start", start_thread)
+            dialog.path_edit.setText(address)
+            if trigger == "enter":
+                QTest.keyClick(dialog.path_edit, Qt.Key_Return)
+            else:
+                dialog.open_button.click()
+            wait_until(lambda: not dialog._loading)
+            assert dialog.isVisible() and not dialog.paths
+            assert dialog.path_edit.isEnabled() and dialog.path_edit.text() == address
+            assert dialog.selection_label.text() == localize(message("import.directoryUnavailable"))
+        dialog.path_edit.setText(str(retry))
+        dialog.open_button.click()
+        wait_until(lambda: not dialog._loading)
+        assert dialog.result() == QDialog.Accepted and dialog.paths == [str(retry)]
 
 
 def test_restore_large_mixed_selection_once_using_directory_snapshot(qt_app, tmp_path, monkeypatch):

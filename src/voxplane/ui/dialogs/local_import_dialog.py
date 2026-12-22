@@ -848,6 +848,10 @@ class LocalImportDialog(QDialog):
         # Only the queue is captured: closing the dialog cannot access deleted Qt objects.
         def read_directory():
             try:
+                # Only the Computer button requests the drive list. An empty
+                # typed address must not confirm the previous selection.
+                if typed and not directory:
+                    raise ValueError("Empty import address")
                 path = Path(directory).expanduser() if directory else None
                 selected = list(restore_selection or ())
                 if typed and path.is_file():
@@ -869,10 +873,14 @@ class LocalImportDialog(QDialog):
                     info.size()
                     info.lastModified()
                 results.put((request, target, files, selected, False))
-            except (OSError, ValueError):
+            except (OSError, ValueError, RuntimeError):
+                # expanduser() can fail when a home directory is unknown.
                 results.put((request, directory, [], [], True))
 
-        threading.Thread(target=read_directory, daemon=True, name="import-directory").start()
+        try:
+            threading.Thread(target=read_directory, daemon=True, name="import-directory").start()
+        except RuntimeError:
+            results.put((request, directory, [], [], True))
 
     def _show_directory_feedback(self):
         if self._loading and self.isVisible():

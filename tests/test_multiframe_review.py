@@ -53,18 +53,21 @@ def select(view, index):
     wait_until(lambda: committed(view, index))
 
 
-@pytest.mark.parametrize("sop,modality,bits,compress", [
-    (uid.UltrasoundMultiFrameImageStorage, "US", 8, False),
-    (uid.UltrasoundMultiFrameImageStorage, "US", 16, True),
-    (uid.MultiFrameGrayscaleByteSecondaryCaptureImageStorage, "CT", 8, True),
-    (uid.MultiFrameGrayscaleWordSecondaryCaptureImageStorage, "OT", 16, False),
+@pytest.mark.parametrize("sop,modality,bits,syntax", [
+    (uid.UltrasoundMultiFrameImageStorage, "US", 8, uid.ExplicitVRLittleEndian),
+    (uid.UltrasoundMultiFrameImageStorage, "US", 16, uid.RLELossless),
+    (uid.UltrasoundMultiFrameImageStorage, "US", 16, uid.DeflatedExplicitVRLittleEndian),
+    (uid.MultiFrameGrayscaleByteSecondaryCaptureImageStorage, "CT", 8, uid.RLELossless),
+    (uid.MultiFrameGrayscaleWordSecondaryCaptureImageStorage, "OT", 16, uid.ExplicitVRLittleEndian),
 ])
-def test_indexed_gray_render_thumbnail_montage_and_png(tmp_path, qt_app, sop, modality, bits, compress):
+def test_indexed_gray_render_thumbnail_montage_and_png(tmp_path, qt_app, sop, modality, bits, syntax):
     levels = (0, 55, 110)
     raw = [v * (257 if bits == 16 else 1) for v in levels]
     ds = clip(raw, sop=sop, modality=modality, bits=bits)
-    if compress:
-        ds.compress(uid.RLELossless, encoding_plugin="pydicom")
+    if syntax == uid.RLELossless:
+        ds.compress(syntax, encoding_plugin="pydicom")
+    else:
+        ds.file_meta.TransferSyntaxUID = syntax
     snapshot = scan(tmp_path / "in", ds)
     series, = snapshot.series
     assert [i.frame_index for i in series.instances] == [0, 1, 2]
@@ -252,10 +255,13 @@ def test_planar_capture_export_scope_and_per_file_preview(scene, tmp_path):
     assert not warnings, warnings
 
 
-def test_two_clips_counts_and_current_source_frame(scene, tmp_path):
+@pytest.mark.parametrize("deflated", [False, True])
+def test_two_clips_counts_and_current_source_frame(scene, tmp_path, deflated):
     window, app, warnings = scene
     first = clip()
     second = clip((20, 155), parent=first)
+    if deflated:
+        second.file_meta.TransferSyntaxUID = uid.DeflatedExplicitVRLittleEndian
     view = open_images(app, tmp_path / "in", second, first)
     catalog = app._series_catalog
     series = catalog.get_series(first.SeriesInstanceUID)

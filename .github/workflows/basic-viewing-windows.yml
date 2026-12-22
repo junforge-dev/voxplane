@@ -74,7 +74,7 @@ jobs:
           tests/test_image_facts.py tests/test_projection_display.py tests/test_ct_domains.py
           tests/test_windows_file_revision.py tests/test_large_color_reads.py tests/test_scalar_resampling.py
           tests/test_source_integrity.py tests/test_pet_rwvm_decode.py tests/test_pet_grid.py tests/test_scan_recovery.py
-          tests/test_large_display_frames.py
+          tests/test_large_display_frames.py tests/test_deflated_frames.py
           tests/test_pacs_completed_scan.py tests/test_pacs_pixel_transport.py tests/test_pacs_query_identity.py
           tests/test_pet_timing.py tests/test_local_import.py tests/test_mpr_sampling.py tests/test_mr_window.py
           tests/test_pet_mip.py tests/test_planar_sampling.py tests/test_temporal_cache.py

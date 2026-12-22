@@ -87,6 +87,8 @@ class PanelController(QObject):
         self._favorite_directories = FavoriteDirectoriesController(self, favorite_path)
         from .recent_image_paths_controller import RecentImagePathsController
         self._recent_image_paths = RecentImagePathsController(self, recent_path)
+        self._recent_image_paths.recordFinished.connect(self._finish_import)
+        self._pending_import_result = None
         self._pacs_import_source_uids = None
         self.selectionChanged.connect(self.viewSupportChanged.emit)
         self._scan_thread: QThread | None = None
@@ -266,6 +268,9 @@ class PanelController(QObject):
     @Property(float, notify=importTaskChanged)
     def importProgress(self): return self._import_progress
 
+    @Property(bool, notify=importTaskChanged)
+    def importFinalizing(self): return self._pending_import_result is not None
+
     @Slot()
     def showImportDetails(self):
         # A delayed or queued click must not reopen the last completed task.
@@ -399,11 +404,6 @@ class PanelController(QObject):
             self._set_status(_msg("import.existingGaps" if affected else "text.0475")
                              + _skipped_summary(final), True)
         else:
-            recent_error = ''
-            if self._scan_worker and self._scan_worker.recent_paths:
-                self._last_import_directory = self._scan_worker.recent_directory
-                if not self._recent_image_paths.record(self._scan_worker.recent_paths, self._last_import_directory):
-                    recent_error = _msg('recent.saveFailed')
             if self._select_after_local_import and not self._selected_series_uids:
                 requested = final.incoming_series_uids
                 if requested is None:
@@ -411,19 +411,30 @@ class PanelController(QObject):
                 first_uid = self._first_imported_series(requested)
                 if first_uid:
                     self.selectSeries(first_uid)
-            self._set_status(_msg('text.0476', value1=len(final.series), value2=final.dicom_file_count)
-                             + (_msg('import.alreadyLoaded', count=final.existing_file_count) if final.existing_file_count else "")
-                             + _skipped_summary(final)
-                             + (' · ' + recent_error if recent_error else ''),
-                             warning=bool(getattr(final, "unreadable_file_count", 0)))
-            if recent_error:
-                self._import_outcome = 'review'
-            elif not final.skipped_file_count and not final.existing_file_count:
+            if not final.skipped_file_count and not final.existing_file_count:
                 self._import_outcome = 'complete'
             elif (final.existing_file_count == final.dicom_file_count
                   and final.skipped_file_count == final.duplicate_file_count):
                 self._import_outcome = 'complete' if self._import_restored_series else 'already-listed'
+            if self._scan_worker and self._scan_worker.recent_paths:
+                self._last_import_directory = self._scan_worker.recent_directory
+                self._recent_image_paths.record(self._scan_worker.recent_paths, self._last_import_directory)
+            if self._recent_image_paths.recording:
+                self._pending_import_result = final
+                self.importTaskChanged.emit()
+                self._set_status(_msg('recent.saving'))
+            else:
+                self._report_import(final)
         self._select_after_local_import = False
+
+    def _report_import(self, final, *, history_error=''):
+        if history_error:
+            self._import_outcome = 'review'
+        self._set_status(_msg('text.0476', value1=len(final.series), value2=final.dicom_file_count)
+                         + (_msg('import.alreadyLoaded', count=final.existing_file_count) if final.existing_file_count else "")
+                         + _skipped_summary(final)
+                         + (' · ' + history_error if history_error else ''),
+                         warning=bool(getattr(final, "unreadable_file_count", 0)))
 
     @Slot(object)
     def _handle_scan_failed(self, error) -> None:
@@ -464,7 +475,7 @@ class PanelController(QObject):
 
     @Slot()
     def cancelImport(self):
-        if self._scan_thread:
+        if self._scan_thread and not self.importFinalizing:
             self._set_status(_msg('text.0478'))
             self._scan_thread.requestInterruption()
             if self._scan_worker:
@@ -504,8 +515,21 @@ class PanelController(QObject):
         # Keep its Python wrapper alive until the native thread has fully exited.
         if thread is not None:
             thread.wait()
+            thread.deleteLater()
         self._scan_thread = None
         self._scan_worker = None
+        self._finish_import()
+
+    @Slot()
+    def _finish_import(self):
+        # History and thread cleanup can finish in either order. Keep reading
+        # available but serialize new imports until both are complete.
+        if self._scan_thread is not None or self._recent_image_paths.recording:
+            return
+        if self.importFinalizing:
+            self._report_import(self._pending_import_result, history_error=self._recent_image_paths.save_error)
+            self._pending_import_result = None
+            self.importTaskChanged.emit()
         self._set_scanning(False)
         # Review partial imports even if the reader moved progress to the sidebar.
         if not self._closing:
@@ -515,9 +539,6 @@ class PanelController(QObject):
                 self.closeImportTask()
                 if self._import_outcome == 'already-listed':
                     self.imagesAlreadyListed.emit()
-
-        if thread is not None:
-            thread.deleteLater()
 
     def _set_scanning(self, scanning: bool) -> None:
         if self._scanning == scanning:
@@ -893,6 +914,7 @@ class PanelController(QObject):
                 self._scan_worker.resume_scan()
             self._scan_thread.quit()
             self._scan_thread.wait()
+        self._recent_image_paths.shutdown()
 
     @Slot(object)
     def preparePacsImport(self, source_uids):

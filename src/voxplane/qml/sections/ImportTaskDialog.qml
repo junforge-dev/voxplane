@@ -11,7 +11,7 @@ Basic.Dialog {
     Components.DialogKeys {
         popup: dialog
         defaultButton: dialog.controller.scanning ? null : dialog.retryDefault ? retryButton : closeButton
-        escapeButton: closeButton
+        escapeButton: dialog.controller.importFinalizing ? backgroundButton : closeButton
     }
     objectName: "importTaskDialog"
     required property var controller
@@ -66,7 +66,8 @@ Basic.Dialog {
                 Text {
                     objectName: "importTaskTitle"
                     Layout.fillWidth: true
-                    text: dialog.controller.scanning ? qsTrId("text.0612")
+                    text: dialog.controller.importFinalizing ? qsTrId("text.0614")
+                        : dialog.controller.scanning ? qsTrId("text.0612")
                         : dialog.controller.importWarning ? qsTrId("import.partial")
                         : dialog.controller.importError ? qsTrId("text.0613") : qsTrId("text.0614")
                     color: Theme.textPrimary
@@ -146,7 +147,7 @@ Basic.Dialog {
         }
         Text {
             Layout.fillWidth: true
-            visible: dialog.controller.scanning
+            visible: dialog.controller.scanning && !dialog.controller.importFinalizing
             text: qsTrId("text.0618")
             color: Theme.textMuted
             font.pixelSize: 12
@@ -163,8 +164,9 @@ Basic.Dialog {
             onClicked: dialog.controller.openImportDialog()
         }
         Components.AppButton {
+            id: backgroundButton
             objectName: "importTaskBackground"
-            visible: dialog.controller.scanning && dialog.inlineControlsAvailable
+            visible: dialog.controller.scanning && (dialog.inlineControlsAvailable || dialog.controller.importFinalizing)
             text: qsTrId("import.background")
             compact: true
             property int importAtPress: -1
@@ -174,6 +176,7 @@ Basic.Dialog {
         Components.AppButton {
             id: closeButton
             objectName: "importTaskClose"
+            enabled: !dialog.controller.importFinalizing
             minimumButtonWidth: 80
             text: dialog.controller.scanning ? qsTrId("text.0620") : qsTrId("common.ok")
             actionRole: !dialog.controller.scanning && !dialog.retryDefault ? "primary" : "neutral"

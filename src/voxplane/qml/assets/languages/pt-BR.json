@@ -2361,6 +2361,7 @@
         "recent.remove": "Remover esta entrada",
         "recent.unavailable": "Caminho recente indisponível: {path}. Remova a entrada ou escolha outro caminho.",
         "recent.saveFailed": "Não foi possível salvar os caminhos recentes.",
+        "recent.saving": "Imagens prontas. Salvando caminhos recentes…",
         "seg.display": "Exibição",
         "seg.displayHelp": "Aplica-se a todos os segmentos desta aba e é salvo com o espaço de trabalho. A segmentação e as estatísticas são preservadas.",
         "seg.displayMode": "Modo de exibição dos segmentos",

@@ -344,6 +344,7 @@
         "recent.remove": "移除此记录",
         "recent.unavailable": "无法访问最近路径：{path}。可移除此记录或选择其他路径。",
         "recent.saveFailed": "无法保存最近影像路径记录。",
+        "recent.saving": "影像已可查看，正在保存最近打开记录…",
         "workspace.new.action": "新建工作区",
         "workspace.new.question": "是否保存当前工作区的更改？",
         "workspace.new.details": "新建后将在当前窗口开始空白工作区。已保存的工作区文件和原始影像会保留。",

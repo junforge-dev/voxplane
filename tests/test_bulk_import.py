@@ -591,6 +591,76 @@ def test_detail_window_can_return_to_sidebar_without_cancelling(scene, tmp_path,
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("compact", [False, True])
+def test_open_image_during_history_commit_has_no_late_cancel(scene, tmp_path, monkeypatch, compact):
+    from threading import get_ident
+    from PySide6.QtCore import Qt
+    from voxplane.settings import recent_image_paths
+
+    window, app, warnings = scene
+    panel, workspace = app.panelController, app.workspaceController
+    sidebar = find(window, "sidebarContainer")
+    sidebar.setProperty("compactRequired", False)
+    sidebar.setProperty("collapsed", compact)
+    source = make_series(tmp_path, 3)
+    reader = get_ident()
+    entered, release = Event(), Event()
+    save = recent_image_paths.RecentImagePathsStore.save
+
+    def held(store, items, directory):
+        entered.set()
+        if get_ident() != reader:
+            assert release.wait(15)
+        return save(store, items, directory)
+
+    monkeypatch.setattr(recent_image_paths.RecentImagePathsStore, "save", held)
+    try:
+        assert panel.importUrls([QUrl.fromLocalFile(str(i.path)) for i in source.instances])
+        wait_until(entered.is_set)
+        wait_until(lambda: panel._scan_thread is None)
+        assert panel.scanning and panel.importFinalizing
+        stop = find(window, "compactSidebarImport" if compact else "sidebarOpenFolder")
+        assert stop.isVisible() and not stop.isEnabled()
+        assert not find(window, "homeContinueImport").isEnabled()
+        click(window, find(window, "compactImportDetails" if compact else "sidebarImportSummary"))
+        dialog = task_dialog(window)
+        assert not dialog.findChild(QObject, "importTaskClose").isEnabled()
+        assert "最近" in dialog.findChild(QObject, "importTaskMessage").property("text")
+        hide = dialog.findChild(QObject, "importTaskBackground")
+        assert hide.isEnabled()
+        click(hide.window(), hide)
+        wait_until(lambda: not panel.importTaskOpen and not dialog.property("visible"))
+        open_selected = find(window, "homeOpenSelected")
+        assert open_selected.isVisible() and open_selected.isEnabled()
+        click(window, open_selected)
+        wait_until(lambda: workspace.activeViewport and workspace.activeViewport.loadState == "ready")
+        assert workspace.activeViewport.sliceCount == 3
+        assert panel.scanning and not panel.recentImagePaths.items
+        if compact:
+            click(window, find(window, "toggleViewportMaximize"))
+            wait_until(lambda: not sidebar.isVisible())
+            panel.showImportDetails()
+            dialog = task_dialog(window)
+            wait_until(lambda: dialog.property("opened"))
+            hide = dialog.findChild(QObject, "importTaskBackground")
+            assert hide.isVisible() and hide.isEnabled()
+            # DialogKeys expects the native pop-up to have keyboard focus.
+            hide.window().requestActivate()
+            wait_until(lambda: dialog.property("activeFocus"))
+            QTest.keyClick(hide.window(), Qt.Key_Escape)
+            wait_until(lambda: not panel.importTaskOpen)
+            QTest.qWait(1000)
+            assert not dialog.property("visible") and panel.scanning
+            click(window, find(window, "toggleViewportMaximize"))
+            wait_until(sidebar.isVisible)
+    finally:
+        release.set()
+        wait_until(lambda: not panel.scanning)
+    assert stop.isEnabled() and not panel.importTaskOpen
+    assert len(panel.recentImagePaths.items) == 3
+    assert not warnings, warnings
+
+
 def test_many_small_archives_do_not_flood_gui_status_events(tmp_path, monkeypatch):
     import zipfile
     from voxplane.core import local_import

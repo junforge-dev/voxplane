@@ -344,6 +344,7 @@
         "recent.remove": "Remove this entry",
         "recent.unavailable": "Recent path is unavailable: {path}. Remove this entry or choose another path.",
         "recent.saveFailed": "Could not save recent image paths.",
+        "recent.saving": "Images are ready. Saving recent paths…",
         "workspace.new.action": "New workspace",
         "workspace.new.question": "Save changes to the current workspace?",
         "workspace.new.details": "Start a blank workspace in this window. Saved workspace files and source images will be kept.",

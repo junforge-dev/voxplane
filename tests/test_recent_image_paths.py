@@ -1,14 +1,14 @@
 """Recent sources reflect completed local imports, never extracted/cache files."""
 import json
 from pathlib import Path
-from threading import Event
+from threading import Event, get_ident
 import zipfile
 import subprocess
 import sys
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QTimer
 from PySide6.QtWidgets import QListWidget
 from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtTest import QTest
@@ -59,6 +59,105 @@ def test_successful_sources_persist_deduplicate_and_limit(panel, tmp_path):
     assert not controller._thumbnail_timer.isActive()
     assert controller.recentImagePaths.items == [str(files[2]), *expected[:-1]]
     assert len(controller.recentImagePaths.items) == 10
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_history_commit_keeps_reader_responsive_and_publishes_once(panel, tmp_path, monkeypatch, fail):
+    from voxplane.settings import recent_image_paths as history
+
+    controller = panel(tmp_path)
+    old, new = tmp_path / "old.dcm", tmp_path / "new.dcm"
+    make_dicom(old, 1)
+    make_dicom(new, 2)
+    complete_import(controller, [old])
+    target = tmp_path / "recent.json"
+    previous = target.read_bytes()
+    recent = controller.recentImagePaths
+    reader = get_ident()
+    entered, release = Event(), Event()
+    calls, changes, notices, ticks = [], [], [], []
+
+    class HeldSave(history.QSaveFile):
+        def commit(self):
+            calls.append(get_ident())
+            entered.set()
+            if calls[-1] == reader or not release.wait(10) or fail:
+                self.cancelWriting()
+                return False
+            return super().commit()
+
+    monkeypatch.setattr(history, "QSaveFile", HeldSave)
+    recent.changed.connect(lambda: changes.append(get_ident()))
+    recent.messageChanged.connect(lambda: notices.append(get_ident()))
+    try:
+        assert controller._start_import([str(new)])
+        wait_until(entered.is_set)
+        assert len(calls) == 1 and calls[0] != reader
+        QTimer.singleShot(0, lambda: ticks.append(controller.hasSeries))
+        wait_until(lambda: ticks and controller._scan_thread is None)
+        assert ticks == [True] and controller.activeSeriesUid
+        assert controller.scanning and controller.importFinalizing
+        assert not controller._start_import([str(old)])
+        assert not recent.clear() and not recent.remove(str(old))
+        controller.triggerImportAction(controller.importActionRevision)
+        assert recent.items == [str(old)] and target.read_bytes() == previous
+        assert not notices and not changes
+    finally:
+        release.set()
+        wait_until(lambda: not controller.scanning)
+    assert not controller.importFinalizing and controller.hasSeries
+    assert notices == [reader] and len(calls) == 1
+    if fail:
+        assert controller.importTaskOpen and recent.message and recent.message in controller.statusMessage
+        assert recent.items == [str(old)] and not changes
+        assert target.read_bytes() == previous
+    else:
+        assert not controller.importTaskOpen and not recent.message and changes == [reader]
+        assert recent.items == [str(new), str(old)]
+        assert json.loads(target.read_text())["items"] == recent.items
+
+
+def test_closing_during_history_write_drains_writer_without_publishing(panel, tmp_path, monkeypatch):
+    from voxplane.settings import recent_image_paths as history
+
+    controller = panel(tmp_path)
+    source = tmp_path / "image.dcm"
+    make_dicom(source)
+    recent = controller.recentImagePaths
+    entered, release, committed = Event(), Event(), Event()
+    reader = get_ident()
+    notices = []
+    recent.messageChanged.connect(lambda: notices.append(True))
+    done = recent._pool.waitForDone
+
+    class HeldSave(history.QSaveFile):
+        def commit(self):
+            entered.set()
+            if get_ident() == reader or not release.wait(10):
+                self.cancelWriting()
+                return False
+            saved = super().commit()
+            if saved:
+                committed.set()
+            return saved
+
+    def drain():
+        release.set()
+        return done()
+
+    monkeypatch.setattr(history, "QSaveFile", HeldSave)
+    monkeypatch.setattr(recent._pool, "waitForDone", drain)
+    try:
+        assert controller._start_import([str(source)])
+        wait_until(entered.is_set)
+        assert controller.importFinalizing
+        controller.shutdown()
+        assert committed.is_set()
+        QCoreApplication.processEvents()
+        assert not notices and not recent.recording
+        assert json.loads((tmp_path / "recent.json").read_text())["items"] == [str(source.resolve())]
+    finally:
+        release.set()
 
 
 def test_mixed_selection_records_valid_files_directories_and_outer_archives(panel, tmp_path):

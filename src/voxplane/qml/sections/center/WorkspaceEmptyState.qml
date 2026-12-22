@@ -26,7 +26,7 @@ Item {
         onPressed: importAtPress = emptyState.panelController.importActionRevision
         onClicked: emptyState.panelController.triggerImportAction(importAtPress)
         iconName: emptyState.scanning ? "close" : "nav-load-file"
-        enabled: !emptyState.documentBusy
+        enabled: !emptyState.documentBusy && !emptyState.panelController?.importFinalizing
     }
 
     component SecondaryAction: Components.AppButton {

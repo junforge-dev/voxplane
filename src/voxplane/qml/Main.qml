@@ -689,7 +689,7 @@ ApplicationWindow {
             Timer {
                 interval: 900
                 running: window.maximizedReadingArea && window.panelController.scanning
-                    && !window.panelController.importTaskOpen
+                    && !window.panelController.importFinalizing && !window.panelController.importTaskOpen
                 onTriggered: window.panelController.showImportDetails()
             }
             Label {

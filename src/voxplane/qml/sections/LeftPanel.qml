@@ -158,7 +158,7 @@ Rectangle {
             tooltipText: viewError || label + (shortcutHint ? " (" + shortcutHint + ")" : "")
             placeholder: !actionData.supported
             actionEnabled: isFileAction
-                ? true
+                ? !leftPanel.panelController.importFinalizing
                 : isPacsAction ? leftPanel.workspaceController !== null
                 : leftPanel.activeSeriesUid !== ""
                     && actionData.supported

@@ -70,7 +70,7 @@ Item {
             fixedShortcutAction: rail.panelController.scanning ? "" : "open"
             iconName: rail.panelController.scanning ? "close" : "nav-load-file"
             iconSize: 20
-            actionEnabled: true
+            actionEnabled: !rail.panelController.importFinalizing
             property int importAtPress: -1
             onPressed: importAtPress = rail.panelController.importActionRevision
             onTriggered: rail.panelController.triggerImportAction(importAtPress)

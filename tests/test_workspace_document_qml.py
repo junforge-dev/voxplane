@@ -248,8 +248,10 @@ def test_export_help_long_result_link_and_measurement_instructions(sidebar_scene
     report = app.exportController.measurementReport
     path = tmp_path / ('中文测量结果 &' * 12 + '.csv')
     assert report.export_to(path)
-    wait_until(lambda: not report.busy)
+    # Wait for the background file commit separately from the UI response.
+    wait_until(lambda: not report.busy, timeout=15000)
     assert not report.isError, report.message
+    assert report.resultPath == str(path) and path.stat().st_size > 0
     link = find(window, 'measurementReportResultPath')
     flick = find(window, 'toolDetailFlickable')
 
@@ -351,8 +353,9 @@ def test_cancel_slow_restore_without_losing_current_view(sidebar_scene, tmp_path
     workspace.activateTabId(original.tab_config.tab_id)
     path = tmp_path / "saved.voxworkspace"
     assert manager.save_to(path)
-    wait_until(lambda: not manager.busy)
+    wait_until(lambda: not manager.busy, timeout=15000)
     assert not manager.isError, manager.message
+    assert path.stat().st_size > 0
     original.activeViewport.setZoom(2)
     if action == "escape":
         if QGuiApplication.platformName() != "offscreen" and os.environ.get("VOXPLANE_NATIVE_QA") != "1":

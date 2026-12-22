@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QGuiApplication, QImage
 from PySide6.QtTest import QTest
 
 from test_mpr_voi_qml import _owner
@@ -615,10 +615,22 @@ def test_return_to_saved_run_and_candidate_after_edit_and_radiomics(sidebar_scen
     panel_click(target_window, "ctAiUseSphere")
     assert voi.brushSphere and not record["mask"].any()
     panel_click(target_window, "ctAiReturnToLesion")
+    if compact:
+        wait_until(lambda: not popup.property("visible"))
+        # Offscreen Qt can retain keyboard focus on a closed native popup.
+        # Restore its owner so Tab focus can actually scroll the next action into view.
+        if QGuiApplication.platformName() == "offscreen":
+            window.requestActivate()
+            wait_until(lambda: QGuiApplication.focusWindow() == window)
     _assert_centered(window, tab, center)
     assert find(window, "ctAnalysisRows").property("currentIndex") == 1
     assert ctrl.resultFor(tab, "nodules")["runId"] == "old"
-    panel_click(window, "ctAiLesionRadiomics")
+    action = find(window, "ctAiLesionRadiomics")
+    scroll = find(window, "ctAiTaskScroll")
+    action.forceActiveFocus(Qt.TabFocusReason)
+    wait_until(lambda: action.hasActiveFocus() and 0 <= action.mapToItem(scroll, 0, 0).y()
+               <= scroll.height() - action.height() + 1)
+    click(window, action)
     assert not find(window, "ctAiConfirmMask").isEnabled()
     panel_click(window, "ctAiReturnToLesion")
     assert find(window, "ctAnalysisRows").property("currentIndex") == 1

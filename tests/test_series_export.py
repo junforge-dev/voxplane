@@ -533,11 +533,11 @@ def test_cancel_and_decode_failure_remove_partial_outputs(tmp_path, monkeypatch)
     from voxplane.core import series_export
     real_image = series_export.frame_image
     calls = []
-    def failing_image(*args):
+    def failing_image(*args, **kwargs):
         calls.append(1)
         if len(calls) == 2:
             raise ValueError("SECRET-PATIENT/path/decoder error")
-        return real_image(*args)
+        return real_image(*args, **kwargs)
     monkeypatch.setattr(series_export, "frame_image", failing_image)
     with pytest.raises(ExportError) as error:
         export_series(request)

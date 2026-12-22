@@ -232,12 +232,14 @@ class ExportRequest:
     anonymous: bool = True
     frames: tuple[tuple[Path, int], ...] = ()
     sources: tuple[ExportSource, ...] = ()
+    ct_per_frame_range: bool = False
 
     @classmethod
-    def from_sources(cls, sources, directory, file_format, anonymous):
+    def from_sources(cls, sources, directory, file_format, anonymous, *, ct_per_frame_range=False):
         paths = tuple(source.instance.path for source in sources)
         frames = tuple((source.instance.path, index) for source in sources for index in source.selected or ())
-        return cls(paths, directory, file_format, anonymous, frames, sources)
+        return cls(paths, directory, file_format, anonymous, frames, sources,
+                   ct_per_frame_range=ct_per_frame_range)
 
 
 @dataclass(frozen=True)
@@ -324,7 +326,8 @@ def export_series(request: ExportRequest, *, cancel=None, progress=None):
                         with closing(iter_decoded_pixels(stream, header=dataset, indices=indices)) as frames:
                             for pixels, frame_index in zip(frames, indices):
                                 check_cancelled()
-                                image = frame_image(pixels, dataset, frame_index)
+                                image = frame_image(pixels, dataset, frame_index,
+                                                    ct_per_frame_range=request.ct_per_frame_range)
                                 if not request.anonymous:
                                     for key in ("PatientName", "PatientID", "StudyInstanceUID", "SeriesInstanceUID"):
                                         image.setText(key, str(getattr(dataset, key, "")))

@@ -75,6 +75,7 @@ def test_format_change_does_not_reuse_identity_choice_or_previous_output(scene, 
     assert {pydicom.dcmread(p).PatientID for p in originals} == {"DEMO-001"}
     # Check the files themselves, even if the old checkbox state survived.
     png_state = change(Qt.Key_End, 1)
+    assert not controller.ctRangeAvailable
     pngs = written("png", 4)
     identifiers = {"PatientID", "PatientName", "StudyInstanceUID", "SeriesInstanceUID"}
     assert all(not identifiers.intersection(QImage(str(p)).textKeys()) for p in pngs)
@@ -391,6 +392,89 @@ def preview_pixel(window, frame, x, y):
     shot = window.grabWindow()
     scale = shot.devicePixelRatio()
     return shot.pixelColor(round(point.x() * scale), round(point.y() * scale)).red()
+
+
+@pytest.mark.parametrize("locale", ["zh-CN", "en-US", "pt-BR"])
+def test_ct_png_range_choice_applies_only_to_unwindowed_frames(scene, tmp_path, locale):
+    from PySide6.QtCore import QObject
+    from basic_images import scan
+    from test_dicom_tags import make_dicom
+
+    window, app, warnings = scene
+    window.resize(window.minimumWidth(), window.minimumHeight())
+    app.languageController.selectLanguage(locale)
+    app.settingsController.setValue("export", "directory", str(tmp_path / "output"))
+    images = []
+    for index in (1, 2):
+        ds = make_dicom(tmp_path / f"sample-{index}", index)
+        ds.NumberOfFrames = 1
+        ds.Rows = ds.Columns = 8
+        ds.RescaleType = "HU"
+        ds.ImagePositionPatient = [0, 0, index]
+        p = np.full((8, 8), 1064, dtype="<u2")  # 40 HU
+        p[:, 0], p[:, -1] = 0, 4095
+        ds.PixelData = p.tobytes()
+        if index == 1:
+            del ds.WindowWidth, ds.WindowCenter
+        else:
+            ds.WindowCenter, ds.WindowWidth, ds.VOILUTFunction = 0, 160, "LINEAR_EXACT"
+        images.append(ds)
+    snapshot = scan(tmp_path / "input", *images)
+    series, = snapshot.series
+    assert [s.ct_hu_without_voi for s in series.instances] == [True, False]
+    app.panelController.update_series_session(snapshot)
+    app.panelController._update_series_record(snapshot)
+    app.panelController.selectSeries(series.series_instance_uid)
+    click(window, find(window, "sidebarExport"))
+    export = app.seriesExportController
+    combo = find(window, "exportFormat")
+    option = window.findChild(QObject, "exportCtFrameRange")
+    privacy = find(window, "exportAnonymous")
+    assert option is not None and not option.isVisible()
+
+    def choose(key, index):
+        click(window, combo)
+        QTest.keyClick(window, key)
+        QTest.keyClick(window, Qt.Key_Return)
+        wait_until(lambda: combo.property("currentIndex") == index)
+
+    def review_and_write(first):
+        click(window, find(window, "reviewExportFrames"))
+        frame = find(window, "exportPreviewImage")
+        for index, gray in enumerate((first, 191)):
+            if index:
+                click(window, find(window, "exportPreviewNext"))
+            wait_until(lambda: frame.property("ready")
+                       and abs(preview_pixel(window, frame, 3, 3) - gray) <= 1)
+        QTest.keyClick(window, Qt.Key_Escape)
+        wait_until(lambda: not export.previewUrl)
+        click(window, find(window, "startExport"))
+        wait_until(lambda: not export.busy, timeout=15000)
+        assert not export.isError and export.outputDirectory, export.message
+        saved = [QImage(str(p)) for p in sorted(Path(export.outputDirectory).glob("*.png"))]
+        assert [p.pixelColor(3, 3).red() for p in saved] == [first, 191]
+        assert all("PatientID" not in p.textKeys() for p in saved)
+
+    choose(Qt.Key_End, 1)
+    assert option.isVisible() and not option.property("checked")
+    review_and_write(127)
+    click(window, privacy)
+    assert not privacy.property("checked")
+    click(window, option)
+    assert option.property("checked") and privacy.property("checked")
+    assert not export.outputDirectory
+    review_and_write(66)
+    choose(Qt.Key_Home, 0)
+    assert not option.isVisible()
+    choose(Qt.Key_End, 1)
+    assert not option.property("checked")
+    click(window, option)
+    QTest.keyClick(window, Qt.Key_Escape)
+    wait_until(lambda: not export.dialogOpen)
+    click(window, find(window, "sidebarExport"))
+    choose(Qt.Key_End, 1)
+    assert not option.property("checked")
+    assert not warnings, warnings
 
 
 @pytest.mark.parametrize("flag", [None, "NO", "YES"])

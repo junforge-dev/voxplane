@@ -27,7 +27,7 @@ def full_range_review_image(pixels, *, inverted):
     return QImage(gray.data, width, height, gray.strides[0], QImage.Format_Grayscale8).copy()
 
 
-def frame_image(pixels, dataset, frame_index=0, *, thumbnail=False):
+def frame_image(pixels, dataset, frame_index=0, *, thumbnail=False, ct_per_frame_range=False):
     """Render a decoded frame using its DICOM window and modality transform."""
     from isotome_core.image_facts import check_presentation, presentation_header
     presentation = check_presentation(dataset, frame_index=frame_index)
@@ -60,17 +60,21 @@ def frame_image(pixels, dataset, frame_index=0, *, thumbnail=False):
         rgb = display_rgb(pixels, metadata)
         fmt = QImage.Format_RGB888 if rgb.shape[2] == 3 else QImage.Format_RGBA8888
         return QImage(rgb.data, rgb.shape[1], rgb.shape[0], rgb.strides[0], fmt).copy()
-    from voxplane.core.ct import classic_ct_value_meta
     modality = str(getattr(dataset, "Modality", "")).upper()
-    # Non-HU CT may have sub-unit windows. Render it through the same
-    # quantitative display path as the viewer instead of forcing width >= 1.
-    scalar_ct = modality == "CT" and not is_enhanced_image(dataset) and classic_ct_value_meta(metadata).unit != "HU"
-    # Display images without source VOI must retain the same brightness in
-    # the viewport, thumbnail and PNG, including constant cine frames.
-    if presentation or (pixels.ndim == 2 and modality in ("CT", "MR")
-            and (scalar_ct or is_enhanced_image(dataset) or (
-                str(getattr(dataset, "SOPClassUID", "")) == "1.2.840.10008.5.1.4.1.1.4"
-                and int(getattr(dataset, "NumberOfFrames", 1)) == 1))):
+    # Use the viewer's source VOI and fallback. Per-slice extrema would give
+    # identical HU different brightness on consecutive CT images without VOI.
+    scalar_mr = modality == "MR" and (is_enhanced_image(dataset) or (
+        str(getattr(dataset, "SOPClassUID", "")) == "1.2.840.10008.5.1.4.1.1.4"
+        and int(getattr(dataset, "NumberOfFrames", 1)) == 1))
+    use_ct_window = modality == "CT"
+    if use_ct_window and ct_per_frame_range and not is_enhanced_image(dataset):
+        from pydicom.uid import CTImageStorage
+        from voxplane.core.ct import classic_ct_value_meta, has_voi_declaration
+        # Recheck each frame, including mixed series with their own windows.
+        if (getattr(dataset, "SOPClassUID", None) == CTImageStorage
+                and not has_voi_declaration(metadata) and classic_ct_value_meta(metadata).unit == "HU"):
+            use_ct_window = False
+    if presentation or (pixels.ndim == 2 and (use_ct_window or scalar_mr)):
         result = DicomLoader().load_dataset(metadata, None, False,
                     modality_pixels=DicomLoader.rescale_pixels(pixels, metadata))
         pixels = result.image

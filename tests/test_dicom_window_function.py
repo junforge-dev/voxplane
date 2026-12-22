@@ -8,6 +8,58 @@ from test_dicom_tags import make_dicom
 from test_pet_fusion import paired_series
 
 
+@pytest.mark.parametrize("polarity", ["MONOCHROME2", "MONOCHROME1"])
+@pytest.mark.parametrize("encoding", ["explicit", "implicit", "rle", "deflated"])
+def test_classic_hu_ct_without_voi_keeps_one_default_window_across_slices(tmp_path, polarity, encoding):
+    from pydicom import uid
+    from PySide6.QtGui import QImage
+    from voxplane.core.series_export import export_series, ExportRequest
+
+    paths, expected = [], []
+    for index, (low, high) in enumerate(((-1024, 3071), (-800, 120), (35, 45)), 1):
+        path = tmp_path / f"ct-{index}.dcm"
+        ds = make_dicom(path, index=index, implicit=encoding == "implicit")
+        del ds.NumberOfFrames, ds.WindowCenter, ds.WindowWidth
+        ds.PhotometricInterpretation, ds.RescaleType = polarity, "HU"
+        ds.BitsStored, ds.HighBit = 16, 15
+        ds.ImagePositionPatient = [0, 0, index]
+        ds.PixelPaddingValue = 65535
+        ds.Rows, ds.Columns = 96, 112
+        hu = [low, 35, 40, 45, high]
+        values = np.array([65535, *(v + 1024 for v in hu), 65535], dtype="<u2")
+        ds.PixelData = np.tile(np.repeat(values, 16), (96, 1)).tobytes()
+        if encoding == "rle":
+            ds.compress(uid.RLELossless, encoding_plugin="pydicom")
+        elif encoding == "deflated":
+            ds.file_meta.TransferSyntaxUID = uid.DeflatedExplicitVRLittleEndian
+        ds.save_as(path, enforce_file_format=True)
+        paths.append(path)
+        # Application fallback 40/400. Padding is black for both polarities.
+        direction = 1 if polarity == "MONOCHROME2" else -1
+        levels = [min(400, max(0, 200 + direction * (v - 40))) * 255 // 400 for v in hu]
+        expected.append([0, *levels, 0])
+        loader = DicomLoader()
+        header, pixels = loader.read_frame(path)
+        frame = loader.load_dataset(header, None, False, modality_pixels=pixels)
+        assert frame.image[48, 8::16].tolist() == expected[-1]
+
+    def centers(image):
+        assert not image.isNull()
+        return [image.pixelColor(int((i + .5) * image.width() / 7), image.height() // 2).red()
+                for i in range(7)]
+
+    result = export_series(ExportRequest(tuple(paths), tmp_path / "png", "png", True))
+    images = [QImage(str(file)) for file in sorted(result.directory.glob("*.png"))]
+    assert [centers(image) for image in images] == expected
+    assert [centers(read_series_thumbnail(path)) for path in paths] == expected
+    legacy = export_series(ExportRequest(tuple(paths), tmp_path / "range", "png", True,
+                                         ct_per_frame_range=True))
+    images = [QImage(str(file)) for file in sorted(legacy.directory.glob("*.png"))]
+    middle = [66, 232, 127] if polarity == "MONOCHROME2" else [188, 22, 127]
+    assert [centers(image)[3] for image in images] == middle
+    assert all(centers(image)[0] == centers(image)[-1] == 0 for image in images)
+
+
 @pytest.mark.parametrize("function,width,slope,expected", [
     (None, 1, 1, [0, 0, 255, 255, 255]),
     ("LINEAR", 3, 1, [0, 63, 191, 255, 255]),
@@ -110,14 +162,17 @@ def test_ct_voi_reaches_cached_montage_mpr_and_pet_ct_fusion(paired_series, phot
 
 
 @pytest.mark.parametrize("photometric", ["MONOCHROME1", "MONOCHROME2"])
-@pytest.mark.parametrize("mode", ["window", "window-and-lut", "auto", "lut", "all-padding-lut", "uncalibrated-ct-lut"])
+@pytest.mark.parametrize("mode", ["window", "window-and-lut", "auto", "lut", "all-padding-lut",
+                                  "uncalibrated-ct-lut", "hu-ct-lut"])
 def test_padding_and_source_polarity_in_png_and_thumbnail(tmp_path, photometric, mode):
     from pydicom.dataset import Dataset
     from PySide6.QtGui import QImage
     from voxplane.core.series_export import export_series, ExportRequest
     path = tmp_path / "padding.dcm"
     ds = make_dicom(path)
-    ds.Modality = "CT" if mode == "uncalibrated-ct-lut" else "DX"
+    ds.Modality = "CT" if mode.endswith("ct-lut") else "DX"
+    if mode == "hu-ct-lut":
+        ds.RescaleType = "HU"
     ds.PhotometricInterpretation = photometric
     ds.NumberOfFrames = 1
     ds.RescaleSlope, ds.RescaleIntercept = 2, -2
@@ -143,11 +198,11 @@ def test_padding_and_source_polarity_in_png_and_thumbnail(tmp_path, photometric,
     result = export_series(ExportRequest((path,), tmp_path / "out", "png", True))
     full = QImage(str(next(result.directory.glob("*.png"))))
     thumb = read_series_thumbnail(path)
-    values = [17, 32, 70, 240] if mode == "lut" else [0, 85, 170, 255]
+    values = [17, 32, 70, 240] if mode in ("lut", "hu-ct-lut") else [0, 85, 170, 255]
     if photometric == "MONOCHROME1":
         values = [255 - v for v in values]
     expected = [0] * 6 if mode == "all-padding-lut" else [0, *values, 0]
-    for image in (full, thumb):
+    for image in (full, thumb, frame_image(stored, ds, ct_per_frame_range=True)):
         assert [image.pixelColor(int((i + .5) * image.width() / 6), image.height() // 2).red()
                 for i in range(6)] == expected
     assert path.read_bytes() == before

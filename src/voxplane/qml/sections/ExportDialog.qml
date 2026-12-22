@@ -23,6 +23,7 @@ Components.AppDialog {
     onDicomFormatChanged: {
         if (!visible) return
         anonymous.checked = true
+        controller?.setCtPerFrameRange(false)
         controller?.exportOptionsChanged()
     }
     signal manualRequested()
@@ -161,6 +162,19 @@ Components.AppDialog {
                 color: Theme.textSecondary
                 font.pixelSize: 13
                 wrapMode: Text.Wrap
+            }
+            Components.AppCheckBox {
+                objectName: "exportCtFrameRange"
+                Layout.fillWidth: true
+                visible: !dialog.dicomFormat && (dialog.controller?.ctRangeAvailable ?? false)
+                enabled: visible && !dialog.controller.busy
+                wrapLabel: true
+                text: qsTrId("export.ctFrameRange")
+                checked: dialog.controller?.ctPerFrameRange ?? false
+                onToggled: {
+                    anonymous.checked = true
+                    dialog.controller?.setCtPerFrameRange(checked)
+                }
             }
             Components.AppCheckBox {
                 id: anonymous

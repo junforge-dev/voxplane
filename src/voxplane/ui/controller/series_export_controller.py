@@ -33,10 +33,11 @@ class _ExportJob(QRunnable):
 
 
 class _PreviewJob(QRunnable):
-    def __init__(self, source, index, full_range, generation, completed):
+    def __init__(self, source, index, full_range, generation, completed, *, ct_per_frame_range=False):
         super().__init__()
         self.source, self.index = source, index
         self.full_range = full_range
+        self.ct_per_frame_range = ct_per_frame_range
         self.generation, self.completed = generation, completed
 
     def run(self):
@@ -51,7 +52,7 @@ class _PreviewJob(QRunnable):
             if self.full_range:
                 image = full_range_review_image(pixels, inverted=header.PhotometricInterpretation == "MONOCHROME1")
             else:
-                image = frame_image(pixels, header, self.index)
+                image = frame_image(pixels, header, self.index, ct_per_frame_range=self.ct_per_frame_range)
             flag = pixel_identity_flag(header, "BurnedInAnnotation")
             status = {"YES": "yes", "NO": "no"}.get(flag, "unknown")
         except Exception:
@@ -99,6 +100,7 @@ class SeriesExportController(QObject):
         self._sources = ()
         self._selections = {}
         self._scope = "series"
+        self._ct_per_frame_range = False
         self.dialogChanged.connect(self.selectionChanged)
         self.dialogChanged.connect(self.sourceChanged)
         settings.sectionChanged.connect(self._settings_changed)
@@ -154,6 +156,7 @@ class SeriesExportController(QObject):
             return
         self.clearPreview()
         self._scope = scope
+        self._ct_per_frame_range = False
         self._sources = self._selections[scope]
         self._clear_outcome()
         self.selectionChanged.emit()
@@ -178,6 +181,25 @@ class SeriesExportController(QObject):
     @Property(int, notify=selectionChanged)
     def sourceFileCount(self):
         return len(self._sources)
+
+    @Property(bool, notify=selectionChanged)
+    def ctRangeAvailable(self):
+        return any(source.instance.ct_hu_without_voi for source in self._sources)
+
+    @Property(bool, notify=changed)
+    def ctPerFrameRange(self):
+        return self._ct_per_frame_range
+
+    @Slot(bool)
+    def setCtPerFrameRange(self, enabled):
+        if self._closing or not self._open or self._busy:
+            return
+        enabled = enabled and self.ctRangeAvailable
+        if enabled != self._ct_per_frame_range:
+            self._ct_per_frame_range = enabled
+            self.clearPreview()
+            self._clear_outcome()
+            self.changed.emit()
 
     @_TextProperty(str, notify=_i18n_pixelNotice, notify_name='_i18n_pixelNotice', source_notify='selectionChanged')
     def pixelNotice(self):
@@ -279,8 +301,11 @@ class SeriesExportController(QObject):
                 )
                 self._preview_status = "loading"
                 self.previewChanged.emit()
-                self._preview_pool.start(_PreviewJob(source, indices[index], full_range and self._preview_can_window,
-                                                     self._generation, self._preview_completed))
+                self._preview_pool.start(_PreviewJob(
+                    source, indices[index], full_range and self._preview_can_window,
+                    self._generation, self._preview_completed,
+                    ct_per_frame_range=file_format == "png" and self._ct_per_frame_range,
+                ))
                 return
             index -= len(indices)
 
@@ -358,6 +383,7 @@ class SeriesExportController(QObject):
         self._scope, self._selections = self._capture_selections(uid)
         self._sources = self._selections.get(self._scope, ())
         self._locked = anonymous_locked
+        self._ct_per_frame_range = False
         self._message = "" if self._selections["series"] else _msg('text.0140')
         self._error = not self._selections["series"]
         self._output = ""
@@ -387,8 +413,10 @@ class SeriesExportController(QObject):
             self._output = ""
             self.changed.emit()
             return
-        request = ExportRequest.from_sources(self._sources, Path(self._settings.exportDirectory), file_format,
-                                             self._locked or anonymous)
+        request = ExportRequest.from_sources(
+            self._sources, Path(self._settings.exportDirectory), file_format, self._locked or anonymous,
+            ct_per_frame_range=file_format == "png" and self._ct_per_frame_range,
+        )
         self._cancel = Event()
         self._busy = True
         self._error = False

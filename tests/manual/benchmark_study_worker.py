@@ -303,6 +303,11 @@ def run(root, source, count, route, shots, *, measure=None, reference=None):
                       graphics_api=window.rendererInterface().graphicsApi().name,
                       dpr=window.devicePixelRatio(), route=route, slices=count,
                       source=source_kind(source))
+        if route == "live":
+            from benchmark_live_ct import measure as measure_live
+            result.update(measure_live(controller, window, guard, frame, source, count))
+            assert not warnings, warnings[:3]
+            return result
         listed = []
         def mark_listed():
             if not listed and panel.seriesItems:

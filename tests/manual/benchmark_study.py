@@ -8,10 +8,13 @@ Each route starts a new process with an empty workspace. The directory and ZIP
 hold exactly the same DICOM bytes. No clinical data, network, disk cache flush
 or time in a file chooser. Output includes individual runs and checked images.
 Use --hu for explicit CT calibration. The original fixture has unspecified units.
+Add --hu --live-repeats 6 to measure a separate set of first usable images
+by opening the series row as soon as it is available during the import.
 Use --reference DIR with clean voxplane/ and isotome/ checkouts to pair the
 largest stack on this machine. Use a multiple of four repetitions for balance.
 """
 import argparse
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -66,12 +69,18 @@ def make_case(root, count, *, calibrated=False):
             ds.save_as(path, enforce_file_format=True)
             raw += path.stat().st_size
             dst.write(path, path.name)
+    # Compare across platforms by file name, independently of ZIP timestamps
+    # and the reversed physical order of the synthetic source series.
+    digest = sha256()
     with zipfile.ZipFile(archive) as src:
         assert len(src.infolist()) == count
-        for path in paths:
-            assert src.read(path.name) == path.read_bytes()
+        for path in sorted(paths):
+            data = path.read_bytes()
+            assert src.read(path.name) == data
+            digest.update(data)
     return folder, archive, dict(slices=count, unit="HU" if calibrated else "a.u.",
-                                 dicom_bytes=raw, zip_bytes=archive.stat().st_size)
+                                 dicom_bytes=raw, zip_bytes=archive.stat().st_size,
+                                 concatenated_sha256=digest.hexdigest())
 
 
 def reference_revisions(root):
@@ -105,7 +114,10 @@ def worker(source, count, route, shots, profile, *, baseline=None):
     if shots:
         shots.mkdir(parents=True, exist_ok=True)
     run = sample_process(cmd, profile, route, environ=env)
-    assert [s["view"] for s in run["steps"]] == route.split("-")
+    if route == "live":
+        assert run["route"] == "live" and not baseline
+    else:
+        assert [s["view"] for s in run["steps"]] == route.split("-")
     assert run["slices"] == count and run["source"] == source_kind(source)
     return run
 
@@ -175,11 +187,36 @@ def sample_process(cmd, profile, route, environ=None):
     return run
 
 
+def stats(values):
+    values = list(values)
+    return dict(n=len(values), median=round(statistics.median(values), 3),
+                low=min(values), high=max(values))
+
+
+def summarize_live(rows):
+    """Never merge early activations with runs that wait for the whole study."""
+    groups = {}
+    for row in rows:
+        count = row["slices"]
+        assert row["route"] == "live" and row["source"] in ("folder", "zip")
+        assert row["unit"] == "HU" and row["same_source"] and not row["overlays"]
+        assert len(row["rgb"]) == 6 and all(abs(n - 112) <= 2 for n in row["rgb"])
+        assert 1 <= row["first_slices"] <= count and 1 <= row["final_slice"] <= count
+        assert 0 <= row["prepare_ms"] <= row["list_ms"] <= row["row_ms"] <= row["first_ms"] <= row["final_ms"]
+        assert row["list_ms"] <= row["scan_ms"] <= row["final_ms"]
+        if row["partial"]:
+            assert row["first_ms"] <= row["scan_ms"]
+        groups.setdefault((count, row["source"]), []).append(row)
+    result = []
+    for (count, source), group in sorted(groups.items()):
+        summary = dict(slices=count, source=source, partial=sum(r["partial"] for r in group))
+        for key in ("first_ms", "scan_ms", "final_ms", "row_ms", "prepare_ms", "gap_ms", "sampled_rss_bytes"):
+            summary[key] = stats(r[key] for r in group)
+        result.append(summary)
+    return result
+
+
 def summarize(rows):
-    def stats(values):
-        values = list(values)
-        return dict(n=len(values), median=round(statistics.median(values), 3),
-                    low=min(values), high=max(values))
     out = []
     for count, source, route in sorted({(r["slices"], r["source"], r["route"]) for r in rows}):
         group = [r for r in rows if (r["slices"],r["source"],r["route"]) == (count,source,route)]
@@ -244,6 +281,8 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--slices", nargs="+", type=int, default=[100,500,1000])
     parser.add_argument("--repeats", type=int, default=6)
+    parser.add_argument("--live-repeats", type=int, default=0,
+                        help="Additional runs opening the first available series row (requires --hu)")
     parser.add_argument("--reference", type=Path, help="Compare the largest stack against two matching Git checkouts")
     parser.add_argument("--hu", action="store_true", help="Use original axial CT with explicit HU calibration")
     parser.add_argument("--routes", nargs="+", choices=["2d-mpr-3d","2d-3d-mpr","2d-mpr","mpr","3d","2d"],
@@ -251,6 +290,8 @@ def main():
     args = parser.parse_args()
     if not __debug__ or min(args.slices) < 32 or max(args.slices) > 4096 or args.repeats < 1:
         parser.error("Enable assertions. Use 32–4096 slices and at least one repetition.")
+    if args.live_repeats < 0 or (args.live_repeats and not args.hu):
+        parser.error("Use --hu and a positive number of live repeats.")
     if len(set(args.slices)) != len(args.slices) or len(set(args.routes)) != len(args.routes):
         parser.error("Each slice count and route must appear only once.")
     if args.reference:
@@ -266,6 +307,11 @@ def main():
     dest.mkdir()
     result = dict(os=platform.platform(), cpu=platform.machine(), memory_bytes=psutil.virtual_memory().total,
                   python=platform.python_version(), runs=[], cases=[])
+
+    def save():
+        draft.write_text(json.dumps(result, indent=2)+"\n")
+        draft.replace(args.output)
+
     if args.reference:
         result["reference"] = dict(**reference, runs=[])
     for count in args.slices:
@@ -297,11 +343,22 @@ def main():
                             row.update(repeat=i + 1, source_order=source_order, build_order=build_order)
                             current["runs"].append(row)
                             current["summary"] = summarize(current["runs"])
-                            draft.write_text(json.dumps(result, indent=2)+"\n")
-                            draft.replace(args.output)
+                            save()
                             print("reference" if baseline else "candidate", count, i+1, route, row["source"],
                                   "scan", round(row["import_ms"]), "then", [round(s["ms"]) for s in row["steps"]],
                                   "MB", round(row["sampled_rss_bytes"]/1e6), flush=True)
+            for i in range(args.live_repeats):
+                live = result.setdefault("live", dict(runs=[]))
+                sources = (folder, archive) if i % 2 == 0 else (archive, folder)
+                for order, src in enumerate(sources, 1):
+                    with TemporaryDirectory(prefix="live-profile-") as home:
+                        row = worker(src, count, "live", None, Path(home))
+                    row.update(repeat=i + 1, source_order=order)
+                    live["runs"].append(row)
+                    live["summary"] = summarize_live(live["runs"])
+                    save()
+                    print("live", count, i+1, row["source"], "visible", row["first_ms"],
+                          "ms, scan", row["scan_ms"], "ms, slices", row["first_slices"], flush=True)
 
     print(format_summary(result["cases"], result["summary"]))
 

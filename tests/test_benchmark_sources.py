@@ -54,6 +54,7 @@ def test_mapped_arrays_are_reported_once_even_for_aliased_domains(monkeypatch):
 
 
 def test_study_inputs_match_byte_for_byte_and_use_physical_order(tmp_path, monkeypatch):
+    from hashlib import sha256
     import zipfile
 
     monkeypatch.syspath_prepend(str(Path(__file__).parent / "manual"))
@@ -62,7 +63,8 @@ def test_study_inputs_match_byte_for_byte_and_use_physical_order(tmp_path, monke
     folder, archive, sizes = benchmark_study.make_case(tmp_path, 3)
     paths = sorted(folder.glob("*.dcm"), reverse=True)
     assert sizes == {"slices": 3, "unit": "a.u.", "dicom_bytes": sum(p.stat().st_size for p in paths),
-                     "zip_bytes": archive.stat().st_size}
+                     "zip_bytes": archive.stat().st_size,
+                     "concatenated_sha256": sha256(b"".join(p.read_bytes() for p in reversed(paths))).hexdigest()}
     assert 0 < sizes["zip_bytes"] < sizes["dicom_bytes"]
     with zipfile.ZipFile(archive) as source:
         assert len(source.namelist()) == len(paths) == 3
@@ -127,6 +129,63 @@ def test_study_rotates_views_and_balances_input_order_for_each_route(tmp_path, m
         assert len(names) == 12
         assert sorted(names[::2]) == ["folder"] * 3 + ["test.zip"] * 3
         assert all(a != b for a, b in zip(names[::2], names[1::2], strict=True))
+
+
+def test_live_study_separates_usable_images_from_completed_imports(tmp_path, monkeypatch):
+    import json
+    import sys
+    import pytest
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "manual"))
+    import benchmark_study as study
+
+    seen = []
+
+    def fake_case(root, count, *, calibrated):
+        assert calibrated
+        case = dict(slices=count, unit="HU", dicom_bytes=10**6, zip_bytes=10**5)
+        return root / "folder", root / "study.zip", case
+
+    def fake_read(source, count, route, shots, profile, *, baseline=None):
+        assert baseline is None
+        source = "zip" if source.suffix else "folder"
+        seen.append((route, source, profile))
+        item = dict(slices=count, source=source, route=route, sampled_rss_bytes=100)
+        if route == "live":
+            assert shots is None
+            partial = len(seen) <= 4
+            return dict(item, first_ms=100 if partial else 450, scan_ms=400, final_ms=470,
+                        first_slices=24 if partial else count, partial=partial,
+                        row_ms=80, list_ms=60, prepare_ms=50, unit="HU", gap_ms=10,
+                        final_slice=6, same_source=True, overlays=0, rgb=[112] * 6)
+        assert route == "2d"
+        return dict(item, steps=[dict(view="2d", unit="HU", ms=100, from_drop_ms=500)],
+                    import_ms=400, list_ms=60)
+
+    output = tmp_path / "study.json"
+    monkeypatch.setattr(study, "make_case", fake_case)
+    monkeypatch.setattr(study, "worker", fake_read)
+    monkeypatch.setattr(sys, "argv", ["bench", str(output), "--routes", "2d", "--slices", "100",
+                                      "--repeats", "1", "--live-repeats", "2"])
+    with pytest.raises(SystemExit):
+        study.main()
+    assert not seen and not output.exists()
+    sys.argv.append("--hu")
+    study.main()
+    data = json.loads(output.read_text())
+    assert [s["from_drop_ms"]["median"] for s in data["summary"]] == [500, 500]
+    assert len(data["runs"]) == 2 and len(data["live"]["runs"]) == 4
+    assert [src for route, src, _ in seen if route == "live"] == ["folder", "zip", "zip", "folder"]
+    assert len({profile for _, _, profile in seen}) == 6
+    assert len(data["live"]["summary"]) == 2
+    for row in data["live"]["summary"]:
+        assert row["first_ms"] == dict(n=2, median=275, low=100, high=450)
+        assert row["scan_ms"]["median"] == 400 and row["partial"] == 1
+    original = data["live"]["runs"][0]
+    for change in [dict(first_ms=500), dict(rgb=[0] * 6), dict(unit="a.u."), dict(overlays=1),
+                   dict(same_source=False), dict(final_slice=101), dict(first_slices=0)]:
+        with pytest.raises(AssertionError):
+            study.summarize_live([dict(original, **change)])
 
 
 def test_benchmark_single_dicoms_are_not_archives(tmp_path, monkeypatch):
@@ -270,6 +329,7 @@ def test_console_preserves_single_file_and_codec_sizes(monkeypatch):
 
 
 def test_study_distinguishes_declared_hu_from_legacy_units(tmp_path, monkeypatch):
+    from hashlib import sha256
     import zipfile
     from voxplane.core.dicom_scanner import DicomFolderScanner
     from voxplane.core.volume_manager import VolumeManager
@@ -280,6 +340,7 @@ def test_study_distinguishes_declared_hu_from_legacy_units(tmp_path, monkeypatch
     for calibrated, unit in ((True, "HU"), (False, "a.u.")):
         folder, archive, info = make_case(tmp_path / ("hu" if calibrated else "legacy"), 3, calibrated=calibrated)
         files = sorted(folder.glob("*.dcm"))
+        assert info["concatenated_sha256"] == sha256(b"".join(f.read_bytes() for f in files)).hexdigest()
         with zipfile.ZipFile(archive) as zipped:
             assert all(zipped.read(f.name) == f.read_bytes() for f in files)
         snapshot = list(DicomFolderScanner().scan_files(files, folder=folder))[-1]

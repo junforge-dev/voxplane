@@ -124,15 +124,17 @@ Slicer 5.12.4 的 GDCM 和 DCMTK 各读取 503,120 个体素，与体模逐点�
 
 ## 读图与 3D 交互的独立计时
 
-[文件夹与 ZIP 读图](../../tests/manual/benchmark_study.py)可分别测从导入到第一张 2D 图、切到 MPR 和直接打开 MPR 的时间。以下命令只测这三项。每次启动独立进程，交替先读文件夹和 ZIP。两个输入包含相同的 DICOM 字节。计时不含应用启动、文件选择和输出截图，未清空操作系统文件缓存。
+[文件夹与 ZIP 读图](../../tests/manual/benchmark_study.py)分别测导入中打开 2D、完整扫描后打开 2D、切到 MPR 和直接打开 MPR。每次启动独立进程，交替先读文件夹和 ZIP。用文件名排序后连续计算 DICOM 内容的 SHA-256，便于跨平台核对输入。计时从提交导入开始，不含应用启动和文件选择。未清空操作系统文件缓存。
 
 ```sh
 VOXPLANE_TEST_SCREEN=T27qs-20 QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1 \
   uv run --locked --group dev python tests/manual/benchmark_study.py build/ct-read.json \
-  --hu --slices 100 1000 3600 --repeats 4 --routes 2d-mpr mpr
+  --hu --slices 100 1000 3600 --repeats 4 --routes 2d-mpr mpr --live-repeats 6
 ```
 
-输出目录内可核对每个入口的首轮图片、灰度读数、三面网格、窗口尺寸和实际像素倍率。`2d-mpr` 的第二项从请求切换时开始计时，`mpr` 的首项包含整个导入过程。
+**尽早打开 2D**　`--live-repeats` 额外运行[首图测试](../../tests/manual/benchmark_live_ct.py)，结果单列在 `live`。序列行可见且可操作后立即打开，记录阅片区中央没有被进度窗遮挡、像素已经提交显示的时间 `first_ms`。随后抓取窗口核对灰度。等扫描完成，再核对文件、帧、层号和原始像素。只有 `partial` 为真且 `first_slices` 小于总层数，才能说明这一轮在部分切片到达时已显示首图。若扫描更早结束，仍保留该轮计时。
+
+**完整扫描后打开**　常规 `runs` 等待扫描结束，可核对每个入口的首轮图片、灰度读数、三面网格、窗口尺寸和实际像素倍率。`2d-mpr` 的第二项从请求切换时开始计时，`mpr` 的首项包含整个导入过程。报告速度时应标明操作路径，不能将首图时间当成整卷可用时间。
 
 Windows 的软件 OpenGL 在 3,600 层 CT 上报告纹理最长边为 2,048，但拒绝分配 512 × 512 × 2,048 的单通道浮点纹理。现在按 [VTK 的体纹理检查](https://github.com/Kitware/VTK/blob/v9.5.2/Rendering/VolumeOpenGL2/vtkVolumeTexture.cxx)在当前视图查询实际尺寸。超限时查找通过检查的最大边长，分别处理 CT 和 PET 两层。预览标明原始和实际分辨率，测量、MPR 与导出原始影像继续读取完整网格。容量检查不能保证后续显存分配一定成功，绘制失败时仍报告错误。
 

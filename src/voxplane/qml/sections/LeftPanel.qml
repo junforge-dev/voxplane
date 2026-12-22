@@ -491,26 +491,13 @@ Rectangle {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         spacing: 2
-                        Text {
+                        Components.SeriesTitle {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
-                            id: seriesTitle
                             objectName: entry.isSeries ? "seriesTitle-" + entry.modelData.seriesInstanceUid : ""
-                            FontMetrics { id: titleMetrics; font: seriesTitle.font }
-                            // Never elide a numeric parameter halfway through its value.
-                            text: {
-                                const row = entry.modelData
-                                if (!row.groupName) return row.label
-                                if (row.groupHint) {
-                                    if (titleMetrics.advanceWidth(row.groupHint + " · …") <= width)
-                                        return row.groupHint + " · " + row.label
-                                    const compact = row.groupHint.split(" · ").join("·")
-                                    if (Math.ceil(titleMetrics.advanceWidth(compact)) <= width) return compact
-                                }
-                                return row.groupName + " · " + row.label
-                            }
-                            textFormat: Text.PlainText
-                            elide: Text.ElideRight
+                            sourceLabel: entry.modelData.label
+                            groupName: entry.modelData.groupName || ""
+                            groupHint: entry.modelData.groupHint || ""
                             font.pixelSize: entry.modelData.kind === "patient" ? 14 : 12
                             font.weight: entry.modelData.kind === "study" ? Font.Normal : Font.DemiBold
                             color: entry.modelData.kind === "study" ? Theme.textMuted : Theme.textPrimary

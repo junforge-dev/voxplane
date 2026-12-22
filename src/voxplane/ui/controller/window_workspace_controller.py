@@ -61,8 +61,8 @@ class WindowWorkspaceController(QObject):
 
     @translated_property('QVariantList', notify=_i18n_tabs, notify_name='_i18n_tabs', source_notify='tabsChanged')
     def tabs(self):
-        return [self.registry.tab_presentation(tab)
-                for key in self._ids if (tab := self.registry._tab_dict.get(key)) is not None]
+        return self.registry.tab_rows(self.registry._tab_dict[key]
+                                      for key in self._ids if key in self.registry._tab_dict)
 
     @Property(str, notify=activeTabChanged)
     def activeTabId(self):

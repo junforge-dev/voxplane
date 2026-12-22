@@ -287,11 +287,21 @@ class WorkspaceController(QObject):
 
     @_TextProperty('QVariantList', notify=_i18n_tabs, notify_name='_i18n_tabs', source_notify='tabsChanged')
     def tabs(self):
-        sources = list(self._series_catalog.snapshot().values())
-        sources.extend(meta for tab in self._tab_dict.values() for meta in tab.tab_config.series_metas)
-        return [self.tab_presentation(tab, sources=sources) for tab in self._tab_dict.values()]
+        return self.tab_rows(self._tab_dict.values())
 
-    def tab_presentation(self, tab, *, sources=None, force_private=False):
+    def tab_rows(self, tabs):
+        # Build one source list per window update, even when the tabs are detached.
+        records = self._series_catalog.snapshot().values()
+        metas = [meta for tab in self._tab_dict.values() for meta in tab.tab_config.series_metas if meta]
+        sources = [*records, *metas]
+        groups = {}
+        if any(meta.modality.upper() == "MR" for meta in metas):
+            from voxplane.core.series_sidebar import mr_group_labels, series_sort_key
+            mr = (record for record in records if record.modality.upper() == "MR")
+            groups = mr_group_labels(sorted(mr, key=series_sort_key))
+        return [self.tab_presentation(tab, sources=sources, groups=groups) for tab in tabs]
+
+    def tab_presentation(self, tab, *, sources=None, force_private=False, groups=None):
         from voxplane.ui.reading_identity import tab_presentation, tab_hides_identity
         if sources is None:
             sources = list(self._series_catalog.snapshot().values())
@@ -299,7 +309,12 @@ class WorkspaceController(QObject):
         settings = getattr(self.parent(), "_settings_controller", None)
         hidden = force_private or tab_hides_identity(
             tab, default=bool(settings and settings.section("privacy")["hideIdentity"]))
-        return tab_presentation(tab, sources=sources, private_label=self._private_tab_title(tab) if hidden else None)
+        row = tab_presentation(tab, sources=sources, private_label=self._private_tab_title(tab) if hidden else None)
+        metas = tab.tab_config.series_metas
+        if not hidden and groups and len(metas) == 1 and metas[0] and metas[0].series_uid in groups:
+            name, hint = groups[metas[0].series_uid]
+            row.update(groupName=name, groupHint=hint)
+        return row
 
     def _private_tab_title(self, tab):
         # Numbers identify open tabs only. Never derive them from a patient,

@@ -52,14 +52,15 @@ def series_sort_key(series: DicomSeriesRecord):
     return number, instance.series_instance_uid, (dimensions, series.series_instance_uid)
 
 
-def _mr_group_labels(ordered):
-    """Describe splits of one MR acquisition, without replacing its source label or UID."""
+def mr_group_labels(ordered):
+    """Label MR splits in sidebar order, scoped to one patient, study and acquisition."""
     siblings = {}
     for record in ordered:
         if record.modality.upper() == "MR" and record.instances:
             source = record.instances[0].series_instance_uid
             if source:
-                siblings.setdefault(source, []).append(record)
+                study = record.study_instance_uid or record.series_instance_uid
+                siblings.setdefault((patient_key(record), study, source), []).append(record)
     labels = {}
     for group in siblings.values():
         if len(group) < 2:
@@ -122,7 +123,7 @@ def build_sidebar_rows(records, query: str, collapsed: set[str], thumbnails: dic
             if not expanded:
                 continue
             ordered = sorted(series_list, key=series_sort_key)
-            group_labels = _mr_group_labels(ordered)
+            group_labels = mr_group_labels(ordered)
             for series in ordered:
                 item = row("series", series.series_instance_uid, series.series_description or _msg('text.0259'))
                 frames = sum(1 if i.frame_index is not None else max(1, i.number_of_frames) for i in series.instances)

@@ -77,6 +77,55 @@ def test_missing_values_and_duplicate_identity_have_stable_source_distinction(id
 
 
 
+def test_mr_group_titles_match_sidebar_and_hide_with_private_tab(sidebar_scene, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QAccessible, QFontMetricsF
+    from test_mr import write_mr_series
+    from voxplane.core.dicom_scanner import DicomFolderScanner
+    from voxplane.core.series_sidebar import series_sort_key
+
+    def multi_echo(dataset, i):
+        dataset.SeriesDescription = "Multi echo acquisition with a long common study title"
+        dataset.EchoTime = 10 * (1 + i // 3)
+        dataset.ImagePositionPatient = [0, 0, 2 * (i % 3)]
+
+    window, app, _, warnings = sidebar_scene
+    folder = tmp_path / "echo"
+    write_mr_series(folder, 12, change=multi_echo)
+    scan = list(DicomFolderScanner().scan(folder))[-1]
+    assert len(scan.series) == 4
+    panel = app.panelController
+    panel.clearSeries()
+    panel.update_series_session(scan)
+    panel._update_series_record(scan)
+    records = sorted(scan.series, key=series_sort_key)
+    tabs = open_tabs(app, records)
+    ws = app.workspaceController
+    for i, (record, tab) in enumerate(zip(records, tabs), 1):
+        hint = f"TE={10 * i}"
+        key = tab.tab_config.tab_id
+        assert find(window, "seriesTitle-" + record.series_instance_uid).property("text").startswith(hint)
+        title = find(window, "tabPrimary-" + key)
+        metrics = QFontMetricsF(title.property("font"))
+        assert metrics.elidedText(title.property("text"), Qt.ElideRight, title.width()).startswith(hint)
+        assert record.series_description in ws.tabs[i - 1]["tabLabel"]
+        button = find(window, "workspaceTab-" + key)
+        name = ws.tabs[i - 1]["groupName"]
+        assert name in QAccessible.queryAccessibleInterface(button).text(QAccessible.Name)
+        assert name in button.property("sourceDetails") and hint in button.property("sourceDetails")
+    ws.activeViewport.setViewportSetting("hide-sensitive-info", True)
+    last = find(window, "tabPrimary-" + tabs[-1].tab_config.tab_id)
+    wait_until(lambda: "TE=" not in last.property("text"))
+    button = find(window, "workspaceTab-" + tabs[-1].tab_config.tab_id)
+    assert not button.property("seriesGroup")
+    assert "TE=" not in button.property("sourceDetails")
+    assert "Multi echo" not in QAccessible.queryAccessibleInterface(button).text(QAccessible.Name)
+    for private in (ws.tabs[-1], app.windowManager.mainWorkspace.tabs[-1]):
+        assert not private.get("groupHint") and not private.get("groupName")
+        assert "Multi echo" not in private["tabTooltip"]
+    assert not warnings, warnings
+
+
 def test_tab_without_patient_date_or_number_has_no_placeholder_second_row(sidebar_scene):
     window, app, records, warnings = sidebar_scene
     app.languageController.selectLanguage('en-US')

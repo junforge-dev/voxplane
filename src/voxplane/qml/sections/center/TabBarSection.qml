@@ -255,8 +255,12 @@ Basic.TabBar {
 
             id: tabButton
             objectName: "workspaceTab-" + tabButton.modelData.tabId
-            Accessible.name: String(tabButton.modelData.tabType).toUpperCase() + " · " + tabButton.modelData.tabLabel
-            Accessible.description: tabButton.modelData.tabTooltip ?? tabButton.modelData.tabLabel
+            readonly property string seriesGroup: modelData.groupName || ""
+            readonly property string sourceDetails: (seriesGroup ? seriesGroup + "\n" : "")
+                + (modelData.tabTooltip ?? modelData.tabLabel)
+            Accessible.name: String(tabButton.modelData.tabType).toUpperCase() + " · "
+                + (seriesGroup ? seriesGroup + " · " : "") + modelData.tabLabel
+            Accessible.description: sourceDetails
             Accessible.selected: checked
             Accessible.onPressAction: tabButton.click()
             width: workspaceTabs.widthForTab(modelData)
@@ -273,9 +277,9 @@ Basic.TabBar {
                 objectName: "tabTooltip-" + tabButton.modelData.tabId
                 requested: (tabHover.hovered || tabButton.visualFocus) && !tabDragArea.pressed
                     && !closeButton.hovered && !closeButton.visualFocus
-                    && (descriptionLabel.truncated || patientLabel.truncated
+                    && (tabButton.seriesGroup !== "" || descriptionLabel.truncated || patientLabel.truncated
                         || (patientLabel.text !== "" && !patientLabel.visible) || contextLabel.truncated)
-                text: tabButton.modelData.tabTooltip ?? tabButton.modelData.tabLabel
+                text: tabButton.sourceDetails
                 placement: "below"
             }
 
@@ -387,17 +391,17 @@ Basic.TabBar {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     spacing: 0
-                    Text {
+                    Components.SeriesTitle {
                         id: descriptionLabel
                         objectName: "tabPrimary-" + tabButton.modelData.tabId
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        text: tabButton.modelData.tabPrimary ?? tabButton.modelData.tabLabel
-                        textFormat: Text.PlainText
+                        sourceLabel: tabButton.modelData.tabPrimary ?? tabButton.modelData.tabLabel
+                        groupName: tabButton.seriesGroup
+                        groupHint: tabButton.modelData.groupHint || ""
                         color: tabButton.checked ? Theme.textPrimary : Theme.textMuted
                         font.pixelSize: 12
                         font.weight: tabButton.checked ? Font.DemiBold : Font.Normal
-                        elide: Text.ElideRight
                     }
                     Item {
                         id: contextRow

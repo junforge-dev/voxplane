@@ -116,8 +116,8 @@ class ReportPreviewController(QObject):
     def save(self):
         if not self.ready: return False
         revision = self._revision
-        path, _ = QFileDialog.getSaveFileName(None, _msg('text.0395'), self._suggested_path, 'PDF (*.pdf)')
+        path = QFileDialog.getSavePath(None, _msg('text.0395'), self._suggested_path, 'PDF (*.pdf)', '.pdf')
         # A second preview can be generated inside the native dialog's event loop.
         if not path or not isValid(self) or self._revision != revision:
             return False
-        return self.save_to(path if path.lower().endswith('.pdf') else path+'.pdf')
+        return self.save_to(path)

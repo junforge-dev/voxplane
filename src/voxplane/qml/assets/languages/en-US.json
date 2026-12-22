@@ -355,6 +355,7 @@
         "window.levelCompact": "Level · WL",
         "viewer.returnToSlice": "Return to last displayed slice",
         "viewer.sourceUnavailable": "The source image could not be read. Check the file location and access permissions, then import it again.",
+        "file.confirmSuffix": "The extension will be added automatically. Replace this file?\n\n{path}",
         "workspace.save.changed": "This workspace has been changed or removed. Your edits are still open. Use Save As to save a separate copy.",
         "workspace.save.replaced": "Save As was canceled because you switched workspaces. Choose a location for the current workspace.",
         "workspace.save.locked": "Cannot lock this workspace for saving. Try again or use Save As in a writable folder.",

@@ -107,7 +107,7 @@ jobs:
           tests/test_measurement_controller.py tests/test_measurement_precision.py
           tests/test_report_failure_privacy.py tests/test_source_integrity.py tests/test_patient_identity.py
           tests/test_workspace_issuer_relocation.py
-          tests/test_save_scope.py tests/test_draft_integrity.py
+          tests/test_save_scope.py tests/test_save_suffix.py tests/test_draft_integrity.py
           tests/test_four_d.py tests/test_linked_ct_window.py tests/test_workspace_integrity.py
           tests/test_workspace_results.py tests/test_series_export.py
           tests/test_mixed_study_recovery.py tests/test_incomplete_studies.py tests/test_workspace_import_gaps.py tests/test_workspace_mixed_edits.py

@@ -1125,12 +1125,10 @@ class WaterQaController(QObject):
             return
         category = "Air-QA" if frozen["report_kind"] == "air" else "Water-QA"
         filename = f"{category}-slice-{frozen['slice_number']:03d}.pdf"
-        path, _ = QFileDialog.getSaveFileName(None, _msg("qa.exportReport"), filename, "PDF (*.pdf)")
+        path = QFileDialog.getSavePath(None, _msg("qa.exportReport"), filename, "PDF (*.pdf)", ".pdf")
         if not isValid(self) or self._closed:
             return
         if path:
-            if not path.lower().endswith(".pdf"):
-                path += ".pdf"
             self._write_report(path, dict(frozen), checked_revision=checked_revision)
         else:
             self._report_message, self._report_error = "", False

@@ -393,15 +393,14 @@ class ExportController(QObject):
         extension = 'jpg' if options['format'] == 'jpeg' else 'png'
         path = self.screenshot_path(options)
         if not preview:
-            path, _ = QFileDialog.getSaveFileName(None, _msg('text.0461'), path,
-                                                 'JPEG (*.jpg *.jpeg)' if extension == 'jpg' else _msg('text.0462'))
+            path = QFileDialog.getSavePath(None, _msg('text.0461'), path,
+                                           'JPEG (*.jpg *.jpeg)' if extension == 'jpg' else _msg('text.0462'),
+                                           "." + extension, only_if_missing=True)
             if not isValid(self) or self._closed or self._busy or self._screenshot_options is not options:
                 return
         if not path:
             self._finish(_msg('text.0458'))
             return
-        if not Path(path).suffix:
-            path += "." + extension
         self._cancel = Event()
         self._png_anonymous = anonymous
         self._png_context = (viewport, item, pixel_ratio, path)

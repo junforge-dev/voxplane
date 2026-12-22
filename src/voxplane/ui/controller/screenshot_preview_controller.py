@@ -182,12 +182,12 @@ class ScreenshotPreviewController(QObject):
         image_id = self._image_id
         reveal = self._options['revealAfter']
         extension = 'jpg' if self._options['format'] == 'jpeg' else 'png'
-        path, _ = QFileDialog.getSaveFileName(None, _msg('screenshot.export'), self._path,
-                                             'JPEG (*.jpg *.jpeg)' if extension == 'jpg' else 'PNG (*.png)')
+        path = QFileDialog.getSavePath(None, _msg('screenshot.export'), self._path,
+                                       'JPEG (*.jpg *.jpeg)' if extension == 'jpg' else 'PNG (*.png)',
+                                       '.' + extension, only_if_missing=True)
         # A native save dialog can run a nested event loop. Its destination
         # belongs only to the preview that was visible when it opened.
         if not path or image_id != self._image_id: return False
-        if not Path(path).suffix: path += '.'+extension
         saved = self.save_to(path)
         if saved and reveal: reveal_path(Path(path))
         return saved

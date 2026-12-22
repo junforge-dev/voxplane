@@ -576,8 +576,8 @@ class WorkspaceDocumentController(QObject):
         if not self.canSave:
             return None
         generation = self.app._series_catalog.workspace_generation
-        path, _ = QFileDialog.getSaveFileName(None, _msg('text.0414'), self._path or _msg('text.0415'),
-                                            _msg('text.0416'))
+        path = QFileDialog.getSavePath(None, _msg('text.0414'), self._path or _msg('text.0415'),
+                                       _msg('text.0416'), ".voxworkspace")
         if not path or not isValid(self) or self._closed:
             return None
         if self.app._series_catalog.workspace_generation != generation:
@@ -585,8 +585,6 @@ class WorkspaceDocumentController(QObject):
                 self._message, self._error = _msg("workspace.save.replaced"), True
                 self.changed.emit()
             return None
-        if not path.lower().endswith(".voxworkspace"):
-            path += ".voxworkspace"
         return path
 
     def _save_before_transition(self, *, new=False, open_path=None, close=False, remember=False):

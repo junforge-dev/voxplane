@@ -286,6 +286,7 @@
         "window.levelCompact": "Nível · WL",
         "viewer.returnToSlice": "Voltar ao último corte exibido",
         "viewer.sourceUnavailable": "Não foi possível ler a imagem original. Verifique o local e as permissões do arquivo e importe-o novamente.",
+        "file.confirmSuffix": "A extensão será adicionada automaticamente. Substituir este arquivo?\n\n{path}",
         "workspace.save.changed": "Este espaço de trabalho foi alterado ou removido. Suas edições foram mantidas. Use Salvar como para criar uma cópia.",
         "workspace.save.replaced": "A operação Salvar como foi cancelada porque você mudou de espaço de trabalho. Escolha um local para o espaço atual.",
         "workspace.save.locked": "Não foi possível bloquear o espaço de trabalho para salvar. Tente novamente ou use Salvar como em uma pasta com permissão de escrita.",

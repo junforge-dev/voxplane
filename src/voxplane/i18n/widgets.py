@@ -1,6 +1,6 @@
 """App-owned widget text bindings; native file pickers translate on their next opening."""
 from PySide6 import QtWidgets
-from PySide6.QtCore import QEvent, QTimer, QObject
+from PySide6.QtCore import QEvent, QTimer, QObject, Qt
 from .messages import Message, JoinedMessage, localize, message
 
 
@@ -152,6 +152,36 @@ class QFileDialog(QtWidgets.QFileDialog):
     @staticmethod
     def getSaveFileName(*args, **kwargs):
         return QFileDialog._choose('getSaveFileName', args, kwargs)
+
+    @staticmethod
+    def getSavePath(parent, caption, initial, name_filter, suffix, *, only_if_missing=False):
+        """Confirm the actual destination if adding a suffix bypassed the picker's check."""
+        from pathlib import Path
+        selected, _ = QFileDialog.getSaveFileName(parent, caption, initial, name_filter)
+        if not selected:
+            return ""
+        if selected.lower().endswith(suffix) or (only_if_missing and Path(selected).suffix):
+            return selected
+        destination = selected + suffix
+        try:
+            Path(destination).lstat()
+        except FileNotFoundError:
+            return destination
+        except OSError:
+            # A failed probe cannot establish that the target is unused.
+            pass
+        # Keep this inside the picker. Controllers must revalidate the workspace
+        # or preview after both nested event loops have finished.
+        dialog = QMessageBox(QMessageBox.Question, caption, "", QMessageBox.Yes | QMessageBox.No, parent)
+        dialog.setTextFormat(Qt.PlainText)
+        dialog.setText(message("file.confirmSuffix", path=destination))
+        dialog.setDefaultButton(QMessageBox.No)
+        dialog.setEscapeButton(QMessageBox.No)
+        try:
+            return destination if dialog.exec() == QMessageBox.Yes else ""
+        finally:
+            dialog.deleteLater()
+
     @staticmethod
     def getOpenFileName(*args, **kwargs):
         return QFileDialog._choose('getOpenFileName', args, kwargs)

@@ -484,13 +484,13 @@ class MeasurementReportController(QObject):
         except (ValueError, OSError, MemoryError) as error:
             self._finish(report_error(error), True)
             return
-        path, _ = QFileDialog.getSaveFileName(None, _msg('text.0395'), _msg('text.0396', value1=suffix), f"{suffix.upper()} (*.{suffix})")
+        path = QFileDialog.getSavePath(None, _msg('text.0395'), _msg('text.0396', value1=suffix),
+                                       f"{suffix.upper()} (*.{suffix})", "." + suffix)
         if not path or not isValid(self) or self._closed or self._busy:
             return
         if not unchanged():
             self._finish(_msg("inventory.changed"), True)
             return
-        if not path.lower().endswith("."+suffix): path += "."+suffix
         self.export_to(path, format=suffix, all_tabs=all_tabs, anonymous=anonymous, include_images=include_images,
                        current_study=current_study, dialog_rows=dialog_rows)
 

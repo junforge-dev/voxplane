@@ -186,14 +186,14 @@ class WorkspaceResultsController(QObject):
         rows, selection = self._rows, tuple(self._selected)
         selected = set(selection)
         unchanged = self.catalog.source_check(row["_series_uid"] for row in rows if row["result_id"] in selected)
-        path, _ = QFileDialog.getSaveFileName(None, message("inventory.csv"),
-            str(Path(self.app.settingsController.exportDirectory) / "Results-v1.csv"), "CSV (*.csv)")
+        path = QFileDialog.getSavePath(None, message("inventory.csv"),
+            str(Path(self.app.settingsController.exportDirectory) / "Results-v1.csv"), "CSV (*.csv)", ".csv")
         if not path or not isValid(self) or self._report._closed:
             return
         if not unchanged() or rows is not self._rows or selection != tuple(self._selected):
             self._set_error(message("inventory.changed"))
             return
-        self.export_to(path if path.lower().endswith(".csv") else path + ".csv")
+        self.export_to(path)
 
     @Slot(bool, result=bool)
     def preview(self, images):

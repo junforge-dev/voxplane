@@ -149,10 +149,8 @@ from test_pet_fusion import paired_series
 def test_fusion_picker_above_native_volume_cancel_and_confirm(sidebar_scene, paired_series, tmp_path, view_type):
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtQuick import QQuickWindow
-    from PySide6.QtCore import QPointF
     from voxplane.model import DicomFolderScanSnapshot
     from test_measurement_qml import _visual_children
-    from qt_pointer import move_pointer
     if QGuiApplication.platformName() == 'offscreen':
         pytest.skip('Requires native VTK child windows')
     window, app, _, warnings = sidebar_scene
@@ -177,8 +175,11 @@ def test_fusion_picker_above_native_volume_cancel_and_confirm(sidebar_scene, pai
 
     def press(popup, name):
         item = find(popup, name)
-        move_pointer(popup, item.mapToScene(QPointF(item.width()/2, item.height()/2)).toPoint())
-        click(popup, item)
+        assert popup.contentItem().isAncestorOf(item)
+        triggered = []
+        item.clicked.connect(lambda: triggered.append(True))
+        click(popup, item, ready=item.isEnabled)
+        assert triggered == [True], name
 
     for confirm in (False, True):
         panel.requestFusionView()
@@ -189,14 +190,13 @@ def test_fusion_picker_above_native_volume_cancel_and_confirm(sidebar_scene, pai
         assert not popup.flags() & Qt.FramelessWindowHint
         assert popup.height() == 640
         assert find(popup, "fusionCandidates").height() >= 100
+        # Capture only the picker. Other displays and applications can contain patient data.
         assert popup.grabWindow().save(str(tmp_path / f'fusion-over-3d-{confirm}.png'))
-        # Screen capture includes the VTK native child and the picker's stacking.
-        import subprocess, sys
-        if sys.platform == 'darwin':
-            subprocess.run(['/usr/sbin/screencapture', '-x', str(tmp_path / f'fusion-desktop-{confirm}.png')], check=True)
         if confirm:
             press(popup, 'fusionCandidate-' + pet.series_instance_uid)
+            wait_until(lambda: panel.fusionPartnerUid == pet.series_instance_uid and panel.fusionCanConfirm)
             press(popup, 'confirmFusion')
+            wait_until(lambda: not panel.fusionDialogOpen)
             wait_until(lambda: registry.activeTabType == 'petctfusion' and registry.activeLoadState.status == 'ready', timeout=20000)
         else:
             press(popup, 'cancelFusion')

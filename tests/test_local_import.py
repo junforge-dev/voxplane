@@ -512,23 +512,34 @@ def test_native_volume_receives_file_drop(scene, paired_series, tmp_path, kind, 
     from PySide6.QtCore import QTimer
     from voxplane.ui.dialogs.local_import_dialog import LocalImportDialog
     errors, opened = [], []
+    inspector = QTimer()
+    inspector.setInterval(10)
+
+    def inspect_picker():
+        dialog = QApplication.activeModalWidget()
+        if dialog is None or not dialog.isVisible():
+            return
+        inspector.stop()
+        try:
+            assert isinstance(dialog, LocalImportDialog)
+            opened.append(entry)
+            assert dialog.grab().save(str(tmp_path / (entry + "-picker.png")))
+        except BaseException as error:
+            errors.append(error)
+        finally:
+            dialog.reject()
+
+    inspector.timeout.connect(inspect_picker)
     for entry in ("sidebarOpenFolder", "compactSidebarImport"):
         if entry == "compactSidebarImport":
             click(window, find(window, "sidebarToggle"))
-        def inspect_picker():
-            dialog = QApplication.activeModalWidget()
-            try:
-                assert isinstance(dialog, LocalImportDialog)
-                assert dialog.isVisible()
-                opened.append(entry)
-                assert dialog.grab().save(str(tmp_path / (entry + "-picker.png")))
-            except BaseException as error:
-                errors.append(error)
-            finally:
-                if dialog is not None:
-                    dialog.reject()
-        QTimer.singleShot(250, inspect_picker)
-        click(window, find(window, entry))
+        # Settling the sidebar and opening the picker can take longer than
+        # a fixed delay. Observe its modal event loop until the dialog is visible.
+        inspector.start()
+        try:
+            click(window, find(window, entry))
+        finally:
+            inspector.stop()
     assert not errors, errors
     assert opened == ["sidebarOpenFolder", "compactSidebarImport"]
     assert workspace.activeViewport is view and view.loadState == "ready"

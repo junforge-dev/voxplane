@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer
 
+from voxplane.core.local_import import LocalImportSource
 from voxplane.i18n import message as _msg
 from voxplane.i18n.qt import translated_property
 from voxplane.settings.favorite_directories import FavoriteDirectoriesStore, MAX_FAVORITES, path_key
@@ -110,7 +111,6 @@ class FavoriteDirectoriesController(QObject):
             return self._error('limit', count=MAX_FAVORITES)
         self._validation_serial += 1
         serial = self._validation_serial
-        self._pending_validation = (serial, identifier, path)
         results = self._validation_results
         check = self._checked_directory
         # The worker captures no QObject. Closing/deleting the UI never waits
@@ -121,10 +121,14 @@ class FavoriteDirectoriesController(QObject):
             except Exception:
                 folder = None
             results.put((serial, folder))
+        try:
+            threading.Thread(target=worker, name="favorite-directory", daemon=True).start()
+        except RuntimeError:
+            return self._error('checkFailed')
+        self._pending_validation = (serial, identifier, path)
+        self._validation_timer.start()
         self.busyChanged.emit()
         self._feedback(_msg('favorites.checking'))
-        self._validation_timer.start()
-        threading.Thread(target=worker, daemon=True).start()
         return True
 
     @Slot()
@@ -255,7 +259,7 @@ class FavoriteDirectoriesController(QObject):
         folder = self._directory(self._store.items[index]['path'])
         if folder is None:
             return False
-        if self._panel._start_import([folder]):
+        if self._panel._start_import([LocalImportSource(folder, directory=True)]):
             self._panel._last_import_directory = folder
             return self._feedback()
         return self._error('busy')

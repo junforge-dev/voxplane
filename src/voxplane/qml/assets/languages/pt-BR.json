@@ -3755,6 +3755,7 @@
         "favorites.down": "Mover para baixo",
         "favorites.remove": "Remover favorito",
         "favorites.checking": "Verificando pasta…",
+        "favorites.checkFailed": "Não foi possível verificar a pasta. Tente novamente.",
         "favorites.saveName": "Salvar nome",
         "favorites.replace": "Escolher outra pasta…",
         "cpr.startHint": "Clique na imagem de referência para marcar o primeiro ponto. São necessários pelo menos dois pontos.",

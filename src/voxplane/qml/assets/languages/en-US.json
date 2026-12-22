@@ -3307,6 +3307,7 @@
         "favorites.down": "Move down",
         "favorites.remove": "Remove favorite",
         "favorites.checking": "Checking folder…",
+        "favorites.checkFailed": "Couldn’t check the folder. Try again.",
         "favorites.saveName": "Save name",
         "favorites.replace": "Choose replacement folder…",
         "cpr.drawHint": "Click to place a point, or drag and release to position it. Scroll through reference slices. Enter or double-click finishes in the reference view. Double-click adds no point and cancels a draft with fewer than two. Backspace removes the last point and Esc cancels.",

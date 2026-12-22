@@ -90,6 +90,9 @@ jobs:
           .venv\Scripts\python.exe tests/run_isolated.py --timeout 900 --fail-on-skip
           tests/test_basic_import_matrix.py tests/test_basic_baseline.py tests/test_view_capabilities.py
           tests/test_import_actions.py tests/test_dialog_locations.py tests/test_recent_workspaces.py
+          tests/test_pacs_import_catalog.py
+          tests/test_favorite_directories.py::test_favorite_import_uses_existing_import_pipeline
+          tests/test_favorite_directories.py::test_validation_thread_failure_preserves_bookmarks_and_allows_retry
           tests/test_recent_image_paths.py::test_history_commit_keeps_reader_responsive_and_publishes_once
           tests/test_recent_image_paths.py::test_closing_during_history_write_drains_writer_without_publishing
           tests/test_recent_image_paths.py::test_recent_malformed_history_and_failed_persistence_are_non_destructive

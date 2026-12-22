@@ -2,6 +2,8 @@ from pathlib import Path
 
 import pytest
 
+from test_dicom_tags import qt_app, wait_until
+from voxplane.core.local_import import LocalImportSource
 from voxplane.ui.controller.panel_controller import PanelController
 
 
@@ -102,7 +104,42 @@ def test_favorite_import_uses_existing_import_pipeline(tmp_path, monkeypatch):
     received = []
     monkeypatch.setattr(p, '_start_import', lambda paths: received.append(paths) or True)
     assert favorites.importFavorite(favorites.items[0]['id'])
-    assert received == [[str(tmp_path)]]
+    assert received == [[LocalImportSource(str(tmp_path.resolve()), directory=True)]]
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_validation_thread_failure_preserves_bookmarks_and_allows_retry(qt_app, tmp_path, monkeypatch, replace):
+    from voxplane.ui.controller import favorite_directories_controller as module
+
+    path = tmp_path / "favorites.json"
+    controller = panel(path)
+    favorites = controller.favoriteDirectories
+    assert favorites.add(str(tmp_path))
+    before, saved = favorites.items, path.read_bytes()
+    folder = tmp_path / "new"
+    folder.mkdir()
+
+    def request():
+        if replace:
+            return favorites.requestReplacement(before[0]["id"], str(folder))
+        return favorites.requestAdd(str(folder))
+
+    def fail_start(thread):
+        raise RuntimeError("cannot start validation")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module.threading.Thread, "start", fail_start)
+        assert not request()
+    assert not favorites.busy and not favorites._validation_timer.isActive()
+    assert favorites.isError and favorites.message and "cannot start" not in favorites.message
+    assert favorites.items == before and path.read_bytes() == saved
+
+    assert request()
+    wait_until(lambda: not favorites.busy)
+    assert not favorites.isError and len(favorites.items) == (1 if replace else 2)
+    assert favorites.items[-1]["path"] == str(folder.resolve())
+    reopened = panel(path)
+    assert reopened.favoriteDirectories.items == favorites.items
 
 
 def test_app_rejects_local_import_when_local_source_is_disabled():

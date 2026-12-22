@@ -3307,6 +3307,7 @@
         "favorites.down": "下移",
         "favorites.remove": "取消收藏",
         "favorites.checking": "正在检查目录…",
+        "favorites.checkFailed": "暂时无法检查目录，请重试。",
         "favorites.saveName": "保存名称",
         "favorites.replace": "重新指定目录…",
         "cpr.drawHint": "单击布点，或按住拖动、松开定点。滚轮翻层。Enter 或双击结束并留在参考图。双击不添加点，不足两点时取消草稿。Backspace 撤回一点，Esc 取消。",

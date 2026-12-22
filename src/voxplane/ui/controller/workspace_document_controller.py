@@ -569,21 +569,38 @@ class WorkspaceDocumentController(QObject):
 
     @Slot()
     def saveAs(self):
+        path = self._choose_save_path()
+        return bool(path) and self.save_to(path)
+
+    def _choose_save_path(self):
         if not self.canSave:
-            return False
+            return None
         generation = self.app._series_catalog.workspace_generation
         path, _ = QFileDialog.getSaveFileName(None, _msg('text.0414'), self._path or _msg('text.0415'),
                                             _msg('text.0416'))
         if not path or not isValid(self) or self._closed:
-            return False
+            return None
         if self.app._series_catalog.workspace_generation != generation:
             if not self._busy:
                 self._message, self._error = _msg("workspace.save.replaced"), True
                 self.changed.emit()
-            return False
+            return None
         if not path.lower().endswith(".voxworkspace"):
             path += ".voxworkspace"
-        return self.save_to(path)
+        return path
+
+    def _save_before_transition(self, *, new=False, open_path=None, close=False, remember=False):
+        # A file picker runs a nested event loop. An unrelated save can finish
+        # there, so arm the transition only once its destination is confirmed.
+        target = self._path or self._choose_save_path()
+        if not target or not self.canSave:
+            return
+        self._new_after_save = new
+        self._open_after_save = open_path
+        self._close_after_save = close
+        self._remember_exit_after_save = remember
+        if not self.save_to(target):
+            self._cancel_save_actions()
 
     @Property(bool, notify=changed)
     def canCreateNew(self):
@@ -620,9 +637,7 @@ class WorkspaceDocumentController(QObject):
             with self._replace_prompt():
                 answer = self._ask_new_workspace()
             if answer == QMessageBox.Save:
-                self._new_after_save = True
-                if not self.save():
-                    self._new_after_save = False
+                self._save_before_transition(new=True)
                 return False
             if answer != QMessageBox.Discard:
                 return False
@@ -710,9 +725,7 @@ class WorkspaceDocumentController(QObject):
             answer = QMessageBox.question(None, _msg('text.0417'), _msg('text.0418'),
                                           QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save)
         if answer == QMessageBox.Save:
-            self._open_after_save = path
-            if not self.save():
-                self._open_after_save = None
+            self._save_before_transition(open_path=path)
             return False
         return answer == QMessageBox.Discard
 
@@ -791,6 +804,7 @@ class WorkspaceDocumentController(QObject):
             if waiting is None:
                 self._error = True
                 self._message = _msg('text.0405') + payload["error"]
+                self._cancel_save_actions()
         elif payload["kind"] == "other-recovery":
             self._owns_recovery = False
             self._owned_identity = None
@@ -802,8 +816,7 @@ class WorkspaceDocumentController(QObject):
             self._owned_identity = payload["identity"] if self._owns_recovery else None
             self._last_recovery_at = datetime.now().astimezone().strftime("%H:%M:%S")
             self._recovery_error = ""
-        # The file picker may still be open. Only the named save can approve
-        # or cancel a pending exit or workspace change.
+        # Once queued, only the named save can approve a workspace change.
         if waiting is not None:
             self._submit_save(waiting)
 
@@ -1314,10 +1327,7 @@ class WorkspaceDocumentController(QObject):
             if behavior == "ask":
                 behavior, remember = self._ask_exit_behavior()
             if behavior == "save":
-                self._close_after_save = True
-                self._remember_exit_after_save = remember
-                if not self.save():
-                    self._close_after_save = self._remember_exit_after_save = False
+                self._save_before_transition(close=True, remember=remember)
                 return False
             if behavior == "discard":
                 self._quit_approved = not remember or self._remember_exit_behavior("discard")

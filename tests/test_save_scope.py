@@ -581,6 +581,46 @@ def test_failed_recovery_before_save_picker_returns(qt_app, tmp_path, monkeypatc
         app.shutdown()
 
 
+@pytest.mark.parametrize("action", ["new", "open", "exit"])
+def test_another_save_inside_cancelled_picker_cannot_confirm_a_workspace_change(
+        qt_app, tmp_path, monkeypatch, action):
+    from PySide6.QtCore import QCoreApplication
+
+    app, _ = populated_app(tmp_path, settings_path=tmp_path / "display.json")
+    doc = app.workspaceDocumentController
+    doc._autosave.stop()
+    tab = app.workspaceController.activeTab
+    saved = tmp_path / "separate.voxworkspace"
+    quits = []
+
+    def cancel(*args):
+        # A file dialog can process unrelated events before a path is chosen.
+        assert doc.save_to(saved)
+        wait_until(lambda: not doc.busy, timeout=10000)
+        return "", ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", cancel)
+    monkeypatch.setattr(QCoreApplication, "quit", lambda: quits.append(True))
+    try:
+        doc.mark_dirty()
+        if action == "new":
+            monkeypatch.setattr(doc, "_ask_new_workspace", lambda: QMessageBox.Save)
+            assert not doc.newWorkspace()
+        elif action == "open":
+            monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.Save)
+            monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(saved), ""))
+            doc.open()
+        else:
+            monkeypatch.setattr(doc, "_ask_exit_behavior", lambda: ("save", True))
+            assert not doc.requestClose()
+        assert not quits and not doc._quit_approved
+        assert app.settingsController.section("workspace")["exitBehavior"] == "ask"
+        assert doc.path == str(saved) and saved.is_file() and not doc.isError
+        assert app.workspaceController.activeTab is tab
+    finally:
+        app.shutdown()
+
+
 @pytest.mark.parametrize("action", ["new", "exit", "open", "recent", "cancel"])
 def test_recovery_tick_during_workspace_replacement(qt_app, tmp_path, monkeypatch, action):
     app, _ = populated_app(tmp_path, settings_path=tmp_path / "display.json")

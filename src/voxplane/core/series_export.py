@@ -74,9 +74,38 @@ def check_anonymous_pixels(dataset):
         raise ExportError(_msg(code)) from exc
 
 
+def _check_deflated_end(stream, size):
+    """Check the physical end as well as the logical dataset parsed by pydicom."""
+    from pydicom.filereader import read_dataset, read_preamble
+    import zlib
+
+    # dcmread inflates only the first stream. A second stream or raw elements
+    # after it would be invisible to the normal tag checks. Reuse this open
+    # descriptor and bound the read and output blocks during verification.
+    stream.seek(0)
+    read_preamble(stream, force=False)
+    read_dataset(stream, is_implicit_VR=False, is_little_endian=True,
+                 stop_when=lambda tag, vr, length: tag.group != 0x0002)
+    decoder = zlib.decompressobj(-zlib.MAX_WBITS)
+    try:
+        while not decoder.eof:
+            chunk = decoder.unconsumed_tail or stream.read(65536)
+            if not chunk:
+                raise ExportError(_msg("text.0455"))
+            size -= len(decoder.decompress(chunk, 65536))
+            if size < 0:
+                raise ExportError(_msg("text.0455"))
+    except zlib.error as exc:
+        raise ExportError(_msg("text.0455")) from exc
+    # A single zero byte may pad an odd-length deflate stream.
+    if size or decoder.unused_data + stream.read(2) not in (b"", b"\0"):
+        raise ExportError(_msg("text.0455"))
+
+
 def _anonymous_dataset(stream, *, full):
     """Check the entire top-level dataset, including declarations after Pixel Data."""
     from pydicom.filereader import read_partial
+    from pydicom.uid import DeflatedExplicitVRLittleEndian
 
     seen = set()
     deferred = []
@@ -88,11 +117,25 @@ def _anonymous_dataset(stream, *, full):
         if tag in seen:
             raise ExportError(_msg("text.0455"))
         seen.add(tag)
+        # These two flags are CS. A binary VR can leave even an affirmative
+        # value padded with NULs and make it look like an unknown declaration.
+        if tag in (0x00280301, 0x00280302) and vr not in (None, "CS"):
+            raise ExportError(_msg("text.0455"))
         if not full and length > limit:
             deferred.append(tag)
         return False
 
     dataset = read_partial(stream, stop_when=inspect, defer_size=None if full else limit)
+    # A stray top-level item delimiter stops pydicom before the callback
+    # sees it. Check the logical stream (inflated for Deflated Explicit VR)
+    # before a deferred element can change its position.
+    source = dataset.buffer if dataset.buffer is not None else stream
+    consumed = source.tell()
+    source.seek(0, os.SEEK_END)
+    if consumed != source.tell():
+        raise ExportError(_msg("text.0455"))
+    if dataset.file_meta.get("TransferSyntaxUID") == DeflatedExplicitVRLittleEndian:
+        _check_deflated_end(stream, consumed)
     if not full:
         # Skip native samples and encapsulated fragments by length, not by
         # searching binary values for tag bytes. Never hand deferred pixels

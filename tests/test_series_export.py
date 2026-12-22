@@ -308,6 +308,127 @@ def test_duplicate_annotation_cannot_clear_a_warning(tmp_path, entry, trailing):
     assert not list(root.iterdir()) and path.read_bytes() == original
 
 
+@pytest.mark.parametrize("encoding", ["explicit", "implicit", "rle", "deflated"])
+@pytest.mark.parametrize("entry", ["png", "dicom"])
+def test_stray_item_delimiter_must_not_hide_late_pixel_warnings(tmp_path, encoding, entry):
+    from struct import pack
+    import zlib
+    from basic_images import append_element
+    from pydicom.uid import DeflatedExplicitVRLittleEndian
+
+    path = tmp_path / "source.dcm"
+    ds = make_dicom(path, implicit=encoding == "implicit")
+    if encoding == "rle":
+        ds.compress(RLELossless)
+    elif encoding == "deflated":
+        ds.file_meta.TransferSyntaxUID = DeflatedExplicitVRLittleEndian
+    ds.save_as(path, enforce_file_format=True)
+    clean = path.read_bytes()
+    append_element(path, 0x00280301, "CS", "YES")
+    tail = pack("<HHI", 0xFFFE, 0xE00D, 0) + path.read_bytes()[len(clean):]
+    if encoding == "deflated":
+        # The stray delimiter must be inside the compressed dataset.
+        start = 132 + 12 + pydicom.dcmread(path).file_meta.FileMetaInformationGroupLength
+        body = zlib.decompress(clean[start:], -zlib.MAX_WBITS)
+        compressor = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+        payload = compressor.compress(body + tail) + compressor.flush()
+        path.write_bytes(clean[:start] + payload + bytes(len(payload) % 2))
+    else:
+        path.write_bytes(clean + tail)
+    original = path.read_bytes()
+    assert "BurnedInAnnotation" not in pydicom.dcmread(path)
+    root = tmp_path / "out"
+    with pytest.raises(ExportError, match="匿名导出已停止"):
+        export_series(ExportRequest((path,), root, entry))
+    assert not root.exists() and path.read_bytes() == original
+
+
+@pytest.mark.parametrize("entry", ["png", "dicom"])
+@pytest.mark.parametrize("trailing", [False, True])
+def test_deflated_anonymous_export_checks_end_of_physical_stream(tmp_path, entry, trailing):
+    from basic_images import append_element
+    from pydicom.uid import DeflatedExplicitVRLittleEndian
+
+    path = tmp_path / "source.dcm"
+    ds = make_dicom(path)
+    ds.BurnedInAnnotation = "NO"
+    pixels = ds.pixel_array.copy()
+    pixels[1, 11, 29] = 2047
+    ds.PixelData = pixels.tobytes()
+    ds.file_meta.TransferSyntaxUID = DeflatedExplicitVRLittleEndian
+    ds.save_as(path, enforce_file_format=True)
+    root = tmp_path / "out"
+    if trailing:
+        # zlib.decompress discards bytes following the compressed stream.
+        append_element(path, 0x00280302, "CS", "YES")
+        assert "RecognizableVisualFeatures" not in pydicom.dcmread(path)
+        with pytest.raises(ExportError, match="匿名导出已停止"):
+            export_series(ExportRequest((path,), root, entry))
+        assert not root.exists()
+        return
+    result = export_series(ExportRequest((path,), root, entry))
+    assert result.frame_count == 2
+    if entry == "dicom":
+        output = pydicom.dcmread(next(result.directory.glob("*.dcm")))
+        assert output.PatientIdentityRemoved == "YES"
+        np.testing.assert_array_equal(output.pixel_array, pixels)
+    else:
+        ordinary = export_series(ExportRequest((path,), root, "png", anonymous=False))
+        for folder in (result.directory, ordinary.directory):
+            first, second = (QImage(str(p)) for p in sorted(folder.glob("*.png")))
+            assert first.pixelColor(29, 11).red() == 0 and second.pixelColor(29, 11).red() == 255
+
+
+@pytest.mark.parametrize("entry", ["png", "dicom", "tab"])
+@pytest.mark.parametrize("case", ["multiple", "nested"])
+def test_anonymous_export_never_copies_unchecked_pixel_data(tmp_path, entry, case):
+    from voxplane.core.dicom_scanner import DicomFolderScanner
+    from voxplane.ui.controller.export_controller import copy_dicom_series
+
+    path = tmp_path / "source.dcm"
+    ds = make_dicom(path)
+    if case == "multiple":
+        ds.BurnedInAnnotation = ["YES\x00", "NO"]
+    else:
+        ds.BurnedInAnnotation = "NO"
+        ref = Dataset()
+        ref.ReferencedSOPClassUID = CTImageStorage
+        ref.ReferencedSOPInstanceUID = "2.25.7128"
+        ref.BurnedInAnnotation = "YES"
+        ref.add_new(0x7FE00010, "OB", b"SYNTHETIC_PIXELS")
+        ds.SourceImageSequence = [ref]
+    ds.save_as(path, enforce_file_format=True)
+    original = path.read_bytes()
+    root = tmp_path / "out"
+    root.mkdir()
+    if case == "nested" and entry == "png":
+        # PNG contains only the checked top-level samples.
+        assert export_series(ExportRequest((path,), root, entry)).frame_count == 2
+        return
+    series, = list(DicomFolderScanner().scan_files([path], folder=tmp_path))[-1].series
+    with pytest.raises(ExportError, match="烧录" if case == "multiple" else "像素字段"):
+        if entry == "tab":
+            copy_dicom_series([series], root, anonymous=True)
+        else:
+            export_series(ExportRequest((path,), root, entry))
+    assert not list(root.iterdir()) and path.read_bytes() == original
+
+
+@pytest.mark.parametrize("tag", [0x00280301, 0x00280302])
+@pytest.mark.parametrize("entry", ["png", "dicom"])
+def test_mistyped_pixel_privacy_flag_stops_anonymous_export(tmp_path, tag, entry):
+    from basic_images import append_element
+
+    path = tmp_path / "source.dcm"
+    make_dicom(path)
+    append_element(path, tag, "OB", b"YES\x00")
+    assert pydicom.dcmread(path)[tag].VR == "OB"
+    root = tmp_path / "out"
+    with pytest.raises(ExportError, match="匿名导出已停止"):
+        export_series(ExportRequest((path,), root, entry))
+    assert not root.exists()
+
+
 @pytest.mark.parametrize("encoding", ["explicit", "implicit", "rle"])
 def test_anonymous_png_accepts_trailing_padding_and_retains_pixels(tmp_path, encoding):
     from basic_images import append_element

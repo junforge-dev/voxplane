@@ -245,6 +245,14 @@ def test_unused_bits_stop_dicom_copy_and_keep_reviewed_png_available(scene, tmp_
     _check_blocked_source(scene, tmp_path, language, _word_sc(marked=True), "export.unusedBits")
 
 
+@pytest.mark.parametrize("language", ["zh-CN", "en-US", "pt-BR"])
+def test_color_profile_stops_anonymous_copy_and_keeps_png_available(scene, tmp_path, language):
+    from test_photo_review import _pixel_sc, input_profile
+    source = _pixel_sc("native")
+    source.ICCProfile = input_profile()
+    _check_blocked_source(scene, tmp_path, language, source, "export.colorProfile")
+
+
 def _check_blocked_source(scene, tmp_path, language, source, message_key):
     from basic_images import scan
     from voxplane.i18n.messages import builtin

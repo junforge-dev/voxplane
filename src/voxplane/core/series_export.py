@@ -105,7 +105,8 @@ def write_dicom(path, output, source, anonymizer, *, revision=None):
                 anonymizer.apply(dataset)
             except ValueError as exc:
                 code = error_code(exc)
-                if code in ("export.compressedMetadata", "export.pixelLength", "export.unusedBits"):
+                if code in ("export.compressedMetadata", "export.pixelLength",
+                            "export.unusedBits", "export.colorProfile"):
                     raise ExportError(_msg(code)) from None
                 if code == "import.conflictingSeries":
                     raise ExportError(_msg("export.patientConflict")) from None

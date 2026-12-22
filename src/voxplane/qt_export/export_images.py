@@ -53,10 +53,11 @@ def frame_image(pixels, dataset, frame_index=0, *, thumbnail=False):
     from voxplane.core.enhanced_frames import is_enhanced_image, frame_metadata
     if is_enhanced_image(dataset):
         metadata = frame_metadata(dataset, frame_index)
-    from voxplane.core.color_image import is_color, color_pixels
+    from voxplane.core.color_image import is_color
     photometric = str(getattr(metadata, "PhotometricInterpretation", ""))
     if is_color(metadata):
-        rgb = color_pixels(pixels, metadata)
+        from voxplane.qt_export.color_profile import display_rgb
+        rgb = display_rgb(pixels, metadata)
         fmt = QImage.Format_RGB888 if rgb.shape[2] == 3 else QImage.Format_RGBA8888
         return QImage(rgb.data, rgb.shape[1], rgb.shape[0], rgb.strides[0], fmt).copy()
     from voxplane.core.ct import classic_ct_value_meta

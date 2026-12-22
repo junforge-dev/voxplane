@@ -8,7 +8,7 @@ from pydicom import uid
 from pydicom.encaps import encapsulate, encapsulate_extended, generate_frames
 import pytest
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QColorSpace, QImage
 from PySide6.QtTest import QTest
 from isotome_core.errors import error_code
 
@@ -84,6 +84,21 @@ def _compressed_sc(sidecar):
 def test_anonymous_export_checks_every_encoded_frame(tmp_path, entry, sidecar):
     _check_anonymous_batch(tmp_path, entry, _compressed_sc(None), _compressed_sc(sidecar),
                            "export.compressedMetadata" if sidecar else None)
+
+
+def input_profile(space=QColorSpace.SRgbLinear):
+    data = bytearray(QColorSpace(space).iccProfile().data())
+    assert data[16:24] == b"RGB XYZ "
+    data[12:16] = b"scnr"
+    data[84:100] = bytes(16)
+    return bytes(data)
+
+
+@pytest.mark.parametrize("entry", ["tab", "paths", "sidebar"])
+def test_anonymous_dicom_stops_on_profile_in_second_instance(tmp_path, entry):
+    source = _pixel_sc("native")
+    source.ICCProfile = input_profile()
+    _check_anonymous_batch(tmp_path, entry, _pixel_sc("native"), source, "export.colorProfile")
 
 
 def _pixel_sc(encoding, sidecar=None):
@@ -222,6 +237,127 @@ def test_render_does_not_copy_exif_and_identified_copy_is_lossless(qt_app, tmp_p
     result = export_series(ExportRequest((path,), tmp_path / "out", anonymous=False))
     original, = result.directory.rglob("*.dcm")
     assert original.read_bytes() == path.read_bytes()
+
+
+def srgb_from_linear(values, maximum):
+    v = values.astype(np.float64) / maximum
+    return np.rint(np.where(v <= 0.0031308, 12.92 * v, 1.055 * v ** (1 / 2.4) - 0.055) * 255).astype(np.uint8)
+
+
+def test_each_photo_uses_its_own_profile_after_switch_and_return(scene, tmp_path):
+    window, app, warnings = scene
+    inputs = []
+    for i in range(2):
+        ds, source = photo(uid.VLPhotographicImageStorage, "XC", "NO")
+        source[:] = [64, 128, 192]
+        ds.PixelData = source.tobytes()
+        ds.InstanceNumber = i + 1
+        if i:
+            ds.StudyInstanceUID = inputs[0].StudyInstanceUID
+            ds.SeriesInstanceUID = inputs[0].SeriesInstanceUID
+        else:
+            ds.ICCProfile = input_profile()
+        inputs.append(ds)
+    view = open_images(app, tmp_path / "in", *inputs)
+    cell = find(window, "imageViewport-" + view.viewportId)
+    layer = next(i for i in descendants(cell) if i.objectName() == "dicomPixelLayer")
+
+    def visible(expected):
+        frame = window.grabWindow()
+        if frame.isNull():
+            return False
+        point = layer.mapToScene(QPointF(48, 31)) * frame.devicePixelRatio()
+        actual = frame.pixelColor(point.toPoint()).getRgb()[:3]
+        return max(abs(v - t) for v, t in zip(actual, expected)) <= 1
+
+    for idx in (0, 1, 0):
+        view.setSliceIndex(idx)
+        wait_until(lambda: view.loadState == "ready" and view._frame_meta.slice_index == idx)
+        assert view._frame_meta.instance_meta.sop_instance_uid == inputs[idx].SOPInstanceUID
+        assert view._modality_pixel is None
+        wait_until(lambda: visible((64, 128, 192) if idx else (137, 188, 225)))
+    assert not warnings, warnings
+
+
+def test_input_profile_applied_once_to_all_photo_paths(qt_app, tmp_path):
+    ds, source = photo(uid.VLPhotographicImageStorage, "XC", "NO")
+    source[:] = [64, 128, 192]
+    ds.PixelData = source.tobytes()
+    ds.ICCProfile = input_profile()
+    expected = srgb_from_linear(source, 255)
+    series = assert_render_paths(tmp_path, ds, expected)
+    request = ExportRequest.from_sources(export_sources(series.instances), tmp_path / "anon", "png", True)
+    png, = export_series(request).directory.glob("*.png")
+    with Image.open(png) as rendered:
+        assert not rendered.info.get("icc_profile")
+        np.testing.assert_array_equal(np.asarray(rendered), expected)
+    copy = export_series(ExportRequest((series.first_file,), tmp_path / "original", anonymous=False))
+    raw, = copy.directory.glob("*.dcm")
+    assert raw.read_bytes() == series.first_file.read_bytes()
+
+
+@pytest.mark.parametrize("stored", [8, 12, 16])
+def test_transfer_curve_precedes_quantization_on_odd_width_rows(stored):
+    from voxplane.qt_export.color_profile import display_rgb
+    limit = (1 << stored) - 1
+    samples = np.arange(3 * 3 * 257, dtype="u4").reshape(3, 257, 3)
+    samples = ((samples * 17) % (limit + 1)).astype("u1" if stored == 8 else "<u2")
+    ds = image(uid.SecondaryCaptureImageStorage, "SC", samples)
+    ds.BitsStored, ds.HighBit = stored, stored - 1
+    ds.ICCProfile = input_profile()
+    actual = display_rgb(samples, ds)
+    assert actual.dtype == np.uint8 and actual.flags.c_contiguous
+    np.testing.assert_allclose(actual, srgb_from_linear(samples, limit), atol=1)
+
+
+def test_palette_alpha_is_coverage_and_not_a_color_channel():
+    from voxplane.qt_export.color_profile import display_rgb
+    from test_color_dicom import color_dataset
+    ds = color_dataset("PALETTE COLOR")
+    ds.ICCProfile = input_profile()
+    rgba = np.array([[64, 128, 192, 64], [32, 144, 80, 0]], "u1")
+    for channel, values in zip(("Red", "Green", "Blue", "Alpha"), rgba.T):
+        setattr(ds, channel + "PaletteColorLookupTableDescriptor", [2, 0, 8])
+        setattr(ds, channel + "PaletteColorLookupTableData", values.tobytes())
+    actual = display_rgb(np.array([[0, 1]], "u1"), ds)[0]
+    np.testing.assert_allclose(actual[:, :3], srgb_from_linear(rgba[:, :3], 255), atol=1)
+    np.testing.assert_array_equal(actual[:, 3], rgba[:, 3])
+
+
+@pytest.mark.parametrize("label,space", [
+    ("SRGB", QColorSpace.SRgb), ("ADOBERGB", QColorSpace.AdobeRgb),
+    ("DISPLAYP3", QColorSpace.DisplayP3), ("ROMMRGB", QColorSpace.ProPhotoRgb)])
+def test_named_color_space_and_matching_input_profile_are_equivalent(label, space):
+    from voxplane.qt_export.color_profile import display_rgb
+    ds, source = photo()
+    source[:] = [64, 128, 192]
+    ds.ColorSpace = label
+    by_label = display_rgb(source, ds)
+    ds.ICCProfile = input_profile(space)
+    np.testing.assert_array_equal(by_label, display_rgb(source, ds))
+    assert np.array_equal(by_label, source) == (label == "SRGB")
+
+
+@pytest.mark.parametrize("failure", ["truncated", "device", "model", "conflict", "unknown"])
+def test_unusable_color_definition_cannot_silently_change_png(qt_app, tmp_path, failure):
+    ds, _ = photo(flag="NO")
+    profile = input_profile()
+    if failure == "unknown":
+        ds.ColorSpace = "UNKNOWN"
+    elif failure == "conflict":
+        ds.ColorSpace = "SRGB"
+        ds.ICCProfile = profile
+    elif failure == "device":
+        ds.ICCProfile = profile[:12] + b"prtr" + profile[16:]
+    elif failure == "model":
+        ds.ICCProfile = profile[:16] + b"CMYK" + profile[20:]
+    else:
+        ds.ICCProfile = profile[:50] + b"TEST-IDENTITY"
+    series, = scan(tmp_path / "in", ds).series
+    with pytest.raises(ExportError) as caught:
+        export_series(ExportRequest((series.first_file,), tmp_path / "out", format="png", anonymous=True))
+    assert error_code(caught.value) == "viewer.colorProfileUnsupported"
+    assert "TEST-IDENTITY" not in str(caught.value) and not list((tmp_path / "out").rglob("*"))
 
 
 def assert_render_paths(tmp_path, ds, rgb):

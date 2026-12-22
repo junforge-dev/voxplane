@@ -17,6 +17,7 @@ from isotome_core.source_identity import check_source_revision
 from voxplane.core.volume_manager import VolumeManager
 from voxplane.core.dicom_scanner import stack_phase_key
 from voxplane.core.dicom_loader import DicomLoader
+from voxplane.qt_export.color_profile import display_rgb
 from voxplane.core.mr import validate_mr_series, automatic_mr_window
 from voxplane.core.mpr_sampling import desktop_reslicer
 from voxplane.core.pet import validate_pet_2d_series
@@ -140,7 +141,7 @@ class DicomRenderWorker(QObject):
     def _reset_decoders(self):
         self._mpr_reslicer = desktop_reslicer()
         self._montage_cache = _MontageFrameCache()
-        self._stack_loader = DicomLoader()
+        self._stack_loader = DicomLoader(color_renderer=display_rgb)
         self._pet_reconstructor = PetReconstructor(
             self.series_catalog, self._volume_manager, reslicer=self._mpr_reslicer)
 
@@ -228,7 +229,7 @@ class DicomRenderWorker(QObject):
         cache_key = (request.series_uid, instance.frame_identity, check_source_revision(instance),
                      series.pet_series_start)
         cached = self._montage_cache.get(cache_key)
-        loader = DicomLoader()
+        loader = DicomLoader(color_renderer=display_rgb)
 
         if cached is None:
             dataset, modality_pixels = self._stack_loader.read_frame(

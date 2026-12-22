@@ -58,13 +58,18 @@ Item {
         objectName: "scalarDisplayFallback"
         anchors.fill: parent
         visible: !root.useShader
-        source: root.useShader ? "" : root.available ? root.scalar.cpu : root.controller?.imageSource ?? ""
+        source: {
+            if (root.useShader)
+                return ""
+            if (!root.available)
+                return root.controller?.imageSource ?? ""
+            // Image.sourceSize rounds to whole logical pixels before applying
+            // the DPR. A second resize can lose a valid row next to padding.
+            const w = Math.max(1, Math.min(4096, Math.round(root.width * root.screenScaleX * Screen.devicePixelRatio)))
+            const h = Math.max(1, Math.min(4096, Math.round(root.height * root.screenScaleY * Screen.devicePixelRatio)))
+            return root.scalar.cpu + "/raster/" + w + "x" + h
+        }
         cache: false
-        // Software fallback also interpolates scalar values before windowing.
-        // Image applies the window DPR to sourceSize before calling the provider.
-        // Specify logical pixels here, while keeping the physical allocation cap.
-        sourceSize: root.available ? Qt.size(Math.max(1,Math.min(4096/Screen.devicePixelRatio,Math.ceil(root.width*root.screenScaleX))),
-                                             Math.max(1,Math.min(4096/Screen.devicePixelRatio,Math.ceil(root.height*root.screenScaleY)))) : Qt.size(-1,-1)
         fillMode: Image.Stretch
         smooth: !root.available
     }

@@ -16,6 +16,16 @@ and manual decoding **before** bilinear interpolation avoid byte-carry artifacts
 Window clipping/inversion and the color LUT run after scalar interpolation.
 No display buffer replaces original measurement/QA pixels.
 
+At aligned device-pixel centers the shader computes the difference between
+grid positions with integer products. This avoids assigning a rounding error
+to a missing neighbor at native resolution. The second interpolated value is
+the missing weight. Reject more than 1e-5 and renormalize the valid samples
+for smaller weights, matching the CPU renderer in Isotome.
+
+The CPU image URL carries the target physical dimensions, bounded to 4096
+per axis. This preserves odd widths on scaled screens where rounding a Qt
+logical size first could force a second resize after windowing.
+
 `tests/test_scalar_display.py` compares the rendered component with scalar-domain
 reference pixels, including byte boundaries, padding, inversion and pseudocolor.
 Normal offscreen tests cover the software path. To verify native Metal on macOS:

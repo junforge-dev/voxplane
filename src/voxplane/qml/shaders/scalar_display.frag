@@ -15,7 +15,9 @@ layout(binding = 2) uniform sampler2D colorLut;
 vec2 sampleScalar(vec2 p) {
     vec4 texel = texture(source, (clamp(p,vec2(0.0),scalarGridSize-1.0)+0.5)/scalarGridSize);
     float normalized = dot(texel.rgb,vec3(65536.0,256.0,1.0))*(255.0/16777215.0);
-    return vec2(dataRange.x+normalized*dataRange.y,texel.a);
+    // Interpolate the scalar sum and the missing weight separately. A
+    // padding texel has no value, even when the source minimum is nonzero.
+    return vec2((dataRange.x+normalized*dataRange.y)*texel.a, 1.0-texel.a);
 }
 void main() {
     // Rasterized UVs can miss exact destination pixel centers by a few ulps.
@@ -24,14 +26,23 @@ void main() {
     vec2 physical = qt_TexCoord0 * displaySize;
     vec2 center = floor(physical) + 0.5;
     vec2 tolerance = min(vec2(0.002), displaySize * 0.0000005);
-    vec2 uv = mix(center / displaySize, qt_TexCoord0,
-                  step(tolerance, abs(physical - center)));
-    vec2 pixel = clamp(uv*scalarGridSize-0.5,vec2(0.0),scalarGridSize-1.0);
-    vec2 p = floor(pixel), f = fract(pixel);
+    vec2 position = qt_TexCoord0 * scalarGridSize;
+    vec2 nearest = floor(position);
+    vec2 offset = position - (nearest + 0.5);
+    // An aligned source center must have zero weight for the next texel.
+    // Compute the difference in doubled integer coordinates before division.
+    // Separate the fractional size and bound both products to signed 32 bits.
+    if (all(lessThan(displaySize * scalarGridSize, vec2(1.0e9)))) {
+        ivec2 gap = ivec2(2.0 * center) * ivec2(scalarGridSize)
+                  - ivec2(2.0 * nearest + 1.0) * ivec2(displaySize);
+        vec2 aligned = (0.5 * vec2(gap) - (nearest + 0.5) * fract(displaySize)) / displaySize;
+        offset = mix(aligned, offset, step(tolerance, abs(physical - center)));
+    }
+    vec2 p = nearest + floor(offset), f = fract(offset);
     vec2 a=sampleScalar(p), b=sampleScalar(p+vec2(1.0,0.0));
     vec2 c=sampleScalar(p+vec2(0.0,1.0)), d=sampleScalar(p+vec2(1.0,1.0));
     vec2 sampled = mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
-    float delta = sampled.x - dataRange.z;
+    float delta = sampled.x / max(1.0 - sampled.y, 0.99999) - dataRange.z;
     float width = dataRange.w;
     float index;
     if (windowFunction == 2) {
@@ -52,6 +63,6 @@ void main() {
         // ulps at 255. Keep exact identity-window integers on their level.
         index = floor(clamp(distance, 0.0, width) * 255.0 / width + 0.00005);
     }
-    if (sampled.y < 0.99999) index=0.0;
+    if (sampled.y > 0.00001) index=0.0;
     fragColor = texture(colorLut,vec2((index+0.5)/256.0,0.5))*qt_Opacity;
 }

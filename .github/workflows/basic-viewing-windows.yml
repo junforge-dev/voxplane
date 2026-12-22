@@ -211,6 +211,16 @@ jobs:
           tests/test_sidebar_style_polish.py::test_sidebar_tooltip_is_on_right_from_first_exposure
           tests/test_local_segmentation_qml.py::test_dependency_wait_displays_elapsed_time_and_clears_on_cancel
           --junitxml=build/native-navigation.xml
+      - name: Verify D3D11 scalar sampling at source centers and beside padding
+        if: matrix.task == 'regression' && !cancelled()
+        env:
+          QT_QUICK_BACKEND: rhi
+          QSG_RHI_BACKEND: d3d11
+          QSG_RHI_PREFER_SOFTWARE_RENDERER: '1'
+          QSG_INFO: '1'
+        run: >-
+          .venv\Scripts\python.exe -m pytest -q --tb=short
+          tests/test_scalar_display.py --junitxml=build/scalar-d3d11.xml
       - name: Read VoxPlane 2.14.0 for same-run comparisons
         if: matrix.task == 'performance'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -346,6 +356,7 @@ jobs:
             build/windows-updates.xml
             build/texture-tests.xml
             build/native-navigation.xml
+            build/scalar-d3d11.xml
             build/hu-study.json
             build/performance.jsonl
             build/spatial.jsonl

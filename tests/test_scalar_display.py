@@ -79,6 +79,12 @@ def test_provider_uses_scalar_sampling_and_cleans_up():
     p.set_scalar('v',replace(frame,inverted=True))
     assert p.requestImage('v:scalar/2',QSize(),QSize()).cacheKey() == texture.cacheKey()
     assert p.requestImage('v:scalar-cpu/2',QSize(),QSize(3,3)).pixelColor(1,1).red() == 255
+    # Qt's integer logical size can round a 511-pixel target up to 512.
+    hint = QSize()
+    sized = p.requestImage('v:scalar-cpu/2/raster/511x343', hint, QSize(512, 344))
+    assert hint == sized.size() == QSize(511, 343)
+    for invalid in ("0x1", "4097x23", "2x-3", "3x", "bad", "20x14x2"):
+        assert p.requestImage(f'v:scalar-cpu/2/raster/{invalid}', QSize(), QSize()).isNull()
     p.remove_image('v')
     assert not p._scalar_frames and not p._images
 
@@ -99,17 +105,22 @@ def test_rendered_scalar_image_matches_reference(qt_app, tmp_path, zoom):
 import "'''+component+'''"
 Item {
     id: root; required property int zoom; width: 3 * zoom; height: 2 * zoom
+    property size grid: Qt.size(3, 2)
+    property real imageScale: zoom
+    property point offset: Qt.point(0, 0)
     property var descriptor: ({})
     QtObject { id: data; property var scalarDisplay: root.descriptor; property string imageSource: "" }
-    ScalarImage { id: image; objectName: "scalarImage"; width: 3; height: 2; scale: root.zoom;
-        transformOrigin: Item.TopLeft; controller: data; screenScaleX: root.zoom; screenScaleY: root.zoom }
+    ScalarImage { id: image; objectName: "scalarImage"; width: root.grid.width; height: root.grid.height
+        x: root.offset.x; y: root.offset.y; scale: root.imageScale; transformOrigin: Item.TopLeft
+        controller: data; screenScaleX: root.imageScale; screenScaleY: root.imageScale }
 }''')
-    requested_sizes = []
+    rendered_sizes = []
     class RecordingProvider(DicomImageProvider):
         def requestImage(self, image_id, size, requested_size):
+            result = super().requestImage(image_id, size, requested_size)
             if ':scalar-cpu/' in image_id:
-                requested_sizes.append((requested_size.width(), requested_size.height()))
-            return super().requestImage(image_id, size, requested_size)
+                rendered_sizes.append((result.width(), result.height()))
+            return result
     provider = RecordingProvider()
     view = QQuickView()
     # A decorated Windows window has a minimum title-bar width (>96 px).
@@ -154,11 +165,13 @@ Item {
             fallback=view.rootObject().findChild(QObject,'scalarDisplayFallback')
             import os
             if os.environ.get('QSG_RHI_BACKEND') in ('metal', 'd3d11', 'opengl'):
+                if os.environ.get('QSG_RHI_BACKEND') == 'd3d11':
+                    assert view.rendererInterface().graphicsApi().name == 'Direct3D11'
                 assert root.property('useShader') == (function != 'LINEAR' or width > 1)
             if root.property('useShader'):
                 assert not fallback.property('source').toString()
             else:
-                assert requested_sizes[-1] == (image.width(), image.height())
+                assert rendered_sizes[-1] == (image.width(), image.height())
 
         # The first two columns form a plateau. Quantizing 19.75 against the
         # other column's large range can turn mid-gray into white. Reuse the
@@ -189,6 +202,49 @@ Item {
             row = np.frombuffer(image.constBits(), np.uint8).reshape(image.height(), image.bytesPerLine())
             # All interpolation neighbours here have exactly the window midpoint.
             np.testing.assert_array_equal(row[:, :3 * (image.width() // 2)], 127)
+
+        # Keep the window small and inspect a crop in physical device pixels.
+        # The same source edge must survive the texture coordinate round trip.
+        from PySide6.QtCore import QPointF
+        dpr = view.devicePixelRatio()
+        for n, rows, size, index, level, center, width, target in (
+            (500, 96, 500, 134, 112, 40, 400, 173),
+            (513, 96, 513, 338, 112, 40, 400, 173),
+            (4095, 96, 4095, 2050, 112, 40, 400, 173),
+            (512, 512, 700, 208, 3070, 3070.5, 2, 127),
+        ):
+            source = np.full((rows, n), level, np.float32)
+            source[0, :2] = [-1024, 3071]
+            row = 24 if n == size else index
+            if n == size:
+                source[:, index+1:] = np.nan
+            else:
+                # Pixel 208 maps to 152 + 1/350. The missing corner's
+                # weight is below the padding cutoff, so its value must not
+                # darken an otherwise constant neighbourhood.
+                source[153, 153] = np.nan
+            encoded, minimum, span = pack_scalar(source)
+            frame = ScalarDisplayFrame(source, WindowLevel(center, width), False, 'grayscale',
+                                       encoded, minimum, span, 'LINEAR')
+            height = rows * size // n
+            assert resample_display(frame, size, height)[row, index] == target
+            provider.set_scalar('render', frame)
+            view.rootObject().setProperty('grid', QSize(n, rows))
+            view.rootObject().setProperty('imageScale', size / (n * dpr))
+            view.rootObject().setProperty('offset', QPointF((24 - index) / dpr, (24 - row) / dpr))
+            view.rootObject().setProperty('descriptor', dict(source=f'image://dicom/render:scalar/{n}',
+                cpu=f'image://dicom/render:scalar-cpu/{n}', lut='image://dicom/render:lut/grayscale',
+                minimum=minimum, span=span, center=center, width=width, inverted=False, voiFunction='LINEAR'))
+            QTest.qWait(100)
+            if root.property('gpu'):
+                assert root.property('useShader')
+            else:
+                assert rendered_sizes[-1] == (size, height)
+            image = view.grabWindow()
+            assert not image.isNull()
+            assert abs(image.pixelColor(24, 24).red() - target) <= 1
+            if n == size:
+                assert image.pixelColor(25, 24).red() == 0
     finally:
         view.close(); delete(view); qt_app.processEvents()
 

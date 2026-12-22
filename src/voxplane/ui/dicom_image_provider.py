@@ -1,3 +1,5 @@
+import re
+
 import numpy as np
 
 from PySide6.QtCore import QSize, Qt
@@ -109,7 +111,16 @@ class DicomImageProvider(QQuickImageProvider):
             if frame is None:
                 return QImage()
             h, w = frame.pixels.shape
-            if requested_size.width() > 0 and requested_size.height() > 0:
+            # ScalarImage passes the physical raster size to avoid an extra
+            # logical-pixel rounding step. Keep supporting direct requests.
+            _, marker, dimensions = image_id.rpartition("/raster/")
+            if marker:
+                if not re.fullmatch(r"[1-9][0-9]{0,3}x[1-9][0-9]{0,3}", dimensions):
+                    return QImage()
+                w, h = map(int, dimensions.split("x"))
+                if w > 4096 or h > 4096:
+                    return QImage()
+            elif requested_size.width() > 0 and requested_size.height() > 0:
                 w, h = max(1,requested_size.width()), max(1,requested_size.height())
             pixels = resample_display(frame,w,h)
             fmt = QImage.Format_Grayscale8 if pixels.ndim == 2 else QImage.Format_RGB888

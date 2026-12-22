@@ -14,6 +14,7 @@ class SeriesSidebarModel(QAbstractListModel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._rows = []
+        self._series_indexes = {}
         self._query = ""
 
     def roleNames(self):
@@ -35,6 +36,16 @@ class SeriesSidebarModel(QAbstractListModel):
     @Slot(str, result=int)
     def indexOfKey(self, key):
         return next((i for i, row in enumerate(self._rows) if row["key"] == key), -1)
+
+    def set_thumbnail(self, uid, url):
+        index = self._series_indexes.get(uid)
+        if index is None:
+            return
+        # The expanded and compact models may share the initial row object.
+        # Publish a new row in each, so neither misses its dataChanged signal.
+        self._rows[index] = dict(self._rows[index], thumbnailUrl=url)
+        position = self.index(index)
+        self.dataChanged.emit(position, position, [self.ROW_ROLE])
 
     def update_rows(self, rows, query):
         old_keys = [row["key"] for row in self._rows]
@@ -58,6 +69,8 @@ class SeriesSidebarModel(QAbstractListModel):
                 self.beginInsertRows(QModelIndex(), start, start + new_end - new_start - 1)
                 self._rows[start:start] = rows[new_start:new_end]
                 self.endInsertRows()
+        if structural:
+            self._series_indexes = {r["seriesInstanceUid"]: i for i, r in enumerate(rows) if r["kind"] == "series"}
         for index, row in enumerate(rows):
             if row != self._rows[index]:
                 self._rows[index] = row

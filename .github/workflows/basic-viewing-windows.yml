@@ -167,6 +167,7 @@ jobs:
           tests/test_dialog_default_actions.py::test_import_enter_never_cancels_progress_and_escape_requests_cancellation
           tests/test_local_import.py::test_native_volume_receives_file_drop
           tests/test_series_sidebar.py::test_context_fusion_uses_clicked_study_outside_the_selection
+          tests/test_series_sidebar.py::test_thumbnail_arrivals_only_update_the_matching_rows
           tests/test_series_sidebar.py::test_thumbnail_queue_coalesces_and_handles_decode_failure
           tests/test_series_sidebar.py::test_changed_thumbnail_source_clears_old_pixels_before_next_decode
           tests/test_series_sidebar.py::test_workspace_restore_drops_retired_thumbnails

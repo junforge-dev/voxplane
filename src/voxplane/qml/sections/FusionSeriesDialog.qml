@@ -11,6 +11,7 @@ Components.AppDialog {
     escapeButton: cancelButton
     objectName: "fusionSeriesDialog"
     required property var controller
+    readonly property var thumbnails: visible ? controller.fusionThumbnails : ({})
     property bool nativePopup: false
     property bool nativeWindowActive: false
     closeButtonVisible: !nativeWindowActive
@@ -59,7 +60,7 @@ Components.AppDialog {
             objectName: "fusionPreview-" + (preview.series.seriesUid || "")
             anchors.fill: parent
             anchors.margins: 3
-            source: dialog.controller.fusionThumbnails[preview.series.seriesUid] || ""
+            source: dialog.thumbnails[preview.series.seriesUid] || ""
             fillMode: Image.PreserveAspectFit
             smooth: true
         }

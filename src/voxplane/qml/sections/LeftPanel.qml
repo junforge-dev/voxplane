@@ -1030,7 +1030,7 @@ Rectangle {
 
     CompareSeriesDialog {
         controller: leftPanel.panelController.compareController
-        thumbnails: leftPanel.panelController.fusionThumbnails
+        thumbnails: visible ? leftPanel.panelController.fusionThumbnails : ({})
         nativePopup: leftPanel.nativeViewportPresent
     }
 

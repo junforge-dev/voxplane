@@ -963,7 +963,7 @@ class WorkspaceDocumentController(QObject):
         self.panel.seriesItemsChanged.emit()
         self.panel.patientSearchChanged.emit()
         self.panel.selectionChanged.emit()
-        self.panel.sidebarItemsChanged.emit()
+        self.panel._refresh_sidebar_model()
         self.panel._thumbnail_timer.start()
         for key, value in doc.get("layout", {}).items():
             self.app.settingsController.setValue("layout", key, value)

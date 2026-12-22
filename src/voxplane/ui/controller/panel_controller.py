@@ -129,7 +129,6 @@ class PanelController(QObject):
         self._compare_controller = CompareSeriesController(self)
         self._sidebar_model = SeriesSidebarModel(self)
         self._compact_sidebar_model = SeriesSidebarModel(self)
-        self.sidebarItemsChanged.connect(self._refresh_sidebar_model)
         self._thumbnail_service = ThumbnailService(self) if image_provider is not None else None
         self._thumbnail_timer = QTimer(self)
         self._thumbnail_timer.setSingleShot(True)
@@ -575,7 +574,7 @@ class PanelController(QObject):
             self._scan_series_record[uid] = each_series
         self.seriesItemsChanged.emit()
         self.viewSupportChanged.emit()
-        self.sidebarItemsChanged.emit()
+        self._refresh_sidebar_model()
         self.fusionDialogChanged.emit()
         if self._thumbnail_service is not None:
             self._thumbnail_timer.start()
@@ -602,6 +601,7 @@ class PanelController(QObject):
                                       set(), self._thumbnails, mr_labels=labels)
         self._compact_sidebar_model.update_rows(
             [row for row in rows if row["kind"] == "series"], self._patient_search)
+        self.sidebarItemsChanged.emit()
 
     @Property(QObject, constant=True)
     def compactSidebarModel(self):
@@ -883,7 +883,7 @@ class PanelController(QObject):
         if value != self._patient_search:
             self._patient_search = value
             self.patientSearchChanged.emit()
-            self.sidebarItemsChanged.emit()
+            self._refresh_sidebar_model()
 
     @Slot(str)
     def toggleGroup(self, key):
@@ -891,7 +891,7 @@ class PanelController(QObject):
             self._collapsed_groups.remove(key)
         else:
             self._collapsed_groups.add(key)
-        self.sidebarItemsChanged.emit()
+        self._refresh_sidebar_model()
 
     def _discard_thumbnail(self, uid):
         if self._thumbnail_service is not None:
@@ -923,7 +923,10 @@ class PanelController(QObject):
         image_id = "thumbnail-" + request.series_uid
         self._image_provider.set_image(image_id, image)
         self._thumbnail_version += 1
-        self._thumbnails[request.series_uid] = f"image://dicom/{image_id}/{self._thumbnail_version}"
+        url = f"image://dicom/{image_id}/{self._thumbnail_version}"
+        self._thumbnails[request.series_uid] = url
+        self._sidebar_model.set_thumbnail(request.series_uid, url)
+        self._compact_sidebar_model.set_thumbnail(request.series_uid, url)
         self.sidebarItemsChanged.emit()
 
     @Slot()
@@ -975,7 +978,7 @@ class PanelController(QObject):
                                     if s.series_instance_uid in visible]))
         self.setPatientSearch("")
         self._collapsed_groups.clear()
-        self.sidebarItemsChanged.emit()
+        self._refresh_sidebar_model()
         first_uid = self._first_imported_series(requested)
         if first_uid:
             if not self._selected_series_uids:
@@ -1173,6 +1176,6 @@ class PanelController(QObject):
         self.selectionChanged.emit()
         self.fusionDialogChanged.emit()
         self.seriesItemsChanged.emit()
-        self.sidebarItemsChanged.emit()
+        self._refresh_sidebar_model()
         if self._thumbnail_service is not None and not self._scanning and self._scan_series_record:
             self._thumbnail_timer.start()

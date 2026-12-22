@@ -310,6 +310,46 @@ def test_workspace_restore_drops_retired_thumbnails(sidebar_scene, tmp_path):
     assert not warnings, warnings
 
 
+def test_thumbnail_arrivals_only_update_the_matching_rows(sidebar_scene, monkeypatch):
+    from voxplane.core.clip_index import thumbnail_instance
+    from voxplane.ui.controller import panel_controller
+
+    window, app, records, warnings = sidebar_scene
+    panel = app.panelController
+    main, compact = panel.sidebarModel, panel.compactSidebarModel
+    notices = []
+    for name, model in [("main", main), ("compact", compact)]:
+        model.dataChanged.connect(lambda a, b, roles, n=name: notices.append((n, a.row(), b.row())))
+    record = records[0]
+    uid = record.series_instance_uid
+    request = ThumbnailRequest.from_scan(uid, thumbnail_instance(record))
+    image = panel._image_provider._images["thumbnail-" + uid]
+    rebuilds = []
+    build = panel_controller.build_sidebar_rows
+
+    def count(*args, **kwargs):
+        rebuilds.append(1)
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(panel_controller, "build_sidebar_rows", count)
+    for folded in [False, True, False]:
+        previous = panel._thumbnails[uid]
+        notices.clear()
+        rebuilds.clear()
+        panel._accept_thumbnail(request, image)
+        current = panel._thumbnails[uid]
+        assert previous != current and thumbnail_url(compact, uid) == current
+        assert not rebuilds
+        a, b = main.indexOfKey(uid), compact.indexOfKey(uid)
+        if folded:
+            assert a == -1 and notices == [("compact", b, b)]
+        else:
+            assert thumbnail_url(main, uid) == current
+            assert notices == [("main", a, a), ("compact", b, b)]
+        panel.toggleGroup(patient_key(record))
+    assert not warnings, warnings
+
+
 def drag_width(window, target_width):
     sidebar = find(window, "sidebarContainer")
     handle = find(window, "sidebarResizeHandle")

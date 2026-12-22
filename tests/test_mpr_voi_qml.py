@@ -1,6 +1,5 @@
 from pathlib import Path
 from dataclasses import replace
-import time
 
 import numpy as np
 import pytest
@@ -9,6 +8,7 @@ from PySide6.QtQuick import QQuickView
 from PySide6.QtTest import QTest
 from shiboken6 import delete
 
+from test_dicom_tags import wait_until
 from test_measurement_qml import qt_app, _visual_children, _scene, _mouse_drag
 from test_pet_fusion import paired_series
 from voxplane.ui.controller.workspace_controller import WorkspaceController
@@ -19,9 +19,9 @@ from voxplane.core.mpr_voi import evaluate_voi
 
 
 def settle(controller):
-    deadline = time.monotonic() + 5
-    while controller.busy and not controller.error and time.monotonic() < deadline:
-        QTest.qWait(20)
+    # Repeated QTest.qWait calls can starve the Python statistics worker
+    # between NumPy operations, especially when restoring several regions.
+    wait_until(lambda: not controller.busy or controller.error, timeout=5000)
     assert not controller.error
     assert not controller.busy
     QTest.qWait(30)

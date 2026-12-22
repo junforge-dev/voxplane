@@ -900,6 +900,16 @@ def test_conflict_enter_acknowledges_without_repeat_import(scene, tmp_path, reas
     dialog = task_dialog(window)
     retry = dialog.findChild(QObject, "importTaskRetry")
     close = dialog.findChild(QObject, "importTaskClose")
+    message = dialog.findChild(QObject, "importTaskMessage")
+    conflict = panel.statusMessage
+    assert panel.importConflict and message.property("text") == conflict
+    # The non-modal task can stay open while the user manages bookmarks.
+    favorites = panel.favoriteDirectories
+    assert favorites.add(str(tmp_path))
+    assert favorites.requestAdd(str(tmp_path))
+    wait_until(lambda: not favorites.busy)
+    assert favorites.isError and favorites.message != conflict
+    assert panel.importConflict and message.property("text") == conflict
     assert not retry.isVisible() and close.isVisible() and close.isEnabled()
     assert close.property("actionRole") == "primary"
     starts = []

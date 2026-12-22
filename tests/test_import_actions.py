@@ -107,6 +107,47 @@ def test_releasing_progress_button_cannot_dismiss_a_new_error(delayed_import, ac
     wait_until(lambda: not panel.importTaskOpen)
 
 
+@pytest.mark.parametrize("action", ["importTaskRetry", "importTaskClose", "importTaskChoose"])
+@pytest.mark.parametrize("keyboard", [False, True])
+def test_blocked_drop_cannot_inherit_a_held_action(scene, tmp_path, monkeypatch, action, keyboard):
+    window, app, warnings = scene
+    panel = app.panelController
+    previous = tmp_path / "unreadable.dcm"
+    previous.write_bytes(b"not an image")
+    assert panel.importUrls([QUrl.fromLocalFile(str(previous))])
+    wait_until(lambda: panel.importError and not panel.scanning)
+    dialog = task_dialog(window)
+    incoming = make_series(tmp_path, 1).instances[0].path
+    button = dialog.findChild(QObject, action)
+    popup = button.window()
+    point = settled_point(button)
+    choices = []
+    monkeypatch.setattr("voxplane.ui.controller.panel_controller.select_import_paths",
+                        lambda *args: choices.append(True) or [])
+    if keyboard:
+        button.forceActiveFocus(Qt.TabFocusReason)
+        QTest.keyPress(popup, Qt.Key_Space)
+    else:
+        QTest.mousePress(popup, Qt.LeftButton, Qt.NoModifier, point)
+    assert button.property("pressed")
+    with monkeypatch.context() as blocked:
+        blocked.setattr(panel, "_import_blocker", lambda: "PACS transfer")
+        assert not panel.importUrls([QUrl.fromLocalFile(str(incoming))])
+    starts = []
+    panel.scanningChanged.connect(lambda: starts.append(panel.scanning))
+    if keyboard:
+        QTest.keyRelease(popup, Qt.Key_Space)
+    else:
+        QTest.mouseRelease(popup, Qt.LeftButton, Qt.NoModifier, point)
+    wait_until(lambda: not panel.scanning)
+    assert panel.importTaskOpen and dialog.property("visible") and panel.statusMessage == "PACS transfer"
+    assert not starts and not choices and not panel.hasSeries
+    click(popup, dialog.findChild(QObject, "importTaskRetry"))
+    wait_until(lambda: not panel.scanning and panel.hasSeries)
+    assert panel.recentImagePaths.items == [str(incoming.resolve())]
+    assert not warnings, warnings
+
+
 def _tab_to(window, target):
     for _ in range(20):
         if window.activeFocusItem() == target:

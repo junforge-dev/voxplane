@@ -47,8 +47,10 @@ class FavoriteDirectoriesController(QObject):
     def _feedback(self, message='', error=False):
         self._message, self._is_error = message, error
         self.messageChanged.emit()
-        if error:
-            self._panel._set_status(message, True)
+        # Keep idle feedback, but never replace a task's status or default action.
+        panel = self._panel
+        if error and not (panel.scanning or panel.importTaskOpen or panel.importConflict):
+            panel._set_status(message, True)
         return not error
 
     def _error(self, key, **kwargs):

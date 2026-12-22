@@ -63,6 +63,7 @@ class PanelController(QObject):
 
     statusMessageChanged = Signal()
     importTaskChanged = Signal()
+    importActionRevisionChanged = Signal()
     imagesAlreadyListed = Signal()
     scanningChanged = Signal()
     seriesItemsChanged = Signal()
@@ -195,9 +196,11 @@ class PanelController(QObject):
             reason = _msg("import.waitForWorkspace")
         if not reason:
             return False
-        self._last_import_paths = list(retry_paths)
+        self._last_import_paths = tuple(retry_paths)
         self._last_import_snapshot = None
         self._import_progress = -1.0
+        # A refused drop replaces the retry target without starting a scan.
+        self._advance_import_action()
         self._set_status(reason, True)
         self._show_import_task()
         return True
@@ -280,7 +283,11 @@ class PanelController(QObject):
         if self._scanning:
             self._show_import_task()
 
-    @Property(int, notify=scanningChanged)
+    def _advance_import_action(self):
+        self._import_action_revision += 1
+        self.importActionRevisionChanged.emit()
+
+    @Property(int, notify=importActionRevisionChanged)
     def importActionRevision(self):
         return self._import_action_revision
 
@@ -554,9 +561,9 @@ class PanelController(QObject):
             return
 
         self._scanning = scanning
-        self._import_action_revision += 1
         if self._series_catalog is not None:
             self._series_catalog.import_inputs = ImportInputs() if scanning else None
+        self._advance_import_action()
         self.scanningChanged.emit()
         if not scanning and not self._closing and self._thumbnail_service is not None:
             self._thumbnail_timer.start()
@@ -976,6 +983,7 @@ class PanelController(QObject):
             requested = snapshot.incoming_series_uids
         if self.update_series_session(snapshot) is False:
             self._last_import_paths = []
+            self._advance_import_action()
             self._set_status(self._refresh_error, True, conflict=True)
             self._show_import_task()
             return self._refresh_error
@@ -1162,6 +1170,7 @@ class PanelController(QObject):
         self._last_import_paths = []
         self._import_task_open = False
         self._import_progress = -1.0
+        self._advance_import_action()
         self._set_status("")
         self.importTaskChanged.emit()
 

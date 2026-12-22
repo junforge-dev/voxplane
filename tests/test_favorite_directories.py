@@ -73,6 +73,9 @@ def test_import_rejection_does_not_cancel_or_replace_current_task(tmp_path, monk
     p._last_import_paths = ['existing']
     p._import_progress = 0.4
     p._scanning = blocked == 'busy'
+    p._set_status('current task')
+    if not p.scanning:
+        p._show_import_task()
     monkeypatch.setattr(p, '_workspace_is_restoring', lambda: blocked == 'restoring')
     p._import_blocker = lambda: 'Local import disabled' if blocked == 'disabled' else ''
     def forbidden(*args):
@@ -82,6 +85,8 @@ def test_import_rejection_does_not_cancel_or_replace_current_task(tmp_path, monk
     assert not favorites.importFavorite(favorites.items[0]['id'])
     assert p._last_import_paths == ['existing']
     assert p._import_progress == 0.4
+    assert p.statusMessage == 'current task' and not p.importError
+    assert favorites.isError and favorites.message
 
 
 def test_missing_favorite_is_retained_and_repairable(tmp_path):

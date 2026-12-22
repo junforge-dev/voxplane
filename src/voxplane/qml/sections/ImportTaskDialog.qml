@@ -154,50 +154,48 @@ Basic.Dialog {
             wrapMode: Text.Wrap
         }
     }
+    component TaskButton: Components.AppButton {
+        signal triggeredForTask()
+        property int importAtPress: -1
+        compact: true
+        onPressed: importAtPress = dialog.controller.importActionRevision
+        onClicked: if (importAtPress === dialog.controller.importActionRevision) triggeredForTask()
+    }
     footer: Components.AppDialogFooter {
         separatorVisible: false
-        leading: Components.AppButton {
+        leading: TaskButton {
             objectName: "importTaskChoose"
             text: qsTrId("text.0619")
             visible: dialog.retryable
-            compact: true
-            onClicked: dialog.controller.openImportDialog()
+            onTriggeredForTask: dialog.controller.openImportDialog()
         }
-        Components.AppButton {
+        TaskButton {
             id: backgroundButton
             objectName: "importTaskBackground"
             visible: dialog.controller.scanning && (dialog.inlineControlsAvailable || dialog.controller.importFinalizing)
             text: qsTrId("import.background")
-            compact: true
-            property int importAtPress: -1
-            onPressed: importAtPress = dialog.controller.importActionRevision
-            onClicked: if (importAtPress === dialog.controller.importActionRevision) dialog.controller.closeImportTask()
+            onTriggeredForTask: dialog.controller.closeImportTask()
         }
-        Components.AppButton {
+        TaskButton {
             id: closeButton
             objectName: "importTaskClose"
             enabled: !dialog.controller.importFinalizing
             minimumButtonWidth: 80
             text: dialog.controller.scanning ? qsTrId("text.0620") : qsTrId("common.ok")
             actionRole: !dialog.controller.scanning && !dialog.retryDefault ? "primary" : "neutral"
-            compact: true
-            property int importAtPress: -1
-            onPressed: importAtPress = dialog.controller.importActionRevision
-            onClicked: {
-                if (importAtPress !== dialog.controller.importActionRevision) return
+            onTriggeredForTask: {
                 if (dialog.controller.scanning) dialog.controller.cancelImport()
                 else dialog.close()
             }
         }
-        Components.AppButton {
+        TaskButton {
             id: retryButton
             objectName: "importTaskRetry"
             minimumButtonWidth: 80
             text: qsTrId("text.0009")
             actionRole: dialog.retryDefault ? "primary" : "neutral"
             visible: dialog.retryable
-            compact: true
-            onClicked: dialog.controller.retryImport()
+            onTriggeredForTask: dialog.controller.retryImport()
         }
     }
 }

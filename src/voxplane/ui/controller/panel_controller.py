@@ -564,6 +564,14 @@ class PanelController(QObject):
             if (self._fusion_dialog_open and uid in (self._fusion_anchor_uid, self._fusion_partner_uid)
                     and self._scan_series_record.get(uid) != each_series):
                 self.fusionConfirmationInvalidated.emit()
+            previous = self._scan_series_record.get(uid)
+            if previous is not None and previous is not each_series and uid in self._thumbnails:
+                # The new middle slice may be a different source. Retire the
+                # previous pixels now, even if the next decode takes time or fails.
+                if (not previous.instances or not each_series.instances
+                        or ThumbnailRequest.from_scan(uid, thumbnail_instance(previous))
+                        != ThumbnailRequest.from_scan(uid, thumbnail_instance(each_series))):
+                    self._discard_thumbnail(uid)
             self._scan_series_record[uid] = each_series
         self.seriesItemsChanged.emit()
         self.viewSupportChanged.emit()
@@ -885,6 +893,13 @@ class PanelController(QObject):
             self._collapsed_groups.add(key)
         self.sidebarItemsChanged.emit()
 
+    def _discard_thumbnail(self, uid):
+        if self._thumbnail_service is not None:
+            self._thumbnail_service.cancel(uid)
+        self._thumbnails.pop(uid, None)
+        if self._image_provider is not None:
+            self._image_provider.remove_image("thumbnail-" + uid)
+
     @Slot()
     def _request_thumbnails(self):
         if self._closing or self._scanning or self._thumbnail_service is None:
@@ -1146,11 +1161,7 @@ class PanelController(QObject):
         self._thumbnail_timer.stop()
         for uid in removed:
             del self._scan_series_record[uid]
-            if self._thumbnail_service is not None:
-                self._thumbnail_service.cancel(uid)
-            self._thumbnails.pop(uid, None)
-            if self._image_provider is not None:
-                self._image_provider.remove_image("thumbnail-" + uid)
+            self._discard_thumbnail(uid)
 
         self._selected_series_uids = [uid for uid in self._selected_series_uids if uid not in removed]
         if self._active_series_uid in removed:

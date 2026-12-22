@@ -949,9 +949,8 @@ class WorkspaceDocumentController(QObject):
                 self._retained_source_manifests[uid] = dict(self._retained_source_manifests[uid],
                                                              unreadableGroup=list(group))
         self._sidebar_layout = doc.get("sidebarLayout", {"width": 300., "collapsed": False})
-        if self.panel._thumbnail_service is not None:
-            for uid in self.panel._scan_series_record:
-                self.panel._thumbnail_service.cancel(uid)
+        for uid in self.panel._scan_series_record:
+            self.panel._discard_thumbnail(uid)
         self.panel._scan_series_record = {uid: available[uid] for uid in doc.get("sidebar", []) if uid in available}
         self.panel._removed_series_uids.clear()
         self.panel._selected_series_uids = [uid for uid in doc.get("selected", []) if uid in self.panel._scan_series_record]

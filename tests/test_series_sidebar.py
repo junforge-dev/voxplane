@@ -129,6 +129,12 @@ def test_thumbnail_queue_coalesces_and_handles_decode_failure(qt_app, tmp_path):
         service.submit(ThumbnailRequest("one", tmp_path / "latest"))
         QTest.qWait(30)
         assert len(reads) == 3
+        # Retry a failed read only on a new request. A successful thumbnail
+        # continues to benefit from request coalescing.
+        service.submit(ThumbnailRequest("two", tmp_path / "missing"))
+        wait_until(lambda: len(results) == 3)
+        assert reads == ["slow", "latest", "missing", "missing"]
+        assert results[-1][1].isNull()
     finally:
         release.set()
         service.shutdown()
@@ -228,6 +234,80 @@ def sidebar_scene(qt_app, tmp_path):
         delete(app)
         # No app.exec() runs between scenes to finish retiring QML delegates.
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
+def thumbnail_url(model, uid):
+    row = model.indexOfKey(uid)
+    assert row >= 0
+    return model.data(model.index(row), model.ROW_ROLE)["thumbnailUrl"]
+
+
+@pytest.mark.parametrize("change", ["middle", "revision"])
+def test_changed_thumbnail_source_clears_old_pixels_before_next_decode(sidebar_scene, tmp_path, change):
+    from voxplane.core.clip_index import thumbnail_instance
+
+    window, app, records, warnings = sidebar_scene
+    panel = app.panelController
+    record = records[0]
+    uid = record.series_instance_uid
+    request = ThumbnailRequest.from_scan(uid, thumbnail_instance(record))
+    saved = panel._thumbnails[uid]
+    key = "thumbnail-" + uid
+    original = panel._image_provider._images[key]
+    assert not original.isNull()
+    assert find(window, "seriesThumbnail-" + uid).property("source").toString() == saved
+
+    if change == "middle":
+        updated = replace(record, instances=record.instances[:1])
+    else:
+        from isotome_core.source_identity import file_revision
+
+        ds = pydicom.dcmread(request.path)
+        ds.SeriesDescription = "Updated representative at original location"
+        ds.save_as(request.path, enforce_file_format=True)
+        updated = _build_series_record([
+            _read_instance(i.path, revision=file_revision(i.path)) for i in record.instances
+        ])
+    current = ThumbnailRequest.from_scan(uid, thumbnail_instance(updated))
+    assert current != request
+    panel._update_series_record(DicomFolderScanSnapshot(tmp_path, 3, 3, 0, [updated]))
+    panel._thumbnail_timer.stop()
+
+    def displayed():
+        return [thumbnail_url(panel.sidebarModel, uid), thumbnail_url(panel.compactSidebarModel, uid),
+                panel.fusionThumbnails.get(uid, ""),
+                find(window, "seriesThumbnail-" + uid).property("source").toString()]
+
+    for stale, image in [(request, original), (current, QImage())]:
+        panel._accept_thumbnail(stale, image)
+        assert key not in panel._image_provider._images and uid not in panel._thumbnails
+        assert displayed() == [""] * 4
+    panel._request_thumbnails()
+    wait_until(lambda: uid in panel._thumbnails)
+    assert panel._thumbnails[uid] != saved
+    assert displayed() == [panel._thumbnails[uid]] * 4
+    assert not warnings, warnings
+
+
+def test_workspace_restore_drops_retired_thumbnails(sidebar_scene, tmp_path):
+    _, app, _, warnings = sidebar_scene
+    panel, doc = app.panelController, app.workspaceDocumentController
+    saved = tmp_path / "original.voxworkspace"
+    assert doc.save_to(saved)
+    wait_until(lambda: not doc.busy)
+    folder = tmp_path / "extra"
+    folder.mkdir()
+    more = make_series(folder, 1)
+    uid = more.series_instance_uid
+    key = "thumbnail-" + uid
+    assert panel.importUrls([QUrl.fromLocalFile(str(folder))])
+    wait_until(lambda: not panel.scanning)
+    assert uid in panel._scan_series_record
+    wait_until(lambda: key in panel._image_provider._images)
+    assert doc.restore_from(saved)
+    wait_until(lambda: not doc.busy)
+    assert uid not in panel._thumbnails and key not in panel._image_provider._images
+    assert not warnings, warnings
 
 
 def drag_width(window, target_width):

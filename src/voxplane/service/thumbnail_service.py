@@ -92,6 +92,10 @@ class ThumbnailService(QObject):
     def _complete(self, request, image):
         self._busy = False
         if not self._stopped and self._latest.get(request.series_uid) == request:
+            if image.isNull():
+                # Do not loop on unsupported files. A later request (such as
+                # an explicit rescan) may recover from a temporary read failure.
+                self._latest.pop(request.series_uid)
             self.finished.emit(request, image)
         self._pump()
 

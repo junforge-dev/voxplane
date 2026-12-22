@@ -10,10 +10,19 @@ Item {
     readonly property var scalar: controller?.scalarDisplay ?? ({})
     readonly property bool available: !!scalar.source
     readonly property bool gpu: GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.Unknown
-    // 24-bit texture packing can move a value exactly on a binary threshold
-    // across it. Use the original scalar samples for this discontinuous VOI.
-    readonly property bool binaryWindow: scalar.voiFunction === "LINEAR" && scalar.width <= 1
-    readonly property bool useShader: available && gpu && !scalar.cpuOnly && !binaryWindow && effect.status !== ShaderEffect.Error
+    // A packed 24-bit sample may cross a binary threshold. Narrow continuous
+    // windows can also amplify texture or float32 rounding into visible bands.
+    // Allow eight float32 steps at the source scale for packing, interpolation
+    // and centering. Use original samples if that could span a display level.
+    readonly property bool needsSourcePrecision: {
+        if (!available || scalar.cpuOnly)
+            return true
+        const width = scalar.voiFunction === "LINEAR" ? scalar.width - 1 : scalar.width
+        const scale = Math.max(Math.abs(scalar.minimum), Math.abs(scalar.minimum + scalar.span),
+                               scalar.span, Math.abs(scalar.center))
+        return width <= 0 || width / 255 <= scale * 8 / 8388608
+    }
+    readonly property bool useShader: available && gpu && !needsSourcePrecision && effect.status !== ShaderEffect.Error
     Image {
         id: texture
         source: root.useShader ? root.scalar.source : ""

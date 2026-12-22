@@ -119,6 +119,12 @@ Item {
     view.setInitialProperties({"zoom": zoom})
     view.setSource(QUrl.fromLocalFile(str(qml)))
     assert view.status() == QQuickView.Ready, view.errors()
+    from voxplane.ui.window_geometry import requested_test_screen
+    screen = requested_test_screen()
+    if screen:
+        view.setScreen(screen)
+        box = view.frameGeometry()
+        view.setFramePosition(screen.availableGeometry().center() - (box.center() - box.topLeft()))
     view.show()
     # The first texel sits exactly on the DICOM W=1 threshold.
     p = np.array([[-30.5,-999.,1000.],[50.,-80.,np.nan]],np.float32)
@@ -153,6 +159,36 @@ Item {
                 assert not fallback.property('source').toString()
             else:
                 assert requested_sizes[-1] == (image.width(), image.height())
+
+        # The first two columns form a plateau. Quantizing 19.75 against the
+        # other column's large range can turn mid-gray into white. Reuse the
+        # source when switching between normal and narrow windows.
+        plateau = np.array([[19.75, 19.75, -1024.], [19.75, 19.75, 3071.]], np.float32)
+        encoded, minimum, span = pack_scalar(plateau)
+        for revision, (function, center, width, narrow) in enumerate((
+            ("LINEAR_EXACT", 19.75, 256., False),
+            ("LINEAR_EXACT", 19.75, .00001, True),
+            ("LINEAR", 20.25, 1.001, True),
+            ("SIGMOID", 19.75, .00001, True),
+            ("LINEAR_EXACT", 19.75, 256., False),
+        )):
+            provider.set_scalar("render", ScalarDisplayFrame(
+                plateau, WindowLevel(center, width), encoded=encoded, minimum=minimum,
+                span=span, voi_lut_function=function))
+            view.rootObject().setProperty("descriptor", dict(
+                source="image://dicom/render:scalar/plateau",
+                cpu=f"image://dicom/render:scalar-cpu/window-{revision}",
+                lut="image://dicom/render:lut/grayscale", minimum=minimum, span=span,
+                center=center, width=width, inverted=False, voiFunction=function))
+            QTest.qWait(100)
+            assert root.property("needsSourcePrecision") == narrow
+            if root.property("gpu"):
+                assert root.property("useShader") != narrow
+            image = view.grabWindow().convertToFormat(QImage.Format_RGB888)
+            assert not image.isNull()
+            row = np.frombuffer(image.constBits(), np.uint8).reshape(image.height(), image.bytesPerLine())
+            # All interpolation neighbours here have exactly the window midpoint.
+            np.testing.assert_array_equal(row[:, :3 * (image.width() // 2)], 127)
     finally:
         view.close(); delete(view); qt_app.processEvents()
 

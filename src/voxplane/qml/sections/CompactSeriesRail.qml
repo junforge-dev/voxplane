@@ -101,6 +101,8 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         model: rail.panelController.compactSidebarModel
+        // Don't let the next import inherit keyboard activation from a removed row.
+        onCountChanged: if (count === 0 && activeFocus) focus = false
         clip: true
         reuseItems: true
         boundsBehavior: Flickable.StopAtBounds
@@ -124,8 +126,8 @@ Item {
             objectName: "compactSeries-" + uid
             width: listing.width
             height: 46
-            activeFocusOnTab: index === listing.currentIndex
-            onActiveFocusChanged: if (activeFocus) {
+            activeFocusOnTab: activeFocus || (index >= 0 && index === listing.currentIndex)
+            onActiveFocusChanged: if (activeFocus && index >= 0) {
                 listing.currentIndex = index
                 listing.positionViewAtIndex(index, ListView.Contain)
             }

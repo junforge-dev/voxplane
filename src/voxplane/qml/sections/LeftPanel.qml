@@ -365,6 +365,8 @@ Rectangle {
             Layout.minimumHeight: 0
             Layout.preferredHeight: 0
             model: leftPanel.panelController.sidebarModel
+            // Don't let the next import inherit keyboard activation from a removed row.
+            onCountChanged: if (count === 0 && activeFocus) focus = false
             clip: true
             reuseItems: true
             boundsBehavior: Flickable.StopAtBounds
@@ -389,10 +391,10 @@ Rectangle {
                 objectName: isSeries ? "series-" + modelData.seriesInstanceUid : "sidebar-" + modelData.key
                 width: seriesList.width
                 height: isSeries ? 58 : modelData.kind === "patient" ? 30 : 26
-                activeFocusOnTab: index === seriesList.currentIndex
+                activeFocusOnTab: activeFocus || (index >= 0 && index === seriesList.currentIndex)
                 border.width: activeFocus ? 2 : 0
                 border.color: Theme.focusBorder
-                onActiveFocusChanged: if (activeFocus) {
+                onActiveFocusChanged: if (activeFocus && index >= 0) {
                     seriesList.currentIndex = index
                     seriesList.positionViewAtIndex(index, ListView.Contain)
                 }

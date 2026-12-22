@@ -95,6 +95,45 @@ def test_long_series_keyboard_reaches_every_row_and_activates(sidebar_scene, tmp
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("compact", [False, True])
+def test_emptying_focused_series_list_does_not_arm_a_later_import(sidebar_scene, tmp_path, compact):
+    window, app, records, warnings = sidebar_scene
+    panel = app.panelController
+    if compact:
+        click(window, find(window, "sidebarToggle"))
+    prefix = "compactSeries-" if compact else "series-"
+    listing = find(window, "compactSidebarSeriesList" if compact else "sidebarSeriesList")
+    item = find(window, prefix + records[0].series_instance_uid)
+    item.forceActiveFocus(Qt.TabFocusReason)
+    wait_until(item.hasActiveFocus)
+    panel.clearSeries()
+    wait_until(lambda: listing.property("count") == 0)
+    QTest.qWait(50)
+    assert not listing.hasActiveFocus()
+
+    replacement = replace(records[-1], series_instance_uid="replacement")
+    snapshot = DicomFolderScanSnapshot(tmp_path, 3, 3, 0, [replacement])
+    panel.update_series_session(snapshot)
+    panel._update_series_record(snapshot)
+    find(window, prefix + "replacement")
+    before = list(panel.sidebarItems)
+    QTest.keyClick(window, Qt.Key_Return)
+    QTest.qWait(70)
+    assert not app.workspaceController.tabs
+    assert [r["key"] for r in panel.sidebarItems] == [r["key"] for r in before]
+
+    preceding = find(window, "compactSidebarPacs" if compact else "sidebarPatientSearch")
+    preceding.forceActiveFocus(Qt.TabFocusReason)
+    QTest.keyClick(window, Qt.Key_Tab)
+    if not compact:
+        QTest.keyClick(window, Qt.Key_Down)
+        QTest.keyClick(window, Qt.Key_Down)
+    wait_until(lambda: window.activeFocusItem().objectName() == prefix + "replacement")
+    QTest.keyClick(window, Qt.Key_Space)
+    assert panel.selectedSeriesUids == ["replacement"]
+    assert not warnings, warnings
+
+
 def test_compact_series_accessible_press_and_toggle_match_keyboard(sidebar_scene):
     window, app, records, warnings = sidebar_scene
     click(window, find(window, 'sidebarToggle'))

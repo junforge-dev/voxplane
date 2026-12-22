@@ -105,6 +105,10 @@ class LinkedPetViewport(MprViewportController):
             ct = self.owner._last_result.ct_volume
             self._sampling_reduced |= reduced_sampling(result.plane_geometry, ct)
 
+    def _navigation_volume(self):
+        result = self.owner._last_result
+        return result.ct_volume if result is not None else None
+
     def request_render(self):
         self.owner.request_render()
 

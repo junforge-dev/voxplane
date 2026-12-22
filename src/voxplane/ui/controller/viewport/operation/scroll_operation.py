@@ -17,6 +17,17 @@ class ScrollInteractionConfig:
 DEFAULT_SCROLL_CONFIG = ScrollInteractionConfig()
 
 
+@dataclass(frozen=True, slots=True)
+class PlaneScrollContext(ScrollContext):
+    """Keep the starting plane, including a position between grid samples."""
+    position: float
+
+
+def step_from(position: float, steps: int) -> int:
+    """Visit the first grid point in the chosen direction before advancing further."""
+    return (math.floor(position) if steps > 0 else math.ceil(position)) + steps
+
+
 class ScrollOperation(DragOperation):
 
     def __init__(self, config: ScrollInteractionConfig = DEFAULT_SCROLL_CONFIG) -> None:
@@ -25,6 +36,8 @@ class ScrollOperation(DragOperation):
         self._accumulator = 0.0
         self._wheel_unit = None
         self._start_slice = 0
+        self._start_position = 0.
+        self._last_steps = 0
         self._slice_count  = 0
 
     def handle_wheel(
@@ -32,7 +45,7 @@ class ScrollOperation(DragOperation):
             *,
             angle_delta_y: float,
             pixel_delta_y: float = 0,
-            current_index: int,
+            current_index: float,
             slice_count: int,
     ) -> SliceIndexChange | None:
         if slice_count <= 0:
@@ -70,10 +83,7 @@ class ScrollOperation(DragOperation):
         self._accumulator -= (
                 steps * threshold
         )
-        if self._config.swap_direction:
-            next_index = current_index + steps
-        else:
-            next_index = current_index - steps
+        next_index = step_from(current_index, steps if self._config.swap_direction else -steps)
 
         next_index = max(
             0,
@@ -87,17 +97,21 @@ class ScrollOperation(DragOperation):
 
     def begin(self, position: Point, context: OperationStartContext) -> None:
         if not isinstance(context, ScrollContext):
-            raise TypeError(
-                "WindowLevelOperation requires WindowLevelContext"
-            )
+            raise TypeError("ScrollOperation requires ScrollContext")
         self._start_slice = context.slice_index
+        self._start_position = context.position if isinstance(context, PlaneScrollContext) else context.slice_index
+        self._last_steps = 0
         self._slice_count = context.slice_count
         self.reset()
 
-    def update(self, drag_event: DragUpdateEvent) -> SliceIndexChange:
+    def update(self, drag_event: DragUpdateEvent) -> SliceIndexChange | None:
         delta = math.trunc(drag_event.total_offset.y / self._config.touch_threshold)
         direction = -1 if self._config.swap_direction else 1
-        next_index = self._start_slice + direction * delta
+        steps = direction * delta
+        if steps == self._last_steps:
+            return None
+        self._last_steps = steps
+        next_index = step_from(self._start_position, steps) if steps else self._start_slice
         slice_count = self._slice_count
         next_index = max(
             0,

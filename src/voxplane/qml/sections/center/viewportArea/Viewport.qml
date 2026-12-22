@@ -33,11 +33,11 @@ Item {
     Accessible.name: qsTrId("view.accessibleName").arg(viewportController?.viewportType ?? "2D")
     Accessible.description: viewportController?.pendingSliceText || (viewportController?.voiLutActive
         ? qsTrId("view.accessibleLutState")
-            .arg((viewportController?.sliceIndex ?? 0) + 1)
+            .arg(viewportController?.interpolatedSliceNumber || ((viewportController?.sliceIndex ?? 0) + 1))
             .arg(viewportController?.sliceCount ?? 0)
             .arg(viewportController?.loadState ?? "")
         : qsTrId("view.accessibleState")
-        .arg((viewportController?.sliceIndex ?? 0) + 1)
+        .arg(viewportController?.interpolatedSliceNumber || ((viewportController?.sliceIndex ?? 0) + 1))
         .arg(viewportController?.sliceCount ?? 0)
         .arg(String(viewportController?.windowWidth ?? "—"))
         .arg(String(viewportController?.windowCenter ?? "—"))

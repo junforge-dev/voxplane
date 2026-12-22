@@ -6,6 +6,7 @@ from typing import cast
 import numpy as np
 from PySide6.QtCore import Property, QPointF, Signal, Slot, QObject
 
+from voxplane.core.mpr_reslicer import MprReslicer
 from voxplane.model import (
     CrosshairCenterChange,
     CrosshairMoveContext,
@@ -692,36 +693,67 @@ class MprViewportController(Image2DViewportController):
 
         return guides
 
-    def apply_slice_index(self, index: int) -> None:
+    def _interpolated_slice_index(self) -> float | None:
+        geometry = self._plane_geometry
+        frame = self._frame_meta
+        if geometry is None or frame is None or geometry.navigation_origin_offset is None:
+            return None
+        position = -geometry.navigation_origin_offset / geometry.navigation_spacing
+        return position if abs(position - frame.slice_index) > 1e-6 else None
+
+    def _navigation_frame(self):
+        return self._mpr_state.frame if self._mpr_state is not None else None
+
+    def _navigation_volume(self):
+        return self._voi_volume
+
+    def _navigation_grid(self):
+        """Use the latest requested center, even while its pixels are pending."""
         geometry = self._plane_geometry
         frame_meta = self._frame_meta
-
         if geometry is None or frame_meta is None:
+            return None
+
+        target = self._navigation_frame() or geometry.frame
+        volume = self._navigation_volume()
+        count = self.sliceCount
+        if (volume is not None and
+                (target.u_direction_patient != geometry.frame.u_direction_patient
+                 or target.v_direction_patient != geometry.frame.v_direction_patient
+                 or target.w_direction_patient != geometry.frame.w_direction_patient)):
+            # Rotation may change the navigation axis and pitch. Calculate
+            # only the new grid, without reading or resampling the volume.
+            geometry, _, count = MprReslicer().prepare_plane(
+                volume, self.viewport_config.viewport_type, frame=target)
+        direction = np.asarray(geometry.navigation_direction_patient, dtype=np.float64)
+        center = np.asarray(target.center_patient, dtype=np.float64)
+        origin = geometry.navigation_origin_offset
+        distance = float((center - geometry.frame.center_patient) @ direction)
+        spacing = geometry.navigation_spacing
+        position = ((distance - origin) / spacing if origin is not None
+                    else frame_meta.slice_index + distance / spacing)
+        # Avoid treating floating point round-off as another intermediate plane.
+        nearest = round(position)
+        if abs(position - nearest) <= 1e-6:
+            position = nearest
+        return position, count, center, direction, spacing
+
+    def _navigation_range(self) -> tuple[float, int]:
+        grid = self._navigation_grid()
+        return super()._navigation_range() if grid is None else grid[:2]
+
+    def apply_slice_index(self, index: int) -> None:
+        grid = self._navigation_grid()
+        if grid is None:
             return
-
-        rendered_index = frame_meta.slice_index
-        index_delta = index - rendered_index
-
-        direction = np.asarray(
-            geometry.navigation_direction_patient,
-            dtype=np.float64,
-        )
-        current_center = np.asarray(
-            geometry.frame.center_patient,
-            dtype=np.float64,
-        )
+        position, _, center, direction, spacing = grid
 
         # The current plane can lie halfway between navigation samples. Using
         # only its rounded slice index accumulates that offset and may repeat
         # or skip frames. Target the actual sample grid, including at wraparound.
-        offset = (geometry.navigation_origin_offset + index * geometry.navigation_spacing
-                  if geometry.navigation_origin_offset is not None
-                  else index_delta * geometry.navigation_spacing)
-        next_center = current_center + offset * direction
-
-        if not self._prepare_slice_index_change(index):
+        if position == index or not self._prepare_slice_index_change(index, reposition=True):
             return
-
+        next_center = center + ((index - position) * spacing) * direction
         self.crosshairCenterChangeRequested.emit(
             tuple(float(value) for value in next_center)
         )

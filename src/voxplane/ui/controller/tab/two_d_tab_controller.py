@@ -31,6 +31,9 @@ class PlaneViewportController(MprViewportController):
             self.slice_frame = replace(self.slice_frame, center_patient=center)
             self.request_render()
 
+    def _navigation_frame(self):
+        return self.slice_frame
+
     def _build_render_request(self, *, initial):
         request = self.build_mpr_render_request(mpr_frame=self.slice_frame, initial=initial)
         return replace(request, mpr_grid=self.slice_grid, value_unit=self.pet_active_unit_id or None,

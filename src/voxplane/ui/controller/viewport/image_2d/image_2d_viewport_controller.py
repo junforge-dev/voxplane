@@ -24,7 +24,7 @@ from voxplane.model import TwoDViewType, ViewportState, ViewportConfig, RenderRe
     ViewportDisplaySettings, ViewportTransformAction, PointerPosition, ImagePoint, MeasurementKind, OperationStartContext, ToolType, \
     PointerHoverContext
 from voxplane.model.interaction import InteractionResult, SliceIndexChange, WindowLevelChange, PanChange, \
-    ZoomChange, WindowLevelContext, ScrollContext, PanContext, ZoomContext, MeasureContext
+    ZoomChange, WindowLevelContext, PanContext, ZoomContext, MeasureContext
 from voxplane.model.interaction import RotationChange, RotationContext
 from voxplane.ui.controller.tab.tool_controller import ToolController
 from voxplane.ui.controller.viewport.controller.cursor_controller import CursorController
@@ -36,7 +36,7 @@ from voxplane.ui.controller.viewport.controller.text_annotation_controller impor
 from voxplane.core.pseudocolor import color_map_options
 from voxplane.ui.controller.viewport.operation.drag_operation import DragOperation
 from voxplane.ui.controller.viewport.operation.pan_operation import PanOperation
-from voxplane.ui.controller.viewport.operation.scroll_operation import ScrollOperation
+from voxplane.ui.controller.viewport.operation.scroll_operation import PlaneScrollContext, ScrollOperation, step_from
 from voxplane.ui.controller.viewport.operation.window_level_operation import (
     WindowLevelInteractionConfig,
     MR_WINDOW_LEVEL_CONFIG,
@@ -325,8 +325,8 @@ class Image2DViewportController(PaletteViewportController):
     def apply_slice_index(self, index: int) -> None:
         raise NotImplementedError
 
-    def _prepare_slice_index_change(self, index: int) -> bool:
-        if index == self._state.slice_index:
+    def _prepare_slice_index_change(self, index: int, *, reposition: bool = False) -> bool:
+        if index == self._state.slice_index and not reposition:
             return False
 
         self._measure_controller.set_current_slice(index)
@@ -836,6 +836,8 @@ class Image2DViewportController(PaletteViewportController):
             frame=frame,
             state=self._state,
         )
+        if frame is not None and (position := self.interpolatedSliceNumber):
+            info["sliceIndex"] = position
         # Label accepted pixels, never a phase requested while a worker runs.
         phases = series.phase_identifiers
         phase = getattr(self, "_displayed_phase_identifier", None)
@@ -920,9 +922,11 @@ class Image2DViewportController(PaletteViewportController):
                 case InteractionType.SCROLL:
                     if self._state.slice_index is not None and self._state.slice_count is not None:
                         self._active_drag_operation = self._scroll_operation
-                        context = ScrollContext(
+                        position, count = self._navigation_range()
+                        context = PlaneScrollContext(
                             slice_index=self._state.slice_index,
-                            slice_count=self._state.slice_count,
+                            slice_count=count,
+                            position=position,
                         )
                 case InteractionType.PAN:
                     self._active_drag_operation = self._pan_operation
@@ -1189,11 +1193,12 @@ class Image2DViewportController(PaletteViewportController):
     ) -> None:
         if self._state.slice_index is not None and self._state.slice_count is not None:
             direction = -1 if self.settingsController.section("input")["reverseWheel"] else 1
+            position, count = self._navigation_range()
             slice_change = self._scroll_operation.handle_wheel(
                 angle_delta_y=angle_delta_y * direction,
                 pixel_delta_y=pixel_delta_y * direction,
-                current_index=self._state.slice_index,
-                slice_count=self._state.slice_count,
+                current_index=position,
+                slice_count=count,
             )
             self._apply_interaction_result(slice_change)
 
@@ -1491,6 +1496,41 @@ class Image2DViewportController(PaletteViewportController):
         count = self._state.slice_count
         return 0 if count is None else count
 
+    def _interpolated_slice_index(self) -> float | None:
+        return None
+
+    @Property(str, notify=overlayChanged)
+    def interpolatedSliceNumber(self) -> str:
+        """One-based position when the displayed plane is between navigation samples."""
+        position = self._interpolated_slice_index()
+        if position is None:
+            return ""
+        number = f"{position + 1:.2f}".rstrip("0").rstrip(".")
+        return number if "." in number else "≈" + number
+
+    def _navigation_range(self) -> tuple[float, int]:
+        return self.sliceIndex, self.sliceCount
+
+    @Slot(bool, result=bool)
+    def jumpToSliceBoundary(self, last: bool) -> bool:
+        _, count = self._navigation_range()
+        if count <= 0:
+            return False
+        self.apply_slice_index(count - 1 if last else 0)
+        return True
+
+    @Slot(int, result=bool)
+    def stepSlices(self, steps: int, *, wrap: bool = False) -> bool:
+        position, count = self._navigation_range()
+        if not steps or count <= 1 or self.sliceIndex < 0:
+            return False
+        target = step_from(position, steps)
+        target = target % count if wrap else max(0, min(target, count - 1))
+        if target == position:
+            return False
+        self.apply_slice_index(target)
+        return True
+
     @Property(bool, notify=loadStateChanged)
     def canReturnToVerifiedSlice(self):
         return (self.loadState == "error" and self._last_good_slice is not None
@@ -1504,7 +1544,7 @@ class Image2DViewportController(PaletteViewportController):
     @Slot(int)
     def setSliceIndex(self, index: int) -> None:
         """从界面设置切片，并将越界值限制到有效范围。"""
-        count = self._state.slice_count
+        _, count = self._navigation_range()
         if count is None or count <= 0:
             return
 

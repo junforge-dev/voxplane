@@ -11,6 +11,8 @@ ColumnLayout {
     required property var viewportController
     readonly property int count: viewportController?.sliceCount ?? 0
     readonly property int current: viewportController?.sliceIndex ?? -1
+    readonly property string position: viewportController?.reconstructionPending
+        ? "" : (viewportController?.interpolatedSliceNumber ?? "")
     readonly property var shortcuts: typeof appController !== "undefined" ? appController.shortcutController?.bindings ?? [] : []
     spacing: 8
     ClipNavigator {
@@ -20,7 +22,8 @@ ColumnLayout {
     Text {
         Layout.fillWidth: true
         text: panel.viewportController?.pendingSliceText || (panel.count > 0
-            ? I18n.format(qsTrId("browse.page"), {page: panel.current + 1, total: panel.count}) : qsTrId("text.1026"))
+            ? I18n.format(qsTrId("browse.page"), {page: panel.position || panel.current + 1, total: panel.count})
+            : qsTrId("text.1026"))
         color: Theme.textSecondary
         font.pixelSize: 12
         wrapMode: Text.Wrap
@@ -44,11 +47,13 @@ ColumnLayout {
                 shortcutTitle: modelData.label
                 captionKey: KeysText.hint(modelData.action, panel.shortcuts)
                 enabled: panel.count > 1 && panel.current >= 0
-                    && (modelData.start ? panel.current > 0 : panel.current < panel.count - 1)
+                    && (!!panel.position || (modelData.start ? panel.current > 0 : panel.current < panel.count - 1))
                 onClicked: {
-                    const targets = {prev:panel.current - 1, next:panel.current + 1,
-                        first:0, last:panel.count - 1, back10:panel.current - 10, forward10:panel.current + 10}
-                    panel.viewportController.setSliceIndex(targets[modelData.key])
+                    const step = {prev:-1, next:1, back10:-10, forward10:10}[modelData.key]
+                    if (step)
+                        panel.viewportController.stepSlices(step)
+                    else
+                        panel.viewportController.jumpToSliceBoundary(!modelData.start)
                 }
             }
         }

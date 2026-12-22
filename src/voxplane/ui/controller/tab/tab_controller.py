@@ -571,7 +571,7 @@ class TabController(QObject):
             if (self._slice_playback_busy(viewport) or self._rendering_phase_index is not None
                     or self._pending_phase_index is not None):
                 return
-            viewport.setSliceIndex((viewport.sliceIndex + 1) % viewport.sliceCount)
+            viewport.stepSlices(1, wrap=True)
             return
         self._expire_phase_rate(monotonic())
         if not self.phasePlaybackAvailable:
@@ -956,17 +956,23 @@ class TabController(QObject):
             self,
             center_patient: Vector3,
     ) -> None:
-        self._move_mpr_center(center_patient, locate=False)
+        # A measurement may have restored a different orientation in just
+        # this viewport. Continue on the grid the user is navigating.
+        source = getattr(self.sender(), "_independent_measurement_source", None)
+        self._move_mpr_center(center_patient, locate=False,
+                              navigation=source.get("navigation") if source else None)
 
-    def _move_mpr_center(self, center_patient: Vector3, *, locate: bool) -> None:
-        state = self._target_mpr_state
+    def _move_mpr_center(self, center_patient: Vector3, *, locate: bool,
+                         navigation: MprState | None = None) -> None:
+        state = navigation or self._target_mpr_state
         if state is None:
             return
         move = _located_mpr_state if locate else move_mpr_state_center
         next_state = move(state, center_patient)
         # Looking up a saved measurement can restore just one plane without
-        # changing the shared center. A repeated Locate must bring it back.
-        if next_state == state and not (locate and self._has_independent_mpr()):
+        # changing the shared center. Returning to that center must resync
+        # this plane even when the other two already show the requested point.
+        if next_state == state and not self._has_independent_mpr():
             return
 
         self._set_target_mpr_state(next_state)

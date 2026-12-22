@@ -2440,6 +2440,7 @@
         "analysis.applyRoi": "Aplicar e calcular",
         "analysis.axisX": "Curva do eixo X",
         "analysis.axisY": "Curva do eixo Y",
+        "slice.between": "Posição %1 de %2\nCorte mais próximo %3",
         "slice.jump": "Ir para o corte",
         "slice.number": "Número do corte",
         "slice.pending": "Exibindo {current} · Carregando {target}",

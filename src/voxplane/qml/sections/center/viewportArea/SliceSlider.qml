@@ -14,13 +14,25 @@ Item {
     required property var viewportController
     readonly property int sliceCount: viewportController?.sliceCount ?? 0
     readonly property int sliceNumber: (viewportController?.sliceIndex ?? 0) + 1
+    readonly property string betweenSlices: viewportController?.reconstructionPending
+        ? "" : (viewportController?.interpolatedSliceNumber ?? "")
     readonly property string positionText: viewportController?.pendingSliceText
-        || qsTrId("slice.position").arg(sliceNumber).arg(sliceCount)
+        || (betweenSlices ? qsTrId("slice.between").arg(betweenSlices).arg(sliceCount).arg(sliceNumber)
+                          : qsTrId("slice.position").arg(sliceNumber).arg(sliceCount))
 
     function selectSlice(index) {
         if (!root.viewportController) return
         root.viewportController.workspaceTab?.activateViewport(root.viewportController.viewportId)
         root.viewportController.setSliceIndex(index)
+    }
+
+    function stepSlice(delta) {
+        const view = root.viewportController
+        if (!view) return
+        if (!root.allowOrthogonal)
+            return root.selectSlice(root.sliceNumber - 1 + delta)
+        view.workspaceTab?.activateViewport(view.viewportId)
+        view.stepSlices(delta)
     }
 
     implicitWidth: Math.max(32, maximumLabel.implicitWidth + 10)
@@ -44,12 +56,15 @@ Item {
         minimumButtonWidth: 0
         leftPadding: 0
         rightPadding: 0
-        text: String(root.sliceNumber)
+        text: root.betweenSlices ? "≈" + root.sliceNumber : String(root.sliceNumber)
         fontPixelSize: 11
         Accessible.name: qsTrId("slice.jump")
         Accessible.description: root.positionText
         onClicked: jumpPopup.open()
-        Components.AppToolTip { requested: jumpButton.hovered; text: qsTrId("slice.jump") }
+        Components.AppToolTip {
+            requested: jumpButton.hovered
+            text: root.betweenSlices ? root.positionText + "\n" + qsTrId("slice.jump") : qsTrId("slice.jump")
+        }
     }
     Basic.Popup {
         id: jumpPopup
@@ -61,10 +76,11 @@ Item {
         focus: true
         Components.DialogKeys { popup: jumpPopup; defaultButton: applySlice }
         closePolicy: Basic.Popup.CloseOnEscape | Basic.Popup.CloseOnPressOutside
+        property point buttonOrigin: Qt.point(0, 0)
+        x: Math.max(8, Math.min(buttonOrigin.x, (parent?.width ?? 246) - width - 8))
+        y: Math.max(8, Math.min(buttonOrigin.y - height - 4, (parent?.height ?? 0) - height - 8))
         onAboutToShow: {
-            const point = jumpButton.mapToItem(parent, 0, 0)
-            x = Math.max(8, Math.min(point.x, parent.width - width - 8))
-            y = Math.max(8, Math.min(point.y - height, parent.height - height - 8))
+            buttonOrigin = jumpButton.mapToItem(parent, 0, 0)
             sliceInput.text = String(root.sliceNumber)
             sliceInput.forceActiveFocus()
             sliceInput.selectAll()
@@ -76,6 +92,13 @@ Item {
         }
         background: Rectangle { color: Theme.elevatedBackground; radius: 6; border.color: Theme.borderStrong }
         contentItem: ColumnLayout {
+            Text {
+                Layout.fillWidth: true
+                text: root.positionText
+                color: Theme.textSecondary
+                visible: !!root.betweenSlices
+                wrapMode: Text.Wrap
+            }
             Text { text: qsTrId("slice.jump") + " (1–" + root.sliceCount + ")"; color: Theme.textPrimary }
             Components.AppTextField {
                 id: sliceInput
@@ -128,8 +151,8 @@ Item {
     Components.AppSlider {
         id: sliceControl
         objectName: "sliceControl"
-        Accessible.onIncreaseAction: root.selectSlice(Math.min(root.sliceCount - 1, root.sliceNumber))
-        Accessible.onDecreaseAction: root.selectSlice(Math.max(0, root.sliceNumber - 2))
+        Accessible.onIncreaseAction: root.stepSlice(1)
+        Accessible.onDecreaseAction: root.stepSlice(-1)
         Accessible.name: qsTrId("slice.number")
         Accessible.description: root.positionText
 
@@ -155,8 +178,8 @@ Item {
         // Depend on the installed range as well as the index: a middle slice
         // may arrive before the count, and Qt otherwise leaves it clamped to 1.
         value: Math.max(1, Math.min(to, root.sliceNumber))
-        Keys.onUpPressed: root.selectSlice(Math.max(0, root.sliceNumber - 2))
-        Keys.onDownPressed: root.selectSlice(Math.min(root.sliceCount - 1, root.sliceNumber))
+        Keys.onUpPressed: root.stepSlice(-1)
+        Keys.onDownPressed: root.stepSlice(1)
         onValueChanged: Qt.callLater(function() {
             // Accessible value setters do not emit moved(). Wait for range and
             // controller bindings to settle before forwarding an external value.
@@ -174,10 +197,7 @@ Item {
         Components.AppToolTip {
             requested: sliceControl.hovered || sliceControl.pressed
             delay: 250
-            text: Math.round(sliceControl.value)
-                + " / " + (root.viewportController
-                    ? root.viewportController.sliceCount
-                    : 0)
+            text: (root.betweenSlices || Math.round(sliceControl.value)) + " / " + root.sliceCount
         }
     }
 }

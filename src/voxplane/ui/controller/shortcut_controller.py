@@ -198,12 +198,9 @@ class ShortcutController(QObject):
             view = tab.activeViewport
             if view is None or view.sliceIndex < 0:
                 return False
-            target = {'scroll-prev': view.sliceIndex - 1, 'scroll-next': view.sliceIndex + 1,
-                      'scroll-first': 0, 'scroll-last': view.sliceCount - 1}[action]
-            if not 0 <= target < view.sliceCount:
-                return False
-            view.setSliceIndex(target)
-            return True
+            if action in ('scroll-prev', 'scroll-next'):
+                return view.stepSlices(-1 if action == 'scroll-prev' else 1)
+            return view.jumpToSliceBoundary(action == 'scroll-last')
         if menu == 'zoom':
             view = tab.activeViewport
             if view is None or (getattr(view, 'loadState', '') != 'ready' and getattr(view, 'sliceCount', 0) <= 0):

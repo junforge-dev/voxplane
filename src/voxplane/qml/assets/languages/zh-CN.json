@@ -2579,6 +2579,7 @@
         "analysis.applyRoi": "应用并计算",
         "analysis.axisX": "X 方向曲线",
         "analysis.axisY": "Y 方向曲线",
+        "slice.between": "重建位置 %1 / %2\n最近整层为第 %3 层",
         "slice.jump": "跳转切片",
         "slice.number": "切片编号",
         "slice.pending": "显示第 {current} 张 · 正在加载第 {target} 张",

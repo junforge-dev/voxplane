@@ -43,7 +43,7 @@ Item {
         visible: root.useShader
         property var source: texture
         property var colorLut: lutTexture
-        property vector4d dataRange: Qt.vector4d(root.scalar.minimum ?? 0,root.scalar.span ?? 1,
+        property vector4d dataRange: Qt.vector4d(root.scalar.minimum ?? 0,(root.scalar.span ?? 1)/16777215,
                                                root.scalar.center ?? 0,root.scalar.width ?? 1)
         property vector2d scalarGridSize: Qt.vector2d(root.width,root.height)
         property vector2d displaySize: Qt.vector2d(Math.max(1, root.width * root.screenScaleX * Screen.devicePixelRatio),

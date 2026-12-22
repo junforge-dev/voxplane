@@ -4,7 +4,7 @@ layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
     mat4 qt_Matrix;
     float qt_Opacity;
-    vec4 dataRange; // source min, source span, window center, window width
+    vec4 dataRange; // source origin, value per code, window center, window width
     vec2 scalarGridSize;
     vec2 displaySize;
     float inverted;
@@ -14,10 +14,12 @@ layout(binding = 1) uniform sampler2D source;
 layout(binding = 2) uniform sampler2D colorLut;
 vec2 sampleScalar(vec2 p) {
     vec4 texel = texture(source, (clamp(p,vec2(0.0),scalarGridSize-1.0)+0.5)/scalarGridSize);
-    float normalized = dot(texel.rgb,vec3(65536.0,256.0,1.0))*(255.0/16777215.0);
+    // Recover exact bytes before combining them. Normalizing the 24-bit
+    // code again loses the integer grid at some DICOM window boundaries.
+    float code = dot(round(texel.rgb * 255.0), vec3(65536.0, 256.0, 1.0));
     // Interpolate the scalar sum and the missing weight separately. A
     // padding texel has no value, even when the source minimum is nonzero.
-    return vec2((dataRange.x+normalized*dataRange.y)*texel.a, 1.0-texel.a);
+    return vec2((dataRange.x+code*dataRange.y)*texel.a, 1.0-texel.a);
 }
 void main() {
     // Rasterized UVs can miss exact destination pixel centers by a few ulps.
@@ -59,9 +61,8 @@ void main() {
             delta += 0.5;
         }
         float distance = width / 2.0 + (inverted > 0.5 ? -delta : delta);
-        // Packed texture decoding and interpolation accumulate a few float32
-        // ulps at 255. Keep exact identity-window integers on their level.
-        index = floor(clamp(distance, 0.0, width) * 255.0 / width + 0.00005);
+        // A constant bias can move real fractional samples across a boundary.
+        index = floor(clamp(distance, 0.0, width) * 255.0 / width);
     }
     if (sampled.y > 0.00001) index=0.0;
     fragColor = texture(colorLut,vec2((index+0.5)/256.0,0.5))*qt_Opacity;

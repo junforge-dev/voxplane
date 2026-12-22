@@ -1359,7 +1359,7 @@ class Image2DViewportController(PaletteViewportController):
             if old is not None and old.pixels is pixels and old.encoded is not None:
                 encoded, lower, span = old.encoded, old.minimum, old.span
             else:
-                encoded, lower, span = pack_scalar(pixels)
+                encoded, lower, span = pack_scalar(pixels, integer_grid=True)
                 self._scalar_data_revision += 1
             scalar = ScalarDisplayFrame(pixels, window, inverted, self.activeColorMap, encoded, lower, span,
                                         voi_lut_function=voi_function)

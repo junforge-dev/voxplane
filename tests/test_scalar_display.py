@@ -89,6 +89,145 @@ def test_provider_uses_scalar_sampling_and_cleans_up():
     assert not p._scalar_frames and not p._images
 
 
+def test_ct_slice_extrema_do_not_change_a_uniform_patch(scene, tmp_path):
+    """The range changes as the source slice changes. The center is always 112 HU."""
+    from PySide6.QtCore import QPointF
+    from pydicom import uid
+    from basic_images import image, open_images
+    from test_dicom_tags import wait_until
+    from test_multiframe_review import select
+    from test_tag_qml import descendants, find
+
+    window, app, warnings = scene
+    slices = []
+    study, series, reference = (uid.generate_uid() for _ in range(3))
+    for index, high in enumerate((3521, 3522, 3523)):
+        pixels = np.full((64, 64), 112 + 1024, dtype='<u2')
+        pixels[0, :2] = [high + 1024, 0]
+        pixels[17:24, 17:24] = 1024 + 32 * (index + 1)
+        ds = image(uid.CTImageStorage, "CT", pixels)
+        ds.StudyInstanceUID, ds.SeriesInstanceUID, ds.FrameOfReferenceUID = study, series, reference
+        ds.InstanceNumber = index + 1
+        ds.ImageType = ["ORIGINAL", "PRIMARY", "AXIAL"]
+        ds.ImageOrientationPatient = [1, 0, 0, 0, 1, 0]
+        ds.ImagePositionPatient = [0, 0, index]
+        ds.PixelSpacing, ds.SliceThickness = [1, 1], 1
+        ds.RescaleIntercept, ds.RescaleSlope, ds.RescaleType = -1024, 1, "HU"
+        ds.WindowCenter, ds.WindowWidth, ds.VOILUTFunction = 128, 256, "LINEAR"
+        slices.append(ds)
+    view = open_images(app, tmp_path / "ct", *slices)
+    cell = find(window, "imageViewport-" + view.viewportId)
+    layer = next(i for i in descendants(cell) if i.objectName() == "dicomPixelLayer")
+
+    def readback():
+        # Verify a unique marker and the constant patch in the same exposure.
+        image = window.grabWindow()
+        assert not image.isNull()
+        positions = [layer.mapToScene(QPointF(x, x)) for x in (20.5, 32.5)]
+        return [image.pixelColor((p * image.devicePixelRatio()).toPoint()).getRgb()[:3] for p in positions]
+
+    for index in (0, 1, 2, 1):
+        select(view, index)
+        assert view._modality_pixel[0, 0] == 3521 + index
+        assert view._modality_pixel[32, 32] == 112 and view._frame_meta.pixel_value_meta.unit == "HU"
+        scalar = view._scalar_frame
+        if scalar.encoded is not None:
+            np.testing.assert_array_equal(
+                unpack_scalar(scalar.encoded, scalar.minimum, scalar.span), view._modality_pixel)
+        marker = (32 * (index + 1),) * 3
+        wait_until(lambda: readback()[0] == marker)
+        assert readback() == [marker, (112,) * 3]
+    assert not warnings, warnings
+
+
+def _check_fractional_boundaries(view, provider, root, zoom):
+    """Read actual pixels, including both sides of the identity-window threshold."""
+    from PySide6.QtTest import QTest
+
+    levels = np.array([[111.9998, 112, 112.0002],
+                       [111.99997, 112, 112.00003]], dtype=np.float32)
+    view.rootObject().setProperty("grid", QSize(24, 16))
+    view.rootObject().setProperty("imageScale", zoom / 8)
+    for lo, hi in [(0, 255), (-1024, 3522)]:
+        pixels = levels.repeat(8, axis=0).repeat(8, axis=1)
+        pixels[0, :3] = [lo, hi, np.nan]
+        encoded, minimum, span = pack_scalar(pixels, integer_grid=True)
+        for inverted in (False, True):
+            frame = ScalarDisplayFrame(pixels, WindowLevel(128, 256), inverted, 'grayscale',
+                                       encoded, minimum, span, 'LINEAR')
+            provider.set_scalar("render", frame)
+            view.rootObject().setProperty("descriptor", dict(
+                source=f"image://dicom/render:scalar/range-{hi}",
+                cpu=f"image://dicom/render:scalar-cpu/range-{hi}-{inverted}",
+                lut="image://dicom/render:lut/grayscale", minimum=minimum, span=span,
+                center=128, width=256, inverted=inverted, voiFunction="LINEAR"))
+            QTest.qWait(100)
+            if root.property("gpu"):
+                assert root.property("useShader")
+            image = view.grabWindow()
+            assert not image.isNull()
+            for y, x in np.ndindex(levels.shape):
+                value = float(levels[y, x])
+                expected = int(255 - value if inverted else value)
+                color = image.pixelColor(int((x + .5) * image.width() / 3),
+                                         int((y + .5) * image.height() / 2))
+                assert color.getRgb()[:3] == (expected,) * 3, (hi, value, inverted, color)
+
+
+def _check_16_bit_ramps(view, provider, root):
+    """One physical pixel per code. Check the entire raster, including row boundaries."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QImage
+    from PySide6.QtQuick import QQuickView
+    from PySide6.QtTest import QTest
+    from test_dicom_tags import wait_until
+
+    dpr = view.devicePixelRatio()
+    logical = max(256, int(np.ceil(256 / dpr)))
+    side = round(logical * dpr)
+    view.setResizeMode(QQuickView.SizeRootObjectToView)
+    view.resize(logical, logical)
+    view.rootObject().setProperty("offset", QPointF(0, 0))
+    view.rootObject().setProperty("grid", QSize(side, side))
+    view.rootObject().setProperty("imageScale", logical / side)
+    wait_until(lambda: view.isExposed() and view.rootObject().width() == logical)
+    ticks = []
+    connection = view.frameSwapped.connect(lambda: ticks.append(1))
+    try:
+        for low in (-32768, 0, -1024):
+            values = (np.arange(side * side).reshape(side, side) % 65536) + low
+            samples = values.astype("f4")
+            encoded, minimum, span = pack_scalar(samples, integer_grid=True)
+            for fn, wc, ww, invert in (("LINEAR", 128, 256, False),
+                                       ("LINEAR", 40, 400, True),
+                                       ("LINEAR_EXACT", low + 32768, 65535, False)):
+                frame = ScalarDisplayFrame(samples, WindowLevel(wc, ww), invert, "grayscale",
+                                           encoded, minimum, span, fn)
+                provider.set_scalar("render", frame)
+                revision = f"ramp-{low}-{ww}"
+                count = len(ticks)
+                view.rootObject().setProperty("descriptor", dict(
+                    source=f"image://dicom/render:scalar/{revision}",
+                    cpu=f"image://dicom/render:scalar-cpu/{revision}",
+                    lut="image://dicom/render:lut/grayscale",
+                    minimum=minimum, span=span, center=wc, width=ww, inverted=invert, voiFunction=fn))
+                view.update()
+                wait_until(lambda: len(ticks) > count)
+                if root.property("gpu"):
+                    assert root.property("useShader")
+                image = view.grabWindow().convertToFormat(QImage.Format_RGB888)
+                assert image.size() == QSize(side, side)
+                buf = np.frombuffer(image.constBits(), np.uint8).reshape(side, image.bytesPerLine())
+                # Exact integer arithmetic, independent of either display implementation.
+                linear = int(fn == "LINEAR")
+                width = ww - linear
+                delta = (2 * (values - wc) + linear) * (-1 if invert else 1)
+                expected = np.clip((width + delta) * 255 // (2 * width), 0, 255)
+                np.testing.assert_array_equal(buf[:, :3 * side], np.repeat(expected, 3, axis=1))
+    finally:
+        view.frameSwapped.disconnect(connection)
+
+
 @pytest.mark.parametrize("zoom", [32, 48])
 def test_rendered_scalar_image_matches_reference(qt_app, tmp_path, zoom):
     """Exercise the real QML component on either RHI or software, including padding/LUT."""
@@ -203,6 +342,8 @@ Item {
             # All interpolation neighbours here have exactly the window midpoint.
             np.testing.assert_array_equal(row[:, :3 * (image.width() // 2)], 127)
 
+        _check_fractional_boundaries(view, provider, root, zoom)
+
         # Keep the window small and inspect a crop in physical device pixels.
         # The same source edge must survive the texture coordinate round trip.
         from PySide6.QtCore import QPointF
@@ -245,8 +386,11 @@ Item {
             assert abs(image.pixelColor(24, 24).red() - target) <= 1
             if n == size:
                 assert image.pixelColor(25, 24).red() == 0
+        if zoom == 32:
+            _check_16_bit_ramps(view, provider, root)
     finally:
         view.close(); delete(view); qt_app.processEvents()
 
 
 from test_dicom_tags import qt_app
+from test_pacs_qml import scene

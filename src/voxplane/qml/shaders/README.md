@@ -14,6 +14,13 @@ The package includes desktop/ES GLSL, HLSL and Metal variants. The image provide
 encodes scalar values as 24-bit RGB with validity alpha; nearest texture access
 and manual decoding **before** bilinear interpolation avoid byte-carry artifacts.
 Window clipping/inversion and the color LUT run after scalar interpolation.
+
+The 2D controller requests an integer grid from Isotome when packing a texture.
+The provider still exposes the affine origin and span. The QML binding divides
+the span by 16,777,215 before sending the step to the shader. Restore the bytes
+first, then multiply the assembled code by this step. A constant adjustment at
+the final gray level would also shift fractional values near a window boundary.
+Keep the fragment source, serialized shader and QML uniform binding together.
 No display buffer replaces original measurement/QA pixels.
 
 At aligned device-pixel centers the shader computes the difference between

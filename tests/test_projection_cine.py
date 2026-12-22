@@ -53,9 +53,10 @@ def test_xa_software_uses_full_samples_without_building_gpu_textures(scene, tmp_
     packed = []
     pack = scalar_display.pack_scalar
 
-    def record(pixels):
+    def record(pixels, *, integer_grid=False):
+        assert integer_grid
         packed.append(pixels.shape)
-        return pack(pixels)
+        return pack(pixels, integer_grid=integer_grid)
 
     monkeypatch.setattr(scalar_display, "pack_scalar", record)
     ds = clip((320, 2048, 3072), sop=XA, modality="XA", bits=16)

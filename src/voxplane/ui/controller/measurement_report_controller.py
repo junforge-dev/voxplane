@@ -567,20 +567,19 @@ class MeasurementReportController(QObject):
             original = ReportSources.capture(rows, catalog, self._cancel, check_output)
             evaluate_report_regions(region_jobs, catalog, self._cancel)
             if anonymous and sources:
-                import pydicom
-                from voxplane.core.series_export import check_anonymous_pixels
+                from voxplane.core.series_export import ExportError, checked_source
                 for source in sources:
                     if self._cancel.is_set():
                         raise InterruptedError()
                     try:
-                        header = pydicom.dcmread(source, stop_before_pixels=True)
+                        with checked_source(Path(source), None, anonymous=True):
+                            pass
                     except FileNotFoundError:
                         continue  # Per-reference rendering records the unavailable source.
-                    except InterruptedError:
+                    except (InterruptedError, ExportError):
                         raise
                     except Exception as exc:
                         raise ValueError(_msg("text.0455")) from exc
-                    check_anonymous_pixels(header)
             warnings = []
             rendered = []
             if pictures:

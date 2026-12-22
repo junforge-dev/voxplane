@@ -74,6 +74,43 @@ def check_anonymous_pixels(dataset):
         raise ExportError(_msg(code)) from exc
 
 
+def _anonymous_dataset(stream, *, full):
+    """Check the entire top-level dataset, including declarations after Pixel Data."""
+    from pydicom.filereader import read_partial
+
+    seen = set()
+    deferred = []
+    limit = 64 * 1024
+
+    def inspect(tag, vr, length):
+        # PS3.5 7.1 requires unique tags within a dataset. By the time a
+        # Dataset exists, the last occurrence has already hidden earlier ones.
+        if tag in seen:
+            raise ExportError(_msg("text.0455"))
+        seen.add(tag)
+        if not full and length > limit:
+            deferred.append(tag)
+        return False
+
+    dataset = read_partial(stream, stop_when=inspect, defer_size=None if full else limit)
+    if not full:
+        # Skip native samples and encapsulated fragments by length, not by
+        # searching binary values for tag bytes. Never hand deferred pixels
+        # to an image renderer that copies metadata or iterates the dataset.
+        for tag in (0x7FE00008, 0x7FE00009, 0x7FE00010, 0xFFFCFFFC):
+            if tag in dataset:
+                del dataset[tag]
+        # Resolve large non-pixel metadata on this descriptor before the
+        # frame iterator owns its position. Deflated files have their own buffer.
+        if dataset.buffer is None:
+            dataset.buffer = stream
+        for tag in deferred:
+            if tag in dataset:
+                dataset.get_item(tag)
+    check_anonymous_pixels(dataset)
+    return dataset
+
+
 @contextmanager
 def checked_source(path, source, *, anonymous=False, full=False, revision=None):
     """Read metadata and payload from one open file; reject any revision change."""
@@ -85,9 +122,10 @@ def checked_source(path, source, *, anonymous=False, full=False, revision=None):
         opened = os.fstat(stream.fileno())
         if (opened.st_dev, opened.st_ino) != (before.device, before.inode):
             raise ExportError(_msg("export.sourceChanged"))
-        dataset = pydicom.dcmread(stream, stop_before_pixels=not full)
         if anonymous:
-            check_anonymous_pixels(dataset)
+            dataset = _anonymous_dataset(stream, full=full)
+        else:
+            dataset = pydicom.dcmread(stream, stop_before_pixels=not full)
         if source is not None:
             source.check_header(dataset, before)
         stream.seek(0)

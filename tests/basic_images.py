@@ -6,6 +6,21 @@ from pydicom.dataset import FileDataset, FileMetaDataset
 from voxplane.core.dicom_scanner import DicomFolderScanner
 
 
+def append_element(path, tag, vr, value):
+    """Write a top-level element *after* Pixel Data, without re-sorting the file."""
+    from pydicom import dcmread
+    from pydicom.dataelem import DataElement
+    from pydicom.filebase import DicomBytesIO
+    from pydicom.filewriter import write_data_element
+
+    syntax = dcmread(path, stop_before_pixels=True).file_meta.TransferSyntaxUID
+    buffer = DicomBytesIO()
+    buffer.is_implicit_VR, buffer.is_little_endian = syntax.is_implicit_VR, syntax.is_little_endian
+    write_data_element(buffer, DataElement(tag, vr, value))
+    with path.open("ab") as stream:
+        stream.write(buffer.getvalue())
+
+
 def image(sop=uid.DigitalXRayImageStorageForPresentation, modality="DX", data=None, *, frames=False):
     meta = FileMetaDataset()
     meta.TransferSyntaxUID = uid.ExplicitVRLittleEndian

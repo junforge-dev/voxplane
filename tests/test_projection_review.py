@@ -261,6 +261,39 @@ def test_anonymous_pdf_checks_overlay_storage_before_preview_and_save(scene, tmp
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("tag, vr, value, code", [
+    (0x00280301, "CS", "YES", "text.0155"),
+    (0x60020102, "US", 15, "text.0157"),
+])
+def test_anonymous_pdf_stops_for_risk_after_pixel_data(scene, tmp_path, tag, vr, value, code):
+    from basic_images import append_element
+    from voxplane.core.dicom_scanner import DicomFolderScanner
+    from voxplane.i18n import message
+
+    _, app, warnings = scene
+    ds = film()
+    ds.PixelSpacing = [0.4, 0.2]
+    ds.PixelSpacingCalibrationType, ds.PixelSpacingCalibrationDescription = "FIDUCIAL", "Target"
+    path = tmp_path / "image.dcm"
+    ds.save_as(path, enforce_file_format=True)
+    append_element(path, tag, vr, value)
+    app.panelController.acceptPacsImport(list(DicomFolderScanner().scan_files([path], folder=tmp_path))[-1])
+    ws = app.workspaceController
+    wait_until(lambda: ws.activeViewport is not None and ws.activeViewport.loadState == "ready")
+    assert draw(ws.activeViewport, 10, 0) == pytest.approx(2)
+    report = app.exportController.measurementReport
+    target = tmp_path / "report.pdf"
+    target.write_bytes(b"previous")
+    assert report.previewReport(False, {"anonymous": True, "includeImages": True}, {}, [])
+    wait_until(lambda: not report.busy, timeout=20000)
+    assert report.isError and not report.previewController.ready and message(code) in report.message
+    assert report.export_to(target, format="pdf", include_images=True, anonymous=True)
+    wait_until(lambda: not report.busy, timeout=20000)
+    assert report.isError and message(code) in report.message
+    assert target.read_bytes() == b"previous"
+    assert not warnings, warnings
+
+
 def test_anonymous_pdf_does_not_expose_decoder_text_on_a_failed_header_check(scene, tmp_path, monkeypatch):
     import pydicom
     from voxplane.i18n import message
@@ -278,7 +311,7 @@ def test_anonymous_pdf_does_not_expose_decoder_text_on_a_failed_header_check(sce
     def fail(*args, **kwargs):
         raise ValueError(str(message("text.0141")) + " PRIVATE HEADER VALUE")
 
-    monkeypatch.setattr(pydicom, "dcmread", fail)
+    monkeypatch.setattr(pydicom.filereader, "read_partial", fail)
     assert report.export_to(target, format="pdf", include_images=True, anonymous=True)
     wait_until(lambda: not report.busy, timeout=20000)
     assert report.isError and "PRIVATE HEADER VALUE" not in report.message

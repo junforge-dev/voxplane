@@ -720,6 +720,7 @@ def test_single_noise_diameter_field_updates_after_resize(qa_workspace, qt_app):
     ("BurnedInAnnotation", "text.0155"),
     ("RecognizableVisualFeatures", "text.0156"),
     ("embedded", "text.0157"),
+    ("trailing", "text.0155"),
 ])
 def test_anonymous_qa_stops_before_capture_of_an_embedded_overlay(qa_workspace, qt_app, tmp_path, flag, code):
     import pydicom
@@ -734,9 +735,12 @@ def test_anonymous_qa_stops_before_capture_of_an_embedded_overlay(qa_workspace, 
     header = pydicom.dcmread(path)
     if flag == "embedded":
         header.add_new((0x6000, 0x0102), "US", 15)
-    else:
+    elif flag != "trailing":
         setattr(header, flag, "YES")
     header.save_as(path, enforce_file_format=True)
+    if flag == "trailing":
+        from basic_images import append_element
+        append_element(path, 0x00280301, "CS", "YES")
     qa.set_frame(view.viewport_config.series_uid, qa._frame, qa._pixels, source_revision=file_revision(path))
     view._tool_controller.selectService("service:qa")
     wait_qa(qt_app, qa)

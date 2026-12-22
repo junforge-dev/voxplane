@@ -253,6 +253,109 @@ def test_burned_in_late_instance_blocks_anonymous_export(tmp_path, format):
     assert not root.exists()
 
 
+@pytest.mark.parametrize("encoding", ["explicit", "implicit", "rle"])
+@pytest.mark.parametrize("tag, vr, value, warning", [
+    (0x00280301, "CS", "YES", "烧录"),
+    (0x00280302, "CS", "YES", "可识别"),
+    (0x60080102, "US", 15, "叠加层"),
+])
+def test_anonymous_png_checks_risk_after_pixel_data_on_second_file(tmp_path, encoding, tag, vr, value, warning):
+    from basic_images import append_element
+
+    paths = (tmp_path / "first.dcm", tmp_path / "second.dcm")
+    make_dicom(paths[0])
+    ds = make_dicom(paths[1], 2, implicit=encoding == "implicit")
+    if encoding == "rle":
+        ds.compress(RLELossless)
+        ds.save_as(paths[1], enforce_file_format=True)
+    append_element(paths[1], tag, vr, value)
+    assert tag in pydicom.dcmread(paths[1])
+    assert tag not in pydicom.dcmread(paths[1], stop_before_pixels=True)
+    root = tmp_path / "out"
+    with pytest.raises(ExportError, match=warning):
+        export_series(ExportRequest(paths, root, "png"))
+    assert not root.exists()
+    assert export_series(ExportRequest(paths, root, "png", anonymous=False)).frame_count == 4
+
+
+@pytest.mark.parametrize("entry", ["png", "dicom", "tab"])
+@pytest.mark.parametrize("trailing", [False, True])
+def test_duplicate_annotation_cannot_clear_a_warning(tmp_path, entry, trailing):
+    from basic_images import append_element
+    from voxplane.core.dicom_scanner import DicomFolderScanner
+    from voxplane.ui.controller.export_controller import copy_dicom_series
+
+    path = tmp_path / "source.dcm"
+    ds = make_dicom(path)
+    ds.BurnedInAnnotation = "YES"
+    ds.save_as(path, enforce_file_format=True)
+    before = path.read_bytes()
+    append_element(path, 0x00280301, "CS", "NO")
+    if not trailing:
+        # Both declarations precede Pixel Data. A complete dcmread alone loses the first one.
+        at = before.index(b"\xe0\x7f\x10\x00OW")
+        path.write_bytes(before[:at] + path.read_bytes()[len(before):] + before[at:])
+    assert pydicom.dcmread(path).BurnedInAnnotation == "NO"
+    original = path.read_bytes()
+    root = tmp_path / "out"
+    root.mkdir()
+    series, = list(DicomFolderScanner().scan_files([path], folder=tmp_path))[-1].series
+    with pytest.raises(ExportError, match="匿名导出已停止"):
+        if entry == "tab":
+            copy_dicom_series([series], root, anonymous=True)
+        else:
+            export_series(ExportRequest((path,), root, entry))
+    assert not list(root.iterdir()) and path.read_bytes() == original
+
+
+@pytest.mark.parametrize("encoding", ["explicit", "implicit", "rle"])
+def test_anonymous_png_accepts_trailing_padding_and_retains_pixels(tmp_path, encoding):
+    from basic_images import append_element
+
+    path = tmp_path / "source.dcm"
+    ds = make_dicom(path, implicit=encoding == "implicit")
+    pixels = ds.pixel_array.copy()
+    pixels[0, 9, 23] = 2047
+    ds.PixelData = pixels.tobytes()
+    if encoding == "rle":
+        ds.compress(RLELossless)
+    ds.save_as(path, enforce_file_format=True)
+    append_element(path, 0xFFFCFFFC, "OB", bytes(131072))
+    result = export_series(ExportRequest((path,), tmp_path / "out", "png"))
+    first, second = (QImage(str(p)) for p in sorted(result.directory.glob("*.png")))
+    assert first.pixelColor(23, 9).red() == 255 and second.pixelColor(23, 9).red() == 0
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_anonymous_header_skips_large_pixel_values_and_reads_late_flags(tmp_path, compressed):
+    from io import BytesIO
+    from basic_images import append_element
+    from voxplane.core.series_export import _anonymous_dataset
+
+    class Reader(BytesIO):
+        bytes_read = 0
+
+        def read(self, size=-1):
+            self.bytes_read += size
+            assert 0 <= size < 65536
+            return super().read(size)
+
+    path = tmp_path / "source.dcm"
+    ds = make_dicom(path)
+    ds.Rows = ds.Columns = 256
+    ds.PixelData = np.random.default_rng(5).integers(4096, size=(2, 256, 256), dtype="<u2").tobytes()
+    if compressed:
+        ds.compress(RLELossless)
+    ds.save_as(path, enforce_file_format=True)
+    append_element(path, 0x00280302, "CS", "NO")
+    append_element(path, 0xFFFCFFFC, "OB", bytes(131072))
+    reader = Reader(path.read_bytes())
+    header = _anonymous_dataset(reader, full=False)
+    assert header.RecognizableVisualFeatures == "NO"
+    assert "PixelData" not in header and "DataSetTrailingPadding" not in header
+    assert reader.bytes_read < 65536 < reader.tell()
+
+
 def test_untrusted_error_text_never_becomes_anonymous_export_feedback(tmp_path, monkeypatch):
     from voxplane.i18n import message
 
@@ -262,7 +365,7 @@ def test_untrusted_error_text_never_becomes_anonymous_export_feedback(tmp_path, 
     def bad_header(*args, **kwargs):
         raise ValueError(str(message("text.0141")) + " PRIVATE SOURCE")
 
-    monkeypatch.setattr(pydicom, "dcmread", bad_header)
+    monkeypatch.setattr(pydicom.filereader, "read_partial", bad_header)
     with pytest.raises(ExportError) as error:
         export_series(ExportRequest((path,), tmp_path / "out"))
     assert "PRIVATE SOURCE" not in str(error.value)

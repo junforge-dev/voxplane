@@ -117,7 +117,7 @@ ColumnLayout {
         // Keep the buttons below the text in place without measuring every
         // stored result. Longer translations may still grow to show all values.
         required property int reservedLines
-        Layout.preferredHeight: Math.max(implicitHeight, reservedLines * Math.ceil(noteMetrics.height))
+        Layout.preferredHeight: Math.max(implicitHeight, reservedLines * panel.noteHeight)
     }
     component HistoryPicker: Components.AppComboBox {
         id: picker

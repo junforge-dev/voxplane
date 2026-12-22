@@ -58,6 +58,39 @@ def test_phase_change_keeps_ct_action_and_reading_tools_in_place(sidebar_scene, 
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("width", [240, 300, 420])
+def test_ct_analysis_keeps_expanded_reading_width(sidebar_scene, tmp_path, width):
+    window, app, _, _, warnings = _open_ct_phases(sidebar_scene, tmp_path)
+    window.resize(1440, window.height())
+    app.settingsController.setValue("layout", "rightPanelWidth", width)
+    panel = find(window, "rightPanel")
+    center = find(window, "centerPanel")
+    entry = find(window, "ctAiOpen")
+    wait_until(lambda: panel.width() == width)
+    QTest.qWait(40)
+    before = (center.width(), panel.x(), panel.width())
+    changes = []
+
+    def record():
+        changes.append((center.width(), panel.x(), panel.width()))
+
+    signals = [center.widthChanged, panel.xChanged, panel.widthChanged]
+    for signal in signals:
+        signal.connect(record)
+    try:
+        click(window, entry)
+        assert panel.property("workspacePage") == "ai"
+        back = find(window, "ctAiBack")
+        assert back.isEnabled()
+        click(window, back)
+        assert not panel.property("workspaceOpen") and entry.isVisible()
+    finally:
+        for signal in signals:
+            signal.disconnect(record)
+    assert not changes, (before, changes)
+    assert not warnings, warnings
+
+
 def _installed_ct_tasks(sidebar_scene, tmp_path, monkeypatch):
     from voxplane.infrastructure import managed_ai
 
@@ -66,6 +99,39 @@ def _installed_ct_tasks(sidebar_scene, tmp_path, monkeypatch):
     app.settingsController.setValue("services", "aiEnabled", True)
     click(window, find(window, "ctAiOpen"))
     return window, warnings
+
+
+def test_long_ct_task_names_fit_without_moving_the_results(sidebar_scene, tmp_path, monkeypatch):
+    window, app, _, _ = sidebar_scene
+    app.languageController.selectLanguage("pt-BR")
+    app.settingsController.setValue("layout", "rightPanelWidth", 240)
+    _, warnings = _installed_ct_tasks(sidebar_scene, tmp_path, monkeypatch)
+    picker = find(window, "ctAiResultsTask")
+    wait_until(lambda: find(window, "rightPanel").width() == 240)
+    QTest.qWait(40)
+    initial = (picker.mapToScene(QPointF()), picker.height())
+    for name in ("renalCysts", "nodules"):
+        task = find(window, "ctAiTask_" + name)
+        click(window, task)
+        wait_until(lambda: picker.property("displayText") == task.property("text"))
+        QTest.qWait(40)
+        for control in (task, picker):
+            label = control.property("contentItem")
+            assert not label.property("truncated")
+            assert label.property("contentHeight") <= control.height()
+        assert (picker.mapToScene(QPointF()), picker.height()) == initial
+    click(window, picker)
+    wait_until(lambda: picker.property("highlightedIndex") >= 0)
+    options = [item for item in descendants(window.contentItem())
+               if item.isVisible() and item.inherits("QQuickItemDelegate")
+               and item.property("text") == picker.property("displayText")]
+    assert options
+    for item in options:
+        left = item.mapToScene(QPointF()).x()
+        assert 0 <= left <= window.width() - item.width()
+        assert not item.property("contentItem").property("truncated")
+    QTest.keyClick(window, Qt.Key_Escape)
+    assert not warnings, warnings
 
 
 def test_toggling_installed_ct_task_preserves_review_area(sidebar_scene, tmp_path, monkeypatch):

@@ -113,6 +113,27 @@ ColumnLayout {
         color: Theme.textSecondary
         font.pixelSize: 12
     }
+    component HistoryPicker: Components.AppComboBox {
+        id: picker
+        Layout.fillWidth: true
+        minimumPopupWidth: 300
+        popup.x: picker.width - picker.popup.width
+        // Reserve space for the longest choice, so changing tasks or runs
+        // never pushes the next review control out from under the pointer.
+        FontMetrics { id: metrics; font: picker.font }
+        readonly property bool needsTwoLines: model?.some(title => metrics.advanceWidth(title) > availableWidth) ?? false
+        Layout.preferredHeight: needsTwoLines ? Math.max(implicitHeight, 2 * Math.ceil(metrics.height) + 8) : implicitHeight
+        contentItem: Text {
+            text: picker.displayText
+            textFormat: Text.PlainText
+            color: picker.enabled ? Theme.textPrimary : Theme.textDisabled
+            font: picker.font
+            verticalAlignment: Text.AlignVCenter
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+        }
+    }
     component Button: Components.AppButton {
         compact: true
         Layout.fillWidth: true
@@ -206,6 +227,7 @@ ColumnLayout {
                         objectName: "ctAiTask_" + card.modelData.id
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
+                        wrapLabel: true
                         enabled: !panel.busy && card.installation !== "unsupported"
                         text: qsTrId(card.modelData.titleId)
                         Accessible.description: qsTrId(card.modelData.descriptionId)
@@ -243,22 +265,18 @@ ColumnLayout {
                 }
             }
             Note { visible: panel.resultTasks.length > 0; text: qsTrId("ctAi.results"); font.bold: true; color: Theme.textPrimary }
-            Components.AppComboBox {
+            HistoryPicker {
                 objectName: "ctAiResultsTask"
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
                 visible: panel.resultTasks.length > 0
                 Accessible.name: qsTrId("ctAi.results")
                 model: panel.resultTasks.map(t => qsTrId(t.titleId))
                 currentIndex: panel.resultTasks.findIndex(t => t.id === panel.task)
                 onActivated: i => panel.task = panel.resultTasks[i].id
             }
-            Components.AppComboBox {
+            HistoryPicker {
                 id: runPicker
                 objectName: "ctAiRuns"
                 visible: panel.runs.length > 0
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
                 Accessible.name: qsTrId("ctAi.savedRun")
                 model: panel.runs.map(r => panel.runCaption(r))
                 currentIndex: Math.max(0, panel.runs.findIndex(r => r.id === (panel.report.runId ?? "legacy")))

@@ -21,6 +21,14 @@ Item {
     readonly property bool documentBusy: documentController?.busy ?? false
     onVisibleChanged: { if (visible) documentController?.refreshRecent() }
 
+    component ImportButton: Components.AppButton {
+        property int importAtPress: -1
+        onPressed: importAtPress = emptyState.panelController.importActionRevision
+        onClicked: emptyState.panelController.triggerImportAction(importAtPress)
+        iconName: emptyState.scanning ? "close" : "nav-load-file"
+        enabled: !emptyState.documentBusy
+    }
+
     component SecondaryAction: Components.AppButton {
         Layout.fillWidth: true
         Layout.preferredHeight: 36
@@ -94,19 +102,15 @@ Item {
                 wrapMode: Text.WordWrap
                 horizontalAlignment: Text.AlignHCenter
             }
-            Components.AppButton {
+            ImportButton {
                 objectName: "homeOpenImport"
                 Layout.alignment: Qt.AlignHCenter
                 Layout.topMargin: 8
                 Layout.preferredWidth: Math.min(180, content.width)
                 visible: !emptyState.hasSeries && (!emptyState.pacsController || emptyState.pacsController.localEnabled)
-                enabled: !emptyState.documentBusy
                 text: emptyState.scanning ? qsTrId("text.0620") : qsTrId("home.openImages")
-                iconName: emptyState.scanning ? "close" : "nav-load-file"
                 iconSize: 18
                 actionRole: "primary"
-                onClicked: emptyState.scanning ? emptyState.panelController.cancelImport()
-                    : emptyState.panelController.openImportDialog()
             }
             Components.AppButton {
                 objectName: "homeOpenSelected"
@@ -120,17 +124,13 @@ Item {
                 actionRole: "primary"
                 onClicked: emptyState.panelController.openSeriesView(emptyState.panelController.activeSeriesUid, "2d")
             }
-            Components.AppButton {
+            ImportButton {
                 objectName: "homeContinueImport"
                 Layout.alignment: Qt.AlignHCenter
                 visible: emptyState.hasSeries && (!emptyState.pacsController || emptyState.pacsController.localEnabled)
-                enabled: !emptyState.documentBusy
                 text: emptyState.scanning ? qsTrId("text.0620") : qsTrId("home.continueImport")
-                iconName: emptyState.scanning ? "close" : "nav-load-file"
                 normalColor: "transparent"
                 baseBorderWidth: 1
-                onClicked: emptyState.scanning ? emptyState.panelController.cancelImport()
-                    : emptyState.panelController.openImportDialog()
             }
             GridLayout {
                 id: secondaryActions

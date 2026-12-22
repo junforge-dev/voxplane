@@ -71,7 +71,9 @@ Item {
             iconName: rail.panelController.scanning ? "close" : "nav-load-file"
             iconSize: 20
             actionEnabled: true
-            onTriggered: rail.panelController.openImportDialog()
+            property int importAtPress: -1
+            onPressed: importAtPress = rail.panelController.importActionRevision
+            onTriggered: rail.panelController.triggerImportAction(importAtPress)
         }
 
         Components.ToolbarAction {

@@ -88,6 +88,7 @@ jobs:
         run: >-
           .venv\Scripts\python.exe tests/run_isolated.py --timeout 900 --fail-on-skip
           tests/test_basic_import_matrix.py tests/test_basic_baseline.py tests/test_view_capabilities.py
+          tests/test_import_actions.py
           tests/test_pixel_codecs.py
           tests/test_static_ultrasound.py tests/test_benchmark_basic.py tests/test_benchmark_windows_cleanup.py
           tests/test_color_dicom.py tests/test_dicom_scanner.py tests/test_slice_playback.py
@@ -156,6 +157,10 @@ jobs:
           tests/test_projection_review.py tests/test_photo_review.py tests/test_htj2k_workflows.py
           tests/test_technical_context_qml.py
           tests/test_bulk_import.py
+          tests/test_import_ui.py::test_expanded_sidebar_labels_fit_at_minimum_width_with_and_without_import
+          tests/test_viewport_maximize.py::test_maximized_reading_still_offers_cancel_for_a_slow_import
+          tests/test_dialog_default_actions.py::test_import_enter_never_cancels_progress_and_escape_requests_cancellation
+          tests/test_local_import.py::test_native_volume_receives_file_drop
           tests/test_series_sidebar.py::test_context_fusion_uses_clicked_study_outside_the_selection
           tests/test_series_sidebar.py::test_open_context_menu_follows_same_uid_view_changes
           tests/test_static_ultrasound.py tests/test_multiframe_review.py

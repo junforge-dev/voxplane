@@ -611,6 +611,47 @@ def test_typed_file_never_falls_back_to_importing_parent(qt_app, tmp_path, kind)
         dialog.close(); delete(dialog)
 
 
+@pytest.mark.parametrize("language", ["zh-CN", "en-US", "pt-BR"])
+def test_expanded_sidebar_labels_fit_at_minimum_width_with_and_without_import(scene, language):
+    window, app, warnings = scene
+    settings = app.settingsController
+    sidebar = find(window, "sidebarContainer")
+    sidebar.setProperty("expandedWidth", sidebar.property("minimumExpandedWidth"))
+    settings.setValue("appearance", "language", language)
+    settings.setValue("appearance", "sidebarLabels", True)
+    try:
+        positions = []
+        for scanning in (False, True, False):
+            app.panelController._set_scanning(scanning)
+            QTest.qWait(80)
+            positions.append([])
+            for name in ["sidebarOpenFolder", "sidebarPacs", "openView-2d", "openView-mpr",
+                         "openView-3d", "openView-montage", "openView-4d", "openView-tag", "openView-fusion"]:
+                item = find(window, name)
+                label = next(i for i in descendants(item) if i.objectName() == "toolbarLabel")
+                assert label.isVisible() and not label.property("truncated"), name
+                assert label.property("text") == item.parentItem().property("shortLabel")
+                pos = item.mapToItem(sidebar, 0, 0)
+                assert 0 <= pos.x() and pos.x() + item.width() <= sidebar.width()
+                positions[-1].append((pos.x(), pos.y(), item.width(), item.height()))
+            group = find(window, "sourceEntryGroup")
+            pacs = find(window, "sidebarPacs").parentItem()
+            assert pacs.mapToItem(group, pacs.width(), 0).x() == pytest.approx(group.width(), abs=1)
+        assert positions[0] == positions[1] == positions[2]
+        assert settings.setValue("toolbar", "leftViews", ["montage", "fusion"])
+        QTest.qWait(80)
+        for name in ["sidebarOpenFolder", "sidebarPacs", "openView-montage", "openView-fusion"]:
+            item = find(window, name)
+            label = next(i for i in descendants(item) if i.objectName() == "toolbarLabel")
+            assert label.isVisible() and not label.property("truncated"), name
+            assert item.mapToItem(sidebar, item.width(), 0).x() <= sidebar.width()
+    finally:
+        app.panelController._set_scanning(False)
+        settings.setValue("toolbar", "leftViews", [])
+        settings.setValue("appearance", "language", "zh-CN")
+    assert not warnings, warnings
+
+
 @pytest.mark.parametrize("language", ["en-US", "pt-BR"])
 def test_stop_import_fits_compact_toolbar(scene, language):
     window, app, warnings = scene

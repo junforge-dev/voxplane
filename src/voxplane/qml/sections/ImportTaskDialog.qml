@@ -15,6 +15,7 @@ Basic.Dialog {
     }
     objectName: "importTaskDialog"
     required property var controller
+    property bool inlineControlsAvailable: false
     readonly property bool warning: controller.importError || controller.importWarning
     readonly property bool retryable: warning && !controller.importConflict && !controller.scanning
     readonly property bool retryDefault: retryable && controller.importError
@@ -162,13 +163,25 @@ Basic.Dialog {
             onClicked: dialog.controller.openImportDialog()
         }
         Components.AppButton {
+            objectName: "importTaskBackground"
+            visible: dialog.controller.scanning && dialog.inlineControlsAvailable
+            text: qsTrId("import.background")
+            compact: true
+            property int importAtPress: -1
+            onPressed: importAtPress = dialog.controller.importActionRevision
+            onClicked: if (importAtPress === dialog.controller.importActionRevision) dialog.controller.closeImportTask()
+        }
+        Components.AppButton {
             id: closeButton
             objectName: "importTaskClose"
             minimumButtonWidth: 80
             text: dialog.controller.scanning ? qsTrId("text.0620") : qsTrId("common.ok")
             actionRole: !dialog.controller.scanning && !dialog.retryDefault ? "primary" : "neutral"
             compact: true
+            property int importAtPress: -1
+            onPressed: importAtPress = dialog.controller.importActionRevision
             onClicked: {
+                if (importAtPress !== dialog.controller.importActionRevision) return
                 if (dialog.controller.scanning) dialog.controller.cancelImport()
                 else dialog.close()
             }

@@ -680,7 +680,18 @@ ApplicationWindow {
     Loader {
         active: !window.detached
         sourceComponent: Item {
-            Sections.ImportTaskDialog { controller: window.panelController }
+            Sections.ImportTaskDialog {
+                controller: window.panelController
+                inlineControlsAvailable: seriesSidebar.visible
+            }
+            // A native popup can obscure a newly available image. Only
+            // raise it automatically when the sidebar controls are hidden.
+            Timer {
+                interval: 900
+                running: window.maximizedReadingArea && window.panelController.scanning
+                    && !window.panelController.importTaskOpen
+                onTriggered: window.panelController.showImportDetails()
+            }
             Label {
                 id: duplicateNotice
                 objectName: "importAlreadyListedNotice"

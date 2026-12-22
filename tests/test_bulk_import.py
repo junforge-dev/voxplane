@@ -274,7 +274,6 @@ def test_first_and_last_slice_are_not_a_reconstruction_grid(scene, tmp_path, mon
         return read(path)
 
     monkeypatch.setattr(scanner, "_read_frames", paused)
-    panel._progress_delay.setInterval(30_000)
     try:
         assert panel.importUrls([QUrl.fromLocalFile(str(p)) for p in paths])
         wait_until(lambda: panel.hasSeries)
@@ -339,14 +338,12 @@ def test_reading_while_scanning_keeps_progress_off_the_image(scene, tmp_path, mo
         return read(path)
 
     monkeypatch.setattr(scanner, "_read_frames", paused)
-    panel._progress_delay.setInterval(30_000)
     dialog = window.findChild(QObject, "importTaskDialog")
     try:
         assert panel.importUrls([QUrl.fromLocalFile(str(p)) for p in files])
         wait_until(lambda: entered.is_set() and panel.hasSeries)
         if popup_first:
-            panel._progress_delay.stop()
-            panel._progress_delay.timeout.emit()
+            click(window, find(window, "sidebarImportSummary"))
             task_dialog(window)
         uid = panel.seriesItems[0]["seriesInstanceUid"]
         row = find(window, "series-" + uid)
@@ -368,7 +365,6 @@ def test_reading_while_scanning_keeps_progress_off_the_image(scene, tmp_path, mo
         view = ws.activeViewport
         assert view.sliceCount == 1 and view.sliceIndex == 0
         first = view._modality_pixel.copy()
-        assert not panel._progress_delay.isActive()
         assert not panel.importTaskOpen and not dialog.property("visible")
         bar = find(window, "sidebarImportProgress")
         assert bar.isVisible() and bar.property("value") == pytest.approx(.25)
@@ -448,7 +444,7 @@ def test_import_task_reports_limit_and_retry_without_restoring_banner(scene, tmp
 
 @pytest.mark.parametrize("compact", [False, True])
 def test_ordinary_import_has_inline_feedback_and_one_click_cancel(scene, tmp_path, monkeypatch, compact):
-    """An import can cross the old 300 ms popup boundary and still finish quickly."""
+    """A long import with visible controls must not raise a window on its own."""
     window, app, warnings = scene
     panel = app.panelController
     sidebar = find(window, "sidebarContainer")
@@ -473,7 +469,7 @@ def test_ordinary_import_has_inline_feedback_and_one_click_cancel(scene, tmp_pat
     try:
         assert panel.importUrls([QUrl.fromLocalFile(str(tmp_path))])
         wait_until(entered.is_set)
-        QTest.qWait(410)
+        QTest.qWait(1100)
         assert panel.scanning and not any(opened)
         assert toolbar.property("iconName") == "close"
         assert toolbar.property("shortLabel") == "取消"
@@ -483,6 +479,10 @@ def test_ordinary_import_has_inline_feedback_and_one_click_cancel(scene, tmp_pat
         assert bar.property("indeterminate")
         panel._handle_import_progress(2, 5, 2, 0)
         assert not bar.property("indeterminate") and bar.property("value") == pytest.approx(.4)
+        details = find(window, "compactImportDetails" if compact else "sidebarImportSummary")
+        assert details.isVisible() and details.isEnabled()
+        if not compact:
+            assert "40%" in details.property("text")
         click(window, action)
         assert panel._scan_thread.isInterruptionRequested()
     finally:
@@ -502,7 +502,7 @@ def test_progress_task_keeps_gui_alive_and_cancel_is_visible(scene, tmp_path, mo
     def slow(*args, **kwargs):
         kwargs["progress"]("正在枚举文件 · 已发现 12,000 个文件")
         entered.set()
-        assert release.wait(5)
+        assert release.wait(15)
         return prepare(*args, **kwargs)
     if partial:
         make_series(tmp_path, 3)
@@ -510,7 +510,7 @@ def test_progress_task_keeps_gui_alive_and_cancel_is_visible(scene, tmp_path, mo
         def pause_after_read(path):
             frames = read(path)
             entered.set()
-            assert release.wait(5)
+            assert release.wait(15)
             return frames
         monkeypatch.setattr(scanner, "_read_frames", pause_after_read)
     else:
@@ -523,6 +523,8 @@ def test_progress_task_keeps_gui_alive_and_cancel_is_visible(scene, tmp_path, mo
     try:
         panel.importUrls([QUrl.fromLocalFile(str(tmp_path))])
         wait_until(entered.is_set)
+        assert not panel.importTaskOpen
+        click(window, find(window, "sidebarImportSummary"))
         dialog = task_dialog(window)
         wait_until(lambda: len(pulses) > 5)
         assert dialog.findChild(QObject, "importTaskProgress").property("indeterminate")
@@ -539,6 +541,48 @@ def test_progress_task_keeps_gui_alive_and_cancel_is_visible(scene, tmp_path, mo
     finally:
         release.set()
         timer.stop()
+    assert not warnings, warnings
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_detail_window_can_return_to_sidebar_without_cancelling(scene, tmp_path, monkeypatch, compact):
+    window, app, warnings = scene
+    panel = app.panelController
+    sidebar = find(window, "sidebarContainer")
+    sidebar.setProperty("compactRequired", False)
+    sidebar.setProperty("collapsed", compact)
+    sidebar.setProperty("expandedWidth", 200)
+    entered, release = Event(), Event()
+    prepare = panel._import_store.prepare
+    series = make_series(tmp_path, 3)
+
+    def slow(*args, **kwargs):
+        entered.set()
+        assert release.wait(15)
+        return prepare(*args, **kwargs)
+
+    monkeypatch.setattr(panel._import_store, "prepare", slow)
+    try:
+        # The scene also writes settings into tmp_path. Import only DICOM files.
+        assert panel.importUrls([QUrl.fromLocalFile(str(i.path)) for i in series.instances])
+        wait_until(entered.is_set)
+        show = find(window, "compactImportDetails" if compact else "sidebarImportSummary")
+        assert show.isEnabled() and show.isVisible()
+        click(window, show)
+        dialog = task_dialog(window)
+        hide = dialog.findChild(QObject, "importTaskBackground")
+        assert hide and hide.isVisible() and hide.isEnabled()
+        click(hide.window(), hide)
+        wait_until(lambda: not panel.importTaskOpen and not dialog.property("visible"))
+        assert panel.scanning and not panel._scan_thread.isInterruptionRequested()
+        assert show.isVisible() and show.isEnabled()
+        click(window, show)
+        assert task_dialog(window).property("visible")
+    finally:
+        release.set()
+        wait_until(lambda: not panel.scanning)
+    assert panel.hasSeries and not panel.importTaskOpen and not panel.importError, panel.statusMessage
+    assert len(app._series_catalog.get_series(series.series_instance_uid).instances) == 3
     assert not warnings, warnings
 
 
@@ -625,8 +669,6 @@ def test_import_feedback_matches_outcome(scene, tmp_path, outcome):
     notice = window.findChild(QObject, "importAlreadyListedNotice")
     opened = []
     dialog.visibleChanged.connect(lambda: opened.append(dialog.property("visible")))
-    # Deterministically exercise a scan that finishes before the progress delay.
-    panel._progress_delay.setInterval(10_000)
     if outcome in ("existing", "existing-copies", "existing-unreadable", "restored", "mixed-existing"):
         previous = paths[:2] if outcome == "mixed-existing" else paths
         assert panel.importUrls([QUrl.fromLocalFile(str(p)) for p in previous])

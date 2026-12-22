@@ -140,6 +140,7 @@ def test_import_enter_never_cancels_progress_and_escape_requests_cancellation(sc
     try:
         assert panel.importUrls([QUrl.fromLocalFile(str(tmp_path))])
         wait_until(entered.is_set)
+        click(window, find(window, "sidebarImportSummary"))
         dialog = task_dialog(window)
         popup = dialog.findChild(QObject, "importTaskClose").window()
         QTest.keyClick(popup, Qt.Key_Enter)

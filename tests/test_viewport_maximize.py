@@ -3,7 +3,7 @@ from copy import deepcopy
 from dataclasses import replace
 
 import pytest
-from PySide6.QtCore import QObject, Qt
+from PySide6.QtCore import QObject, Qt, QUrl
 from PySide6.QtTest import QTest
 
 from test_dicom_tags import qt_app, wait_until
@@ -12,6 +12,39 @@ from test_tag_qml import click, find
 from test_tab_windows import detached, open_tabs
 from test_workspace_persistence import draw_length
 from voxplane.model import MeasurementKind
+
+
+def test_maximized_reading_still_offers_cancel_for_a_slow_import(sidebar_scene, tmp_path, monkeypatch):
+    from threading import Event
+    from test_bulk_import import task_dialog
+    from voxplane.core.local_import import ImportCancelled
+
+    window, app, records, warnings = sidebar_scene
+    open_tabs(app, records[:1])
+    sidebar = find(window, 'sidebarContainer')
+    click(window, find(window, 'toggleViewportMaximize'))
+    wait_until(lambda: not sidebar.isVisible())
+    panel = app.panelController
+    release = Event()
+
+    def slow(*args, **kwargs):
+        assert release.wait(15)
+        assert kwargs["cancelled"]()
+        raise ImportCancelled()
+
+    monkeypatch.setattr(panel._import_store, "prepare", slow)
+    try:
+        assert panel.importUrls([QUrl.fromLocalFile(str(tmp_path))])
+        dialog = task_dialog(window)
+        assert not sidebar.isVisible()
+        cancel = dialog.findChild(QObject, "importTaskClose")
+        assert cancel.isVisible() and cancel.isEnabled()
+        click(cancel.window(), cancel)
+        wait_until(lambda: panel._scan_thread.isInterruptionRequested())
+    finally:
+        release.set()
+        wait_until(lambda: not panel.scanning)
+    assert not panel.importTaskOpen and not warnings, warnings
 
 
 @pytest.mark.parametrize('collapsed', [False, True])

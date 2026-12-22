@@ -92,6 +92,7 @@ class PanelController(QObject):
         self._scan_thread: QThread | None = None
         self._scan_worker: DicomScanWorker | None = None
         self._scanning = False
+        self._import_action_revision = 0
         self._status_message = ""
         self._import_error = False
         self._import_warning = False
@@ -100,12 +101,6 @@ class PanelController(QObject):
         self._import_progress = -1.0
         self._import_outcome = 'review'
         self._import_restored_series = False
-        self._progress_delay = QTimer(self)
-        self._progress_delay.setSingleShot(True)
-        # Inline progress and cancellation are immediately available. Creating
-        # and tearing down a native dialog can stall short folder imports.
-        self._progress_delay.setInterval(900)
-        self._progress_delay.timeout.connect(self._show_import_task)
         self._last_import_paths = []
         self._last_import_directory = self._recent_image_paths.last_directory
         self._import_store = LocalImportStore()
@@ -183,7 +178,6 @@ class PanelController(QObject):
             base_series=self._series_catalog.snapshot() if self._series_catalog else {},
             displayed_revisions=displayed_stack_revisions(workspace) if workspace is not None else (),
             excluded_recent_roots=([pacs._import_root] if pacs is not None else []))
-        self._progress_delay.start()
         self.importTaskChanged.emit()
 
         self._scan_thread = thread
@@ -273,6 +267,25 @@ class PanelController(QObject):
     def importProgress(self): return self._import_progress
 
     @Slot()
+    def showImportDetails(self):
+        # A delayed or queued click must not reopen the last completed task.
+        if self._scanning:
+            self._show_import_task()
+
+    @Property(int, notify=scanningChanged)
+    def importActionRevision(self):
+        return self._import_action_revision
+
+    @Slot(int)
+    def triggerImportAction(self, pressed_revision):
+        # A release can arrive after completion or even during a different scan.
+        if self._closing or pressed_revision != self._import_action_revision:
+            return
+        if self._scanning:
+            self.cancelImport()
+        else:
+            self.openImportDialog()
+
     def _show_import_task(self):
         if not self._closing and not self._import_task_open:
             self._import_task_open = True
@@ -369,7 +382,6 @@ class PanelController(QObject):
         if not cancelled and result is not None:
             self._handle_scan_process(result, final=True)
         final = self._last_import_snapshot
-        self._progress_delay.stop()
         if cancelled:
             self._set_status(_msg('text.0474') + ("\n" + _msg("import.unverifiedSeries") if interrupted else ""))
             if not self._import_restored_series and (final is None or final.dicom_file_count == final.existing_file_count):
@@ -416,7 +428,6 @@ class PanelController(QObject):
     @Slot(object)
     def _handle_scan_failed(self, error) -> None:
         if not self._closing:
-            self._progress_delay.stop()
             reason = error_message(error)
             # Repeating the same merge cannot resolve an identity conflict.
             conflict = getattr(reason, "key", None) in {
@@ -474,10 +485,7 @@ class PanelController(QObject):
 
     @Slot()
     def openImportDialog(self):
-        if self._closing:
-            return
-        if self._scanning:
-            self.cancelImport()
+        if self._closing or self._scanning:
             return
         if self._import_is_blocked():
             return
@@ -516,6 +524,7 @@ class PanelController(QObject):
             return
 
         self._scanning = scanning
+        self._import_action_revision += 1
         if self._series_catalog is not None:
             self._series_catalog.import_inputs = ImportInputs() if scanning else None
         self.scanningChanged.emit()
@@ -874,7 +883,6 @@ class PanelController(QObject):
     @Slot()
     def shutdown(self):
         self._closing = True
-        self._progress_delay.stop()
         self.closeImportTask()
         self._thumbnail_timer.stop()
         if self._thumbnail_service is not None:
@@ -1038,7 +1046,6 @@ class PanelController(QObject):
         if self._scanning and not self._import_error:
             # Opening a view is an explicit request to read while import runs.
             # Keep progress and cancellation in the sidebar, clear of the image.
-            self._progress_delay.stop()
             self.closeImportTask()
             if tab_type == "2d" and self._scan_worker:
                 resume = self._scan_worker.prioritize_first_view()
@@ -1095,7 +1102,6 @@ class PanelController(QObject):
         self._last_import_paths = []
         self._import_task_open = False
         self._import_progress = -1.0
-        self._progress_delay.stop()
         self._set_status("")
         self.importTaskChanged.emit()
 

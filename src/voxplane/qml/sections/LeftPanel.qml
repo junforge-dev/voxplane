@@ -103,6 +103,22 @@ Rectangle {
         }
     }
 
+    FontMetrics {
+        id: navigationLabelMetrics
+        font.pixelSize: Theme.toolbarLabelSize
+    }
+
+    function minimumActionWidth(action) {
+        if (!showNavigationLabels) return 0
+        if (action.type === "file" || action.type === "pacs") return 40
+        return Math.max(Theme.navigationIconSize, Math.ceil(navigationLabelMetrics.advanceWidth(action.shortLabel)) + 4)
+    }
+
+    function actionSpacing(actions, available) {
+        const required = actions.reduce((sum, a) => sum + minimumActionWidth(a), 0)
+        return Math.max(1, Math.min(4, Math.floor((available - required) / Math.max(1, actions.length - 1))))
+    }
+
     component NavigationActionButton: Item {
         id: navigationAction
         implicitWidth: 46
@@ -115,8 +131,10 @@ Rectangle {
 
         Layout.fillWidth: true
         Layout.fillHeight: true
-        Layout.preferredWidth: 1
-        Layout.minimumWidth: 0
+        Layout.preferredWidth: 64
+        // Keep equal widths when space permits. Longer labels borrow space
+        // from short ones such as 3D, without shrinking their icon targets.
+        Layout.minimumWidth: leftPanel.minimumActionWidth(actionData)
 
         Components.ToolbarAction {
             anchors.fill: parent
@@ -147,11 +165,14 @@ Rectangle {
                     && leftPanel.activeViews.includes(actionData.type === "fusion" ? "mpr" : actionData.type)
                     && (actionData.type !== "montage" || !leftPanel.panelController.scanning)
 
+            property int importAtPress: -1
+            onPressed: if (isFileAction) importAtPress = leftPanel.panelController.importActionRevision
             onTriggered: {
+                if (isFileAction && importAtPress !== leftPanel.panelController.importActionRevision) return
                 if ((isFileAction && !cancellingAvailable) || isPacsAction)
                     leftPanel.selectedSource = actionData.type
                 if (isFileAction)
-                    leftPanel.panelController.openImportDialog()
+                    leftPanel.panelController.triggerImportAction(importAtPress)
                 else if (isPacsAction)
                     leftPanel.workspaceController.openPacs()
                 else if (actionData.type === "fusion")
@@ -222,8 +243,9 @@ Rectangle {
                     Layout.fillHeight: true
                     Rectangle {
                         objectName: "sourceEntryGroup"
-                        width: ((primaryRow.width - 3 * primaryRow.spacing) / 4) * leftPanel.sourceCount
-                            + primaryRow.spacing * (leftPanel.sourceCount - 1)
+                        readonly property Item lastSource: primaryButtons.count && leftPanel.sourceCount
+                            ? primaryButtons.itemAt(leftPanel.sourceCount - 1) : null
+                        width: lastSource ? lastSource.x + lastSource.width : 0
                         height: parent.height
                         radius: Theme.controlRadius
                         color: Theme.folderSurface
@@ -240,8 +262,9 @@ Rectangle {
                     RowLayout {
                         id: primaryRow
                         anchors.fill: parent
-                        spacing: 4
+                        spacing: leftPanel.actionSpacing(leftPanel.primaryActions, width)
                         Repeater {
+                            id: primaryButtons
                             model: leftPanel.primaryActions
                             delegate: NavigationActionButton {
                                 required property var modelData
@@ -254,7 +277,7 @@ Rectangle {
                 RowLayout {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    spacing: 4
+                    spacing: leftPanel.actionSpacing(leftPanel.secondaryActions, width)
 
                     Repeater {
                         model: leftPanel.secondaryActions
@@ -272,16 +295,31 @@ Rectangle {
             Layout.leftMargin: 10
             Layout.rightMargin: 10
             Text {
-                objectName: "sidebarImportSummary"
+                id: selectedCountLabel
+                visible: !leftPanel.panelController.scanning
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 elide: Text.ElideRight
-                readonly property bool importing: importBar.visible && leftPanel.panelController.hasSeries
                 readonly property int selectedCount: leftPanel.panelController.selectedSeriesUids.length
-                readonly property string selection: I18n.format(qsTrId("sidebar.selected"), {count: selectedCount})
-                color: importing ? Theme.textSecondary : Theme.textMuted
+                color: Theme.textMuted
                 font.pixelSize: 11
-                text: importing ? importBar.summary + (selectedCount ? " · " + selection : "") : selection
+                text: I18n.format(qsTrId("sidebar.selected"), {count: selectedCount})
+            }
+            Components.AppButton {
+                objectName: "sidebarImportSummary"
+                Layout.fillWidth: true
+                compact: true
+                visible: leftPanel.panelController.scanning
+                enabled: !leftPanel.panelController.importTaskOpen
+                minimumButtonWidth: 0
+                leftPadding: 3
+                rightPadding: 3
+                fontPixelSize: 11
+                text: importBar.summary
+                hintText: qsTrId("sidebar.importDetails")
+                    + (selectedCountLabel.selectedCount ? " · " + selectedCountLabel.text : "")
+                Accessible.name: hintText + " · " + text
+                onClicked: leftPanel.panelController.showImportDetails()
             }
             Components.AppButton {
                 objectName: "sidebarCtBatch"
@@ -609,6 +647,7 @@ Rectangle {
             tooltipPlacement: "right"
             id: exportEntry
             buttonObjectName: "sidebarExport"
+            visible: !leftPanel.compact || !leftPanel.panelController.scanning
             x: leftPanel.compact ? (parent.width - width) / 2 : 8
             y: (leftPanel.footerRowHeight - height) / 2
             width: 28
@@ -622,6 +661,20 @@ Rectangle {
             actionEnabled: leftPanel.activeSeriesUid !== "" && !leftPanel.panelController.scanning
                 && leftPanel.exportController !== null && !leftPanel.exportController.busy
             onTriggered: leftPanel.exportController.openSeries(leftPanel.activeSeriesUid, false)
+        }
+        Components.ToolbarAction {
+            visible: leftPanel.compact && leftPanel.panelController.scanning
+            buttonObjectName: "compactImportDetails"
+            x: exportEntry.x
+            y: exportEntry.y
+            width: exportEntry.width
+            height: exportEntry.height
+            iconName: "info"
+            iconSize: 18
+            tooltipPlacement: "right"
+            label: qsTrId("sidebar.importDetails") + " · " + importBar.summary
+            actionEnabled: !leftPanel.panelController.importTaskOpen
+            onTriggered: leftPanel.panelController.showImportDetails()
         }
         Components.ToolbarAction {
             tooltipPlacement: "right"

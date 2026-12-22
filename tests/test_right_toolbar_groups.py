@@ -134,6 +134,90 @@ def test_long_ct_task_names_fit_without_moving_the_results(sidebar_scene, tmp_pa
     assert not warnings, warnings
 
 
+def test_switching_ct_history_keeps_review_controls_in_place(sidebar_scene, monkeypatch):
+    from test_nodule_detection_qml import _add_nodule_history, panel_click
+    from voxplane.core.ct_analysis_state import group_key
+    from voxplane.infrastructure import managed_ai
+
+    window, app, records, warnings = sidebar_scene
+    monkeypatch.setattr(managed_ai, "status", lambda *a, **kw: "ready")
+    app.languageController.selectLanguage("zh-CN")
+    app.settingsController.setValue("layout", "rightPanelWidth", 300)
+    app.settingsController.setValue("services", "aiEnabled", True)
+    window.resize(1420, 850)
+    ws = app.workspaceController
+    ws.createTab(records[0].series_instance_uid, "CT", "mpr")
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    tab = ws.activeTab
+    _add_nodule_history(tab)
+    volume = tab.activeViewport._voi_volume
+    old, new = tab._ct_analysis[group_key(volume, None)]["runs"]["nodules"]
+    old["version"] = new["version"] = "0.6.8"
+    new["device"] = "cpu"
+    panel_click(window, "ctAiOpen")
+    picker = find(window, "ctAiRuns")
+    summary = find(window, "ctAiResultSummary")
+    controls = [find(window, name) for name in ("ctAnalysisRows", "ctAiReview", "ctAiLocate")]
+
+    def positions(run):
+        wait_until(lambda: app.ctAnalysisController.resultFor(tab, "nodules")["runId"] == run)
+        QTest.qWait(40)
+        assert ("cpu" in summary.property("text")) == (run == "new")
+        assert summary.property("contentHeight") <= summary.height()
+        return [item.mapToScene(QPointF()) for item in controls]
+
+    initial = positions("new")
+    for key, run in ((Qt.Key_Down, "old"), (Qt.Key_Up, "new")):
+        panel_click(window, "ctAiRuns")
+        wait_until(lambda: picker.property("highlightedIndex") >= 0)
+        QTest.keyClick(window, key)
+        QTest.keyClick(window, Qt.Key_Return)
+        wait_until(lambda: picker.property("highlightedIndex") < 0)
+        assert positions(run) == initial
+    assert not warnings, warnings
+
+
+def test_stepping_between_renal_findings_keeps_navigation_in_place(sidebar_scene):
+    from test_ct_radiomics_qml import add_mask
+    from test_nodule_detection_qml import panel_click
+    from voxplane.core.ct_analysis_state import group_key
+
+    window, app, records, warnings = sidebar_scene
+    app.languageController.selectLanguage("pt-BR")
+    app.settingsController.setValue("layout", "rightPanelWidth", 400)
+    window.resize(1420, 850)
+    ws = app.workspaceController
+    ws.createTab(records[0].series_instance_uid, "CT", "mpr")
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    tab = ws.activeTab
+    volume = tab.activeViewport._voi_volume
+    rows = []
+    for index, (offset, ml) in enumerate(((1, 0.02), (52, 10.2)), 1):
+        mask = add_mask(tab, (0, offset, offset), f"Finding {index}")
+        center = (volume.geometry.voxel_to_patient @ [1, offset + 2, offset + 3, 1])[:3]
+        rows.append(dict(id=mask["id"], number=index, side="left", center_lps_mm=center.tolist(),
+                         volume_ml=ml, review="pending"))
+    report = dict(model="total-fast-297", version="2.18.0", completed="2026-11-24", runId="run", lesions=rows)
+    tab._ct_analysis = {group_key(volume, None): {"runs": {"renalCysts": [report]}}}
+    panel_click(window, "ctAiOpen")
+    caption = find(window, "ctAiLesionGeometry")
+    picker = find(window, "ctAnalysisRows")
+    controls = [find(window, name) for name in ("ctAiNext", "ctAiPrevious", "ctAiReview", "ctAiLocate")]
+
+    def positions(index):
+        wait_until(lambda: picker.property("currentIndex") == index)
+        QTest.qWait(40)
+        assert ("0.020 mL", "10.2 mL")[index] in caption.property("text")
+        assert caption.property("contentHeight") <= caption.height()
+        return [item.mapToScene(QPointF()) for item in controls]
+
+    initial = positions(0)
+    for name, index in (("ctAiNext", 1), ("ctAiPrevious", 0)):
+        panel_click(window, name)
+        assert positions(index) == initial
+    assert not warnings, warnings
+
+
 def test_toggling_installed_ct_task_preserves_review_area(sidebar_scene, tmp_path, monkeypatch):
     window, warnings = _installed_ct_tasks(sidebar_scene, tmp_path, monkeypatch)
     task = find(window, "ctAiTask_nodules")

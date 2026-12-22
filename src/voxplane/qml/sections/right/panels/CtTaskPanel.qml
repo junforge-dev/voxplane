@@ -113,6 +113,12 @@ ColumnLayout {
         color: Theme.textSecondary
         font.pixelSize: 12
     }
+    component ReviewNote: Note {
+        // Keep the buttons below the text in place without measuring every
+        // stored result. Longer translations may still grow to show all values.
+        required property int reservedLines
+        Layout.preferredHeight: Math.max(implicitHeight, reservedLines * Math.ceil(noteMetrics.height))
+    }
     component HistoryPicker: Components.AppComboBox {
         id: picker
         Layout.fillWidth: true
@@ -285,9 +291,10 @@ ColumnLayout {
                     panel.analysis.selectRun(panel.tab, panel.task, panel.runs[i].id)
                 }
             }
-            Note {
+            ReviewNote {
                 objectName: "ctAiResultSummary"
                 visible: !panel.playingPhases && panel.resultTasks.length > 0
+                reservedLines: panel.runs.length > 1 ? 2 : 1
                 text: panel.report.completed ? [qsTrId("ctAi.model." + panel.task), panel.report.bundle_version ?? panel.report.version,
                     panel.report.device, qsTrId("ctAi.lesionCount").replace("{count}", String(panel.rows.length))].filter(Boolean).join(" · ")
                     : qsTrId("ctAi.noRuns")
@@ -307,8 +314,11 @@ ColumnLayout {
                     currentIndex: panel.lesionIndex
                     onActivated: i => panel.chooseLesion(i)
                 }
-                Note {
+                ReviewNote {
                     objectName: "ctAiLesionGeometry"
+                    // Renal findings include a translated qualifier and a volume alongside LPS.
+                    reservedLines: panel.rows.length > 1 || panel.runs.length > 1
+                        ? (panel.task === "renalCysts" ? 3 : 2) : 1
                     readonly property var center: panel.lesion.center_lps_mm ?? []
                     readonly property string geometry: [center.length === 3
                         ? "LPS (mm)  " + center.map(v => Number(v).toFixed(1)).join(", ") : "",

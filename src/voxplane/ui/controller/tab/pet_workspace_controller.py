@@ -30,6 +30,19 @@ from .tool_controller import ToolController
 from voxplane.i18n.widgets import QFileDialog
 
 
+# A registration contains identifiers, two geometry fingerprints, a 4x4
+# matrix and a pivot. Keep loading a legacy, extensionless file on the UI
+# thread bounded even if a DICOM or an entire workspace is selected.
+_REGISTRATION_LIMIT = 1024 * 1024
+
+
+def _registration_object(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError(_msg("pet.registrationInvalid"))
+    return fields
+
+
 def _display_failure(error, fallback, *, registration_fields=()):
     # These messages also appear in exported pixels. File and decoder errors
     # can contain paths, and NumPy quotes invalid values from registration JSON.
@@ -809,9 +822,10 @@ class PetWorkspaceController(TabController):
         catalog = getattr(self.parent(), "_series_catalog", None)
         unchanged = catalog.source_check([request.series_uid, request.ct_series_uid]) if catalog else None
         if save:
-            path, _ = QFileDialog.getSaveFileName(None, _msg('text.0564'), "petct-registration.json", "JSON (*.json)")
+            path = QFileDialog.getSavePath(None, _msg('text.0564'), "petct-registration.json",
+                                           "JSON (*.json)", ".json")
         else:
-            path, _ = QFileDialog.getOpenFileName(None, _msg('text.0565'), "", "JSON (*.json)")
+            path, _ = QFileDialog.getOpenFileName(None, _msg('text.0565'), "", _msg("pet.registrationFilter"))
         if not path or not isValid(self) or self._closed:
             return
         if not self.outputReady or self._committed_request is not request or (unchanged and not unchanged()):
@@ -852,6 +866,8 @@ class PetWorkspaceController(TabController):
             if catalog is not None:
                 catalog.check_output_path(path)
             data = json.dumps(self._document(), ensure_ascii=False, indent=2).encode()
+            if len(data) > _REGISTRATION_LIMIT:
+                raise ValueError(_msg("pet.registrationTooLarge"))
             file = QSaveFile(str(path))
             if not file.open(QIODevice.WriteOnly) or file.write(data) != len(data):
                 raise OSError(_msg("pet.registrationSaveFailed"))
@@ -871,8 +887,11 @@ class PetWorkspaceController(TabController):
     def load_registration_from(self, path):
         expected = {}
         try:
-            with open(path, encoding="utf-8") as stream:
-                document = json.load(stream)
+            with open(path, "rb") as stream:
+                data = stream.read(_REGISTRATION_LIMIT + 1)
+            if len(data) > _REGISTRATION_LIMIT:
+                raise ValueError(_msg("pet.registrationTooLarge"))
+            document = json.loads(data.decode("utf-8-sig"), object_pairs_hook=_registration_object)
             expected = self._document()
             matrix, pivot = load_registration_document(document, expected)
             self._verify_registration_sources()

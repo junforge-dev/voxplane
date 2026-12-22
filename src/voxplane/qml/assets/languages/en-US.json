@@ -961,6 +961,8 @@
         "pet.registrationReadFailed": "Cannot read the registration file. Check its location and read permissions.",
         "pet.registrationSaveFailed": "Cannot save the registration file. Check write permissions and available space.",
         "pet.registrationInvalid": "Invalid registration file. Select a valid PET/CT registration JSON file.",
+        "pet.registrationFilter": "PET/CT registration (*.json);;All files (*)",
+        "pet.registrationTooLarge": "The file exceeds 1 MiB. Check that you selected a PET/CT registration JSON file.",
         "pet.renderFailed": "Cannot update the PET image. Check the source images and try again.",
         "pet.displayRetained": "PET update failed. The previous image and units are still shown.",
         "text.0564": "Save PET/CT registration",

@@ -726,6 +726,93 @@ def test_unrepresentable_json_registration_is_reported_without_partial_state(del
     assert tab._error and tab._document() == before and requests[-1] is request
 
 
+@pytest.mark.parametrize("name, saved", [("align", "align.json"), ("align.2", "align.2.json"),
+                                          ("align.json", "align.json"), ("align.JSON", "align.JSON")])
+def test_registration_picker_round_trip_and_legacy_name(delayed_fusion, tmp_path, monkeypatch, name, saved):
+    import json
+    from voxplane.i18n.messages import localize
+    from voxplane.i18n.widgets import QFileDialog
+
+    _, tab, _, _, _, deliver = delayed_fusion
+    matrix = np.eye(4)
+    matrix[0, 3] = 1.25
+    tab.set_registration(matrix)
+    deliver()
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(tmp_path / name), ""))
+    tab.saveRegistration()
+    path = tmp_path / saved
+    assert not tab._error and path.is_file()
+    assert json.loads(path.read_text(encoding="utf-8")) == tab._document()
+    legacy = path.rename(tmp_path / ("old.2" if "." in name else "old"))
+    if name == "align.2":
+        legacy.write_text(legacy.read_text(encoding="utf-8"), encoding="utf-8-sig")
+    tab.set_registration(np.eye(4))
+    deliver()
+
+    def choose(parent, title, initial, filters):
+        json_filter, other_filter = localize(filters).split(";;")
+        assert "(*.json)" in json_filter and "(*)" in other_filter
+        return str(legacy), other_filter
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", choose)
+    tab.loadRegistration()
+    deliver()
+    assert not tab._error and tab.outputReady
+    np.testing.assert_allclose(tab.matrix, matrix)
+
+
+@pytest.mark.parametrize("action", ["replace", "decline", "render"])
+def test_registration_rechecks_preview_after_filename_confirmation(delayed_fusion, tmp_path, monkeypatch, action):
+    import json
+    from voxplane.i18n.widgets import QFileDialog, QMessageBox
+
+    _, tab, _, _, _, deliver = delayed_fusion
+    selected = tmp_path / "test.2"
+    final = tmp_path / "test.2.json"
+    final.write_bytes(b"old")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(selected), ""))
+    prompts = []
+
+    def answer(box):
+        prompts.append(box.text())
+        if action == "render":
+            matrix = np.eye(4)
+            matrix[0, 3] = 1.25
+            tab.set_registration(matrix)
+            deliver()
+        return int(QMessageBox.No if action == "decline" else QMessageBox.Yes)
+
+    monkeypatch.setattr(QMessageBox, "exec", answer)
+    tab.saveRegistration()
+    assert len(prompts) == 1 and str(final) in prompts[0] and not selected.exists()
+    if action == "replace":
+        assert json.loads(final.read_bytes()) == tab._document() and not tab._error
+    else:
+        assert final.read_bytes() == b"old"
+        assert bool(tab._error) == (action == "render")
+
+
+@pytest.mark.parametrize("case", ["conflicting", "large"])
+def test_invalid_registration_file_keeps_render_and_current_matrix(delayed_fusion, tmp_path, case):
+    import json
+
+    _, tab, _, _, requests, _ = delayed_fusion
+    before, committed = tab._document(), requests[-1]
+    path = tmp_path / "PRIVATE-REGISTRATION"
+    matrix = np.eye(4)
+    matrix[0, 3] = 2
+    payload = json.dumps(dict(before, matrix=matrix.tolist()))
+    if case == "conflicting":
+        payload = '{"matrix": ' + json.dumps(before["matrix"]) + ', ' + payload[1:]
+    else:
+        payload += " " * (1024 * 1024)
+    path.write_text(payload, encoding="utf-8")
+    tab.load_registration_from(path)
+    assert tab._error and path.name not in tab.warning
+    assert tab._error.key == ("pet.registrationInvalid" if case == "conflicting" else "pet.registrationTooLarge")
+    assert tab.outputReady and requests[-1] is committed and tab._document() == before
+
+
 def test_pending_registration_cannot_replace_a_saved_transform(delayed_fusion, tmp_path, monkeypatch):
     from voxplane.i18n.widgets import QFileDialog
     import json

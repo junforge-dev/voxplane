@@ -666,6 +666,7 @@ def test_recovery_tick_during_workspace_replacement(qt_app, tmp_path, monkeypatc
                 assert doc.openRecent(str(previous))
             assert not intercepted
             wait_until(lambda: not doc.busy, timeout=10000)
+            assert not intercepted
             assert doc.path == str(previous) and not doc.isError
             assert len(app.workspaceController.tabs) == 1
             assert not app.workspaceController.activeViewport._measure_controller._measurements

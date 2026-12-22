@@ -138,7 +138,11 @@ class WorkspaceDocumentController(QObject):
                 Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)))
         self._recovery_path = root / "workspace-recovery.voxworkspace"
         from voxplane.infrastructure.recent_workspaces import RecentWorkspaces
+        from .recent_workspace_checks import RecentWorkspaceChecks
         self._recent = RecentWorkspaces(root / "recent-workspaces.json" if settings_path is not False else None)
+        self._recent_checks = RecentWorkspaceChecks(self)
+        self._recent_checks.checked.connect(self._recent_checked)
+        self._checking_recent = None
         self._autosave_supported = settings_path is not False
         self._autosave_enabled = self._autosave_supported and self.app.settingsController.section("workspace")["automaticRecovery"]
         self._previous_recovery = self._autosave_supported and self._recovery_path.is_file()
@@ -206,43 +210,72 @@ class WorkspaceDocumentController(QObject):
 
     @Slot()
     def refreshRecent(self):
-        self.recentWorkspacesChanged.emit()
+        if not self._closed:
+            for path in self._recent.paths:
+                self._recent_checks.check(path)
 
     @Slot(str, result=bool)
     def removeRecent(self, path):
-        if self._recent.remove(path):
+        try:
+            removed = self._recent.remove(path)
+        except (OSError, ValueError):
+            return False
+        if removed:
+            self._recent_checks.forget(path)
+            if self._checking_recent == path:
+                self.cancel()
             self.recentWorkspacesChanged.emit()
-            return True
-        return False
+        return removed
 
     @Slot(result=bool)
     def clearRecent(self):
         try:
             self._recent.clear()
-        except OSError:
+        except (OSError, ValueError):
             self.app.settingsController._error(_msg('privacy.clearFailed'))
             return False
+        self._recent_checks.clear()
+        if self._checking_recent is not None:
+            self.cancel()
         self.recentWorkspacesChanged.emit()
         return True
 
     def _remember_recent(self, path):
         self._recent.remember(path)
+        self._recent_checks.forget(self._recent.paths[0])
         self.recentWorkspacesChanged.emit()
 
     @Slot(str, result=bool)
     def openRecent(self, path):
-        if self._busy or self.panel.scanning or self._closed:
+        if self._busy or self.panel.scanning or self._closed or self._close_prompt_active or path not in self._recent.paths:
             return False
-        if not any(item['path'] == path for item in self._recent.items):
-            return False
-        if not Path(path).is_file():
-            self._message, self._error = _msg('home.workspaceMissing'), True
+        # An activation needs a fresh check. Preserve the original order:
+        # verify the selected file before asking about unsaved edits.
+        self._checking_recent = path
+        self._busy = self._restoring = True
+        self._message, self._error = _msg('text.0420'), False
+        self._cancel.clear()
+        self._recent_checks.check(path, fresh=True)
+        self.changed.emit()
+        return True
+
+    @Slot(str, bool)
+    def _recent_checked(self, path, available):
+        if self._closed:
+            return
+        if self._recent.set_availability(path, available):
             self.recentWorkspacesChanged.emit()
-            self.changed.emit()
-            return False
-        if self._confirm_replace(path):
-            return self.restore_from(path)
-        return False
+        if self._checking_recent != path:
+            return
+        self._checking_recent = None
+        self._busy = self._restoring = False
+        self._message = ""
+        if not available:
+            self._message, self._error = _msg('home.workspaceMissing'), True
+        elif not self.panel.scanning and path in self._recent.paths and self._confirm_replace(path):
+            self.restore_from(path)
+            return
+        self.changed.emit()
 
     @_TextProperty(str, notify=_i18n_workspaceName, notify_name='_i18n_workspaceName', source_notify='changed')
     def workspaceName(self): return Path(self._path).stem if self._path else _msg('text.0401')
@@ -1259,6 +1292,11 @@ class WorkspaceDocumentController(QObject):
     def cancel(self):
         if self._restoring and not self._cancel.is_set():
             self._cancel.set()
+            if self._checking_recent is not None:
+                self._recent_checks.forget(self._checking_recent)
+                self._checking_recent = None
+                self._busy = self._restoring = False
+                self._message, self._error = _msg('text.0421'), True
             self.changed.emit()
 
     @Slot()
@@ -1350,6 +1388,8 @@ class WorkspaceDocumentController(QObject):
 
     def shutdown(self):
         self._closed = True
+        self._recent_checks.clear()
+        self._checking_recent = None
         if QCoreApplication.instance() is not None:
             QCoreApplication.instance().removeEventFilter(self)
         self._cancel.set()

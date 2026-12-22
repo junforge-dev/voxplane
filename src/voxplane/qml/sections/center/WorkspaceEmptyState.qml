@@ -20,6 +20,7 @@ Item {
     readonly property var recentItems: documentController?.recentWorkspaces ?? []
     readonly property bool documentBusy: documentController?.busy ?? false
     onVisibleChanged: { if (visible) documentController?.refreshRecent() }
+    Component.onCompleted: { if (visible) documentController?.refreshRecent() }
 
     component ImportButton: Components.AppButton {
         property int importAtPress: -1
@@ -180,7 +181,10 @@ Item {
                 }
             }
             ColumnLayout {
+                id: recentSection
                 objectName: "homeRecentSection"
+                property string failedRemoval: ""
+                onVisibleChanged: if (!visible) failedRemoval = ""
                 Layout.fillWidth: true
                 Layout.topMargin: 18
                 spacing: 4
@@ -199,17 +203,20 @@ Item {
                         id: recentRow
                         required property var modelData
                         required property int index
+                        readonly property bool removeFailed: recentSection.failedRemoval === modelData.path
+                        readonly property string detail: removeFailed ? qsTrId("privacy.clearFailed")
+                            : modelData.missing ? qsTrId("home.missing") : modelData.date
                         Layout.fillWidth: true
                         spacing: 4
                         Components.AppButton {
                             id: openRecent
                             objectName: "homeRecentOpen-" + recentRow.index
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 52
+                            Layout.preferredHeight: recentRow.removeFailed ? Math.max(52, contentItem.implicitHeight + 12) : 52
                             enabled: !emptyState.documentBusy && !emptyState.scanning
                             normalColor: "transparent"
                             Accessible.name: recentRow.modelData.name
-                            Accessible.description: recentRow.modelData.missing ? qsTrId("home.missing") : recentRow.modelData.date
+                            Accessible.description: recentRow.detail
                             contentItem: RowLayout {
                                 spacing: 12
                                 Components.AppIcon {
@@ -230,10 +237,13 @@ Item {
                                         elide: Text.ElideRight
                                     }
                                     Text {
+                                        objectName: "homeRecentInfo-" + recentRow.index
                                         Layout.fillWidth: true
-                                        text: recentRow.modelData.missing ? qsTrId("home.missing") : recentRow.modelData.date
+                                        text: recentRow.detail
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
                                         font.pixelSize: 12
-                                        color: Theme.textMuted
+                                        color: recentRow.removeFailed ? Theme.dangerColor : Theme.textMuted
                                     }
                                 }
                             }
@@ -249,8 +259,12 @@ Item {
                             iconSize: 14
                             normalColor: "transparent"
                             Accessible.name: qsTrId("home.removeRecent")
+                            Accessible.description: recentRow.removeFailed ? recentRow.detail : ""
                             Components.AppToolTip { requested: parent.hovered; text: qsTrId("home.removeRecent") }
-                            onClicked: emptyState.documentController.removeRecent(recentRow.modelData.path)
+                            onClicked: {
+                                const path = recentRow.modelData.path
+                                recentSection.failedRemoval = emptyState.documentController.removeRecent(path) ? "" : path
+                            }
                         }
                     }
                 }

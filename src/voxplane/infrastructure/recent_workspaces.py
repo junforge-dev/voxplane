@@ -15,6 +15,7 @@ class RecentWorkspaces:
     def __init__(self, path=None):
         self.path = Path(path) if path else None
         self._items = []
+        self._missing = set()
         if self.path is None:
             return
         try:
@@ -33,8 +34,8 @@ class RecentWorkspaces:
                 if not isinstance(stamp, str):
                     continue
                 try:
-                    datetime.fromisoformat(stamp)
-                except ValueError:
+                    datetime.fromisoformat(stamp).astimezone()
+                except (ValueError, OverflowError, OSError):
                     continue
                 name = os.path.abspath(name)
                 key = os.path.normcase(name)
@@ -48,35 +49,55 @@ class RecentWorkspaces:
             pass
 
     @property
+    def paths(self):
+        return tuple(item['path'] for item in self._items)
+
+    def set_availability(self, path, available):
+        """Apply a check on the owner thread. Never persist drive availability."""
+        if path not in self.paths or available == (path not in self._missing):
+            return False
+        if available:
+            self._missing.discard(path)
+        else:
+            self._missing.add(path)
+        return True
+
+    @property
     def items(self):
+        # QML reads this property during startup and from privacy settings.
+        # Even a single stat() on a disconnected drive can block the GUI.
         return [dict(item, name=Path(item['path']).stem,
                      date=datetime.fromisoformat(item['lastUsed']).astimezone().strftime('%Y-%m-%d'),
-                     missing=not Path(item['path']).is_file()) for item in self._items]
+                     missing=item['path'] in self._missing) for item in self._items]
 
     def remember(self, path):
         path = os.path.abspath(path)
         self._items = [item for item in self._items if os.path.normcase(item['path']) != os.path.normcase(path)]
         self._items.insert(0, {'path': path, 'lastUsed': datetime.now(timezone.utc).isoformat()})
         del self._items[LIMIT:]
-        self._save()
+        self._missing.intersection_update(self.paths[1:])
+        try:
+            self._save(self._items)
+        except (OSError, ValueError):
+            # A failed history update does not invalidate a saved workspace.
+            logger.warning('Could not save recent workspace history')
 
     def remove(self, path):
         remaining = [item for item in self._items if item['path'] != path]
         if len(remaining) == len(self._items):
             return False
+        # A removal is a privacy action. Keep the visible entry until its
+        # absence has been committed, so the user can retry a failed write.
+        self._save(remaining)
         self._items = remaining
-        self._save()
+        self._missing.discard(path)
         return True
 
     def clear(self):
-        if self.path is not None:
-            atomic_write(self.path, json.dumps({'version': 1, 'items': []}).encode('utf-8'))
+        self._save([])
         self._items = []
+        self._missing.clear()
 
-    def _save(self):
+    def _save(self, items):
         if self.path is not None:
-            try:
-                atomic_write(self.path, json.dumps({'version': 1, 'items': self._items}, ensure_ascii=False).encode('utf-8'))
-            except OSError:
-                # History is optional; never turn a successful workspace save into a failure.
-                logger.warning('Could not save recent workspace history', exc_info=True)
+            atomic_write(self.path, json.dumps({'version': 1, 'items': items}, ensure_ascii=False).encode('utf-8'))

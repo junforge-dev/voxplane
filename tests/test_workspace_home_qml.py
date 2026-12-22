@@ -53,6 +53,79 @@ def test_home_recent_layout_and_open(scene, tmp_path, locale, theme):
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize('locale', ['en-US', 'zh-CN', 'pt-BR'])
+def test_home_failed_removal_shows_retryable_row(scene, tmp_path, monkeypatch, locale):
+    from voxplane.infrastructure import recent_workspaces
+    from voxplane.i18n import localize, message
+
+    window, app, warnings = scene
+    app.languageController.selectLanguage(locale)
+    doc = app.workspaceDocumentController
+    doc._recent.path = tmp_path / 'recent-workspaces.json'
+    selected = tmp_path / 'retain-until-committed.voxworkspace'
+    selected.write_bytes(b'original')
+    doc._remember_recent(selected)
+    (tmp_path / 'other.voxworkspace').touch()
+    doc._remember_recent(tmp_path / 'other.voxworkspace')
+    original = doc.recentWorkspaces
+
+    def deny(*args):
+        raise PermissionError('test-only directory')
+
+    with monkeypatch.context() as m:
+        m.setattr(recent_workspaces, 'atomic_write', deny)
+        click(window, find(window, 'homeRecentRemove-1'))
+        assert doc.recentWorkspaces == original
+        note = find(window, 'homeRecentInfo-1')
+        assert note.property('text') == localize(message('privacy.clearFailed'))
+        assert note.property('contentHeight') <= note.height() + 1
+        assert find(window, 'homeRecentInfo-0').property('text') != note.property('text')
+        assert not doc.path and not doc.busy
+    click(window, find(window, 'homeRecentRemove-1'))
+    assert doc.recentWorkspaces == original[:1]
+    assert recent_workspaces.RecentWorkspaces(doc._recent.path).items == original[:1]
+    assert selected.read_bytes() == b'original'
+    assert not warnings, warnings
+
+
+def test_home_can_cancel_checking_an_unavailable_workspace(scene, tmp_path, monkeypatch):
+    from pathlib import Path
+    from threading import Event, current_thread
+
+    window, app, warnings = scene
+    doc = app.workspaceDocumentController
+    path = tmp_path / 'offline.voxworkspace'
+    doc._remember_recent(path)
+    main, real = current_thread(), Path.is_file
+    started, release, finished = Event(), Event(), Event()
+    opened = []
+
+    def hold(candidate):
+        if candidate != path:
+            return real(candidate)
+        started.set()
+        if current_thread() is not main:
+            release.wait(8)
+        finished.set()
+        return True
+
+    monkeypatch.setattr(Path, 'is_file', hold)
+    monkeypatch.setattr(doc, 'restore_from', lambda selected: opened.append(selected))
+    try:
+        click(window, find(window, 'homeRecentOpen-0'))
+        wait_until(started.is_set)
+        cancel = find(window, 'cancelActiveWorkspaceRestore')
+        assert doc.busy and doc.restoring and cancel.isEnabled() and not finished.is_set()
+        click(window, cancel)
+        wait_until(lambda: not doc.busy)
+        assert not doc.restoring and not finished.is_set()
+    finally:
+        release.set()
+    wait_until(finished.is_set)
+    QTest.qWait(100)
+    assert not opened and not doc.path and not warnings
+
+
 def test_imported_home_opens_selected_series_and_keeps_import_separate(scene, tmp_path, monkeypatch):
     from test_series_sidebar import phantom_series
     from voxplane.model import DicomFolderScanSnapshot

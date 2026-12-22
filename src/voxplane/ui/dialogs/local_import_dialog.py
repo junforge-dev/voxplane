@@ -228,6 +228,7 @@ class LocalImportDialog(QDialog):
         self._navigation_id = 0
         self._accept_navigation = 0
         self._selection_cancel = None
+        self._selection_lost = False
         self._loading = False
         self._directory_results = queue.SimpleQueue()
         self._directory_timer = QTimer(self)
@@ -427,7 +428,7 @@ class LocalImportDialog(QDialog):
         self.favorite_button.setVisible(self._favorites is not None)
         self.favorite_button.clicked.connect(self._favorite_current)
         location.addWidget(self.favorite_button)
-        self.path_edit.textChanged.connect(self._update_favorite_button)
+        self.path_edit.textChanged.connect(self._address_changed)
         if self._favorites is not None:
             self._favorites.changed.connect(self._update_favorite_button)
             self._favorites.busyChanged.connect(self._update_favorite_button)
@@ -456,7 +457,8 @@ class LocalImportDialog(QDialog):
         self.view.setColumnWidth(2, 70)
         self.view.setColumnWidth(3, 140)
         self.view.doubleClicked.connect(self.open_item)
-        self.view.selectionModel().selectionChanged.connect(self.update_selection)
+        self.view.selectionModel().selectionChanged.connect(self._selection_changed)
+        self.view.clicked.connect(self._confirm_remaining_row)
         layout.addWidget(self.view, 1)
         hint = QLabel(_msg('text.0538'))
         hint.setObjectName('importSourcesHint')
@@ -809,10 +811,11 @@ class LocalImportDialog(QDialog):
         self.path_edit.setEnabled(True)
         self.view.setEnabled(True)
 
-    def navigate(self, directory, *, typed=False, restore_selection=(), accept_after=False, restore_focus=None):
+    def navigate(self, directory, *, typed=False, restore_selection=None, accept_after=False, restore_focus=None):
         request = self._begin_loading(directory, lock_address=accept_after, restore_focus=restore_focus)
         self._accept_navigation = request if accept_after else 0
         self._typed_navigation = typed
+        self._watch_refresh = restore_selection is not None
         results = self._directory_results
 
         # Filesystem access may wait on a network mount or OS consent. Keep it
@@ -821,7 +824,7 @@ class LocalImportDialog(QDialog):
         def read_directory():
             try:
                 path = Path(directory).expanduser() if directory else None
-                selected = list(restore_selection)
+                selected = list(restore_selection or ())
                 if typed and path.is_file():
                     # Match the canonical directory used by model rows even
                     # when the user entered a directory symlink.
@@ -864,9 +867,9 @@ class LocalImportDialog(QDialog):
             previous, self._refresh_focus = self._refresh_focus, None
             accept_after = self._accept_navigation == request
             self._accept_navigation = 0
-            self._end_loading()
             address_unchanged = self.path_edit.text() == self._navigation_directory
             if error:
+                self._end_loading()
                 if previous is not None and self.focusWidget() is self:
                     self.cancel_button.setFocus(Qt.OtherFocusReason)
                 if address_unchanged and not self._typed_navigation:
@@ -891,14 +894,17 @@ class LocalImportDialog(QDialog):
             if address_unchanged:
                 self.path_edit.setText(target)
             complete = self._restore_selection(selected)
-            if not self.view.selectionModel().hasSelection():
-                self.update_selection()
+            # An empty restored selection must not silently acquire the
+            # "open current directory" meaning on this or a later refresh.
+            self._selection_lost = not complete or (self._watch_refresh and self._selection_lost)
+            self._end_loading()
+            self.update_selection()
             # Check the dialog's remembered target even while a different
             # application has keyboard focus. Never activate the window.
             if previous is not None and self.focusWidget() is self:
                 # Only restore the same action. Missing files must not turn
                 # "open selected" into "open this entire folder" on Enter.
-                if address_unchanged and previous.isEnabled() and complete:
+                if address_unchanged and previous.isEnabled() and not self._selection_lost:
                     previous.setFocus(Qt.OtherFocusReason)
                 else:
                     self.cancel_button.setFocus(Qt.OtherFocusReason)
@@ -926,9 +932,32 @@ class LocalImportDialog(QDialog):
         else:
             self.accept()
 
+    def _address_changed(self):
+        if self._selection_lost:
+            self.update_selection()
+        else:
+            self._update_favorite_button()
+
+    def _selection_changed(self, selected, _deselected):
+        if not self._loading and not selected.isEmpty():
+            self._selection_lost = False
+        self.update_selection()
+
+    def _confirm_remaining_row(self, index):
+        # Clicking the sole remaining highlighted item emits no selectionChanged.
+        if not self._loading and self._selection_lost and self.view.selectionModel().isSelected(index):
+            self._selection_lost = False
+            self.update_selection()
+
     def update_selection(self, *_):
         self._update_favorite_button()
         if self._loading:
+            return
+        if self._selection_lost:
+            self.selection_label.setText(_msg('text.0545'))
+            set_dialog_button_hint(self.open_button, _msg('text.0543'), 'Enter')
+            address = self.path_edit.text()
+            self.open_button.setEnabled(bool(address and address != self._directory))
             return
         indexes = self.view.selectionModel().selectedRows(0)
         directories = sum(self.model.isDir(index) for index in indexes)
@@ -948,6 +977,9 @@ class LocalImportDialog(QDialog):
 
     def accept(self):
         if self._loading:
+            return
+        if self._selection_lost and self.path_edit.text() in ("", self._directory):
+            self.update_selection()
             return
         if self.path_edit.text() != self._directory:
             self.navigate(self.path_edit.text(), typed=True, accept_after=True)

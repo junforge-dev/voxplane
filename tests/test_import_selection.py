@@ -105,6 +105,86 @@ def test_replaced_selection_never_changes_import_scope(qt_app, tmp_path, initial
         assert dialog.selection_label.text() == localize(message("text.0545"))
 
 
+@pytest.mark.parametrize("keep_one", [False, True])
+@pytest.mark.parametrize("action", ["address", "button", "accept"])
+def test_incomplete_refresh_requires_new_intent(qt_app, tmp_path, keep_one, action):
+    root = tmp_path.resolve()
+    lost = root / "removed.dcm"
+    kept = root / "remaining.dcm"
+    lost.touch()
+    kept.touch()
+    with picker(root) as dialog:
+        dialog.view.selectRow(dialog.model.index(str(lost)).row())
+        if keep_one:
+            dialog.view.selectAll()
+        dialog.path_edit.setFocus(Qt.TabFocusReason)
+        assert dialog.focusWidget() is dialog.path_edit
+        lost.unlink()
+        dialog._refresh_directory()
+        wait_until(lambda: not dialog._loading)
+        assert dialog.selected_paths() == ([str(kept)] if keep_one else [])
+        new = root / "other.dcm"
+        new.touch()
+        # A second watcher notification cannot silently clear the warning.
+        dialog._refresh_directory()
+        wait_until(lambda: not dialog._loading)
+        if action == "address":
+            QTest.keyClick(dialog.path_edit, Qt.Key_Return)
+        elif action == "button":
+            dialog.open_button.click()
+        else:
+            dialog.accept()
+        wait_until(lambda: not dialog._loading)
+        assert dialog.isVisible() and not dialog.paths
+        assert not dialog.open_button.isEnabled()
+        assert dialog.selection_label.text() == localize(message("text.0545"))
+        if action == "address":
+            dialog.path_edit.setText(str(new))
+        else:
+            dialog.view.selectRow(dialog.model.index(str(new)).row())
+        assert dialog.open_button.isEnabled()
+        dialog.open_button.click()
+        wait_until(lambda: not dialog._loading)
+        assert dialog.result() == QDialog.Accepted and dialog.paths == [str(new)]
+
+
+def test_reconfirm_the_highlighted_survivor_after_a_refresh(qt_app, tmp_path):
+    root = tmp_path.resolve()
+    first = root / "one.dcm"
+    second = root / "two.dcm"
+    first.touch()
+    second.touch()
+    with picker(root) as dialog:
+        dialog.view.selectAll()
+        first.unlink()
+        dialog._refresh_directory()
+        wait_until(lambda: not dialog._loading)
+        assert dialog.selected_paths() == [str(second)] and not dialog.open_button.isEnabled()
+        dialog.path_edit.setText(str(first))
+        assert dialog.open_button.isEnabled()
+        dialog.path_edit.setText(str(root))
+        assert not dialog.open_button.isEnabled()
+        index = dialog.model.index(str(second))
+        QTest.mouseClick(dialog.view.viewport(), Qt.LeftButton,
+                         Qt.NoModifier, dialog.view.visualRect(index).center())
+        assert dialog.open_button.isEnabled()
+        dialog.open_button.click()
+        wait_until(lambda: not dialog._loading)
+        assert dialog.result() == QDialog.Accepted and dialog.paths == [str(second)]
+
+
+def test_refresh_with_no_initial_selection_still_opens_current_directory(qt_app, tmp_path):
+    root = tmp_path.resolve()
+    with picker(root) as dialog:
+        (root / "arrived.dcm").touch()
+        dialog._refresh_directory()
+        wait_until(lambda: not dialog._loading)
+        assert not dialog.selected_paths() and dialog.open_button.isEnabled()
+        dialog.open_button.click()
+        wait_until(lambda: not dialog._loading)
+        assert dialog.result() == QDialog.Accepted and dialog.paths == [str(root)]
+
+
 @pytest.mark.parametrize("action", ["continue", "cancel", "navigate"])
 def test_slow_confirmation_allows_cancel_and_ignores_superseded_response(
         qt_app, tmp_path, monkeypatch, action):

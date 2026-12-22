@@ -58,6 +58,53 @@ def test_phase_change_keeps_ct_action_and_reading_tools_in_place(sidebar_scene, 
     assert not warnings, warnings
 
 
+def _installed_ct_tasks(sidebar_scene, tmp_path, monkeypatch):
+    from voxplane.infrastructure import managed_ai
+
+    window, app, _, _, warnings = _open_ct_phases(sidebar_scene, tmp_path)
+    monkeypatch.setattr(managed_ai, "status", lambda *args, **kwargs: "ready")
+    app.settingsController.setValue("services", "aiEnabled", True)
+    click(window, find(window, "ctAiOpen"))
+    return window, warnings
+
+
+def test_toggling_installed_ct_task_preserves_review_area(sidebar_scene, tmp_path, monkeypatch):
+    window, warnings = _installed_ct_tasks(sidebar_scene, tmp_path, monkeypatch)
+    task = find(window, "ctAiTask_nodules")
+    scroll = find(window, "ctAiTaskScroll")
+    run = find(window, "ctAiAnalyze")
+    QTest.qWait(50)
+    height = scroll.height()
+    assert not run.isEnabled()
+    for selected in (True, False):
+        click(window, task)
+        assert task.property("checked") == run.isEnabled() == selected
+        assert scroll.height() == height
+    assert not warnings, warnings
+
+
+def test_ct_task_hint_does_not_steal_tab_focus(sidebar_scene, tmp_path, qt_app, monkeypatch):
+    window, warnings = _installed_ct_tasks(sidebar_scene, tmp_path, monkeypatch)
+    window.requestActivate()
+    first = find(window, "ctAiTask_nodules")
+    second = find(window, "ctAiTask_renalCysts")
+    tip = next(child for child in first.findChildren(QObject) if child.inherits("QQuickToolTip"))
+    hints = qt_app.styleHints()
+    previous = hints.tabFocusBehavior()
+    try:
+        hints.setTabFocusBehavior(Qt.TabFocusAllControls)
+        first.forceActiveFocus(Qt.TabFocusReason)
+        wait_until(lambda: tip.property("visible"))
+        QTest.keyClick(window, Qt.Key_Tab)
+        wait_until(lambda: not tip.property("visible"))
+        assert window.activeFocusItem() is second
+        QTest.keyClick(window, Qt.Key_Space)
+        assert second.property("checked") and not first.property("checked")
+        assert not warnings, warnings
+    finally:
+        hints.setTabFocusBehavior(previous)
+
+
 def test_open_ct_task_page_keeps_its_source_row_during_phase_change(sidebar_scene, tmp_path, monkeypatch):
     from voxplane.infrastructure import managed_ai
 

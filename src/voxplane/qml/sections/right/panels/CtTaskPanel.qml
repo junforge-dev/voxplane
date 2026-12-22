@@ -210,6 +210,9 @@ ColumnLayout {
                         text: qsTrId(card.modelData.titleId)
                         Accessible.description: qsTrId(card.modelData.descriptionId)
                         Components.AppToolTip {
+                            // Closing a separate popup window can restore focus to the
+                            // previous task while Tab is already moving to the next one.
+                            popupType: Basic.Popup.Item
                             requested: taskChoice.hovered || taskChoice.visualFocus
                             text: taskChoice.Accessible.description
                         }
@@ -415,7 +418,8 @@ ColumnLayout {
     // Keep the action and any installation requirements in view when the
     // result list grows or the reader scrolls through a previous run.
     Note {
-        visible: panel.aiEnabled && !job.visible && panel.selected.length > 0
+        // Keeping zero visible avoids resizing the review area on the first selection.
+        visible: panel.aiEnabled && !job.visible
         text: qsTrId("ctAi.selectionCount").replace("{count}", String(panel.selected.length))
     }
     Note {

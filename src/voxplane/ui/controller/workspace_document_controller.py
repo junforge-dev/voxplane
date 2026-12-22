@@ -459,15 +459,18 @@ class WorkspaceDocumentController(QObject):
                 return
             raise OSError(_msg("workspace.recovery.locked"))
 
+    def _check_manual_destination(self, target):
+        # Recovery can replace its own copy automatically and remove it at exit.
+        if _reserved_recovery_path(target, self._recovery_path):
+            raise ValueError(_msg("workspace.recovery.reserved"))
+
     def save_to(self, path, *, recovery=False):
         if not self.canSave or (recovery and self._busy):
             return False
         try:
-            # A recovery copy can be replaced automatically and removed at exit.
-            # Never let Save As promise a permanent file at that location.
             target = Path(path)
-            if not recovery and _reserved_recovery_path(target, self._recovery_path):
-                raise ValueError(_msg("workspace.recovery.reserved"))
+            if not recovery:
+                self._check_manual_destination(target)
             initial = None if recovery else _file_identity(target)
             expected_digest = self._document_digest if not recovery and _same_workspace(target, self._path) else None
             assemble, resolver, pending, evidence = self._capture(path)
@@ -576,8 +579,15 @@ class WorkspaceDocumentController(QObject):
         if not self.canSave:
             return None
         generation = self.app._series_catalog.workspace_generation
-        path = QFileDialog.getSavePath(None, _msg('text.0414'), self._path or _msg('text.0415'),
-                                       _msg('text.0416'), ".voxworkspace")
+        try:
+            path = QFileDialog.getSavePath(None, _msg('text.0414'), self._path or _msg('text.0415'),
+                                           _msg('text.0416'), ".voxworkspace",
+                                           check_destination=self._check_manual_destination)
+        except (OSError, ValueError) as error:
+            if isValid(self) and not self._closed and self.app._series_catalog.workspace_generation == generation:
+                self._message, self._error = error_message(error), True
+                self.changed.emit()
+            return None
         if not path or not isValid(self) or self._closed:
             return None
         if self.app._series_catalog.workspace_generation != generation:

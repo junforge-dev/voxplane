@@ -154,7 +154,8 @@ class QFileDialog(QtWidgets.QFileDialog):
         return QFileDialog._choose('getSaveFileName', args, kwargs)
 
     @staticmethod
-    def getSavePath(parent, caption, initial, name_filter, suffix, *, only_if_missing=False):
+    def getSavePath(parent, caption, initial, name_filter, suffix, *, only_if_missing=False,
+                    check_destination=None):
         """Confirm the actual destination if adding a suffix bypassed the picker's check."""
         from pathlib import Path
         selected, _ = QFileDialog.getSaveFileName(parent, caption, initial, name_filter)
@@ -163,6 +164,9 @@ class QFileDialog(QtWidgets.QFileDialog):
         if selected.lower().endswith(suffix) or (only_if_missing and Path(selected).suffix):
             return selected
         destination = selected + suffix
+        if check_destination is not None:
+            # Do not ask permission to replace a file the caller cannot write.
+            check_destination(Path(destination))
         try:
             Path(destination).lstat()
         except FileNotFoundError:

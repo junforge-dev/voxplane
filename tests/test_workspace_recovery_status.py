@@ -32,6 +32,8 @@ def test_save_as_cannot_turn_the_recovery_copy_into_a_temporary_manual_save(qt_a
         doc.mark_dirty()
         monkeypatch.setattr('voxplane.ui.controller.workspace_document_controller.QFileDialog.getSaveFileName',
                             lambda *args: (str(path.with_suffix('')), ''))
+        monkeypatch.setattr('voxplane.ui.controller.workspace_document_controller.QMessageBox.exec',
+                            lambda box: pytest.fail("must not offer to overwrite the reserved recovery copy"))
         assert not doc.saveAs()
         assert not doc.busy and doc.dirty and doc.isError and not doc.path
         assert path.read_bytes() == previous

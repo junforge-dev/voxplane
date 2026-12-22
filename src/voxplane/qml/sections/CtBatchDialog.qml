@@ -241,6 +241,8 @@ Components.AppDialog {
             color: dialog.job.error ? Theme.dangerColor : Theme.textPrimary
             text: {
                 const s = dialog.job
+                if (s.error === "worker") return qsTrId("errors.workerStart")
+                if (s.error === "memory") return qsTrId("errors.outOfMemory")
                 if (s.error) return qsTrId("batch.error." + s.error)
                 if (s.status === "complete") return I18n.format(qsTrId("batch.complete"), s)
                 if (s.running) return qsTrId("batch." + s.status) + " · "

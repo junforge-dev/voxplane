@@ -11,6 +11,7 @@ from voxplane.i18n import message as _msg
 from voxplane.i18n.messages import error_message
 from voxplane.i18n.qt import translated_property as _TextProperty
 from voxplane.i18n.widgets import QFileDialog
+from voxplane.ui.background import submit_job
 from voxplane.ui.file_location import completed_path, reveal_path
 from .tab.analysis_source import analysis_source, same_source
 
@@ -339,8 +340,7 @@ class DicomResultsController(QObject):
             if not self._closed:
                 self.completed.emit(message, error, path)
 
-        self._executor.submit(write).add_done_callback(done)
-        return True
+        return submit_job(self._executor, write, done) is not None
 
     def _mask_target(self, *, exporting=False):
         tab = self.workspace.activeTab
@@ -439,7 +439,7 @@ class DicomResultsController(QObject):
             if not self._closed:
                 self.documentCompleted.emit(payload)
 
-        self._executor.submit(read).add_done_callback(done)
+        submit_job(self._executor, read, done)
 
     @Slot(object)
     def _accept_document(self, payload):
@@ -601,8 +601,7 @@ class DicomResultsController(QObject):
                 payload = (_msg("results.failed", reason=error_message(error)), True, "")
             if not self._closed:
                 self.completed.emit(*payload)
-        self._executor.submit(write).add_done_callback(done)
-        return True
+        return submit_job(self._executor, write, done) is not None
 
     @Slot(result=bool)
     @Slot(str, result=bool)
@@ -660,8 +659,7 @@ class DicomResultsController(QObject):
             if not self._closed:
                 self.masksCompleted.emit(payload)
 
-        self._executor.submit(action).add_done_callback(done)
-        return True
+        return submit_job(self._executor, action, done) is not None
 
     @Slot(object)
     def _accept_masks(self, payload):

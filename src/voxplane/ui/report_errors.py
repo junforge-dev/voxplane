@@ -8,6 +8,7 @@ from voxplane.i18n import message
 
 
 _STATIC_MESSAGES = frozenset({
+    "errors.workerStart",
     "errors.outOfMemory", "results.invalidSource", "results.changedSource", "results.locationUnavailable",
     "analysis.sourceMismatch", "report.protectSource", "output.protectSource", "output.importPending",
     "report.imageUnavailable", "inventory.changed", "inventory.patient",

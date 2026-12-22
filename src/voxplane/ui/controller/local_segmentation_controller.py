@@ -20,6 +20,7 @@ from voxplane.core.nrrd_exchange import write_nrrd
 from voxplane.core.workspace_state import dumps, MAX_MASK_VOXELS
 from voxplane.infrastructure.local_inference_process import run_process
 from voxplane.infrastructure.local_segmentation_environment import discover_python, discover_weights, normalize_weights
+from voxplane.ui.background import submit_job
 from voxplane.ui.reading_identity import job_source_label
 from .tab.analysis_source import analysis_start_source, same_source
 from .tab.disposal import disconnect_disposal, watch_disposal
@@ -353,12 +354,13 @@ class LocalSegmentationController(QObject):
                     lock.unlock()
                     shutil.rmtree(root,ignore_errors=True)
             return epoch,mode,result,error,logs
-        self._future=self._executor.submit(work)
         def done(future):
             try:payload=future.result()
             except Exception as error:payload=(epoch,mode,None,error,'')
             if not self._closed:self.completed.emit(payload)
-        self._future.add_done_callback(done)
+        future = submit_job(self._executor, work, done)
+        if epoch == self._epoch:
+            self._future = future
 
     @Slot(int, str)
     def _stage(self,epoch,stage):

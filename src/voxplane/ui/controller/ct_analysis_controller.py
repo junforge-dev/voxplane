@@ -21,6 +21,7 @@ from voxplane.i18n import error_message, localize, message
 from voxplane.i18n.qt import translated_property
 from voxplane.i18n.widgets import QFileDialog
 from voxplane.infrastructure.local_inference_process import run_process
+from voxplane.ui.background import submit_job
 from voxplane.ui.reading_identity import job_source_label, private_ct_title, tab_hides_identity
 from .tab.analysis_source import analysis_source, analysis_start_source, same_source
 from .tab.disposal import disconnect_disposal, watch_disposal
@@ -490,10 +491,17 @@ class CtAnalysisController(QObject):
                 return paths, result, ''
             except InterruptedError:
                 return None, None, message('ctAi.cancelled')
-            except Exception as exc:
-                return None, None, error_message(exc)
-        future = self.executor.submit(work)
-        future.add_done_callback(lambda f: self._finished.emit((cancel, *f.result())) if not self._closed else None)
+
+        def done(future):
+            if self._closed:
+                return
+            try:
+                payload = future.result()
+            except Exception as error:
+                payload = None, None, error_message(error)
+            self._finished.emit((cancel, *payload))
+
+        submit_job(self.executor, work, done)
 
     @Slot(object)
     def _receive(self, payload):

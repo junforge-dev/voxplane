@@ -3169,6 +3169,7 @@
         "home.continueImport": "继续导入",
         "export.again": "再次导出",
         "errors.outOfMemory": "内存不足，无法完成此操作。请关闭其他影像页签或程序后重试。",
+        "errors.workerStart": "无法启动后台任务。请稍后重试。",
         "errors.operationFailed": "操作失败，请重试或查看日志。",
         "history.recordFailed": "无法记录撤销历史：{reason} 当前编辑结果已保留；重试记录成功后可继续撤销或重做。",
         "history.retry": "重试记录",

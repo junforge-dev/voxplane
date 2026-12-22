@@ -1,4 +1,5 @@
 """Capture immutable result rows on the UI thread, write reports in a worker."""
+from voxplane.ui.background import submit_job
 from voxplane.ui.report_errors import report_error
 from voxplane.i18n import message as _msg
 from voxplane.i18n.messages import snapshot
@@ -628,8 +629,7 @@ class MeasurementReportController(QObject):
                 message, error = report_error(exc, saving=path is not None), True
             if not self._closed:
                 self.completed.emit(message, error, result_path)
-        self._executor.submit(write).add_done_callback(done)
-        return True
+        return submit_job(self._executor, write, done) is not None
 
     @Slot(object, bool, str)
     def _finish(self, message, error, path=""):

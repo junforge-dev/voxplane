@@ -1,9 +1,12 @@
 """Release completed ZIP imports after a workspace replacement, never on tab close."""
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import logging
 from queue import SimpleQueue
 
 from PySide6.QtCore import QObject, QTimer
+
+from voxplane.ui.background import submit_job
 
 
 class RetiredImports(QObject):
@@ -44,8 +47,8 @@ class RetiredImports(QObject):
             # Keep such exceptional sources until all sessions shut down.
             if catalog.references_directory(store._root):
                 self._on_exit.put(store)
-            else:
-                self._executor.submit(self._remove, store)
+            elif submit_job(self._executor, partial(self._remove, store)) is None:
+                self._on_exit.put(store)
         self._waiting.clear()
 
     def _remove(self, store):

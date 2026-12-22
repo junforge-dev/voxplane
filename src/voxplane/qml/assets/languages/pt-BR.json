@@ -3016,6 +3016,7 @@
         "home.continueImport": "Importar mais imagens",
         "export.again": "Exportar novamente",
         "errors.outOfMemory": "Memória insuficiente para concluir a operação. Feche outras abas ou aplicativos e tente novamente.",
+        "errors.workerStart": "Não foi possível iniciar a tarefa em segundo plano. Tente novamente em instantes.",
         "errors.operationFailed": "A operação falhou. Tente novamente ou consulte os registros.",
         "history.recordFailed": "Não foi possível registrar o histórico de edição: {reason} As alterações foram mantidas. Tente registrar novamente para retomar as ações de desfazer e refazer.",
         "history.retry": "Tentar registrar novamente",

@@ -3169,6 +3169,7 @@
         "home.continueImport": "Import more images",
         "export.again": "Export again",
         "errors.outOfMemory": "Not enough memory to complete this operation. Close other image tabs or applications and try again.",
+        "errors.workerStart": "Could not start the background task. Try again shortly.",
         "errors.operationFailed": "The operation failed. Try again or check the logs.",
         "history.recordFailed": "Could not record undo history: {reason} Your current edits are retained; retry recording to resume undo and redo.",
         "history.retry": "Retry recording",

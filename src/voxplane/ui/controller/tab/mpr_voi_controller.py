@@ -2,6 +2,7 @@
 from voxplane.i18n.messages import error_message
 from voxplane.i18n import message as _msg
 from voxplane.i18n.qt import translated_property as _TextProperty
+from voxplane.ui.background import submit_job
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from uuid import uuid4
@@ -819,24 +820,28 @@ class MprVoiController(QObject):
         if not jobs:
             return
         self._running = True
+
         def calculate():
             results = {}
-            try:
-                for record, volume in jobs:
-                    if "mask" in record:
-                        results[record["id"]] = evaluate_mask(volume.in_unit(record["unit"]), record)
-                        continue
-                    results[record["id"]] = evaluate_voi(volume.in_unit(record["unit"]), record["region"],
-                        threshold=record["threshold"] if record["kind"] == "segmentation" else None,
-                        percent=record["percent"], pet=record["pet"])
-                return revision, results, ""
-            except Exception as error:
-                return revision, {}, error_message(error)
-        future = self._executor.submit(calculate)
+            for record, volume in jobs:
+                if "mask" in record:
+                    results[record["id"]] = evaluate_mask(volume.in_unit(record["unit"]), record)
+                    continue
+                results[record["id"]] = evaluate_voi(volume.in_unit(record["unit"]), record["region"],
+                    threshold=record["threshold"] if record["kind"] == "segmentation" else None,
+                    percent=record["percent"], pet=record["pet"])
+            return revision, results, ""
+
         def done(f):
-            if not self._closed:
-                self.completed.emit(f.result())
-        future.add_done_callback(done)
+            if self._closed:
+                return
+            try:
+                payload = f.result()
+            except Exception as error:
+                payload = revision, {}, error_message(error)
+            self.completed.emit(payload)
+
+        submit_job(self._executor, calculate, done)
 
     @Slot(object)
     def _accept(self, payload):

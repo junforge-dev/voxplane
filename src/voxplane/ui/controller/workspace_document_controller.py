@@ -25,6 +25,7 @@ from voxplane.core.workspace_document import (
     validate_document, load_referenced_series)
 from voxplane.core.workspace_state import atomic_write, dumps, loads, needs_background_decode, retained_tabs
 from voxplane.model import TabType
+from voxplane.ui.background import submit_job
 from voxplane.ui.workspace_snapshot import tab_snapshot, apply_tab_snapshot, apply_fusion_source
 from voxplane.ui.file_location import reveal_path
 from voxplane.i18n.widgets import QFileDialog, QMessageBox
@@ -596,17 +597,16 @@ class WorkspaceDocumentController(QObject):
             self._queued_manual_save = save
         self.changed.emit()
         if not queue:
-            self._submit_save(save)
+            return self._submit_save(save)
         return True
 
     def _submit_save(self, save):
         # Reuse hashes from the just-completed recovery. The worker still
         # checks the scan revision of every source and verifies it at commit.
         previous = self._source_hashes
-        self._submit(lambda: save(previous), "save")
+        return self._submit(lambda: save(previous), "save")
 
     def _submit(self, function, kind):
-        future = self._executor.submit(function)
         def done(result):
             try:
                 payload = result.result()
@@ -622,7 +622,7 @@ class WorkspaceDocumentController(QObject):
                     payload["store"].cleanup()
             else:
                 self.completed.emit(payload)
-        future.add_done_callback(done)
+        return submit_job(self._executor, function, done) is not None
 
     @Property(bool, notify=changed)
     def saveConflict(self):
@@ -867,8 +867,7 @@ class WorkspaceDocumentController(QObject):
             except BaseException:
                 store.cleanup()
                 raise
-        self._submit(load, "load")
-        return True
+        return self._submit(load, "load")
 
     def _cancel_save_actions(self):
         self._close_after_save = self._remember_exit_after_save = False
@@ -1124,8 +1123,7 @@ class WorkspaceDocumentController(QObject):
                 return dict(kind="reopen", key=key, data=data, record=record, generation=generation,
                             sources={uid: catalog.get(uid) for uid in record["series"]})
 
-            self._submit(read, "reopen")
-            return True
+            return self._submit(read, "reopen")
         try:
             record = loads(data)
         except Exception as error:

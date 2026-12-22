@@ -1,5 +1,6 @@
 """One local research queue shared by all viewer windows."""
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import json
 from pathlib import Path
 from threading import Event
@@ -7,8 +8,10 @@ from threading import Event
 from PySide6.QtCore import QObject, Property, QStandardPaths, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
+from isotome_core.errors import error_code
 from voxplane.i18n import message
 from voxplane.i18n.widgets import QFileDialog
+from voxplane.ui.background import submit_job
 
 
 class CtBatchController(QObject):
@@ -107,9 +110,9 @@ class CtBatchController(QObject):
             return False
         self._manifest = self._output = ""
         self._reset()
-        self._submit("preparing", collect)
+        started = self._submit("preparing", collect)
         self.openRequested.emit()
-        return True
+        return started
 
     @Slot()
     def recover(self):
@@ -165,13 +168,18 @@ class CtBatchController(QObject):
 
     def _submit(self, operation, work):
         if self._closed:
-            return
+            return False
         self._cancel, self._pause = Event(), Event()
         self._operation = self._state = operation
         self._error = ""
+        job = partial(work, self._cancel)
         self.changed.emit()
-        future = self._executor.submit(work, self._cancel)
-        future.add_done_callback(lambda item: self._finished.emit(item) if not self._closed else None)
+
+        def done(future):
+            if not self._closed:
+                self._finished.emit(future)
+
+        return submit_job(self._executor, job, done) is not None
 
     @Slot()
     def togglePause(self):
@@ -220,7 +228,11 @@ class CtBatchController(QObject):
         except Exception as exc:
             self._state = "failed"
             self._error = {"preparing": "selection", "checking": "manifest", "running": "output"}[operation]
-            if isinstance(exc, InputError) and str(exc) == "changed":
+            if error_code(exc) == "errors.workerStart":
+                self._error = "worker"
+            elif isinstance(exc, MemoryError):
+                self._error = "memory"
+            elif isinstance(exc, InputError) and str(exc) == "changed":
                 self._error = "changed"
                 self._plan = None
                 self._details.clear()

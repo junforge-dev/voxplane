@@ -1,6 +1,6 @@
 # 阅片准确性与交互回归
 
-2026-12-20 至 22 日 · VoxPlane 开发分支 · [基础阅片覆盖范围](basic-images-20261218.md) · [测试入口](../../tests/manual)
+2026-12-20 至 23 日 · VoxPlane 开发分支 · [基础阅片覆盖范围](basic-images-20261218.md) · [测试入口](../../tests/manual)
 
 本轮以 DICOM 原始像素、逐帧变换和患者坐标为准，分别检查 VoxPlane、Isotome 和 3D Slicer 5.12.4。以下为工程回归结果，覆盖指定样本和构建，不能替代临床评价。
 
@@ -33,6 +33,12 @@
 
 截图保存失败后保留预览。用三种语言检查 1280 × 720 窗口中的错误提示、重试按钮以及再次保存的字节。截图在编码后复核写入目标。整序列 PNG、DICOM 和当前页签 DICOM 在提交临时目录前复核源文件版本。对照覆盖先前已写出的原片被删除、被同路径替换以及最后一次检查期间取消。检查基于文件版本，不能排除检查结束后发生的并发修改。[截图预览](../../tests/test_screenshot_preview.py)和[源文件检查](../../tests/test_source_integrity.py)均已加入 Windows 验证。
 
+### 刚完成的编辑与保存失败
+
+工作区合并同一轮界面事件内的撤销记录。刚画完测量就保存、打开、新建或退出时，会先计入已完成的编辑。已有保存写入磁盘时发生的新编辑仍保留在原页，阻止自动切换。[六个时序用例](../../tests/test_workspace_pending_edits.py)覆盖确认、取消、保存及再次打开。
+
+若系统无法启动后台线程，任务可能已排队。现在只让成功提交的任务接触写入内容。工作区、测量报告和 DICOM 结果可在失败后重试。[线程启动失败测试](../../tests/test_task_submission.py)在任务入队后注入异常，再选择另一个路径，核对旧文件未变、新文件可以打开，并检查分析和统计功能能继续使用。
+
 ## 4D、融合与匿名截图的复核
 
 | 复核项目 | 怎样判断结果正确 |
@@ -63,6 +69,10 @@
 | 匿名导出后跨软件回读 | [21 组合成单体数据](../../tests/spatial_audit/anonymous.py)共 189 个文件。与独立真值核对全部 77,027 个体素。Slicer 回读 76,820 个有效体素，强度最大差为 0，另有 207 个填充点。移除体重或时间后，BQML 不再推算 SUV，原生 GML 保留显式 SUVbw。仅选取可直接比较的单期数据，排除缺陷样本、MONOCHROME1 和逐帧标定的增强对象。 |
 
 ### 长序列的单层细节
+
+[完整尺寸体模](../../tests/manual/check_slicer_study_grid.py)使用与性能测试相同的 512 × 512 × 3,600 层 HU CT，文件名和实例号随物理层位递减。3D Slicer 5.12.4 的 GDCM 和 DCMTK 返回降序体素，VoxPlane 返回升序体素。按各自的患者坐标变换对齐后，逐层核对 943,718,400 个体素，所有层的校验值一致。核对前逐点确认整数转换无损。没有借用 3D 预览数据。
+
+macOS 上遇到持续读盘等待时，内核可对同一系统卷上的大型单帧 CT 序列提前两层请求系统预读。原始读帧、文件版本和取消检查保持不变。文件发生变化、系统拒绝提示或遇到离线文件时停止预读。性能结果需分开记录有实际读盘和缓存命中的轮次。
 
 [独立体模](../../tests/manual/check_slicer_long_mpr.py)含 3,600 层，每层 24 行、32 列。文件名和实例号均反向排列，层距 0.75 mm。只有第 1,801 层有高亮标记。原先的 1,024 行网格覆盖相同的 2,699.25 mm 中心间距范围，但冠状面和矢状面都漏掉了标记。新网格保留 3,600 行，两个视图的标记都位于从上数第 1,800 行。
 
@@ -216,6 +226,9 @@ mkdir -p build
 work=$(mktemp -d "$PWD/build/reading-audit.XXXXXX")
 slicer=/Applications/Slicer.app/Contents/MacOS/Slicer
 PYTHONPATH=src:tests .venv/bin/python tests/manual/check_slicer_basic.py /Applications/Slicer.app/Contents/bin/PythonSlicer
+QT_QPA_PLATFORM=offscreen .venv/bin/python tests/run_isolated.py tests/test_workspace_pending_edits.py tests/test_task_submission.py tests/test_background_checks.py
+# 完整体模检查会在临时目录建立约 3 GB 的合成输入，每次只运行一个读取器。
+PYTHONPATH=src:tests .venv/bin/python tests/manual/check_slicer_study_grid.py /Applications/Slicer.app/Contents/bin/PythonSlicer
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software PYTHONPATH=src:tests .venv/bin/python -m pytest -q tests/test_projection_review.py -k spacing_corner --basetemp="$work/dx"
 VOXPLANE_SPATIAL_AUDIT="$work/dx" "$slicer" --no-main-window --no-splash --ignore-slicerrc --disable-settings --python-script "$PWD/tests/manual/check_slicer_measurements.py"
 PYTHONPATH=src:tests .venv/bin/python tests/manual/check_slicer_long_mpr.py "$work/long-ct"

@@ -82,6 +82,7 @@ class ImportFileModel(QAbstractTableModel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._files = []
+        self._paths = ()
         self._rows = {}
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
@@ -116,8 +117,24 @@ class ImportFileModel(QAbstractTableModel):
     def set_files(self, files):
         self.beginResetModel()
         self._files = files
-        self._rows = {QDir.toNativeSeparators(info.absoluteFilePath()): row for row, info in enumerate(files)}
+        self._index_paths()
         self.endResetModel()
+
+    def _index_paths(self):
+        self._paths = tuple(QDir.toNativeSeparators(info.absoluteFilePath()) for info in self._files)
+        self._rows = {path: row for row, path in enumerate(self._paths)}
+
+    def sources(self, rows):
+        return tuple(LocalImportSource(self._paths[row], self._files[row].isDir()) for row in rows)
+
+    def directory_count(self, rows):
+        return sum(self._files[row].isDir() for row in rows)
+
+    def source_row(self, source):
+        row = self._rows.get(source.path)
+        if row is None or self._files[row].isDir() != source.directory:
+            return None
+        return row
 
     def sort(self, column, order=Qt.AscendingOrder):
         if not 0 <= column < 4:
@@ -130,7 +147,7 @@ class ImportFileModel(QAbstractTableModel):
         old = self.persistentIndexList()
         locations = [(self.filePath(i), i.column()) for i in old]
         self._files.sort(key=keys[column], reverse=order == Qt.DescendingOrder)
-        self._rows = {QDir.toNativeSeparators(info.absoluteFilePath()): row for row, info in enumerate(self._files)}
+        self._index_paths()
         self.changePersistentIndexList(old, [self.index(self._rows[path], col) for path, col in locations])
         self.layoutChanged.emit()
 
@@ -140,7 +157,7 @@ class ImportFileModel(QAbstractTableModel):
         return super().index(row, column, parent)
 
     def filePath(self, index):
-        return QDir.toNativeSeparators(self._files[index.row()].absoluteFilePath()) if index.isValid() and 0 <= index.row() < len(self._files) else ""
+        return self._paths[index.row()] if index.isValid() and 0 <= index.row() < len(self._paths) else ""
 
     def isDir(self, index):
         return self._files[index.row()].isDir() if index.isValid() and 0 <= index.row() < len(self._files) else False
@@ -745,14 +762,22 @@ class LocalImportDialog(QDialog):
         return [source.path for source in self.sources]
 
     def selected_paths(self):
-        return [
-            self.model.filePath(index)
-            for index in self.view.selectionModel().selectedRows(0)
-        ]
+        return [source.path for source in self._selected_sources()]
+
+    def _selected_rows(self):
+        # Select All and shift-click normally describe one rectangle. Avoid
+        # allocating a QModelIndex per row. Let Qt resolve fragmented ranges,
+        # partial columns and the persistent indexes left by a resort.
+        selection = self.view.selectionModel()
+        ranges = selection.selection()
+        if len(ranges) == 1:
+            span = ranges[0]
+            if span.isValid() and span.left() == 0 and span.right() == self.model.columnCount() - 1:
+                return range(span.top(), span.bottom() + 1)
+        return [index.row() for index in selection.selectedRows(0)]
 
     def _selected_sources(self):
-        return tuple(LocalImportSource(self.model.filePath(index), self.model.isDir(index))
-                     for index in self.view.selectionModel().selectedRows(0))
+        return self.model.sources(self._selected_rows())
 
     def _restore_selection(self, sources):
         # The watcher can fire repeatedly while a series is still being
@@ -762,19 +787,19 @@ class LocalImportDialog(QDialog):
         complete = True
         end_column = self.model.columnCount() - 1
         for source in sources:
-            index = self.model.index(source.path)
-            if not index.isValid() or self.model.isDir(index) != source.directory:
+            row = self.model.source_row(source)
+            if row is None:
                 complete = False
                 continue
-            if last is None or index.row() != last.row() + 1:
+            if last is None or row != last + 1:
                 if last is not None:
-                    ranges.select(start, last.siblingAtColumn(end_column))
-                start = index
-            last = index
+                    ranges.select(self.model.index(start), self.model.index(last, end_column))
+                start = row
+            last = row
         if last is not None:
-            ranges.select(start, last.siblingAtColumn(end_column))
+            ranges.select(self.model.index(start), self.model.index(last, end_column))
             self.view.selectionModel().select(ranges, QItemSelectionModel.ClearAndSelect)
-            self.view.scrollTo(last)
+            self.view.scrollTo(self.model.index(last))
         return complete
 
     def _supersede_request(self):
@@ -959,8 +984,8 @@ class LocalImportDialog(QDialog):
             address = self.path_edit.text()
             self.open_button.setEnabled(bool(address and address != self._directory))
             return
-        indexes = self.view.selectionModel().selectedRows(0)
-        directories = sum(self.model.isDir(index) for index in indexes)
+        indexes = self._selected_rows()
+        directories = self.model.directory_count(indexes)
         self.selection_label.setText(
             _msg('text.0541', value1=directories, value2=len(indexes) - directories)
             if indexes

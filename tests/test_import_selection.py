@@ -71,6 +71,44 @@ def test_restore_large_mixed_selection_once_using_directory_snapshot(qt_app, tmp
         assert set(dialog.paths) == expected
 
 
+def test_large_selection_matches_qt_row_order_after_sort_and_refresh(qt_app, tmp_path):
+    root = tmp_path.resolve()
+    entries = [root / f"entry-{i:03}" for i in range(96)]
+    for i, path in enumerate(entries):
+        if i % 11:
+            path.write_bytes(bytes(96 - i))
+        else:
+            path.mkdir()
+    with picker(root) as dialog:
+        selection = dialog.view.selectionModel()
+
+        def check_rows():
+            expected = [dialog.model.filePath(index) for index in selection.selectedRows(0)]
+            assert dialog.selected_paths() == expected
+            assert [(s.path, s.directory) for s in dialog._selected_sources()] == [
+                (path, Path(path).is_dir()) for path in expected
+            ]
+            return set(expected)
+
+        dialog.view.selectAll()
+        assert check_rows() == {str(p) for p in entries}
+        for row in (0, 1, 7, 13, 81, 95):
+            selection.select(dialog.model.index(row, 0), QItemSelectionModel.Deselect | QItemSelectionModel.Rows)
+        kept = check_rows()
+        assert len(kept) == 90
+        for column in (1, 2, 0):
+            dialog.view.sortByColumn(column, Qt.DescendingOrder)
+            assert check_rows() == kept
+        (root / "entry-009a").touch()
+        dialog._refresh_directory()
+        wait_until(lambda: not dialog._loading)
+        assert check_rows() == kept
+        dialog.open_button.click()
+        wait_until(lambda: not dialog._loading)
+        assert dialog.result() == QDialog.Accepted
+        assert dialog.paths == [dialog.model.filePath(index) for index in selection.selectedRows(0)]
+
+
 @pytest.mark.parametrize("initial_dir", [False, True])
 @pytest.mark.parametrize("refresh", [False, True])
 def test_replaced_selection_never_changes_import_scope(qt_app, tmp_path, initial_dir, refresh):

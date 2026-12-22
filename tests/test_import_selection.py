@@ -71,7 +71,8 @@ def test_invalid_address_recovers_without_opening_old_selection(qt_app, tmp_path
             wait_until(lambda: not dialog._loading)
             assert dialog.isVisible() and not dialog.paths
             assert dialog.path_edit.isEnabled() and dialog.path_edit.text() == address
-            assert dialog.selection_label.text() == localize(message("import.directoryUnavailable"))
+            expected = "errors.workerStart" if failure == "thread_start" else "import.directoryUnavailable"
+            assert dialog.selection_label.text() == localize(message(expected))
         dialog.path_edit.setText(str(retry))
         dialog.open_button.click()
         wait_until(lambda: not dialog._loading)

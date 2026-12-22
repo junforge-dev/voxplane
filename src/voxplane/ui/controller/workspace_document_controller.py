@@ -280,18 +280,20 @@ class WorkspaceDocumentController(QObject):
         self.changed.emit()
         return True
 
-    @Slot(str, bool)
+    @Slot(str, object)
     def _recent_checked(self, path, available):
         if self._closed:
             return
-        if self._recent.set_availability(path, available):
+        if available is not None and self._recent.set_availability(path, available):
             self.recentWorkspacesChanged.emit()
         if self._checking_recent != path:
             return
         self._checking_recent = None
         self._busy = self._restoring = False
         self._message = ""
-        if not available:
+        if available is None:
+            self._message, self._error = _msg('errors.workerStart'), True
+        elif not available:
             self._message, self._error = _msg('home.workspaceMissing'), True
         elif not self.panel.scanning and path in self._recent.paths and self._confirm_replace(path):
             self.restore_from(path)

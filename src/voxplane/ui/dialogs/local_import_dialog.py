@@ -889,15 +889,15 @@ class LocalImportDialog(QDialog):
                     info.isDir()
                     info.size()
                     info.lastModified()
-                results.put((request, target, files, selected, False))
-            except (OSError, ValueError, RuntimeError):
+                results.put((request, target, files, selected, None))
+            except (OSError, ValueError, RuntimeError, MemoryError):
                 # expanduser() can fail when a home directory is unknown.
-                results.put((request, directory, [], [], True))
+                results.put((request, directory, [], [], 'import.directoryUnavailable'))
 
         try:
             threading.Thread(target=read_directory, daemon=True, name="import-directory").start()
-        except RuntimeError:
-            results.put((request, directory, [], [], True))
+        except (RuntimeError, OSError, MemoryError):
+            results.put((request, directory, [], [], 'errors.workerStart'))
 
     def _show_directory_feedback(self):
         if self._loading and self.isVisible():
@@ -928,6 +928,7 @@ class LocalImportDialog(QDialog):
                     self.path_edit.setText(self._directory)
                 self.update_selection()
                 self.selection_label.setText(
+                    _msg('errors.workerStart') if error == 'errors.workerStart' else
                     _msg('recent.unavailable', path=self._recent_path)
                     if request == self._recent_request else
                     _msg('favorites.unavailable', path=self._favorite_path)
@@ -1053,13 +1054,19 @@ class LocalImportDialog(QDialog):
             threading.Thread(target=_check_selection,
                              args=(request, sources, self._selection_cancel, self._directory_results),
                              daemon=True, name="import-selection").start()
-        except RuntimeError:
-            self._finish_selection(_CheckedSelection(request, sources, False))
+        except (RuntimeError, OSError, MemoryError):
+            self._finish_selection(_CheckedSelection(request, sources, False), start_failed=True)
 
-    def _finish_selection(self, result):
+    def _finish_selection(self, result, *, start_failed=False):
         self._selection_cancel = None
         self._refresh_focus = None
         self._end_loading()
+        if start_failed:
+            if result.request == self._recent_request:
+                self._selection_lost = True
+            self.update_selection()
+            self.selection_label.setText(_msg('errors.workerStart'))
+            return
         if result.request == self._recent_request:
             source, = result.sources
             if not result.valid or self._recent.directory_flag(source.path) != source.directory:

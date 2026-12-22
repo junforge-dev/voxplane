@@ -17,7 +17,8 @@ def _check_file(path, ticket, results):
 
 
 class RecentWorkspaceChecks(QObject):
-    checked = Signal(str, bool)
+    # None means we never obtained a filesystem result.
+    checked = Signal(str, object)
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -46,8 +47,8 @@ class RecentWorkspaceChecks(QObject):
         try:
             Thread(target=_check_file, args=(path, ticket, self._results),
                    name="recent-workspace", daemon=True).start()
-        except RuntimeError:
-            self._results.put((path, ticket, False))
+        except (RuntimeError, OSError, MemoryError):
+            self._results.put((path, ticket, None))
 
     def forget(self, path):
         self._pending.pop(path, None)

@@ -125,7 +125,7 @@ class FavoriteDirectoriesController(QObject):
             results.put((serial, folder))
         try:
             threading.Thread(target=worker, name="favorite-directory", daemon=True).start()
-        except RuntimeError:
+        except (RuntimeError, OSError, MemoryError):
             return self._error('checkFailed')
         self._pending_validation = (serial, identifier, path)
         self._validation_timer.start()

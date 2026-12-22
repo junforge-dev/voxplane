@@ -178,13 +178,17 @@ class FeedbackController(QObject):
             def run():
                 try:
                     result = windows_compose(FEEDBACK_EMAIL, title, body, paths)
-                except (OSError, AttributeError, ValueError):
+                except (OSError, AttributeError, ValueError, RuntimeError, MemoryError):
                     result = 'unavailable'
                 try:
                     self.mailFinished.emit(result)
                 except RuntimeError:
                     pass  # Application closed while the system composer was open.
-            Thread(target=run, daemon=True).start()
+            try:
+                Thread(target=run, daemon=True).start()
+            except (RuntimeError, OSError, MemoryError):
+                self._busy = False
+                self._set_status('errors.workerStart')
         else:
             self._set_status('feedback.mailUnavailable')
 

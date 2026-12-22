@@ -14,9 +14,17 @@ Components.AppDialog {
     objectName: "exportDialog"
     property var controller: null
     property var settingsController: null
-    readonly property bool framePngOnly: controller?.exportScope === "frame"
+    readonly property string selectedScope: controller?.exportScope ?? ""
+    readonly property bool framePngOnly: selectedScope === "frame"
                                           && controller.exportScopes.includes("clip")
     readonly property bool dicomFormat: !framePngOnly && format.currentIndex === 0
+    // The choice to include identifiers only covers this scope and format.
+    onSelectedScopeChanged: if (visible) anonymous.checked = true
+    onDicomFormatChanged: {
+        if (!visible) return
+        anonymous.checked = true
+        controller?.exportOptionsChanged()
+    }
     signal manualRequested()
     parent: Basic.Overlay.overlay
     anchors.centerIn: parent
@@ -159,6 +167,7 @@ Components.AppDialog {
                 objectName: "exportAnonymous"
                 text: dialog.dicomFormat ? qsTrId("export.anonymousTags") : qsTrId("export.anonymousPng")
                 checked: true
+                onToggled: dialog.controller?.exportOptionsChanged()
                 enabled: dialog.controller && !dialog.controller.busy && !dialog.controller.anonymousLocked
             }
             Text {
@@ -243,10 +252,29 @@ Components.AppDialog {
 
         }
     }
+    // Switching formats and identity options also changes the default key.
+    // Keep both actions under the same pointer throughout the export.
+    component ExportAction: Components.AppButton {
+        id: parentAction
+        required property list<string> captions
+        FontMetrics {
+            id: metrics
+            font.pixelSize: parentAction.fontPixelSize
+            font.weight: parentAction.fontWeight
+        }
+        minimumButtonWidth: {
+            let width = 0
+            for (const caption of captions)
+                width = Math.max(width, metrics.advanceWidth(caption))
+            return Math.ceil(width) + leftPadding + rightPadding + 2
+        }
+    }
     footer: Components.AppDialogFooter {
-        Components.AppButton {
+        ExportAction {
             id: cancelButton
             objectName: "cancelExport"
+            captions: [qsTrId("text.0539") + " (Esc)", qsTrId("text.0656") + " (Esc)",
+                       qsTrId("text.0864") + " (Enter / Esc)"]
             text: dialog.controller && dialog.controller.busy ? qsTrId("text.0656")
                 : dialog.controller?.outputDirectory ? qsTrId("text.0864") : qsTrId("text.0539")
             onClicked: {
@@ -254,10 +282,14 @@ Components.AppDialog {
                 else dialog.reject()
             }
         }
-        Components.AppButton {
+        ExportAction {
             id: exportButton
             objectName: "startExport"
-            text: dialog.controller?.outputDirectory ? qsTrId("export.again") : qsTrId("text.0657")
+            captions: [qsTrId("text.0657") + " (Enter)", qsTrId("export.again"),
+                       qsTrId("export.originalDicom") + " (Enter)", qsTrId("export.namedPng") + " (Enter)"]
+            text: !anonymous.checked
+                  ? (dialog.dicomFormat ? qsTrId("export.originalDicom") : qsTrId("export.namedPng"))
+                  : dialog.controller?.outputDirectory ? qsTrId("export.again") : qsTrId("text.0657")
             actionRole: "primary"
             enabled: dialog.controller && !dialog.controller.busy && dialog.controller.sourceFileCount > 0
             onClicked: dialog.controller.startExport(dialog.dicomFormat ? "dicom" : "png", anonymous.checked)

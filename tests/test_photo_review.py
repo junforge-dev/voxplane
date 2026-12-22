@@ -138,6 +138,27 @@ def test_anonymous_batch_rejects_ambiguous_float_payloads(tmp_path, entry, keywo
     _check_anonymous_batch(tmp_path, entry, clean, last, "export.pixelLength")
 
 
+def _word_sc(encoding="native", marked=False):
+    words = np.tile(np.arange(4096, dtype="<u2").reshape(64, 64), (3, 1, 1))
+    if marked:
+        words[-1, 12:33, 7:51] |= 0x8000
+    ds = image(uid.MultiFrameGrayscaleWordSecondaryCaptureImageStorage, "SC", words, frames=True)
+    ds.BitsStored, ds.HighBit = 12, 11
+    ds.BurnedInAnnotation = ds.RecognizableVisualFeatures = "NO"
+    if encoding == "rle":
+        ds.compress(uid.RLELossless, encoding_plugin="pydicom", generate_instance_uid=False)
+    return ds
+
+
+@pytest.mark.parametrize("entry", ["tab", "paths", "sidebar"])
+@pytest.mark.parametrize("encoding", ["native", "rle"])
+@pytest.mark.parametrize("marked", [False, True])
+def test_anonymous_batch_checks_unused_bits_in_last_frame(tmp_path, entry, encoding, marked):
+    clean, last = _word_sc(encoding), _word_sc(encoding, marked)
+    np.testing.assert_array_equal(clean.pixel_array, last.pixel_array)
+    _check_anonymous_batch(tmp_path, entry, clean, last, "export.unusedBits" if marked else None)
+
+
 def _check_anonymous_batch(tmp_path, entry, clean, last, expected_error):
     from voxplane.ui.controller.export_controller import copy_dicom_series
 
@@ -169,6 +190,23 @@ def _check_anonymous_batch(tmp_path, entry, clean, last, expected_error):
         assert len(results) == 2
         assert all(ds.PatientIdentityRemoved == "YES" and ds.PixelData == clean.PixelData for ds in results)
     assert keep.read_bytes() == b"keep" and raw == [p.read_bytes() for p in paths]
+
+
+@pytest.mark.parametrize("encoding", ["native", "rle"])
+def test_png_uses_declared_pixels_while_original_copy_preserves_all_bits(qt_app, tmp_path, encoding):
+    row, = scan(tmp_path / "in", _word_sc(encoding, marked=True)).series
+    path = row.first_file
+    result = export_series(ExportRequest((path,), tmp_path / "out", format="png", anonymous=True))
+    files = sorted(result.directory.rglob("*.png"))
+    assert len(files) == 3
+    # Only the third frame carries the extra plane. Compare the output
+    # itself, including ancillary chunks, to both unmarked frames.
+    assert files[0].read_bytes() == files[1].read_bytes() == files[2].read_bytes()
+    with Image.open(files[0]) as rendered:
+        assert rendered.size == (64, 64) and np.ptp(np.asarray(rendered.convert("L"))) > 0
+    full = export_series(ExportRequest((path,), tmp_path / "out", anonymous=False))
+    original, = full.directory.rglob("*.dcm")
+    assert original.read_bytes() == path.read_bytes()
 
 
 def test_render_does_not_copy_exif_and_identified_copy_is_lossless(qt_app, tmp_path):

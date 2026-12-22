@@ -106,6 +106,48 @@ def test_missing_decoder_is_distinct_from_corrupt_data(monkeypatch, tmp_path):
     assert next(result.directory.iterdir()).read_bytes() == path.read_bytes()
 
 
+@pytest.mark.parametrize("syntax", [JPEGLSLossless, JPEG2000Lossless])
+def test_compressed_sample_range_checked_before_rescale_build_and_png(qt_app, tmp_path, syntax):
+    words = np.arange(4096, dtype="<u2").reshape(64, 64)
+    original = mr_dataset(words)
+    original.SOPClassUID = original.file_meta.MediaStorageSOPClassUID = CTImageStorage
+    original.Modality, original.PixelRepresentation = "CT", 0
+    original.RescaleIntercept, original.RescaleSlope = -1024, .25
+    paths = []
+    for z in range(2):
+        ds = deepcopy(original)
+        ds.ImagePositionPatient = [0, 0, z * 2]
+        ds.BitsStored, ds.HighBit = 12, 11
+        if z:
+            # A 16-bit stream inside a 12-bit declaration. The excess would
+            # still produce a plausible CT value after applying this slope.
+            ds.BitsStored, ds.HighBit = 16, 15
+            data = words.copy()
+            data[3, 5] = 4096
+            ds.PixelData = data.tobytes()
+        ds.compress(syntax)
+        ds.BitsStored, ds.HighBit = 12, 11
+        path = tmp_path / f"private-{z}.dcm"
+        ds.save_as(path, enforce_file_format=True)
+        paths.append(path)
+    before = [p.read_bytes() for p in paths]
+    np.testing.assert_array_equal(DicomLoader().read_frame(paths[0])[1], words * .25 - 1024)
+    with pytest.raises(codecs.PixelDecodeError) as caught:
+        DicomLoader().read_frame(paths[1])
+    assert error_message(caught.value).key == "codec.sampleRange"
+    for language in ("zh-CN","en-US","pt-BR"):
+        reason = localize(caught.value, builtin(language)["messages"])
+        assert "12" in reason and "private-" not in reason and "codec." not in reason
+    series, = list(DicomFolderScanner().scan(tmp_path))[-1].series
+    with pytest.raises(ValueError):
+        VolumeManager().get_or_build(series)
+    with pytest.raises(ExportError) as export_error:
+        export_series(ExportRequest(tuple(paths), tmp_path / "png", format="png"))
+    assert error_message(export_error.value).key == "codec.sampleRange"
+    assert not list((tmp_path / "png").iterdir())
+    assert before == [p.read_bytes() for p in paths]
+
+
 def test_corrupt_pixels_and_unsupported_codec_are_distinct():
     ds = mr_dataset()
     ds.compress(JPEG2000Lossless)

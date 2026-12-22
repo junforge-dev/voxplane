@@ -384,6 +384,31 @@ def test_unreadable_first_file_does_not_initially_hide_second_clip(scene, tmp_pa
     assert not warnings, warnings
 
 
+def test_wider_export_scope_requires_its_own_identity_choice(scene, tmp_path):
+    from pathlib import Path
+    window, app, warnings = scene
+    first = clip()
+    second = clip((25, 105), parent=first)
+    view = open_images(app, tmp_path / "images", first, second)
+    select(view, 4)
+    app.settingsController.setValue("export", "directory", str(tmp_path / "out"))
+    controller = app.seriesExportController
+    controller.openSeries(first.SeriesInstanceUID)
+    assert controller.exportScope == "frame"
+    checkbox = find(window, "exportAnonymous")
+    click(window, checkbox)
+    assert not checkbox.property("checked")
+    click(window, find(window, "exportScopeSeries"))
+    assert controller.exportScope == "series"
+    assert find(window, "exportFormat").property("currentIndex") == 1
+    click(window, find(window, "startExport"))
+    wait_until(lambda: not controller.busy and controller.outputDirectory, timeout=10000)
+    files = list(Path(controller.outputDirectory).glob("*.png"))
+    assert len(files) == 5
+    assert all("PatientID" not in QImage(str(p)).textKeys() for p in files)
+    assert checkbox.property("checked") and not warnings, warnings
+
+
 @pytest.mark.parametrize("scope", ["frame", "clip", "series"])
 def test_dialog_exports_confirmed_frame_or_clip_and_dicom_never_crops(scene, tmp_path, scope):
     from pathlib import Path

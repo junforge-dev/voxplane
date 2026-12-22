@@ -24,6 +24,78 @@ def load_series(app, tmp_path):
     return series
 
 
+@pytest.mark.parametrize("language", ["zh-CN", "en-US", "pt-BR"])
+def test_format_change_does_not_reuse_identity_choice_or_previous_output(scene, tmp_path, language):
+    from voxplane.i18n.messages import builtin
+    window, app, warnings = scene
+    window.resize(window.minimumWidth(), window.minimumHeight())
+    app.languageController.selectLanguage(language)
+    load_series(app, tmp_path)
+    app.settingsController.setValue("export", "directory", str(tmp_path / "out"))
+    click(window, find(window, "sidebarExport"))
+    controller = app.seriesExportController
+    combo = find(window, "exportFormat")
+    checkbox = find(window, "exportAnonymous")
+    start = find(window, "startExport")
+    cancel = find(window, "cancelExport")
+    positions = []
+
+    def check_actions():
+        # Let the layout consume any change in label or default shortcut.
+        QTest.qWait(45)
+        row = []
+        for button in (cancel, start):
+            origin = button.mapToScene(QPointF(0, 0))
+            row.append((origin.x(), origin.y(), button.width(), button.height()))
+            assert button.width() >= button.implicitWidth() - 1
+            assert button.property("text") in button.property("displayedButtonCaption")
+        positions.append(row)
+
+    def written(suffix, expected):
+        check_actions()
+        click(window, start)
+        wait_until(lambda: not controller.busy and controller.outputDirectory, timeout=10000)
+        check_actions()
+        files = list(Path(controller.outputDirectory).glob("*." + suffix))
+        assert len(files) == expected
+        return files
+
+    def change(key, index):
+        click(window, combo)
+        QTest.keyClick(window, key)
+        QTest.keyClick(window, Qt.Key_Return)
+        wait_until(lambda: combo.property("currentIndex") == index)
+        return (checkbox.property("checked"), controller.outputDirectory, controller.message)
+
+    check_actions()
+    click(window, checkbox)
+    assert not checkbox.property("checked")
+    label_dicom = start.property("text")
+    originals = written("dcm", 2)
+    assert {pydicom.dcmread(p).PatientID for p in originals} == {"DEMO-001"}
+    # Check the files themselves, even if the old checkbox state survived.
+    png_state = change(Qt.Key_End, 1)
+    pngs = written("png", 4)
+    identifiers = {"PatientID", "PatientName", "StudyInstanceUID", "SeriesInstanceUID"}
+    assert all(not identifiers.intersection(QImage(str(p)).textKeys()) for p in pngs)
+    assert png_state == (True, "", "")
+    click(window, checkbox)
+    assert not controller.outputDirectory and not controller.message
+    label_png = start.property("text")
+    named = written("png", 4)
+    assert all(QImage(str(p)).text("PatientID") == "DEMO-001" for p in named)
+    dcm_state = change(Qt.Key_Home, 0)
+    copies = written("dcm", 2)
+    assert all(pydicom.dcmread(p).PatientIdentityRemoved == "YES" for p in copies)
+    assert dcm_state == (True, "", "")
+    assert all(p.is_file() for p in originals + pngs + named)
+    messages = builtin(language)["messages"]
+    assert label_dicom == messages["export.originalDicom"]
+    assert label_png == messages["export.namedPng"]
+    assert all(row == positions[0] for row in positions), positions
+    assert not warnings, warnings
+
+
 def test_export_dialog_defaults_formats_and_right_click_whole_series(scene, tmp_path, monkeypatch):
     window, app, warnings = scene
     assert not find(window, "sidebarExport").isEnabled()
@@ -165,6 +237,12 @@ def test_blocked_jpeg_side_metadata_can_be_reviewed_then_exported_as_png(scene, 
 def test_unexpected_native_tail_blocks_dicom_copy_and_keeps_png_available(scene, tmp_path, language):
     from test_photo_review import _pixel_sc
     _check_blocked_source(scene, tmp_path, language, _pixel_sc("native", "tail"), "export.pixelLength")
+
+
+@pytest.mark.parametrize("language", ["zh-CN", "en-US", "pt-BR"])
+def test_unused_bits_stop_dicom_copy_and_keep_reviewed_png_available(scene, tmp_path, language):
+    from test_photo_review import _word_sc
+    _check_blocked_source(scene, tmp_path, language, _word_sc(marked=True), "export.unusedBits")
 
 
 def _check_blocked_source(scene, tmp_path, language, source, message_key):

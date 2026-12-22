@@ -155,10 +155,24 @@ class SeriesExportController(QObject):
         self.clearPreview()
         self._scope = scope
         self._sources = self._selections[scope]
+        self._clear_outcome()
+        self.selectionChanged.emit()
+        self.changed.emit()
+
+    def _clear_outcome(self):
         self._output = self._message = ""
         self._error = False
         self._done = self._total = 0
-        self.selectionChanged.emit()
+
+    @Slot()
+    def exportOptionsChanged(self):
+        # A previous destination may contain originals with identifiers.
+        # Never present it as the result for the newly selected options.
+        if self._busy or self._closing or not self._open or not self._sources:
+            return
+        if not self._message and not self._output:
+            return
+        self._clear_outcome()
         self.changed.emit()
 
     @Property(int, notify=selectionChanged)

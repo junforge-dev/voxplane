@@ -1,7 +1,7 @@
 """Actual QML interactions for bounded resizing, compact overlays and PET 3D."""
 import os
 from pathlib import Path
-from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtCore import QObject, QPoint, QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtQuick import QQuickView
 from PySide6.QtCore import QUrl
@@ -172,6 +172,8 @@ def test_native_volume_sidebar_drag_and_png(scene, paired_series, tmp_path, kind
         assert not any(i.objectName() == "invertWindowButton" and i.isVisible()
                        for i in descendants(window.contentItem()))
     tools.activateTool("zoom")
+    window.requestActivate()
+    wait_until(lambda: window.isActive() and window.property("standardShortcutsAllowed"))
     QTest.keyClick(window, Qt.Key_5)
     assert view.zoom == 5
     QTest.keyClick(window, Qt.Key_1)
@@ -223,13 +225,21 @@ def test_native_volume_sidebar_drag_and_png(scene, paired_series, tmp_path, kind
     # The menu must be a window above VTK, and the click must reach its action.
     from PySide6.QtGui import QGuiApplication
     from test_series_sidebar import right_click
+    menu = window.findChild(QObject, "seriesContextMenu")
     right_click(window, find(window, "compactSeries-" + ct.series_instance_uid))
-    def visible_popup():
+    wait_until(lambda: menu.property("opened"))
+    assert menu.property("contextSeriesUid") == ct.series_instance_uid
+    action = menu.findChild(QObject, "seriesContextAction-remove")
+
+    # Tooltips are also QQuickPopupWindows. Match the live visual tree of
+    # this menu rather than relying on the order of unrelated windows.
+    def menu_popup():
         return next((w for w in QGuiApplication.topLevelWindows()
-                     if w.isVisible() and w.metaObject().className() == "QQuickPopupWindow"), None)
-    wait_until(lambda: visible_popup() is not None)
-    popup = visible_popup()
-    action = find(popup, "seriesContextAction-remove")
+                     if w.isVisible() and w.metaObject().className() == "QQuickPopupWindow"
+                     and action in descendants(w.contentItem())), None)
+
+    wait_until(lambda: menu_popup() is not None)
+    popup = menu_popup()
     assert action.isVisible() and popup is not window
     click(popup, action)
     assert app.panelController.compactSidebarModel.rowCount() == 1

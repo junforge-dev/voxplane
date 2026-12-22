@@ -375,7 +375,7 @@ Basic.Dialog {
                 text: qsTrId("text.0643")
                 compact: true
                 visible: dialog.named
-                enabled: !!dialog.controller && !dialog.working
+                enabled: dialog.controller?.canSave ?? false
                 onClicked: dialog.controller.saveAs()
             }
         }
@@ -403,7 +403,7 @@ Basic.Dialog {
             Layout.preferredWidth: Math.max(128, leftPadding + rightPadding + Math.ceil(Math.max(
                 initialMetrics.advanceWidth, namedMetrics.advanceWidth)))
             compact: true
-            enabled: !!dialog.controller && !dialog.working
+            enabled: dialog.controller?.canSave ?? false
             onClicked: dialog.controller.save()
         }
     }

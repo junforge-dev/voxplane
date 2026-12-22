@@ -266,13 +266,13 @@ ApplicationWindow {
     Shortcut {
         context: Qt.WindowShortcut
         sequence: window.shortcuts?.fixedSequence("save") ?? ""
-        enabled: window.standardShortcutsAllowed && !!window.documentController && !window.documentController.busy
+        enabled: window.standardShortcutsAllowed && (window.documentController?.canSave ?? false)
         onActivated: window.documentController.save()
     }
     Shortcut {
         context: Qt.WindowShortcut
         sequence: window.shortcuts?.fixedSequence("saveAs") ?? ""
-        enabled: window.standardShortcutsAllowed && !!window.documentController && !window.documentController.busy
+        enabled: window.standardShortcutsAllowed && (window.documentController?.canSave ?? false)
         onActivated: window.documentController.saveAs()
     }
     Shortcut {

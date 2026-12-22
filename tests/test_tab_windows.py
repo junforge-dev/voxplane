@@ -495,6 +495,58 @@ def test_save_all_windows_and_restore_flattened_order(sidebar_scene, tmp_path):
     assert not warnings, warnings
 
 
+def test_workspace_save_button_during_recovery_includes_both_windows(sidebar_scene, tmp_path, monkeypatch):
+    from pathlib import Path
+    from threading import Event
+    from test_workspace_dialog_layout import workspace_dialog
+    from voxplane.core.workspace_document import read_document
+    from voxplane.ui.controller import workspace_document_controller as module
+
+    window, app, records, warnings = sidebar_scene
+    doc = app.workspaceDocumentController
+    doc._autosave.stop()
+    tabs = open_tabs(app, records)
+    detached(app, tabs[0])
+    target = tmp_path / 'both-windows.voxworkspace'
+    recovery = Path(doc.recoveryPath)
+    entered, release = Event(), Event()
+    write = module.atomic_write
+
+    def delay_backup(path, *args, **kwargs):
+        if Path(path) == recovery:
+            entered.set()
+            assert release.wait(15)
+        return write(path, *args, **kwargs)
+
+    monkeypatch.setattr(module, 'atomic_write', delay_backup)
+    monkeypatch.setattr(module.QFileDialog, 'getSaveFileName', lambda *args: (str(target), ''))
+    try:
+        doc._save_recovery()
+        assert entered.wait(5)
+        for tab in tabs[:2]:
+            draw_length(tab.activeViewport)
+        dialog, native = workspace_dialog(window)
+        save = dialog.findChild(QObject, 'saveWorkspace')
+        assert save.isVisible() and save.isEnabled()
+        click(native, save)
+        assert not save.isEnabled() and doc.busy and not target.exists()
+    finally:
+        release.set()
+    wait_until(lambda: not doc.busy, timeout=10000)
+    assert doc.path == str(target) and not doc.isError, doc.message
+    snapshot = read_document(recovery)
+    assert not any(view['measurements'] for tab in snapshot['tabs'] for view in tab['edits']['views'].values())
+    QMetaObject.invokeMethod(dialog, 'close')
+    wait_until(lambda: not dialog.property('visible'))
+    assert doc.restore_from(target)
+    wait_until(lambda: not doc.busy, timeout=10000)
+    assert not doc.isError and not doc.dirty, doc.message
+    assert len(app.windowManager.sessions) == 1
+    restored = app.windowManager.ordered_tabs()
+    assert [len(tab.activeViewport._measure_controller._measurements) for tab in restored] == [1, 0, 1]
+    assert not warnings, warnings
+
+
 def test_loading_failure_retry_close_and_stale_result_after_transfer(sidebar_scene):
     from voxplane.model import RenderFailure
     window, app, records, warnings = sidebar_scene

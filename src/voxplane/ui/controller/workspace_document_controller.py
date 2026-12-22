@@ -155,6 +155,7 @@ class WorkspaceDocumentController(QObject):
         self._owns_recovery = False
         self._owned_identity = None
         self._saving_recovery = False
+        self._queued_manual_save = None
         self._recovery_error = ""
         self._last_recovery_at = ""
         self.completed.connect(self._accept)
@@ -180,6 +181,11 @@ class WorkspaceDocumentController(QObject):
 
     @Property(bool, notify=changed)
     def busy(self): return self._busy
+
+    @Property(bool, notify=changed)
+    def canSave(self):
+        return (not self._closed and not self.panel.scanning
+                and (not self._busy or (self._saving_recovery and self._queued_manual_save is None)))
 
     @Property(bool, notify=changed)
     def dirty(self): return self._dirty
@@ -454,7 +460,7 @@ class WorkspaceDocumentController(QObject):
             raise OSError(_msg("workspace.recovery.locked"))
 
     def save_to(self, path, *, recovery=False):
-        if self._busy or self.panel.scanning or self._closed:
+        if not self.canSave or (recovery and self._busy):
             return False
         try:
             # A recovery copy can be replaced automatically and removed at exit.
@@ -474,25 +480,27 @@ class WorkspaceDocumentController(QObject):
                 self._message = _msg('text.0405') + error_message(error)
             self.changed.emit()
             return False
+        # A timer can fire inside the native file picker. Capture the edits and
+        # destination identity now, even when a recovery write must finish first.
+        queue = self._saving_recovery
         self._busy = True
-        self._saving_recovery = recovery
         if not recovery:
             self._error = False
             self._message = _msg('text.0411')
             self._dirty = False
         else:
+            self._saving_recovery = True
             if self._message.startswith(_msg('text.0412')):
                 self._message, self._error = "", False
             self._recovery_error = ""
             self._recovery_dirty = False
-        self.changed.emit()
 
         expected = self._owned_identity if self._owns_recovery else None
 
-        digests = SourceDigests(self._source_hashes)
         check_output = self.app._series_catalog.check_output_path
 
-        def save():
+        def save(previous_hashes):
+            digests = SourceDigests(previous_hashes)
             check_output(target)
             document, records = assemble()
             if pending:
@@ -519,8 +527,18 @@ class WorkspaceDocumentController(QObject):
                 saved["digest"] = _save_manual_workspace(target, data, initial, expected_digest, digests)
             saved["hashes"] = digests.by_revision
             return saved
-        self._submit(save, "save")
+        if queue:
+            self._queued_manual_save = save
+        self.changed.emit()
+        if not queue:
+            self._submit_save(save)
         return True
+
+    def _submit_save(self, save):
+        # Reuse hashes from the just-completed recovery. The worker still
+        # checks the scan revision of every source and verifies it at commit.
+        previous = self._source_hashes
+        self._submit(lambda: save(previous), "save")
 
     def _submit(self, function, kind):
         future = self._executor.submit(function)
@@ -551,7 +569,7 @@ class WorkspaceDocumentController(QObject):
 
     @Slot()
     def saveAs(self):
-        if self._closed or self._busy or self.panel.scanning:
+        if not self.canSave:
             return False
         generation = self.app._series_catalog.workspace_generation
         path, _ = QFileDialog.getSaveFileName(None, _msg('text.0414'), self._path or _msg('text.0415'),
@@ -580,18 +598,27 @@ class WorkspaceDocumentController(QObject):
         finally:
             dialog.deleteLater()
 
+    @contextmanager
+    def _replace_prompt(self):
+        # Native dialogs run a nested event loop. A recovery tick must not
+        # acquire the workspace while the user decides whether to discard it.
+        previous = self._close_prompt_active
+        self._close_prompt_active = True
+        self.changed.emit()
+        try:
+            yield
+        finally:
+            self._close_prompt_active = previous
+            if isValid(self):
+                self.changed.emit()
+
     @Slot(result=bool)
     def newWorkspace(self):
         if not self.canCreateNew:
             return False
         if self._dirty and self.hasContent:
-            self._close_prompt_active = True
-            self.changed.emit()
-            try:
+            with self._replace_prompt():
                 answer = self._ask_new_workspace()
-            finally:
-                self._close_prompt_active = False
-                self.changed.emit()
             if answer == QMessageBox.Save:
                 self._new_after_save = True
                 if not self.save():
@@ -679,8 +706,9 @@ class WorkspaceDocumentController(QObject):
     def _confirm_replace(self, path):
         if not self._dirty or not self.hasContent:
             return True
-        answer = QMessageBox.question(None, _msg('text.0417'), _msg('text.0418'),
-                                      QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save)
+        with self._replace_prompt():
+            answer = QMessageBox.question(None, _msg('text.0417'), _msg('text.0418'),
+                                          QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save)
         if answer == QMessageBox.Save:
             self._open_after_save = path
             if not self.save():
@@ -692,8 +720,8 @@ class WorkspaceDocumentController(QObject):
     def open(self):
         if self._busy or self.panel.scanning:
             return
-        path, _ = QFileDialog.getOpenFileName(None, _msg('text.0417'), self._path,
-                                            _msg('text.0416'))
+        with self._replace_prompt():
+            path, _ = QFileDialog.getOpenFileName(None, _msg('text.0417'), self._path, _msg('text.0416'))
         if path and self._confirm_replace(path):
             self.restore_from(path)
 
@@ -746,6 +774,39 @@ class WorkspaceDocumentController(QObject):
         self._submit(load, "load")
         return True
 
+    def _cancel_save_actions(self):
+        self._close_after_save = self._remember_exit_after_save = False
+        self._open_after_save = None
+        self._new_after_save = False
+
+    def _finish_recovery(self, payload):
+        waiting, self._queued_manual_save = self._queued_manual_save, None
+        self._saving_recovery = False
+        self._busy = waiting is not None
+        if "error" in payload:
+            if not self._owns_recovery:
+                self._recovery_owner.unlock()
+            self._recovery_dirty = True
+            self._recovery_error = payload["error"]
+            if waiting is None:
+                self._error = True
+                self._message = _msg('text.0405') + payload["error"]
+                self._cancel_save_actions()
+        elif payload["kind"] == "other-recovery":
+            self._owns_recovery = False
+            self._owned_identity = None
+            self._recovery_owner.unlock()
+            self._previous_recovery = self._recovery_dirty = True
+        else:
+            self._source_hashes = payload["hashes"]
+            self._owns_recovery = Path(payload["path"]) == self._recovery_path
+            self._owned_identity = payload["identity"] if self._owns_recovery else None
+            self._last_recovery_at = datetime.now().astimezone().strftime("%H:%M:%S")
+            self._recovery_error = ""
+        # Only the named save can approve a pending exit or workspace change.
+        if waiting is not None:
+            self._submit_save(waiting)
+
     @Slot(object)
     def _accept(self, payload):
         if self._closed:
@@ -755,60 +816,38 @@ class WorkspaceDocumentController(QObject):
         if payload["kind"] == "reopen":
             self._accept_reopen(payload)
             return
-        recovery_save = self._saving_recovery
-        self._saving_recovery = False
-        if "error" in payload:
+        if self._saving_recovery:
+            self._finish_recovery(payload)
+        elif "error" in payload:
             self._busy = self._restoring = False
             if not self._owns_recovery:
                 self._recovery_owner.unlock()
             self._error, self._message = True, payload["error"]
             if payload["kind"] == "save":
-                self._recovery_dirty = True
-                if recovery_save:
-                    self._recovery_error = payload["error"]
-                    self._message = _msg('text.0405') + payload["error"]
-                else:
-                    self._dirty = True
-            self._close_after_save = False
-            self._remember_exit_after_save = False
-            self._open_after_save = None
-            self._new_after_save = False
-        elif payload["kind"] == "other-recovery":
-            self._busy = self._owns_recovery = False
-            self._owned_identity = None
-            self._recovery_owner.unlock()
-            self._previous_recovery = self._recovery_dirty = True
+                self._dirty = self._recovery_dirty = True
+            self._cancel_save_actions()
         elif payload["kind"] == "save":
             self._busy = False
             self._source_hashes = payload["hashes"]
-            if not payload["recovery"]:
-                self._message = _msg('text.0422')
-                self._path = payload["path"]
-                self._document_digest = payload["digest"]
-                self._remember_recent(self._path)
-                if self._dirty:
-                    self._close_after_save = False
-                    self._remember_exit_after_save = False
-                    self._open_after_save = None
-                    self._new_after_save = False
-                    self._message = _msg('text.0423')
-                if self._new_after_save and not self._dirty:
-                    self._new_after_save = False
-                    self._start_new_workspace()
-                if self._close_after_save and not self._dirty:
-                    remember = self._remember_exit_after_save
-                    self._close_after_save = self._remember_exit_after_save = False
-                    if not remember or self._remember_exit_behavior("save"):
-                        self._quit_approved = True
-                        QCoreApplication.quit()
-                if self._open_after_save and not self._dirty:
-                    target, self._open_after_save = self._open_after_save, None
-                    self.restore_from(target)
-            else:
-                self._owns_recovery = Path(payload["path"]) == self._recovery_path
-                self._owned_identity = payload["identity"] if self._owns_recovery else None
-                self._last_recovery_at = datetime.now().astimezone().strftime("%H:%M:%S")
-                self._recovery_error = ""
+            self._message = _msg('text.0422')
+            self._path = payload["path"]
+            self._document_digest = payload["digest"]
+            self._remember_recent(self._path)
+            if self._dirty:
+                self._cancel_save_actions()
+                self._message = _msg('text.0423')
+            if self._new_after_save and not self._dirty:
+                self._new_after_save = False
+                self._start_new_workspace()
+            if self._close_after_save and not self._dirty:
+                remember = self._remember_exit_after_save
+                self._close_after_save = self._remember_exit_after_save = False
+                if not remember or self._remember_exit_behavior("save"):
+                    self._quit_approved = True
+                    QCoreApplication.quit()
+            if self._open_after_save and not self._dirty:
+                target, self._open_after_save = self._open_after_save, None
+                self.restore_from(target)
         else:
             # A load can finish before cancellation, with its success signal
             # still queued. Do not replace the current workspace in that gap.
@@ -1205,6 +1244,7 @@ class WorkspaceDocumentController(QObject):
     @Slot()
     def _save_recovery(self):
         if (self._autosave_enabled and not self.recoveryAvailable and self._recovery_dirty
+                and not self._close_prompt_active and not self._quit_approved
                 and not self._busy and not self.hasMissingSources
                 and self.hasContent):
             if any(getattr(tab, "registration_pending", False) for tab in self.app.windowManager.ordered_tabs()):

@@ -432,3 +432,152 @@ def test_save_as_cannot_replace_a_document_with_a_different_workspace(qt_app, tm
         assert fresh.is_file() and not doc.isError
     finally:
         app.shutdown()
+
+
+@pytest.mark.parametrize("case", [
+    "existing-backup", "timer-in-picker", "later-edit", "backup-failure",
+    "target-replaced", "source-replaced", "cancel",
+])
+def test_save_as_during_automatic_recovery(qt_app, tmp_path, monkeypatch, case):
+    from voxplane.core import workspace_document as manifest
+    from voxplane.core.dicom_scanner import DicomFolderScanner
+    from voxplane.ui.controller import workspace_document_controller as module
+
+    app, record = populated_app(tmp_path, settings_path=tmp_path / "display.json")
+    doc = app.workspaceDocumentController
+    doc._autosave.stop()
+    target = tmp_path / "chosen.voxworkspace"
+    recovery = Path(doc.recoveryPath)
+    entered, release = Event(), Event()
+    write, digest = module.atomic_write, manifest.file_digest
+    hashes = []
+
+    def slow_write(path, *args, **kwargs):
+        if Path(path) == recovery:
+            entered.set()
+            assert release.wait(15)
+            if case == "backup-failure":
+                raise OSError("cannot write recovery copy")
+        return write(path, *args, **kwargs)
+
+    def count_hashes(stream, *args, **kwargs):
+        hashes.append(Path(stream.name))
+        return digest(stream, *args, **kwargs)
+
+    def tick():
+        doc._autosave.timeout.emit()
+        assert entered.wait(5) and doc.busy
+
+    def choose(*args):
+        if case != "existing-backup":
+            tick()
+        return ("" if case == "cancel" else str(target)), ""
+
+    monkeypatch.setattr(module, "atomic_write", slow_write)
+    monkeypatch.setattr(manifest, "file_digest", count_hashes)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", choose)
+    try:
+        # The synthetic tab helper reads metadata directly. Use the same file
+        # revisions as a real folder import for both snapshots.
+        scan = next(DicomFolderScanner().scan_files(
+            [i.path for i in record.instances], folder=tmp_path, can_publish=lambda: False))
+        assert all(i.source_revision is not None for i in scan.series[0].instances)
+        app._series_catalog.update(scan)
+        if case == "existing-backup":
+            tick()
+        doc.setSidebarLayout(274, False)
+        if case == "cancel":
+            assert not doc.saveAs()
+            release.set()
+            wait_until(lambda: not doc.busy)
+            assert recovery.is_file() and doc.dirty
+            assert not target.exists() and not doc.path
+            return
+        assert doc.saveAs()
+        assert doc.busy and not target.exists()
+        assert not doc.save_to(tmp_path / "duplicate.voxworkspace")
+        if case == "later-edit":
+            doc.setSidebarLayout(312, True)
+        elif case == "target-replaced":
+            target.write_bytes(b"newer file")
+        elif case == "source-replaced":
+            assert hashes[0].parent == tmp_path
+            hashes[0].write_bytes(b"changed source")
+        release.set()
+        wait_until(lambda: not doc.busy, timeout=10000)
+        if case in ("target-replaced", "source-replaced"):
+            assert doc.isError and doc.dirty and not doc.path
+            if case == "target-replaced":
+                assert doc.saveConflict and target.read_bytes() == b"newer file"
+            else:
+                assert not target.exists()
+            return
+        assert doc.path == str(target) and not doc.isError, doc.message
+        assert doc.dirty == (case == "later-edit")
+        assert manifest.read_document(target)["sidebarLayout"] == {"width": 274, "collapsed": False}
+        if case == "backup-failure":
+            assert doc.recoveryState == "error" and not recovery.exists()
+        else:
+            assert len(hashes) == len(set(hashes)) == 3
+            assert recovery.is_file()
+    finally:
+        release.set()
+        app.shutdown()
+
+
+@pytest.mark.parametrize("action", ["new", "exit", "open", "recent", "cancel"])
+def test_recovery_tick_during_workspace_replacement(qt_app, tmp_path, monkeypatch, action):
+    app, _ = populated_app(tmp_path, settings_path=tmp_path / "display.json")
+    doc = app.workspaceDocumentController
+    doc._autosave.stop()
+    previous = tmp_path / "other.voxworkspace"
+    original = doc._submit
+    intercepted = []
+
+    def hold_writes(task, kind):
+        if kind == "save":
+            intercepted.append(task)
+        else:
+            original(task, kind)
+
+    def tick(answer):
+        doc._autosave.timeout.emit()
+        return answer
+
+    try:
+        if action in ("open", "recent"):
+            assert doc.save_to(previous)
+            wait_until(lambda: not doc.busy, timeout=10000)
+            assert not doc.isError
+            draw_length(app.workspaceController.activeViewport)
+        doc.mark_dirty()
+        assert doc.hasContent and doc.recoveryState == "pending"
+        monkeypatch.setattr(doc, "_submit", hold_writes)
+        if action in ("new", "cancel"):
+            answer = QMessageBox.Cancel if action == "cancel" else QMessageBox.Discard
+            monkeypatch.setattr(doc, "_ask_new_workspace", lambda: tick(answer))
+            assert doc.newWorkspace() == (action == "new")
+            assert doc.hasContent == (action == "cancel")
+        elif action == "exit":
+            monkeypatch.setattr(doc, "_ask_exit_behavior", lambda: tick(("discard", False)))
+            assert doc.requestClose()
+        else:
+            monkeypatch.setattr(QMessageBox, "question", lambda *args: tick(QMessageBox.Discard))
+            if action == "open":
+                monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: tick((str(previous), "")))
+                doc.open()
+            else:
+                assert doc.openRecent(str(previous))
+            assert not intercepted
+            wait_until(lambda: not doc.busy, timeout=10000)
+            assert doc.path == str(previous) and not doc.isError
+            assert len(app.workspaceController.tabs) == 1
+            assert not app.workspaceController.activeViewport._measure_controller._measurements
+        assert not intercepted
+        if action == "cancel":
+            monkeypatch.setattr(doc, "_submit", original)
+            doc._autosave.timeout.emit()
+            wait_until(lambda: not doc.busy, timeout=10000)
+            assert doc.recoveryState == "saved" and doc.dirty
+    finally:
+        app.shutdown()

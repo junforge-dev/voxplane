@@ -3,7 +3,7 @@ from pathlib import Path
 from queue import SimpleQueue
 from threading import Thread
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 
 def _check_file(path, ticket, results):
@@ -58,6 +58,7 @@ class RecentWorkspaceChecks(QObject):
         self._timer.stop()
         self._pending.clear()
 
+    @Slot()
     def _drain(self):
         while not self._results.empty():
             path, ticket, available = self._results.get_nowait()

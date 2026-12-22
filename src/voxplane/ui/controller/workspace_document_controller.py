@@ -460,6 +460,14 @@ class WorkspaceDocumentController(QObject):
                         signal.connect(self.mark_dirty)
         self.mark_dirty()
 
+    def _flush_edits(self):
+        # Completed edits are coalesced by a zero-delay undo timer. A save,
+        # its completion or a close request can arrive before that timer.
+        for tab in tuple(self.workspace._tab_dict.values()):
+            history = getattr(tab, "_edit_history", None)
+            if history is not None and not history.flush_pending():
+                self.mark_dirty()
+
     def _capture(self, path):
         tabs = self.app.windowManager.ordered_tabs()
         sidebar = list(self.panel._scan_series_record)
@@ -520,6 +528,7 @@ class WorkspaceDocumentController(QObject):
     def save_to(self, path, *, recovery=False):
         if not self.canSave or (recovery and self._busy):
             return False
+        self._flush_edits()
         try:
             target = Path(path)
             if not recovery:
@@ -696,6 +705,7 @@ class WorkspaceDocumentController(QObject):
     def newWorkspace(self):
         if not self.canCreateNew:
             return False
+        self._flush_edits()
         if self._dirty and self.hasContent:
             with self._replace_prompt():
                 answer = self._ask_new_workspace()
@@ -783,6 +793,7 @@ class WorkspaceDocumentController(QObject):
         return True
 
     def _confirm_replace(self, path):
+        self._flush_edits()
         if not self._dirty or not self.hasContent:
             return True
         with self._replace_prompt():
@@ -915,6 +926,7 @@ class WorkspaceDocumentController(QObject):
                 self._dirty = self._recovery_dirty = True
             self._cancel_save_actions()
         elif payload["kind"] == "save":
+            self._flush_edits()
             self._busy = False
             self._source_hashes = payload["hashes"]
             self._message = _msg('text.0422')
@@ -1430,6 +1442,7 @@ class WorkspaceDocumentController(QObject):
             self._message = _msg('text.0436')
             self.changed.emit()
             return False
+        self._flush_edits()
         if not self._dirty or not self.hasContent:
             self._quit_approved = True
             return True

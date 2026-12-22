@@ -122,6 +122,10 @@ class EditHistoryController(QObject):
         if not self._restoring:
             self._timer.start()
 
+    def flush_pending(self) -> bool:
+        """Record an edit awaiting the next event loop turn, without processing other events."""
+        return not self._timer.isActive() or self.capture()
+
     @Slot()
     def capture(self):
         self._timer.stop()

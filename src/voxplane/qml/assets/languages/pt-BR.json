@@ -1855,6 +1855,7 @@
         "sidebar.importDetails": "Ver progresso da importação",
         "import.background": "Em segundo plano",
         "sidebar.selected": "{count} selecionado(s) · Seleção múltipla",
+        "sidebar.selectedCount": "Seleção · {count}",
         "export.seriesCount": "Série completa · {count} arquivos DICOM",
         "export.sourceSummary": "Paciente {patient} (ID {patientId})\nEstudo {date} · {study}\nSérie {number} · {series}",
         "export.hiddenSource": "Identidade oculta · {modality} · Série {number} · [{source}]",

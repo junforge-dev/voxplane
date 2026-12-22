@@ -1959,6 +1959,7 @@
         "sidebar.importDetails": "查看导入进度",
         "import.background": "收起进度",
         "sidebar.selected": "已选 {count} 个序列 · 勾选可多选",
+        "sidebar.selectedCount": "已选 {count}",
         "export.seriesCount": "整个序列 · {count} 个 DICOM 文件",
         "export.sourceSummary": "患者 {patient}（ID {patientId}）\n检查 {date} · {study}\n序列 {number} · {series}",
         "export.hiddenSource": "身份已隐藏 · {modality} · 序列 {number} · [{source}]",

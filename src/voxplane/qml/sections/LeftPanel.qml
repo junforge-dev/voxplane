@@ -296,14 +296,23 @@ Rectangle {
             Layout.rightMargin: 10
             Text {
                 id: selectedCountLabel
+                objectName: "sidebarSelectedCount"
                 visible: !leftPanel.panelController.scanning
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
+                Layout.preferredWidth: 0
                 elide: Text.ElideRight
                 readonly property int selectedCount: leftPanel.panelController.selectedSeriesUids.length
+                readonly property string fullLabel: I18n.format(qsTrId("sidebar.selected"), {count: selectedCount})
+                TextMetrics { id: selectionMetrics; font.pixelSize: 11; text: selectedCountLabel.fullLabel }
                 color: Theme.textMuted
                 font.pixelSize: 11
-                text: I18n.format(qsTrId("sidebar.selected"), {count: selectedCount})
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 10
+                text: selectionMetrics.advanceWidth + 2 <= width ? fullLabel
+                    : I18n.format(qsTrId("sidebar.selectedCount"), {count: selectedCount})
+                Accessible.role: Accessible.StaticText
+                Accessible.name: fullLabel
             }
             Components.AppButton {
                 objectName: "sidebarImportSummary"
@@ -317,7 +326,7 @@ Rectangle {
                 fontPixelSize: 11
                 text: importBar.summary
                 hintText: qsTrId("sidebar.importDetails")
-                    + (selectedCountLabel.selectedCount ? " · " + selectedCountLabel.text : "")
+                    + (selectedCountLabel.selectedCount ? " · " + selectedCountLabel.fullLabel : "")
                 Accessible.name: hintText + " · " + text
                 onClicked: leftPanel.panelController.showImportDetails()
             }

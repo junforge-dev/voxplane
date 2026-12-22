@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QEvent, QItemSelectionModel, QRect, QSize, QTimer, Qt
-from PySide6.QtGui import QKeyEvent, QKeySequence, QScreen
+from PySide6.QtGui import QAccessible, QKeyEvent, QKeySequence, QScreen
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QPushButton
 from shiboken6 import delete
@@ -624,6 +624,12 @@ def test_expanded_sidebar_labels_fit_at_minimum_width_with_and_without_import(sc
         for scanning in (False, True, False):
             app.panelController._set_scanning(scanning)
             QTest.qWait(80)
+            if not scanning:
+                count = find(window, "sidebarSelectedCount")
+                assert not count.property("truncated")
+                assert str(count.property("selectedCount")) in count.property("text")
+                accessible = QAccessible.queryAccessibleInterface(count)
+                assert accessible.text(QAccessible.Name) == count.property("fullLabel")
             positions.append([])
             for name in ["sidebarOpenFolder", "sidebarPacs", "openView-2d", "openView-mpr",
                          "openView-3d", "openView-montage", "openView-4d", "openView-tag", "openView-fusion"]:

@@ -1959,6 +1959,7 @@
         "sidebar.importDetails": "View import progress",
         "import.background": "Run in background",
         "sidebar.selected": "{count} selected · Multi-select",
+        "sidebar.selectedCount": "{count} selected",
         "export.seriesCount": "Entire series · {count} DICOM files",
         "export.sourceSummary": "Patient {patient} (ID {patientId})\nStudy {date} · {study}\nSeries {number} · {series}",
         "export.hiddenSource": "Identity hidden · {modality} · Series {number} · [{source}]",

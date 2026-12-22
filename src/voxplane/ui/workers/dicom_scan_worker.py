@@ -99,6 +99,7 @@ class DicomScanWorker(QObject):
     status = Signal(object)
     progress = Signal(int, int, int, int)
     first_preview_interval = 0.12
+    large_import_preview_interval = 0.03
     process_report_interval = 0.75
     first_view_timeout = 0.25
 
@@ -202,7 +203,13 @@ class DicomScanWorker(QObject):
                 last_preview = time.monotonic()
                 preview_due = False
                 interval = self.process_report_interval
-                first_interval = min(interval, self.first_preview_interval) if not self._base_series else interval
+                first_interval = interval
+                if not self._base_series:
+                    # Show large studies sooner. Keep the longer grace period on
+                    # small inputs that often finish without building a preview.
+                    first_interval = min(interval, self.first_preview_interval)
+                    if len(files) >= 512:
+                        first_interval = min(first_interval, self.large_import_preview_interval)
 
                 def report(processed, dicom, skipped):
                     nonlocal last_progress, preview_due

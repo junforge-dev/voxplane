@@ -142,6 +142,11 @@ def test_scan_releases_only_unpublished_archives(tmp_path, monkeypatch, mode):
     ("new", 104, 10, [11, 59, 104]),  # wait for the first usable file
     ("new", 104, 56, [57, 104]),  # no empty sidebar update
     ("new", 16, 0, [16]),  # nearly done at the early deadline
+    ("new", 511, 0, [*range(8, 511, 48), 511]),  # keep the grace period below the cutoff
+    ("new", 512, 0, [*range(2, 512, 48), 512]),  # large input, then the regular cadence
+    ("new", 512, 7, [*range(8, 512, 48), 512]),  # no preview until an image is available
+    ("other", 512, 0, [*range(48, 512, 48), 512]),  # preserve existing-workspace timing
+    ("same", 512, 0, []),  # no early partial volumes during a large supplement
     ("other", 104, 0, [48, 96, 104]),  # leave an occupied workspace at the normal cadence
     ("same", 104, 0, []),  # supplement only after validating the complete study
 ])

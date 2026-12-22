@@ -1,12 +1,14 @@
 """One mixed file/directory picker; Qt's native file modes cannot express both."""
 from voxplane.i18n import message as _msg, localize
 
+from dataclasses import dataclass
 from pathlib import Path
 import os
 import queue
 import threading
 
-from PySide6.QtCore import QEvent, QDir, QFileInfo, QFileSystemWatcher, QTimer, QAbstractTableModel, QLocale, QModelIndex, QItemSelectionModel, QSignalBlocker, QStandardPaths, QSize, Qt
+from voxplane.core.local_import import LocalImportSource
+from PySide6.QtCore import QEvent, QDir, QFileInfo, QFileSystemWatcher, QTimer, QAbstractTableModel, QLocale, QModelIndex, QItemSelection, QItemSelectionModel, QSignalBlocker, QStandardPaths, QSize, Qt
 from PySide6.QtGui import QGuiApplication, QColor, QIcon, QPixmap
 from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QTableView, QVBoxLayout, QApplication, QStyle, QListWidget, QListWidgetItem, QListView, QWidget, QMenu, QStyledItemDelegate, QHeaderView, QSizePolicy
 from voxplane.i18n.widgets import QDialog, QLabel, QLineEdit, QPushButton, set_dialog_button_hint
@@ -180,6 +182,30 @@ class RecentPathDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+@dataclass(frozen=True, slots=True)
+class _CheckedSelection:
+    request: int
+    sources: tuple[LocalImportSource, ...]
+    valid: bool
+
+
+def _check_selection(request, sources, cancelled, results):
+    # One fresh lookup per chosen entry, never on the UI thread. A file
+    # replaced by a directory must not turn into a recursive import.
+    try:
+        for source in sources:
+            if cancelled.is_set():
+                return
+            if not source.accepts(Path(source).stat().st_mode):
+                break
+        else:
+            results.put(_CheckedSelection(request, sources, True))
+            return
+    except (OSError, ValueError):
+        pass
+    results.put(_CheckedSelection(request, sources, False))
+
+
 class LocalImportDialog(QDialog):
     def __init__(self, directory="", parent=None, *, favorites=None, recent=None):
         super().__init__(parent)
@@ -187,7 +213,7 @@ class LocalImportDialog(QDialog):
         self.setWindowTitle(_msg('text.0532'))
         self.resize(1040, 640)
         self.setMinimumSize(620, 400)
-        self.paths = []
+        self.sources = ()
         self._favorites = favorites
         self._recent = recent
         self._recent_request = -1
@@ -201,6 +227,7 @@ class LocalImportDialog(QDialog):
         self._favorite_path = ""
         self._navigation_id = 0
         self._accept_navigation = 0
+        self._selection_cancel = None
         self._loading = False
         self._directory_results = queue.SimpleQueue()
         self._directory_timer = QTimer(self)
@@ -711,19 +738,53 @@ class LocalImportDialog(QDialog):
                 return True
         return super().eventFilter(watched, event)
 
+    @property
+    def paths(self):
+        return [source.path for source in self.sources]
+
     def selected_paths(self):
         return [
             self.model.filePath(index)
             for index in self.view.selectionModel().selectedRows(0)
         ]
 
-    def navigate(self, directory, *, typed=False, restore_selection=(), accept_after=False, restore_focus=None):
+    def _selected_sources(self):
+        return tuple(LocalImportSource(self.model.filePath(index), self.model.isDir(index))
+                     for index in self.view.selectionModel().selectedRows(0))
+
+    def _restore_selection(self, sources):
+        # The watcher can fire repeatedly while a series is still being
+        # written. Publish only the final selection, including all columns.
+        ranges = QItemSelection()
+        start = last = None
+        complete = True
+        end_column = self.model.columnCount() - 1
+        for source in sources:
+            index = self.model.index(source.path)
+            if not index.isValid() or self.model.isDir(index) != source.directory:
+                complete = False
+                continue
+            if last is None or index.row() != last.row() + 1:
+                if last is not None:
+                    ranges.select(start, last.siblingAtColumn(end_column))
+                start = index
+            last = index
+        if last is not None:
+            ranges.select(start, last.siblingAtColumn(end_column))
+            self.view.selectionModel().select(ranges, QItemSelectionModel.ClearAndSelect)
+            self.view.scrollTo(last)
+        return complete
+
+    def _supersede_request(self):
+        if self._selection_cancel is not None:
+            self._selection_cancel.set()
+            self._selection_cancel = None
         self._navigation_id += 1
-        request = self._navigation_id
-        self._accept_navigation = request if accept_after else 0
-        results = self._directory_results
+        self._accept_navigation = 0
+
+    def _begin_loading(self, directory, *, lock_address, restore_focus=None):
+        self._supersede_request()
         self._navigation_directory = directory
-        self._typed_navigation = typed
         self._refresh_focus = None
         if restore_focus in (self.view, self.open_button, self.favorite_button):
             # Disabling a focused control would move Enter to another action
@@ -733,12 +794,26 @@ class LocalImportDialog(QDialog):
         self._loading = True
         self._update_favorite_button()
         self.path_edit.setText(directory)
-        self.path_edit.setEnabled(not accept_after)
+        self.path_edit.setEnabled(not lock_address)
         self.view.setEnabled(False)
         self.open_button.setEnabled(False)
         self.selection_label.clear()
         self._directory_feedback.start()
         self._directory_timer.start()
+        return self._navigation_id
+
+    def _end_loading(self):
+        self._loading = False
+        self._directory_timer.stop()
+        self._directory_feedback.stop()
+        self.path_edit.setEnabled(True)
+        self.view.setEnabled(True)
+
+    def navigate(self, directory, *, typed=False, restore_selection=(), accept_after=False, restore_focus=None):
+        request = self._begin_loading(directory, lock_address=accept_after, restore_focus=restore_focus)
+        self._accept_navigation = request if accept_after else 0
+        self._typed_navigation = typed
+        results = self._directory_results
 
         # Filesystem access may wait on a network mount or OS consent. Keep it
         # outside both the GUI thread and Qt's shutdown-waited thread pool.
@@ -750,15 +825,15 @@ class LocalImportDialog(QDialog):
                 if typed and path.is_file():
                     # Match the canonical directory used by model rows even
                     # when the user entered a directory symlink.
-                    selected = [str(path.parent.resolve() / path.name)]
+                    selected = [LocalImportSource(str(path.parent.resolve() / path.name), False)]
                     path = path.parent
                 target = str(path.resolve()) if path is not None else ""
                 if target:
                     with os.scandir(target) as entries:
                         files = [QFileInfo(entry.path) for entry in entries if not entry.name.startswith('.')]
                     # An explicitly typed hidden file is still a valid source.
-                    if typed and selected and Path(selected[0]).name.startswith('.'):
-                        files.append(QFileInfo(selected[0]))
+                    if typed and selected and Path(selected[0].path).name.startswith('.'):
+                        files.append(QFileInfo(selected[0].path))
                 else:
                     files = QDir.drives()
                 for info in files:
@@ -773,24 +848,26 @@ class LocalImportDialog(QDialog):
 
     def _show_directory_feedback(self):
         if self._loading and self.isVisible():
-            self.selection_label.setText(_msg('import.readingDirectory'))
+            self.selection_label.setText(_msg('import.checkingSelection') if self._selection_cancel is not None
+                                         else _msg('import.readingDirectory'))
 
     def _finish_navigation(self):
         while not self._directory_results.empty():
-            request, target, files, selected, error = self._directory_results.get()
+            result = self._directory_results.get()
+            if isinstance(result, _CheckedSelection):
+                if result.request == self._navigation_id:
+                    self._finish_selection(result)
+                continue
+            request, target, files, selected, error = result
             if request != self._navigation_id:
                 continue
-            self._loading = False
             previous, self._refresh_focus = self._refresh_focus, None
-            self._directory_feedback.stop()
             accept_after = self._accept_navigation == request
             self._accept_navigation = 0
-            self._directory_timer.stop()
-            self.path_edit.setEnabled(True)
-            self.view.setEnabled(True)
+            self._end_loading()
             address_unchanged = self.path_edit.text() == self._navigation_directory
             if error:
-                if previous is not None and self.hasFocus():
+                if previous is not None and self.focusWidget() is self:
                     self.cancel_button.setFocus(Qt.OtherFocusReason)
                 if address_unchanged and not self._typed_navigation:
                     self.path_edit.setText(self._directory)
@@ -813,22 +890,21 @@ class LocalImportDialog(QDialog):
             self._size_sources()
             if address_unchanged:
                 self.path_edit.setText(target)
-            for path in selected:
-                index = self.model.index(path)
-                if index.isValid():
-                    self.view.selectionModel().select(index, QItemSelectionModel.Select | QItemSelectionModel.Rows)
-                    self.view.scrollTo(index)
-            self.update_selection()
-            if previous is not None and self.hasFocus():
+            complete = self._restore_selection(selected)
+            if not self.view.selectionModel().hasSelection():
+                self.update_selection()
+            # Check the dialog's remembered target even while a different
+            # application has keyboard focus. Never activate the window.
+            if previous is not None and self.focusWidget() is self:
                 # Only restore the same action. Missing files must not turn
                 # "open selected" into "open this entire folder" on Enter.
-                if address_unchanged and previous.isEnabled() and set(self.selected_paths()) == set(selected):
+                if address_unchanged and previous.isEnabled() and complete:
                     previous.setFocus(Qt.OtherFocusReason)
                 else:
                     self.cancel_button.setFocus(Qt.OtherFocusReason)
-            if self._typed_navigation and selected and set(self.selected_paths()) != set(selected):
-                if address_unchanged:
-                    self.path_edit.setText(selected[0])
+            if not complete:
+                if self._typed_navigation and address_unchanged:
+                    self.path_edit.setText(selected[0].path)
                 self.selection_label.setText(_msg('text.0545'))
                 continue
             if accept_after:
@@ -836,7 +912,7 @@ class LocalImportDialog(QDialog):
 
     def _refresh_directory(self):
         if self.isVisible() and not self._loading and self.path_edit.text() == self._directory:
-            self.navigate(self._directory, restore_selection=self.selected_paths(),
+            self.navigate(self._directory, restore_selection=self._selected_sources(),
                           restore_focus=self.focusWidget())
 
     def up(self):
@@ -854,15 +930,21 @@ class LocalImportDialog(QDialog):
         self._update_favorite_button()
         if self._loading:
             return
-        paths = self.selected_paths()
-        directories = sum(Path(path).is_dir() for path in paths)
+        indexes = self.view.selectionModel().selectedRows(0)
+        directories = sum(self.model.isDir(index) for index in indexes)
         self.selection_label.setText(
-            _msg('text.0541', value1=directories, value2=len(paths) - directories)
-            if paths
+            _msg('text.0541', value1=directories, value2=len(indexes) - directories)
+            if indexes
             else _msg('text.0542')
         )
-        set_dialog_button_hint(self.open_button, _msg('text.0543' if paths else 'text.0544'), 'Enter')
-        self.open_button.setEnabled(bool(paths or self._directory))
+        set_dialog_button_hint(self.open_button, _msg('text.0543' if indexes else 'text.0544'), 'Enter')
+        self.open_button.setEnabled(bool(indexes or self._directory))
+
+    def _import_sources(self):
+        sources = self._selected_sources()
+        if not sources and self._directory:
+            return (LocalImportSource(self._directory, True),)
+        return sources
 
     def accept(self):
         if self._loading:
@@ -870,20 +952,40 @@ class LocalImportDialog(QDialog):
         if self.path_edit.text() != self._directory:
             self.navigate(self.path_edit.text(), typed=True, accept_after=True)
             return
-        paths = self.selected_paths() or ([self._directory] if self._directory else [])
-        if not paths or not all(Path(path).exists() for path in paths):
+        sources = self._import_sources()
+        if not sources:
             self.selection_label.setText(_msg('text.0545'))
             return
-        self.paths = paths
+        request = self._begin_loading(self._directory, lock_address=True, restore_focus=self.focusWidget())
+        self._selection_cancel = threading.Event()
+        try:
+            threading.Thread(target=_check_selection,
+                             args=(request, sources, self._selection_cancel, self._directory_results),
+                             daemon=True, name="import-selection").start()
+        except RuntimeError:
+            self._finish_selection(_CheckedSelection(request, sources, False))
+
+    def _finish_selection(self, result):
+        self._selection_cancel = None
+        self._refresh_focus = None
+        self._end_loading()
+        if not result.valid or result.sources != self._import_sources() or self.path_edit.text() != self._directory:
+            self.update_selection()
+            self.selection_label.setText(_msg('text.0545'))
+            if self.focusWidget() is self:
+                self.cancel_button.setFocus(Qt.OtherFocusReason)
+            return
+        self.sources = result.sources
         super().accept()
 
     def reject(self):
-        self._directory_feedback.stop()
-        self._accept_navigation = 0
+        self._supersede_request()
+        self._end_loading()
         super().reject()
 
 
-def select_import_paths(directory="", favorites=None, recent=None):
+def select_import_paths(directory="", favorites=None, recent=None) -> list[LocalImportSource]:
+    """Keep each selected path's kind through preparation and any retries."""
     from voxplane.settings.dialog_locations import current_locations
     history = current_locations()
     if history is not None and recent is None:
@@ -902,9 +1004,9 @@ def select_import_paths(directory="", favorites=None, recent=None):
         dialog.winId()
         dialog.windowHandle().setTransientParent(owner)
     try:
-        paths = dialog.paths if dialog.exec() == QDialog.Accepted else []
-        if paths and history is not None and recent is None:
-            history.remember("images", paths[0], directory=Path(paths[0]).is_dir())
-        return paths
+        sources = list(dialog.sources) if dialog.exec() == QDialog.Accepted else []
+        if sources and history is not None and recent is None:
+            history.remember("images", sources[0].path, directory=sources[0].directory)
+        return sources
     finally:
         dialog.deleteLater()

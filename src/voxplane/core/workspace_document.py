@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import file_digest, sha256
 from itertools import groupby, zip_longest
 from isotome_core.header_recovery import coalesce_observations, matches_header, valid_observation
+from isotome_core.local_import import LocalImportSource
 from isotome_core.source_identity import check_source_revision, file_revision
 from pathlib import Path
 from sys import float_info
@@ -664,14 +665,17 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
     if digests is None:
         digests = SourceDigests(cancelled=cancelled)
     pending, observations = _pending_gaps(document)
-    paths = set(map(Path, extra_paths))
+    # Keep the picker's file/directory decision until the import store
+    # dispatches each path, even if the filesystem changes in the meantime.
+    paths = {Path(value): value for value in extra_paths}
     for record in document["series"]:
         for source in record["sources"]:
             relative = Path(path).parent / source["relative"] if source["relative"] else None
             candidate = relative if relative is not None and relative.is_file() else Path(source["path"])
             if candidate.is_file():
-                paths.add(candidate)
-    files = store.prepare(sorted(paths), cancelled=cancelled, progress=progress) if paths else ()
+                paths.setdefault(candidate, LocalImportSource(str(candidate), False))
+    files = store.prepare([paths[key] for key in sorted(paths)],
+                          cancelled=cancelled, progress=progress) if paths else ()
     latest = None
     progress(_msg('text.0226'))
     for latest in DicomFolderScanner().scan_files(files, folder=Path(path).parent,

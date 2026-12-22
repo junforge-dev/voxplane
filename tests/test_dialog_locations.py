@@ -85,14 +85,14 @@ def test_mixed_import_remembers_selected_folder_itself_or_file_parent(locations,
     class Picker:
         def __init__(self, directory):
             opened.append(directory)
-            self.paths = results.pop(0)
+            self.sources = [module.LocalImportSource(path, is_folder) for path in results.pop(0)]
         def exec(self):
-            return QtWidgets.QDialog.Accepted if self.paths else QtWidgets.QDialog.Rejected
+            return QtWidgets.QDialog.Accepted if self.sources else QtWidgets.QDialog.Rejected
         def deleteLater(self):
             pass
     monkeypatch.setattr(module, 'LocalImportDialog', Picker)
     monkeypatch.setattr(module.QGuiApplication, 'focusWindow', lambda: None)
-    assert module.select_import_paths(str(tmp_path)) == [str(selected)]
+    assert module.select_import_paths(str(tmp_path)) == [module.LocalImportSource(str(selected), is_folder)]
     assert module.select_import_paths() == []
     assert opened == [str(tmp_path), str(selected if is_folder else selected.parent)]
 

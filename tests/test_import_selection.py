@@ -1,0 +1,269 @@
+"""Selected files must stay a bounded, explicit set during a live directory refresh."""
+
+from contextlib import contextmanager
+from pathlib import Path
+from threading import Event, current_thread
+
+import pytest
+from PySide6.QtCore import QItemSelectionModel, QSignalBlocker, QTimer, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QDialog
+from shiboken6 import delete
+
+from voxplane.i18n import localize, message
+from voxplane.ui.dialogs.local_import_dialog import LocalImportDialog
+from test_dicom_tags import qt_app as qt_app, wait_until
+
+
+@contextmanager
+def picker(directory):
+    dialog = LocalImportDialog(str(directory))
+    dialog.show()
+    try:
+        wait_until(dialog.open_button.isEnabled)
+        # Model a filesystem change before its notification and control the
+        # exact moment when a pending notification is delivered.
+        with QSignalBlocker(dialog._watcher):
+            yield dialog
+    finally:
+        dialog.close()
+        delete(dialog)
+
+
+def test_restore_large_mixed_selection_once_using_directory_snapshot(qt_app, tmp_path, monkeypatch):
+    tmp_path = tmp_path.resolve()
+    files = [tmp_path / f"slice-{i:03}.dcm" for i in range(64)]
+    for path in files:
+        path.touch()
+    folder = tmp_path / "another series"
+    folder.mkdir()
+    selected = [folder, *files[:30], *files[33:]]
+    with picker(tmp_path) as dialog:
+        selection = dialog.view.selectionModel()
+        for path in selected:
+            selection.select(dialog.model.index(str(path)), QItemSelectionModel.Select | QItemSelectionModel.Rows)
+        expected = {str(path) for path in selected}
+        assert set(dialog.selected_paths()) == expected
+        dialog.view.sortByColumn(0, Qt.DescendingOrder)
+        (tmp_path / "slice-029b.dcm").touch()
+        changes = []
+        selection.selectionChanged.connect(lambda *_: changes.append(tuple(dialog.selected_paths())))
+        main = current_thread()
+        stat, probes = Path.stat, []
+
+        def count(path, *args, **kwargs):
+            if current_thread() is main and str(path) in expected:
+                probes.append(path)
+            return stat(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", count)
+        dialog._refresh_directory()
+        wait_until(lambda: not dialog._loading)
+        assert not probes
+        assert len(changes) == 1 and set(changes[0]) == expected
+        assert set(dialog.selected_paths()) == expected
+        assert len(selection.selectedIndexes()) == len(selected) * dialog.model.columnCount()
+        assert dialog.selection_label.text() == localize(message("text.0541", value1=1, value2=61))
+        assert dialog.open_button.isEnabled()
+        dialog.open_button.click()
+        wait_until(lambda: dialog.result() == QDialog.Accepted)
+        assert not probes
+        assert set(dialog.paths) == expected
+
+
+@pytest.mark.parametrize("initial_dir", [False, True])
+@pytest.mark.parametrize("refresh", [False, True])
+def test_replaced_selection_never_changes_import_scope(qt_app, tmp_path, initial_dir, refresh):
+    tmp_path = tmp_path.resolve()
+    source = tmp_path / "selected.dcm"
+    other = tmp_path / "unchanged.dcm"
+    other.touch()
+    if initial_dir:
+        source.mkdir()
+    else:
+        source.touch()
+    with picker(tmp_path) as dialog:
+        dialog.view.selectAll()
+        assert set(dialog.selected_paths()) == {str(source), str(other)}
+        dialog.open_button.setFocus(Qt.TabFocusReason)
+        if initial_dir:
+            source.rmdir()
+            source.touch()
+        else:
+            source.unlink()
+            source.mkdir()
+            (source / "unrelated.dcm").touch()
+        if refresh:
+            dialog._refresh_directory()
+            wait_until(lambda: not dialog._loading)
+            assert str(source) not in dialog.selected_paths()
+            assert dialog.focusWidget() is dialog.cancel_button
+        else:
+            dialog.open_button.click()
+            wait_until(lambda: not dialog._loading)
+        assert dialog.isVisible() and not dialog.paths
+        assert dialog.selection_label.text() == localize(message("text.0545"))
+
+
+@pytest.mark.parametrize("action", ["continue", "cancel", "navigate"])
+def test_slow_confirmation_allows_cancel_and_ignores_superseded_response(
+        qt_app, tmp_path, monkeypatch, action):
+    tmp_path = tmp_path.resolve()
+    source = tmp_path / "selected.dcm"
+    source.touch()
+    other = tmp_path / "another series"
+    other.mkdir()
+    main = current_thread()
+    entered, release, done = Event(), Event(), Event()
+    stat = Path.stat
+    calls = []
+
+    def blocked(path, *args, **kwargs):
+        if path != source:
+            return stat(path, *args, **kwargs)
+        calls.append(current_thread())
+        entered.set()
+        if current_thread() is not main:
+            release.wait(5)
+        try:
+            return stat(path, *args, **kwargs)
+        finally:
+            done.set()
+
+    with picker(tmp_path) as dialog:
+        dialog.view.selectRow(dialog.model.index(str(source)).row())
+        monkeypatch.setattr(Path, "stat", blocked)
+        tick = Event()
+        try:
+            dialog.open_button.click()
+            wait_until(entered.is_set)
+            assert main not in calls
+            assert dialog.isVisible() and not dialog.open_button.isEnabled()
+            assert dialog.cancel_button.isEnabled()
+            QTimer.singleShot(0, tick.set)
+            wait_until(tick.is_set)
+            dialog.accept()  # No duplicate request.
+            if action == "cancel":
+                QTest.keyClick(dialog, Qt.Key_Escape)
+                assert not dialog.isVisible()
+            elif action == "navigate":
+                dialog.navigate(str(other))
+                wait_until(lambda: not dialog._loading)
+                assert dialog.path_edit.text() == str(other)
+        finally:
+            release.set()
+        wait_until(done.is_set)
+        wait_until(lambda: not dialog._loading)
+        dialog._finish_navigation()
+        assert len(calls) == 1
+        if action == "continue":
+            assert dialog.result() == QDialog.Accepted
+            assert dialog.paths == [str(source)]
+        else:
+            assert not dialog.paths and dialog.result() == QDialog.Rejected
+            assert dialog.isVisible() == (action == "navigate")
+
+
+@pytest.mark.parametrize("disappeared", [True, False])
+def test_refresh_while_app_is_inactive_keeps_enter_on_the_same_action(
+        qt_app, tmp_path, monkeypatch, disappeared):
+    tmp_path = tmp_path.resolve()
+    source = tmp_path / "selected.dcm"
+    source.touch()
+    (tmp_path / "unselected.dcm").touch()
+    with picker(tmp_path) as dialog:
+        dialog.view.selectRow(dialog.model.index(str(source)).row())
+        dialog.open_button.setFocus(Qt.TabFocusReason)
+        if disappeared:
+            source.unlink()
+        dialog._refresh_directory()
+        assert dialog.focusWidget() is dialog
+        # An inactive top-level retains its local focus target even though
+        # none of its children currently holds application keyboard focus.
+        with monkeypatch.context() as patch:
+            patch.setattr(dialog, "hasFocus", lambda: False)
+            wait_until(lambda: not dialog._loading)
+        target = dialog.focusWidget()
+        QTest.keyClick(target, Qt.Key_Return)
+        wait_until(lambda: not dialog._loading)
+        if disappeared:
+            assert not dialog.paths and dialog.result() == QDialog.Rejected
+            assert target is dialog.cancel_button
+        else:
+            assert dialog.paths == [str(source)] and dialog.result() == QDialog.Accepted
+            assert target is dialog.open_button
+        assert not dialog.isVisible()
+
+
+@pytest.mark.parametrize("route", ["scan", "relocate"])
+@pytest.mark.parametrize("kind", ["file", "directory", "stable"])
+def test_import_scope_survives_handoff_to_scanner_and_relocation(
+        qt_app, tmp_path, monkeypatch, route, kind):
+    from voxplane.core import local_import
+    from voxplane.core.workspace_document import load_referenced_series
+    from voxplane.ui.dialogs import local_import_dialog
+    from voxplane.ui.workers.dicom_scan_worker import DicomScanWorker
+    from test_dicom_tags import make_dicom
+
+    tmp_path = tmp_path.resolve()
+    source = tmp_path / "target"
+    if kind == "directory":
+        source.mkdir()
+    else:
+        make_dicom(source)
+
+    def confirm(dialog):
+        dialog.show()
+        wait_until(dialog.open_button.isEnabled)
+        dialog.view.selectRow(dialog.model.index(str(source)).row())
+        dialog.open_button.click()
+        wait_until(lambda: not dialog._loading)
+        assert dialog.result() == QDialog.Accepted
+        return dialog.result()
+
+    monkeypatch.setattr(LocalImportDialog, "exec", confirm)
+    monkeypatch.setattr("voxplane.settings.dialog_locations.current_locations", lambda: None)
+    selected = local_import_dialog.select_import_paths(str(tmp_path))
+    assert list(map(Path, selected)) == [source]
+    # A change after acceptance must never silently broaden the input set.
+    if kind == "file":
+        source.unlink()
+        source.mkdir()
+        make_dicom(source / "different.dcm", 2)
+    elif kind == "directory":
+        source.rmdir()
+        make_dicom(source, 2)
+    visits = []
+    iterate = local_import._iter_visible_files
+
+    def record(directory, **kwargs):
+        visits.append(directory)
+        return iterate(directory, **kwargs)
+
+    monkeypatch.setattr(local_import, "_iter_visible_files", record)
+    store = local_import.LocalImportStore()
+    try:
+        if route == "scan":
+            success, errors = [], []
+            worker = DicomScanWorker(selected, store)
+            worker.failed.connect(errors.append)
+            worker.finished.connect(success.append)
+            worker.run()
+            if kind == "stable":
+                assert not errors and len(success) == 1 and len(success[0].series) == 1
+                assert worker.recent_paths == [str(source)]
+            else:
+                assert not success and len(errors) == 1
+                assert not worker.recent_paths
+        else:
+            def restore():
+                return load_referenced_series({"series": []}, tmp_path / "saved.voxworkspace",
+                                              store, extra_paths=selected)
+            if kind == "stable":
+                restore()
+            else:
+                with pytest.raises(local_import.ImportErrorDetail):
+                    restore()
+        assert not visits
+    finally:
+        store.cleanup()

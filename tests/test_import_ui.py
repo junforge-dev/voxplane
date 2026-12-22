@@ -99,6 +99,7 @@ def test_picker_fits_small_desktop_with_clickable_footer(qt_app, tmp_path, monke
         for button in (dialog.cancel_button, dialog.open_button):
             assert available.contains(QRect(button.mapToGlobal(button.rect().topLeft()), button.size()))
         QTest.mouseClick(dialog.open_button, Qt.LeftButton)
+        wait_until(lambda: not dialog._loading)
         assert dialog.result() == QDialog.Accepted and dialog.paths == [str(tmp_path)]
     finally:
         dialog.close()
@@ -129,6 +130,7 @@ def test_picker_mixed_selection_folders_files_and_archives(qt_app, tmp_path):
         assert {Path(p) for p in dialog.selected_paths()} == {folder, dicom, archive}
         assert dialog.grab().save(str(tmp_path / "mixed-picker.png"))
         QTest.mouseClick(dialog.open_button, Qt.LeftButton)
+        wait_until(lambda: not dialog._loading)
         assert dialog.result() == QDialog.Accepted
         assert {Path(p) for p in dialog.paths} == {folder, dicom, archive}
     finally:
@@ -164,6 +166,7 @@ def test_picker_navigation_current_folder_and_cancel(qt_app, tmp_path):
         wait_until(lambda: not dialog._loading)
         assert dialog.isVisible() and dialog.path_edit.text() == str(nested)
         QTest.keyClick(dialog.path_edit, Qt.Key_Return)
+        wait_until(lambda: not dialog._loading)
         assert dialog.paths == [str(nested)]
     finally:
         dialog.close()
@@ -197,6 +200,7 @@ def test_picker_file_list_keys_confirm_mixed_selection_or_cancel(qt_app, tmp_pat
         assert dialog.open_button.text() == dialog.open_button.accessibleName() + " (Enter)"
         assert not dialog.open_button.toolTip() and dialog.open_button.accessibleDescription() == "Enter"
         QTest.keyClick(dialog.view, key, modifier)
+        wait_until(lambda: not dialog._loading)
         assert not dialog.isVisible()
         if key == Qt.Key_Escape:
             assert dialog.result() == QDialog.Rejected and not dialog.paths
@@ -229,6 +233,7 @@ def test_picker_directory_refresh_preserves_keyboard_target(qt_app, tmp_path, ta
         assert dialog.focusWidget() is control
         assert dialog.selected_paths() == [str(image)]
         QTest.keyClick(control, Qt.Key_Return)
+        wait_until(lambda: not dialog._loading)
         assert dialog.result() == QDialog.Accepted and dialog.paths == [str(image)]
     finally:
         dialog.close()
@@ -476,6 +481,7 @@ def test_typed_file_is_selected_after_async_navigation(qt_app, tmp_path):
         qt_app.sendEvent(dialog.path_edit, QKeyEvent(QEvent.KeyPress, Qt.Key_Return, Qt.NoModifier, "", True))
         assert dialog.isVisible() and not dialog.paths
         QTest.keyClick(dialog.path_edit, Qt.Key_Enter, Qt.KeypadModifier)
+        wait_until(lambda: not dialog._loading)
         assert dialog.paths == [str(file)]
     finally:
         delete(dialog)

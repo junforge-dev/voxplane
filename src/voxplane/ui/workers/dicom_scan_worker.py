@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass, replace
 from itertools import chain
 from pathlib import Path
-from stat import S_ISDIR
+from stat import S_ISDIR, S_ISREG
 from threading import Event
 
 from PySide6.QtCore import QObject, Slot, Signal, QThread
@@ -14,7 +14,7 @@ from isotome_core.errors import IsotomeValueError
 from isotome_core.source_identity import FileRevision, file_revision
 from voxplane.application.series_catalog import ImportInputs
 from voxplane.core.dicom_scanner import DicomFolderScanner
-from voxplane.core.local_import import LocalImportStore, ImportCancelled, ImportErrorDetail
+from voxplane.core.local_import import LocalImportSource, LocalImportStore, ImportCancelled, ImportErrorDetail
 from voxplane.core.series_import import SeriesImportIndex, merge_import_snapshot
 
 logger = logging.getLogger(__name__)
@@ -105,7 +105,7 @@ class DicomScanWorker(QObject):
 
     def __init__(self, paths, store=None, *, base_series=None, excluded_recent_roots=(), displayed_revisions=()):
         super().__init__()
-        self.paths = [paths] if isinstance(paths, (str, Path)) else list(paths)
+        self.paths = (paths,) if isinstance(paths, (str, Path, LocalImportSource)) else tuple(paths)
         self.store = store or LocalImportStore()
         self._base_series = SeriesImportIndex(base_series if base_series is not None else ())
         self._phase_reference_series = dict(self._base_series)
@@ -143,23 +143,46 @@ class DicomScanWorker(QObject):
         # Retain selection order for history. Reuse the root probes to guard
         # pending inputs without enumerating or statting the tree on save.
         selected, directories, identities = {}, set(), set()
+        # Finish checking the entire batch on error. Otherwise a missing first
+        # entry can leave later files untyped on retry.
+        sources, error = [], None
         for item in self.paths:
             if cancelled():
                 raise ImportCancelled()
-            path = Path(item).expanduser().resolve()
-            if path in selected:
-                continue
-            selected[path] = None
             try:
-                info = path.stat()
-            except OSError:
-                continue  # The import store reports missing/inaccessible inputs.
-            if info.st_ino:
-                identities.add((info.st_dev, info.st_ino))
-            if S_ISDIR(info.st_mode):
-                directories.add(path)
+                path = Path(item).expanduser().resolve()
+                if path not in selected:
+                    selected[path] = None
+                    info = path.stat()
+                    if info.st_ino:
+                        identities.add((info.st_dev, info.st_ino))
+                    directory = S_ISDIR(info.st_mode)
+                    if directory:
+                        directories.add(path)
+                    if directory or S_ISREG(info.st_mode):
+                        selected[path] = LocalImportSource(str(path), directory)
+                    else:
+                        error = error or 'text.0197'
+            except (FileNotFoundError, NotADirectoryError):
+                error = error or 'text.0195'
+                sources.append(item)
+                continue
+            except (OSError, ValueError, RuntimeError):
+                error = error or 'text.0545'
+                sources.append(item)
+                continue
+            # Check even duplicate selections. On retry preserve every explicit
+            # kind and bind dropped URLs to their first successful inspection.
+            observed = selected[path]
+            if isinstance(item, LocalImportSource):
+                if observed is not None and item.directory != observed.directory:
+                    error = error or 'text.0545'
+                sources.append(item)
+            else:
+                sources.append(observed or item)
+        self.paths = tuple(sources)
         self.inputsResolved.emit(ImportInputs(frozenset(selected), frozenset(directories), frozenset(identities)))
-        return selected, directories
+        return selected, directories, error
 
     @Slot()
     def run(self):
@@ -174,7 +197,10 @@ class DicomScanWorker(QObject):
 
         try:
             # Resolve/probe inputs here, never on startup or the GUI thread.
-            selected, directories = self._inspect_inputs(cancelled)
+            selected, directories, error = self._inspect_inputs(cancelled)
+            if error:
+                # Recheck open images even when a selected root has vanished.
+                raise ImportErrorDetail(_msg(error))
             excluded = [Path(root).resolve() for root in self._excluded_recent_roots]
             found = set()
 
@@ -192,7 +218,7 @@ class DicomScanWorker(QObject):
                 found.update(parent for parent in source.parents if parent in directories)
 
             with self.store.staged_inputs(
-                self.paths, cancelled=cancelled, progress=self.status.emit,
+                tuple(selected.values()), cancelled=cancelled, progress=self.status.emit,
             ) as (files, retain):
                 def retain_snapshot(snapshot):
                     if snapshot is not None:

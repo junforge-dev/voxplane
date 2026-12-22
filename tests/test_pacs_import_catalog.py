@@ -11,7 +11,7 @@ from voxplane.model import DicomFolderScanSnapshot
 from voxplane.pacs.client import check_cancel
 from voxplane.ui.app_controller import AppController
 from voxplane.ui.dicom_image_provider import DicomImageProvider
-from test_dicom_tags import qt_app, wait_until
+from test_dicom_tags import make_dicom, qt_app, wait_until
 from test_four_d import _cross_series_four_d
 
 
@@ -119,8 +119,37 @@ def test_local_import_waits_for_pacs_import_and_can_retry_after_cancel(importing
     assert not panel.importError
 
 
+def test_drop_blocked_by_pacs_cannot_retry_as_an_unconfirmed_folder(importing_app, tmp_path):
+    app, _, entered, release = importing_app
+    pacs, panel = app.pacsController, app.panelController
+    target = tmp_path / "selection"
+    make_dicom(target)
+    urls = [QUrl.fromLocalFile(str(target))]
+    release.clear()
+    pacs.importSelected()
+    try:
+        wait_until(entered.is_set)
+        assert not panel.importUrls(urls) and panel.importError
+        target.rename(tmp_path / "original")
+        target.mkdir()
+        make_dicom(target / "different.dcm", 2)
+    finally:
+        pacs.cancel()
+        release.set()
+        wait_until(lambda: not pacs.busy)
+    before = tuple(app._series_catalog.snapshot())
+    for _ in range(2):
+        panel.retryImport()
+        wait_until(lambda: not panel.scanning)
+        assert panel.importError and "重新选择" in panel.statusMessage
+        assert not panel.recentImagePaths.items and tuple(app._series_catalog.snapshot()) == before
+    assert panel.importUrls(urls)
+    wait_until(lambda: not panel.scanning)
+    assert not panel.importError and panel.recentImagePaths.items == [str(target.resolve())]
+
+
 def test_pacs_import_waits_for_local_but_query_and_test_still_work(importing_app, monkeypatch):
-    app, _, _, _ = importing_app
+    app, records, _, _ = importing_app
     panel, pacs = app.panelController, app.pacsController
     entered, release = Event(), Event()
 
@@ -132,9 +161,10 @@ def test_pacs_import_waits_for_local_but_query_and_test_still_work(importing_app
         return ()
 
     monkeypatch.setattr(panel._import_store, 'prepare', prepare)
-    panel._start_import(['synthetic-source'])
+    assert panel._start_import([records[0].instances[0].path])
     wait_until(entered.is_set)
     try:
+        assert panel.scanning
         pacs.importSelected()
         blocked = not pacs.busy and pacs.isError and bool(pacs.message)
         wait_until(lambda: not pacs.busy)

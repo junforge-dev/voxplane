@@ -9,11 +9,13 @@ from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 
 from voxplane.core import dicom_scanner as scanner
-from voxplane.core.local_import import LocalImportStore, ImportLimits, ImportCancelled, ImportErrorDetail
+from voxplane.core.local_import import (
+    ImportCancelled, ImportErrorDetail, ImportLimits, LocalImportSource, LocalImportStore,
+)
 from voxplane.ui.workers.dicom_scan_worker import DicomScanWorker
-from test_local_import import make_series
+from test_local_import import drop_files, make_series
 from test_pacs_qml import scene
-from test_dicom_tags import wait_until, qt_app
+from test_dicom_tags import make_dicom, wait_until, qt_app
 from test_tag_qml import click, descendants, find
 
 
@@ -82,6 +84,46 @@ def test_file_selection_can_be_cancelled_while_resolving_roots(tmp_path):
     with pytest.raises(ImportCancelled):
         worker._inspect_inputs(stop)
     assert calls == 3 and not resolved
+
+
+def _drop_source(path, directory):
+    if directory:
+        path.mkdir()
+        make_dicom(path / "first.dcm")
+        make_dicom(path / "second.dcm", 2)
+    else:
+        make_dicom(path)
+
+
+@pytest.mark.parametrize("directory", [False, True])
+@pytest.mark.parametrize("change", ["after-drop", "restored", "missing"])
+def test_invalid_probe_cannot_publish_the_wrong_history_or_save_scope(qt_app, tmp_path, directory, change):
+    """Both the protection snapshot and staging must agree with the chosen kind."""
+    target = tmp_path / "selection"
+    if change == "after-drop":
+        _drop_source(target, directory)
+        source = str(target)
+    else:
+        if change == "restored":
+            _drop_source(target, not directory)
+        source = LocalImportSource(str(target), directory)
+    worker = DicomScanWorker([source])
+    errors, results = [], []
+
+    def swap(inputs):
+        if change != "missing":
+            target.rename(tmp_path / "before")
+        _drop_source(target, not directory if change == "after-drop" else directory)
+
+    worker.inputsResolved.connect(swap)
+    worker.failed.connect(errors.append)
+    worker.finished.connect(results.append)
+    try:
+        worker.run()
+        assert len(errors) == 1 and "重新选择" in errors[0]
+        assert not results and not worker.recent_paths
+    finally:
+        worker.store.cleanup()
 
 
 def test_unreadable_directory_is_reported_instead_of_silently_skipped(tmp_path, monkeypatch):
@@ -424,6 +466,42 @@ def test_reading_while_scanning_keeps_progress_off_the_image(scene, tmp_path, mo
     else:
         assert "%" not in status.property("text")
     assert not warnings
+
+
+@pytest.mark.parametrize("directory", [False, True])
+def test_retry_preserves_dropped_source_kind_until_the_original_returns(scene, tmp_path, directory):
+    window, app, warnings = scene
+    panel = app.panelController
+    target, missing = tmp_path / "selection", tmp_path / "missing.dcm"
+    _drop_source(target, directory)
+    # The batch initially fails on a different input, before staging the selection.
+    assert drop_files(window, [missing, target, target])
+    wait_until(lambda: not panel.scanning)
+    assert panel.importError and not panel.hasSeries
+    dialog = task_dialog(window)
+    retry = dialog.findChild(QObject, "importTaskRetry")
+    message = dialog.findChild(QObject, "importTaskMessage")
+
+    def retry_drop():
+        wait_until(lambda: dialog.property("opened") and retry.isVisible() and retry.isEnabled())
+        revision = panel.importActionRevision
+        click(retry.window(), retry)
+        wait_until(lambda: panel.importActionRevision > revision and not panel.scanning)
+
+    make_dicom(missing, 3)
+    original = target.rename(tmp_path / "original")
+    _drop_source(target, not directory)
+    for _ in range(2):
+        retry_drop()
+        assert panel.importError and not panel.hasSeries and not panel.recentImagePaths.items
+        wait_until(lambda: message.isVisible() and "重新选择" in message.property("text"))
+    target.rename(tmp_path / "other")
+    original.rename(target)
+    retry_drop()
+    assert panel.hasSeries and not panel.importError
+    assert panel.recentImagePaths.items == [str(missing.resolve()), str(target.resolve())]
+    assert panel.recentImagePaths.directory_flag(str(target.resolve())) is directory
+    assert not warnings, warnings
 
 
 def test_import_task_reports_limit_and_retry_without_restoring_banner(scene, tmp_path):

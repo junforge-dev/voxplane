@@ -4,7 +4,7 @@ from voxplane.i18n.qt import translated_property as _TextProperty
 from typing import Dict
 from dataclasses import replace
 
-from voxplane.core.local_import import LocalImportStore
+from voxplane.core.local_import import LocalImportSource, LocalImportStore
 
 from PySide6.QtCore import QObject, Signal, QThread, QTimer, Slot, Property, QUrl, QPointF
 from PySide6.QtGui import QDesktopServices, QGuiApplication
@@ -165,7 +165,7 @@ class PanelController(QObject):
         self._refresh_error = ""
         self._import_outcome = 'review'
         self._import_restored_series = False
-        self._last_import_paths = list(paths)
+        self._last_import_paths = tuple(paths)
         self._select_after_local_import = not self._selected_series_uids
         self._import_progress = -1.0
         self._set_status(_msg('text.0472'))
@@ -175,7 +175,7 @@ class PanelController(QObject):
         thread = QThread(self)
         pacs = getattr(self.parent(), '_pacs_controller', None)
         workspace = getattr(self.parent(), "workspaceController", None)
-        worker = DicomScanWorker(paths, self._import_store,
+        worker = DicomScanWorker(self._last_import_paths, self._import_store,
             base_series=self._series_catalog.snapshot() if self._series_catalog else {},
             displayed_revisions=displayed_stack_revisions(workspace) if workspace is not None else (),
             excluded_recent_roots=([pacs._import_root] if pacs is not None else []))
@@ -221,7 +221,11 @@ class PanelController(QObject):
 
     @Slot(object)
     def _handle_import_inputs(self, inputs):
-        if self._scanning and self._series_catalog is not None:
+        if not self._scanning:
+            return
+        if self._scan_worker is not None:
+            self._last_import_paths = self._scan_worker.paths
+        if self._series_catalog is not None:
             self._series_catalog.import_inputs = inputs
 
     @Slot(object)
@@ -306,7 +310,12 @@ class PanelController(QObject):
     def retryImport(self):
         if not self._scanning and not self._import_conflict:
             if self._last_import_paths:
-                self._start_import(self._last_import_paths)
+                # PACS can block a drop before its first inspection. An unseen
+                # path may retry as one file, but recursion needs a fresh choice.
+                self._start_import(tuple(
+                    item if isinstance(item, LocalImportSource) else LocalImportSource(str(item), directory=False)
+                    for item in self._last_import_paths
+                ))
             else:
                 self.openImportDialog()
 

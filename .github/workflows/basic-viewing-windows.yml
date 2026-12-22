@@ -89,7 +89,7 @@ jobs:
         run: >-
           .venv\Scripts\python.exe tests/run_isolated.py --timeout 900 --fail-on-skip
           tests/test_basic_import_matrix.py tests/test_basic_baseline.py tests/test_view_capabilities.py
-          tests/test_import_actions.py
+          tests/test_import_actions.py tests/test_dialog_locations.py tests/test_recent_workspaces.py
           tests/test_recent_image_paths.py::test_history_commit_keeps_reader_responsive_and_publishes_once
           tests/test_recent_image_paths.py::test_closing_during_history_write_drains_writer_without_publishing
           tests/test_recent_image_paths.py::test_recent_malformed_history_and_failed_persistence_are_non_destructive
@@ -163,6 +163,11 @@ jobs:
           tests/test_projection_review.py tests/test_photo_review.py tests/test_htj2k_workflows.py
           tests/test_technical_context_qml.py
           tests/test_bulk_import.py
+          tests/test_import_selection.py
+          tests/test_import_ui.py::test_picker_directory_refresh_preserves_keyboard_target
+          tests/test_import_ui.py::test_picker_refresh_does_not_retarget_open_to_folder_when_file_disappears
+          tests/test_import_ui.py::test_picker_directory_refresh_respects_later_focus_change
+          tests/test_import_ui.py::test_picker_file_list_keys_confirm_mixed_selection_or_cancel
           tests/test_import_ui.py::test_expanded_sidebar_labels_fit_at_minimum_width_with_and_without_import
           tests/test_viewport_maximize.py::test_maximized_reading_still_offers_cancel_for_a_slow_import
           tests/test_dialog_default_actions.py::test_import_enter_never_cancels_progress_and_escape_requests_cancellation
@@ -185,7 +190,7 @@ jobs:
           tests/test_screenshot_presets.py tests/test_screenshot_preview.py
           tests/test_export_qml.py tests/test_anonymous_view_export.py tests/test_capture_integrity.py
           tests/test_retention_qa_qml.py tests/test_windows_volume_fallback.py
-          tests/test_open_view_shortcuts.py tests/test_workspace_document_qml.py
+          tests/test_open_view_shortcuts.py tests/test_workspace_document_qml.py tests/test_workspace_home_qml.py
           tests/test_mpr_refresh.py tests/test_pet_workspace_qml.py tests/test_workspace_persistence.py
           tests/test_water_qa_controller.py tests/test_measurement_report_pdf.py
           tests/test_workspace_stack_order.py

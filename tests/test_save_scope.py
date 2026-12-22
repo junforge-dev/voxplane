@@ -525,6 +525,62 @@ def test_save_as_during_automatic_recovery(qt_app, tmp_path, monkeypatch, case):
         app.shutdown()
 
 
+@pytest.mark.parametrize("action", ["new", "open"])
+def test_failed_recovery_before_save_picker_returns(qt_app, tmp_path, monkeypatch, action):
+    from voxplane.ui.controller import workspace_document_controller as module
+
+    previous = tmp_path / "other.voxworkspace"
+    if action == "open":
+        root = tmp_path / "other"
+        root.mkdir()
+        source_app, _ = populated_app(root, settings_path=root / "display.json")
+        try:
+            source_doc = source_app.workspaceDocumentController
+            assert source_doc.save_to(previous)
+            wait_until(lambda: not source_doc.busy, timeout=10000)
+            assert previous.is_file() and not source_doc.isError
+        finally:
+            source_app.shutdown()
+
+    app, _ = populated_app(tmp_path, settings_path=tmp_path / "display.json")
+    doc = app.workspaceDocumentController
+    doc._autosave.stop()
+    target = tmp_path / "chosen.voxworkspace"
+    recovery, write = Path(doc.recoveryPath), module.atomic_write
+
+    def fail_backup(path, *args, **kwargs):
+        if Path(path) == recovery:
+            raise OSError("cannot write recovery copy")
+        return write(path, *args, **kwargs)
+
+    def choose(*args):
+        doc._autosave.timeout.emit()
+        wait_until(lambda: not doc.busy, timeout=10000)
+        assert doc.recoveryState == "error" and doc.dirty
+        return str(target), ""
+
+    monkeypatch.setattr(module, "atomic_write", fail_backup)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", choose)
+    try:
+        doc.mark_dirty()
+        assert doc.hasContent and not doc.path
+        if action == "new":
+            monkeypatch.setattr(doc, "_ask_new_workspace", lambda: QMessageBox.Save)
+            assert not doc.newWorkspace()
+        else:
+            monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.Save)
+            monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(previous), ""))
+            doc.open()
+        wait_until(lambda: not doc.busy, timeout=10000)
+        assert target.is_file() and not doc.dirty and not doc.isError
+        if action == "new":
+            assert not doc.hasContent and not doc.path
+        else:
+            assert doc.hasContent and doc.path == str(previous)
+    finally:
+        app.shutdown()
+
+
 @pytest.mark.parametrize("action", ["new", "exit", "open", "recent", "cancel"])
 def test_recovery_tick_during_workspace_replacement(qt_app, tmp_path, monkeypatch, action):
     app, _ = populated_app(tmp_path, settings_path=tmp_path / "display.json")

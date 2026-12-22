@@ -791,7 +791,6 @@ class WorkspaceDocumentController(QObject):
             if waiting is None:
                 self._error = True
                 self._message = _msg('text.0405') + payload["error"]
-                self._cancel_save_actions()
         elif payload["kind"] == "other-recovery":
             self._owns_recovery = False
             self._owned_identity = None
@@ -803,7 +802,8 @@ class WorkspaceDocumentController(QObject):
             self._owned_identity = payload["identity"] if self._owns_recovery else None
             self._last_recovery_at = datetime.now().astimezone().strftime("%H:%M:%S")
             self._recovery_error = ""
-        # Only the named save can approve a pending exit or workspace change.
+        # The file picker may still be open. Only the named save can approve
+        # or cancel a pending exit or workspace change.
         if waiting is not None:
             self._submit_save(waiting)
 

@@ -93,6 +93,7 @@ def test_resize_cancel_visibility_independence_and_clear_kind(setup_voi):
 
 
 def test_failures_are_reported_and_new_settings_retry(setup_voi, monkeypatch):
+    from test_dicom_tags import wait_until
     controller, viewport, _ = setup_voi
     import voxplane.ui.controller.tab.mpr_voi_controller as module
     original = module.evaluate_voi
@@ -100,12 +101,13 @@ def test_failures_are_reported_and_new_settings_retry(setup_voi, monkeypatch):
         raise RuntimeError("test failure")
     monkeypatch.setattr(module, "evaluate_voi", fail)
     draw(controller, viewport)
-    QTest.qWait(250)
+    wait_until(lambda: bool(controller.error) and not controller.busy, timeout=5000)
     assert controller.error == "test failure" and not controller.busy
+    assert not controller.evaluations and len(controller.records) == 1
     monkeypatch.setattr(module, "evaluate_voi", original)
     controller.setThreshold(400)
     settle(controller)
-    assert not controller.error
+    assert not controller.error and controller.evaluations[controller.selectedId].metrics["count"] > 0
 
 
 @pytest.mark.parametrize('failure', [MemoryError, RuntimeError])

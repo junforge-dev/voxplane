@@ -553,8 +553,13 @@ ApplicationWindow {
                 - (window.detached ? 0 : seriesSidebar.width) - window.minimumReadingWidth))
             readonly property real desiredWidth: dragWidth >= 0 ? dragWidth
                 : (appController.settingsController?.values.layout.rightPanelWidth ?? 300)
-            collapsed: !workspaceOpen && (window.rightCollapsedByUser || window.compactToolsRequired)
-            readonly property real actualWidth: collapsed ? 44 : Math.min(widthLimit, workspaceOpen ? Math.max(desiredWidth, 340) : desiredWidth)
+            readonly property bool compactTools: window.rightCollapsedByUser || window.compactToolsRequired
+            collapsed: !workspaceOpen && compactTools
+            // Keep the reading canvas in place when an expanded toolbar switches to CT AI.
+            // The radiomics table and pages opened from the compact rail still need more room.
+            readonly property bool wideWorkspace: workspaceOpen && (workspacePage === "radiomics" || compactTools)
+            readonly property real actualWidth: collapsed ? 44 : Math.min(widthLimit,
+                wideWorkspace ? Math.max(desiredWidth, 340) : desiredWidth)
             enabled: !["loading", "error"].includes(window.workspaceController.activeLoadState?.status ?? "")
             onManualRequested: chapter => window.workspaceController.openManual(chapter)
             exportController: window.exportController

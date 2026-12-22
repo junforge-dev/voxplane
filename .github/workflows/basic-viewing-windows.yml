@@ -98,6 +98,7 @@ jobs:
           tests/test_pet_locator_performance.py tests/test_pet_workspace_qml.py
           tests/test_measurement_qml.py tests/test_two_d_selector.py tests/manual/test_resolution_workflow.py
           tests/test_mpr_reslicer.py tests/test_two_d_layout.py tests/test_mpr_slice_position.py tests/test_scroll_operation.py
+          tests/test_mpr_result_position.py
           tests/test_compare_2d.py tests/test_live_windowing.py tests/test_live_windowing_qml.py
           tests/test_service_panel_qml.py tests/test_tab_reuse.py
           tests/test_dicom_results.py tests/test_dicom_results_controller.py

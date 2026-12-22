@@ -241,7 +241,7 @@ ColumnLayout {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         Layout.preferredWidth: 1
-                        implicitHeight: Math.max(26, contentItem.implicitHeight + 4)
+                        implicitHeight: Math.max(26, summary.implicitHeight + topPadding + bottomPadding)
                         leftPadding: 4
                         rightPadding: 4
                         topPadding: 2
@@ -255,16 +255,30 @@ ColumnLayout {
                         Accessible.name: hintText
                         Accessible.selected: checked
                         onClicked: root.controller.locate(row.modelData.key)
-                        contentItem: RowLayout {
-                            spacing: 6
+                        contentItem: GridLayout {
+                            id: summary
+                            // Keep a consistent two-line layout in the narrow panel even
+                            // when the two plane positions differ by just one digit.
+                            readonly property bool stacked: metric.visible
+                                && (width < 16 * metric.font.pixelSize
+                                    || Math.ceil(metric.implicitWidth) + columnSpacing
+                                       + Math.ceil(location.implicitWidth) >= width)
+                            columns: stacked ? 1 : 2
+                            columnSpacing: 6
+                            rowSpacing: 1
                             Text {
+                                id: metric
+                                Layout.minimumWidth: 0
+                                Layout.fillWidth: summary.stacked
                                 visible: text.length > 0
                                 text: row.modelData.value
                                 color: Theme.textPrimary
                                 font.pixelSize: 14
                                 font.weight: Font.DemiBold
+                                wrapMode: Text.Wrap
                             }
                             Text {
+                                id: location
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
                                 text: row.modelData.location
@@ -272,7 +286,7 @@ ColumnLayout {
                                 color: Theme.textSecondary
                                 font.pixelSize: 11
                                 wrapMode: Text.Wrap
-                                horizontalAlignment: row.modelData.value ? Text.AlignRight : Text.AlignLeft
+                                horizontalAlignment: !summary.stacked && metric.visible ? Text.AlignRight : Text.AlignLeft
                             }
                         }
                     }

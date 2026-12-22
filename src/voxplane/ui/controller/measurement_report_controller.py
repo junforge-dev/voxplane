@@ -20,7 +20,8 @@ from voxplane.core.ramp_fwhm import ramp_slice_thickness
 from voxplane.ui.controller.settings_controller import resolve_settings
 from voxplane.core.workspace_state import atomic_write, fingerprint
 from voxplane.ui.workspace_results import (
-    evaluate_region, matches_report_sampling, region_metrics, report_frame_details, result_id, study_owner,
+    evaluate_region, matches_report_sampling, reference_slice_label, region_metrics,
+    report_frame_details, result_id, study_owner,
 )
 from voxplane.model.measure import LengthMeasurement, AngleMeasurement, RoiMeasurement
 from voxplane.ui.file_location import completed_path, reveal_path
@@ -61,6 +62,7 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                    modality=series.modality, view=view, id=f"M{len(rows)+1:03}",
                    kind=KINDS.get(kind, kind), slice=slice_index+1 if slice_index is not None else None, phase=phase)
         if len(pose) >= 11:
+            row["_plane_pose"] = pose[:11]
             row["origin"] = " / ".join(f"{v:.7g}" for v in pose[2:5])
             row["orientation"] = " / ".join(f"{v:.7g}" for v in pose[5:11])
         return row
@@ -86,7 +88,8 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
             picture = dict(source=source, frame=frame, display=display, rows=[], measurements=[],
                 analysis=analysis, verify_only=annotation or not include_images, anonymous=anonymous,
                 verify_stack=verify_analyses and not analysis and source.get("kind") == "stack",
-                caption=_msg("text.0389", value1=row["patient"], value2=row["series"], value3=row["view"], value4=row["slice"]))
+                caption=_msg("text.0389", value1=row["patient"], value2=row["series"],
+                             value3=row["view"], value4=reference_slice_label(row)))
             picture_groups[key] = picture
             pictures.append(picture)
         picture["rows"].append(row)

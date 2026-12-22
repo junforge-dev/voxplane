@@ -6,7 +6,7 @@ from datetime import datetime
 import io
 import math
 import re
-from voxplane.application.measurement_values import format_length_mm
+from voxplane.application.measurement_values import format_length_mm, report_slice_number
 from voxplane.core.measurement_format import DEFAULT_DECIMAL_PLACES, format_measurement
 
 COLUMNS = (
@@ -238,7 +238,7 @@ def pdf_bytes(rows, *, anonymous=True, images=(), created=None, translations=Non
             header = list(wrap(f"{row['id']}  {name}  ·  {row['patient']} / {row['series']}", bold))
             location = f"{row['modality']} · {row['view']}"
             if row.get("slice"):
-                location += _msg('text.0188', value1=row['slice'])
+                location += _msg('text.0188', value1=report_slice_number(row))
             if row.get("phase"):
                 location += _msg('text.0189', value1=row['phase'])
             body = [part for line in lines for part in wrap(line, normal)]

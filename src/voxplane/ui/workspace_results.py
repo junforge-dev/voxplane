@@ -12,7 +12,9 @@ import math
 import numpy as np
 
 from voxplane import __version__
+from voxplane.application.measurement_values import report_slice_number
 from voxplane.core.workspace_state import fingerprint, loads
+from voxplane.i18n import message
 from voxplane.model import MprPlane
 from voxplane.model.measure import AngleMeasurement, RoiMeasurement
 from voxplane.ui.workspace_snapshot import view_key
@@ -133,6 +135,15 @@ def _ai_reviews(groups, records):
                         mask_id = next((r["id"] for r in records if r.get("nodule_candidate") == source
                                         and r["series"] == run["series"] and r.get("phase") == run.get("phase")), "")
                     yield task, run, index, lesion, mask_id
+
+
+def reference_slice_label(row):
+    """Localize the phase when the frozen report is rendered, like the table."""
+    value = report_slice_number(row)
+    phase = row.get("phase")
+    if type(phase) is int and phase > 0:
+        return str(value) + message("text.0189", value1=phase)
+    return value
 
 
 def report_frame_details(frame, source=None):
@@ -383,6 +394,7 @@ class _Inventory:
                        status="draft" if state.get("editing") == mid else "ready",
                        name=name, algorithm="VoxPlane", version=version)
         if len(pose) >= 11:
+            row["_plane_pose"] = pose[:11]
             row["origin"] = " / ".join(f"{v:.7g}" for v in pose[2:5])
             row["orientation"] = " / ".join(f"{v:.7g}" for v in pose[5:11])
         series = self.catalog.get_series(item.series_uid)

@@ -1,6 +1,7 @@
-from math import cos, isfinite, radians, sqrt
+from math import isfinite
 from typing import Sequence
 
+from voxplane.application.measurement_values import format_plane_distance, plane_position
 from voxplane.application.view_capabilities import presentation_label
 
 from voxplane.model import (
@@ -14,14 +15,6 @@ from voxplane.utils.utils import _display_text, _display_number
 from voxplane.ui.reading_identity import format_study_date
 
 
-_PLANE_NAMES_BY_AXIS = ("Sagittal", "Coronal", "Axial")
-_POSITION_LABELS_BY_AXIS = (
-    ("L", "R"),
-    ("P", "A"),
-    ("S", "I"),
-)
-
-
 def _millimetres(value: float | None) -> str:
     """Keep sub-millimetre spacing legible, including high-resolution captures."""
     return f"{value:.6g}" if value is not None and isfinite(value) and value > 0 else "--"
@@ -33,52 +26,11 @@ def _format_view_position(
     image_orientation_patient: Sequence[float] | None,
 ) -> str:
     """Format the plane's signed LPS distance like ``Axial, I: 12.34mm``."""
-    if (
-        image_position_patient is None
-        or image_orientation_patient is None
-        or len(image_position_patient) != 3
-        or len(image_orientation_patient) != 6
-    ):
+    location = plane_position(image_position_patient, image_orientation_patient)
+    if location is None:
         return ""
-
-    position = tuple(float(value) for value in image_position_patient)
-    orientation = tuple(
-        float(value) for value in image_orientation_patient
-    )
-    if not all(isfinite(value) for value in (*position, *orientation)):
-        return ""
-
-    column = orientation[:3]
-    row = orientation[3:]
-    normal = (
-        column[1] * row[2] - column[2] * row[1],
-        column[2] * row[0] - column[0] * row[2],
-        column[0] * row[1] - column[1] * row[0],
-    )
-    normal_length = sqrt(sum(value * value for value in normal))
-    if normal_length <= 1e-12:
-        return ""
-
-    normal = tuple(value / normal_length for value in normal)
-    dominant_axis = max(range(3), key=lambda index: abs(normal[index]))
-    if normal[dominant_axis] < 0.0:
-        normal = tuple(-value for value in normal)
-
-    signed_distance = sum(
-        position[index] * normal[index]
-        for index in range(3)
-    )
-    positive_label, negative_label = _POSITION_LABELS_BY_AXIS[
-        dominant_axis
-    ]
-    direction_label = (
-        positive_label if signed_distance >= 0.0 else negative_label
-    )
-    # Ignore direction-cosine rounding, but identify real oblique cuts.
-    plane_name = (_PLANE_NAMES_BY_AXIS[dominant_axis]
-                  if abs(normal[dominant_axis]) >= cos(radians(0.1)) else "Oblique")
-    distance = 0.0 if abs(signed_distance) < 0.005 else abs(signed_distance)
-    return f"{plane_name}, {direction_label}: {distance:.2f}mm"
+    plane_name, direction_label, distance = location
+    return f"{plane_name}, {direction_label}: {format_plane_distance(distance)}mm"
 
 
 def _projection_angles(positioner, index):

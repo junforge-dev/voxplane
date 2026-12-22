@@ -7,12 +7,12 @@ import time
 from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer
 from shiboken6 import isValid
 
-from voxplane.application.measurement_values import format_length_mm
+from voxplane.application.measurement_values import format_length_mm, report_slice_number
 from voxplane.core.measurement_format import format_measurement
 from voxplane.i18n import error_message, localize, message
 from voxplane.i18n.qt import translated_property
 from voxplane.i18n.widgets import QFileDialog
-from voxplane.ui.workspace_results import collect_results
+from voxplane.ui.workspace_results import collect_results, reference_slice_label
 from voxplane.ui.report_errors import report_error
 from voxplane.ui.workspace_snapshot import view_key
 from .measurement_report_controller import MeasurementReportController, KINDS
@@ -40,7 +40,8 @@ def _display(row, places):
     location = [row["patient"], row["study"], row["series"], row["modality"], localize(plane)]
     for field in ("phase", "slice"):
         if row[field] is not None:
-            location.append(localize(message("results." + field, value1=row[field])))
+            value = report_slice_number(row) if field == "slice" else row[field]
+            location.append(localize(message("results." + field, value1=value)))
     if row["_closed_key"]:
         location.append(localize(message("inventory.closed")))
     label = localize(KINDS[row["type"]])
@@ -220,9 +221,12 @@ class WorkspaceResultsController(QObject):
                     sources.update(i.path for i in report_instances(self.catalog, row))
                 source = row.get("_source", {})
                 if source.get("kind"):
+                    caption = row["id"] + " · " + row["kind"]
+                    if row.get("slice"):
+                        caption += message("text.0188", value1=reference_slice_label(row))
                     pictures.append(dict(source=source, frame=row["_frame"], display={}, rows=[row],
                         measurements=[(row["id"], row["_item"])], verify_only=not include_images,
-                        caption=row["id"] + " · " + row["kind"]))
+                        caption=caption))
                 elif "_item" in row and include_images:
                     raise ValueError(message("results.locationUnavailable"))
             frozen = tuple((r["result_id"], r["revision"]) for r in rows)

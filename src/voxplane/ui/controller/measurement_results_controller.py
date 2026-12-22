@@ -3,7 +3,8 @@ from PySide6.QtCore import QObject, Property, Signal, Slot
 from voxplane.i18n import message as _msg
 from voxplane.i18n.qt import translated_property as _TextProperty
 from voxplane.model.measure import AngleMeasurement, RoiMeasurement
-from voxplane.application.measurement_values import format_length_mm
+from voxplane.application.measurement_values import format_length_mm, format_slice_number
+from voxplane.ui.workspace_results import report_frame_details
 from voxplane.core.measurement_format import format_measurement
 from voxplane.core.segmentation_masks import native_roi_plane
 
@@ -119,7 +120,9 @@ class MeasurementResultsController(QObject):
                     group += " · " + (_msg({"cross": "cpr.cross", "reference-a": "cpr.reference-a",
                         "reference-b": "cpr.reference-b"}[role]) if view_type == "cpr" and role in
                         ("cross", "reference-a", "reference-b") else role)
-                location = _msg("results.slice", value1=item.slice_index+1)
+                details = report_frame_details(measure.frame_for(item.measurement_id), source)
+                number = format_slice_number(item.slice_index + 1, view_type, details[1] if details else None)
+                location = _msg("results.slice", value1=number)
                 if source.get("cpr", {}).get("role") == "cross":
                     provenance = source["cpr"]
                     location = _msg("cpr.measurementLocation", name=provenance.get("pathName", ""),

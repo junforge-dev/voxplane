@@ -69,7 +69,7 @@ def check_anonymous_pixels(dataset):
         raise
     except Exception as exc:
         code = error_code(exc)
-        if code not in {"text.0155", "text.0156", "text.0157", "text.0158"}:
+        if code not in {"text.0155", "text.0156", "text.0157", "text.0158", "export.pixelDeclaration"}:
             code = "text.0455"
         raise ExportError(_msg(code)) from exc
 
@@ -187,7 +187,7 @@ def write_dicom(path, output, source, anonymizer, *, revision=None):
             except ValueError as exc:
                 code = error_code(exc)
                 if code in ("export.compressedMetadata", "export.pixelLength",
-                            "export.unusedBits", "export.colorProfile"):
+                            "export.unusedBits", "export.colorProfile", "export.pixelDeclaration"):
                     raise ExportError(_msg(code)) from None
                 if code == "import.conflictingSeries":
                     raise ExportError(_msg("export.patientConflict")) from None

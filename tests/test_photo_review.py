@@ -101,6 +101,21 @@ def test_anonymous_dicom_stops_on_profile_in_second_instance(tmp_path, entry):
     _check_anonymous_batch(tmp_path, entry, _pixel_sc("native"), source, "export.colorProfile")
 
 
+@pytest.mark.parametrize("entry", ["tab", "paths", "sidebar"])
+@pytest.mark.parametrize("nested", [False, True])
+def test_invalid_pixel_declaration_in_second_file_stops_the_entire_batch(tmp_path, entry, nested):
+    source = _pixel_sc("native")
+    if nested:
+        ref = pydicom.Dataset()
+        ref.ReferencedSOPClassUID = source.SOPClassUID
+        ref.ReferencedSOPInstanceUID = "2.25.7128"
+        ref.BurnedInAnnotation = "SYNTHETIC_781"
+        source.SourceImageSequence = [ref]
+    else:
+        source.RecognizableVisualFeatures = ["NO", "SYNTHETIC_781"]
+    _check_anonymous_batch(tmp_path, entry, _pixel_sc("native"), source, "export.pixelDeclaration")
+
+
 def _pixel_sc(encoding, sidecar=None):
     rgb = np.zeros((3, 64, 96, 3), "u1")
     for i in range(3):
@@ -198,6 +213,7 @@ def _check_anonymous_batch(tmp_path, entry, clean, last, expected_error):
         with pytest.raises(ExportError) as caught:
             export()
         assert error_code(caught.value) == expected_error
+        assert "SYNTHETIC_781" not in str(caught.value)
         assert "TEST-IDENTITY" not in str(caught.value) and str(tmp_path) not in str(caught.value)
         assert list(target.iterdir()) == [keep]
     else:

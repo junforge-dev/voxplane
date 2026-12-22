@@ -1881,6 +1881,7 @@
         "export.pixelLength": "Campos de imagem incompatíveis ou tamanho inesperado. Exportação DICOM anônima interrompida. Confira o original e cada quadro antes de compartilhar um PNG.",
         "export.unusedBits": "Bits não usados podem conter imagens ocultas. Exportação DICOM anônima interrompida. Confira cada quadro antes de compartilhar um PNG anônimo.",
         "export.colorProfile": "O perfil ICC pode identificar a origem. A cópia DICOM anônima foi interrompida para preservar as cores. Revise as imagens antes de exportar em PNG.",
+        "export.pixelDeclaration": "Indicador de texto gravado ou de traços reconhecíveis inválido. Exportação anônima interrompida. Confira as imagens originais.",
         "export.patientConflict": "Exportação anônima interrompida. Verifique se há dados conflitantes do paciente no mesmo estudo ou dados inválidos do emissor.",
         "fusion.unverifiedIssuer": "Os IDs coincidem, mas há diferenças ou omissões nos nomes, tipos de ID ou emissores. Confirme que ambas as séries pertencem ao mesmo paciente.",
         "pacs.importSelected": "Importar selecionados ({count})",

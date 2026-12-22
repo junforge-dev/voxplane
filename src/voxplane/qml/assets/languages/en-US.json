@@ -1985,6 +1985,7 @@
         "export.pixelLength": "Conflicting pixel fields or unexpected data length. Anonymous DICOM export stopped. Check the original and review all frames before sharing a PNG.",
         "export.unusedBits": "Unused pixel bits may contain hidden graphics. Anonymous DICOM export stopped. Review each frame before sharing an anonymous PNG.",
         "export.colorProfile": "ICC profiles can contain identifying text. Anonymous DICOM export stopped to preserve color. Review the images before exporting PNG.",
+        "export.pixelDeclaration": "Invalid burned-in text or recognizable features flag. Anonymous export stopped. Check the source images.",
         "export.patientConflict": "Anonymous export stopped. Check the source images for conflicting patient details in one study or invalid issuer information.",
         "fusion.unverifiedIssuer": "The IDs match, but names, ID types or issuers differ or are incomplete. Confirm that both series belong to the same patient.",
         "pacs.importSelected": "Import selected ({count})",

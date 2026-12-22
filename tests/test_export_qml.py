@@ -253,7 +253,15 @@ def test_color_profile_stops_anonymous_copy_and_keeps_png_available(scene, tmp_p
     _check_blocked_source(scene, tmp_path, language, source, "export.colorProfile")
 
 
-def _check_blocked_source(scene, tmp_path, language, source, message_key):
+@pytest.mark.parametrize("language", ["zh-CN", "en-US", "pt-BR"])
+def test_ambiguous_pixel_declaration_blocks_anonymous_dicom_and_png(scene, tmp_path, language):
+    from test_photo_review import _pixel_sc
+    source = _pixel_sc("native")
+    source.BurnedInAnnotation = "SYNTHETIC_781"
+    _check_blocked_source(scene, tmp_path, language, source, "export.pixelDeclaration", block_png=True)
+
+
+def _check_blocked_source(scene, tmp_path, language, source, message_key, *, block_png=False):
     from basic_images import scan
     from voxplane.i18n.messages import builtin
 
@@ -282,6 +290,13 @@ def _check_blocked_source(scene, tmp_path, language, source, message_key):
     wait_until(lambda: combo.property("currentIndex") == 1)
     assert find(window, "exportAnonymous").property("checked")
     click(window, find(window, "startExport"))
+    if block_png:
+        wait_until(lambda: not controller.busy and controller.message)
+        assert controller.isError and not controller.outputDirectory and not list(out.glob("*"))
+        assert message.property("text") == builtin(language)["messages"][message_key]
+        assert message.isVisible() and not message.property("truncated")
+        assert not warnings
+        return
     wait_until(lambda: not controller.busy and controller.outputDirectory)
     assert not controller.isError and controller.completedCount == controller.totalCount == 3
     assert len(list(out.rglob("*.png"))) == 3 and not list(out.rglob("*.dcm"))

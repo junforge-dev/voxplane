@@ -13,7 +13,7 @@ _STATIC_MESSAGES = frozenset({
     "report.imageUnavailable", "inventory.changed", "inventory.patient",
     "text.0155", "text.0156", "text.0157", "text.0158", "text.0182",
     "text.0380", "text.0383", "text.0390", "text.0391", "text.0393", "text.0397",
-    "text.0455",
+    "text.0455", "export.pixelDeclaration",
 })
 
 

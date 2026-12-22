@@ -17,11 +17,10 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from PySide6.QtCore import QPointF, QUrl, Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import QEvent, QPointF, QUrl, Qt
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QMouseEvent, QPainter
 from PySide6.QtQml import QQmlApplicationEngine
-from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication
 from shiboken6 import delete
 
 from voxplane.core.dicom_scanner import DicomFolderScanner
@@ -29,6 +28,7 @@ from voxplane.model import DicomFolderScanSnapshot
 from voxplane.ui.app_controller import AppController
 from voxplane.ui.dicom_image_provider import DicomImageProvider
 from voxplane.ui.svg_icon_provider import SvgIconProvider
+from voxplane.ui.window_geometry import requested_test_screen
 from test_tag_qml import find
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -48,6 +48,26 @@ def scan(path, label):
     return [replace(r, patient_name=f'{r.modality} Demo', patient_id='Anonymous',
                     study_description='Demo', study_date='', study_time='',
                     series_description=label or r.series_description) for r in result.series]
+
+
+def capture_detached_windows(main, detached):
+    """Combine the two application surfaces without sampling the desktop behind them."""
+    bounds = main.geometry().united(detached.geometry()).adjusted(-12, -12, 12, 12)
+    scale = max(main.devicePixelRatio(), detached.devicePixelRatio())
+    picture = QImage(bounds.size() * scale, QImage.Format_RGB32)
+    picture.setDevicePixelRatio(scale)
+    picture.fill(QColor('#081015'))
+    painter = QPainter(picture)
+    try:
+        for surface in (main, detached):
+            frame = surface.grabWindow()
+            if frame.isNull():
+                raise RuntimeError("Could not capture a VoxPlane window")
+            target = surface.geometry().translated(-bounds.x(), -bounds.y())
+            painter.drawImage(target, frame)
+    finally:
+        painter.end()
+    return picture
 
 
 def capture(samples, output, scene, ct_samples=None, mtf_samples=None):
@@ -117,17 +137,21 @@ def capture(samples, output, scene, ct_samples=None, mtf_samples=None):
         engine.rootContext().setContextProperty('appController', app)
         warnings = []
         engine.warnings.connect(lambda items: warnings.extend(i.toString() for i in items))
+        target = requested_test_screen() or QGuiApplication.primaryScreen()
+        area = target.availableGeometry()
+        engine.setInitialProperties(dict(x=area.x() + 20, y=area.y() + 20))
         engine.load(QUrl.fromLocalFile(str(ROOT / 'src/voxplane/qml/Main.qml')))
         assert engine.rootObjects(), warnings
         window = engine.rootObjects()[0]
-        area = (QGuiApplication.screenAt(window.position()) or QGuiApplication.primaryScreen()).availableGeometry()
+        if QGuiApplication.screenAt(window.frameGeometry().center()) != target:
+            window.setScreen(target)
         window.resize(1440, 900)
         window.setPosition(area.x() + 20, area.y() + 20)
         if QGuiApplication.platformName() == "offscreen":
             window.resize(1440, 900)
-        window.requestActivate()
+        if not os.environ.get("VOXPLANE_TEST_SCREEN"):
+            window.requestActivate()
         ws = app.workspaceController
-        backdrop = None
         detached_window = None
         pacs_server = None
 
@@ -260,27 +284,24 @@ def capture(samples, output, scene, ct_samples=None, mtf_samples=None):
                 ws.createTab(uid, 'MR · 原始 Stack', '2d')
                 ready()
                 moved = ws.activeTab
-                moved.activeViewport.autoWindow()
+                stack = moved.activeViewport
+                middle = stack.sliceCount // 2
+                stack.setSliceIndex(middle)
+                wait(lambda: stack.sliceIndex == middle and not stack.render_pending)
+                stack.autoWindow()
+                wait(lambda: not stack.render_pending)
                 assert app.windowManager.detachTab(moved.tab_config.tab_id)
                 wait(lambda: not app.windowManager._transfers)
                 owner = app.windowManager.owner(moved.tab_config.tab_id)
                 assert owner.detached and owner.activeTab is moved
                 detached_window = app.windowManager.windows[owner.windowId]
-                # An owned backdrop excludes other apps from the screenshot.
-                backdrop = QWidget(None, Qt.Window | Qt.FramelessWindowHint)
-                backdrop.setStyleSheet('background: #081015')
-                backdrop.setGeometry(area.x()+10, area.y()+10, min(1460,area.width()-20), min(870,area.height()-30))
-                backdrop.show()
-                backdrop.raise_()
-                pump(200)
                 window.resize(1280, 760)
                 window.setPosition(area.x()+25, area.y()+25)
-                window.raise_()
+                if QGuiApplication.screenAt(detached_window.frameGeometry().center()) != target:
+                    detached_window.setScreen(target)
                 detached_window.resize(960, 720)
                 detached_window.setPosition(area.x()+min(480,area.width()-980), area.y()+min(130,area.height()-750))
                 detached_window.show()
-                detached_window.raise_()
-                detached_window.requestActivate()
                 pump(600)
             else:
                 kind = 'mpr' if scene in ('11-mpr-3d-layout','14-oblique-mpr','24-compact-sidebars','25-theme-dark','26-theme-light','27-thick-slab') else 'montage' if scene == '12-mr-montage' else '2d'
@@ -358,11 +379,12 @@ def capture(samples, output, scene, ct_samples=None, mtf_samples=None):
                 app.settingsController.selectCategory('corners')
             pump(500)
             # Keep tooltips and cursor badges away from image content.
-            QTest.mouseMove(window, QPointF(700, 14).toPoint())
+            position = QPointF(window.width() / 2, 14)
+            qt.sendEvent(window, QMouseEvent(QEvent.MouseMove, position, window.mapToGlobal(position),
+                                           Qt.NoButton, Qt.NoButton, Qt.NoModifier))
             pump(300)
             if scene == '13-detached-tabs':
-                rect = backdrop.geometry()
-                picture = (QGuiApplication.screenAt(window.position()) or QGuiApplication.primaryScreen()).grabWindow(0, rect.x(), rect.y(), rect.width(), rect.height())
+                picture = capture_detached_windows(window, detached_window)
             else:
                 picture = (QGuiApplication.screenAt(window.position()) or QGuiApplication.primaryScreen()).grabWindow(window.winId()) if scene in ('11-mpr-3d-layout','29-volume-crop') else window.grabWindow()
             assert not picture.isNull()
@@ -406,7 +428,6 @@ def capture(samples, output, scene, ct_samples=None, mtf_samples=None):
             assert not warnings, warnings
         finally:
             if detached_window is not None: detached_window.hide()
-            if backdrop is not None: backdrop.close()
             window.hide()
             app.shutdown()
             delete(engine)

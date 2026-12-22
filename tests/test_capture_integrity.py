@@ -14,6 +14,40 @@ from test_tag_qml import find
 from voxplane.model import ImagePoint, MeasurementKind
 
 
+@pytest.mark.parametrize("scale", [1, 2])
+def test_readme_capture_uses_only_the_two_window_surfaces(scale):
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QColor
+    from manual.capture_readme import capture_detached_windows
+
+    class Surface:
+        def __init__(self, bounds, color):
+            self.bounds = bounds
+            self.color = QColor(color)
+
+        def geometry(self):
+            return self.bounds
+
+        def devicePixelRatio(self):
+            return scale
+
+        def grabWindow(self):
+            frame = QImage(self.bounds.size() * scale, QImage.Format_RGB32)
+            frame.setDevicePixelRatio(scale)
+            frame.fill(self.color)
+            return frame
+
+    main = Surface(QRect(-1800, -20, 120, 90), "blue")
+    detached = Surface(QRect(-1720, 30, 80, 60), "green")
+    image = capture_detached_windows(main, detached)
+    assert image.width() == 184 * scale and image.height() == 134 * scale
+    assert image.pixelColor(0, 0) == QColor("#081015")
+    assert image.pixelColor(12 * scale, 12 * scale) == main.color
+    assert image.pixelColor(92 * scale, 62 * scale) == detached.color
+    assert image.pixelColor(171 * scale, 121 * scale) == detached.color
+    assert image.pixelColor(172 * scale, 122 * scale) == QColor("#081015")
+
+
 def _open(scene, kind):
     window, app, records, _ = scene
     ws, export = app.workspaceController, app.exportController

@@ -148,6 +148,33 @@ def test_blocked_drop_cannot_inherit_a_held_action(scene, tmp_path, monkeypatch,
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("action", ["importTaskRetry", "importTaskChoose"])
+def test_dismissing_import_cancels_an_unreleased_button(scene, tmp_path, monkeypatch, action):
+    window, app, warnings = scene
+    panel = app.panelController
+    path = tmp_path / "unreadable.dcm"
+    path.write_bytes(b"not an image")
+    assert panel.importUrls([QUrl.fromLocalFile(str(path))])
+    wait_until(lambda: panel.importError and not panel.scanning)
+    dialog = task_dialog(window)
+    button = dialog.findChild(QObject, action)
+    popup = button.window()
+    point = settled_point(button)
+    calls = []
+    monkeypatch.setattr("voxplane.ui.controller.panel_controller.select_import_paths",
+                        lambda *args: calls.append("choose") or [])
+    panel.scanningChanged.connect(lambda: calls.append("scan"))
+    QTest.mousePress(popup, Qt.LeftButton, Qt.NoModifier, point)
+    assert button.property("pressed")
+    panel.closeImportTask()
+    wait_until(lambda: not dialog.property("visible"))
+    # A native popup can still deliver the release to the original grabber.
+    QTest.mouseRelease(popup, Qt.LeftButton, Qt.NoModifier, point)
+    wait_until(lambda: not panel.scanning)
+    assert not calls and not panel.importTaskOpen
+    assert not warnings, warnings
+
+
 def _tab_to(window, target):
     for _ in range(20):
         if window.activeFocusItem() == target:

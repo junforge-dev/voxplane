@@ -155,11 +155,17 @@ Basic.Dialog {
         }
     }
     component TaskButton: Components.AppButton {
+        id: actionButton
         signal triggeredForTask()
         property int importAtPress: -1
         compact: true
-        onPressed: importAtPress = dialog.controller.importActionRevision
+        onPressed: importAtPress = dialog.visible ? dialog.controller.importActionRevision : -1
         onClicked: if (importAtPress === dialog.controller.importActionRevision) triggeredForTask()
+        // A native popup can retain a mouse grab even after it has been dismissed.
+        Connections {
+            target: dialog
+            function onAboutToHide() { actionButton.importAtPress = -1 }
+        }
     }
     footer: Components.AppDialogFooter {
         separatorVisible: false

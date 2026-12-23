@@ -342,6 +342,8 @@ class WorkspaceDocumentController(QObject):
     @_TextProperty(str, notify=_i18n_recoveryStatusText, notify_name='_i18n_recoveryStatusText', source_notify='changed')
     def recoveryStatusText(self):
         state = self.recoveryState
+        if self._waiting_for_recovery_sources() and state in ("pending", "recoverable"):
+            return _msg("workspace.recovery.waitingForSources")
         return {
             "saving": _msg('text.0402'),
             "recoverable": _msg('text.0403'),
@@ -422,6 +424,9 @@ class WorkspaceDocumentController(QObject):
     @Property(bool, notify=changed)
     def hasMissingSources(self):
         return self._pending is not None and bool(self._pending["missing"])
+
+    def _waiting_for_recovery_sources(self):
+        return self.hasMissingSources and self._pending.get("recovery_source", False)
 
     @Property(bool, notify=changed)
     def recoveryAvailable(self):
@@ -888,7 +893,11 @@ class WorkspaceDocumentController(QObject):
                              for uid in tab["series"]}
                     if any(not can_reopen_stack(available[uid], kind) for uid, kind in views):
                         raise ValueError(_msg("workspace.unsupportedStack"))
+                # Check aliases on the worker. A pending crash copy must survive
+                # even if opened through a different path in the file picker.
+                recovery_source = recovering or (bool(missing) and _same_workspace(Path(path), self._recovery_path))
                 return dict(kind="load", document=document, snapshot=snapshot, missing=missing, missing_groups=missing_groups,
+                            recovery_source=recovery_source,
                             store=store, path=str(path), identity=identity, extra_paths=extra_paths,
                             digest=digest, hashes=digests.by_revision)
             except BaseException:
@@ -999,6 +1008,13 @@ class WorkspaceDocumentController(QObject):
                 self._pending["store"].cleanup()
             self._pending = payload
             if payload["missing"]:
+                if self._waiting_for_recovery_sources():
+                    # The current session does not own a disposable copy until
+                    # the entire saved workspace has been restored successfully.
+                    self._owns_recovery = False
+                    self._previous_recovery = True
+                    if payload["identity"] is not None:
+                        self._recovery_identity = payload["identity"]
                 payload["edit_revision"] = self._edit_revision
                 self._busy = self._restoring = False
                 self._message = _msg('text.0424', value1=len(payload['missing']))
@@ -1416,7 +1432,7 @@ class WorkspaceDocumentController(QObject):
     def _save_recovery(self):
         if (self._autosave_enabled and not self.recoveryAvailable and self._recovery_dirty
                 and not self._close_prompt_active and not self._quit_approved
-                and not self._busy and not self.hasMissingSources
+                and not self._busy and not self._waiting_for_recovery_sources()
                 and self.hasContent):
             if any(getattr(tab, "registration_pending", False) for tab in self.app.windowManager.ordered_tabs()):
                 # Keep the previous recovery copy and retry on the next timer tick.
@@ -1459,6 +1475,10 @@ class WorkspaceDocumentController(QObject):
             self._recovery_owner.unlock()
             self._previous_recovery = self._owns_recovery = False
             self._recovery_identity = None
+            if self._waiting_for_recovery_sources():
+                self._pending["store"].cleanup()
+                self._pending = None
+                self._message, self._error = "", False
             self._last_recovery_at = self._recovery_error = ""
             if getattr(self._message, "key", "") == "workspace.recovery.changed":
                 self._message, self._error = "", False

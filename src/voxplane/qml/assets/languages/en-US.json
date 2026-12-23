@@ -363,6 +363,7 @@
         "workspace.save.replaced": "Save As was canceled because you switched workspaces. Choose a location for the current workspace.",
         "workspace.save.locked": "Cannot lock this workspace for saving. Try again or use Save As in a writable folder.",
         "workspace.recovery.locked": "Another copy of VoxPlane may be using the recovery file, or its folder may be read-only. Use Save As to save your workspace elsewhere.",
+        "workspace.recovery.waitingForSources": "Autosave is paused while the recovery copy is missing images. Locate them or save the current workspace separately.",
         "workspace.recovery.changed": "The recovery copy changed or was removed. The operation stopped. Check the current copy before choosing whether to recover or discard it.",
         "seg.display": "Display",
         "seg.displayHelp": "Applies to all segments in this tab and is saved with the workspace. Does not change segmentation or statistics.",

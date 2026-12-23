@@ -229,3 +229,74 @@ def test_picker_return_must_match_the_original_offer(edited, tmp_path, monkeypat
     monkeypatch.setattr(local_import_dialog, "select_import_paths", select)
     doc.locateMissing()
     assert not doc.busy and doc.path == str(current) and ws.activeTab is not None
+
+
+@pytest.mark.parametrize("previous_copy", [False, True])
+def test_recovery_continues_for_current_tabs_while_another_document_waits(edited, tmp_path, previous_copy):
+    doc, ws, current = named(edited, tmp_path)
+    assert doc.setAutomaticRecovery(True)
+    doc._autosave.stop()
+    backup = Path(doc.recoveryPath)
+    if previous_copy:
+        assert doc.save_to(backup, recovery=True)
+        wait_until(lambda: not doc.busy, timeout=15000)
+    old = backup.read_bytes() if previous_copy else None
+    original = current.read_bytes()
+    target, _ = pending_target(tmp_path)
+    other = target.read_bytes()
+    tab = ws.activeTab
+    assert doc.restore_from(target)
+    wait_until(lambda: not doc.busy, timeout=15000)
+    assert doc.hasMissingSources and not doc.recoveryAvailable
+    pending = doc._pending
+    mark = draw_length(ws.activeViewport)
+    wait_until(lambda: doc.dirty)
+    assert doc.recoveryState == "pending"
+    doc._autosave.timeout.emit()
+    wait_until(lambda: not doc.busy, timeout=15000)
+    assert doc._pending is pending and ws.activeTab is tab and doc.dirty
+    assert current.read_bytes() == original and target.read_bytes() == other
+    assert doc.recoveryState == "saved" and backup.read_bytes() != old
+    assert doc.restore_from(backup)
+    wait_until(lambda: not doc.busy, timeout=15000)
+    assert mark in ws.activeViewport._measure_controller._measurements
+
+
+@pytest.mark.parametrize("alias", [False, True])
+@pytest.mark.parametrize("discard", [False, True])
+def test_only_an_explicit_discard_removes_a_pending_recovery(edited, tmp_path, alias, discard, monkeypatch):
+    from voxplane.i18n import message
+
+    doc, ws, current = named(edited, tmp_path)
+    assert doc.setAutomaticRecovery(True)
+    doc._autosave.stop()
+    backup = Path(doc.recoveryPath)
+    assert doc.save_to(backup, recovery=True)
+    wait_until(lambda: not doc.busy, timeout=15000)
+    original = backup.read_bytes()
+    target, moved = pending_target(tmp_path)
+    assert doc.restore_from(target, extra_paths=[moved])
+    wait_until(lambda: not doc.busy, timeout=15000)
+    assert not doc.isError and doc._owns_recovery
+    requested = target.parent / ".." / backup.name if alias else backup
+    # Missing sources belong to the recovery copy. The live document must
+    # remain independently writable or a failed autosave could mask the bug.
+    _, record = edited
+    for item in record.instances:
+        item.path.unlink()
+    assert doc.restore_from(requested)
+    wait_until(lambda: not doc.busy, timeout=15000)
+    assert doc.hasMissingSources and doc.recoveryAvailable
+    assert doc.recoveryStatusText == message("workspace.recovery.waitingForSources")
+    doc.mark_dirty()
+    doc._autosave.timeout.emit()
+    assert not doc.busy and doc.dirty and doc.hasMissingSources
+    assert backup.read_bytes() == original
+    if discard:
+        doc.discardRecovery()
+        assert not doc.hasMissingSources and not backup.exists() and not doc.recoveryAvailable
+        assert doc.dirty and ws.activeTab is not None
+    else:
+        monkeypatch.setattr(doc, "_ask_new_workspace", lambda: QMessageBox.Discard)
+        assert doc.newWorkspace()
+        assert backup.read_bytes() == original and doc.recoveryAvailable

@@ -288,6 +288,8 @@
         "viewer.sourceUnavailable": "Não foi possível ler a imagem original. Verifique o local e as permissões do arquivo e importe-o novamente.",
         "file.confirmSuffix": "A extensão será adicionada automaticamente. Substituir este arquivo?\n\n{path}",
         "workspace.save.changed": "Este espaço de trabalho foi alterado ou removido. Suas edições foram mantidas. Use Salvar como para criar uma cópia.",
+        "workspace.open.edited": "O espaço de trabalho mudou durante a abertura do arquivo. Suas alterações foram mantidas. Salve-as ou abra o arquivo novamente.",
+        "workspace.save.pendingSource": "Este espaço de trabalho ainda aguarda a localização das imagens de origem. Use Salvar como para escolher outro arquivo.",
         "workspace.save.replaced": "A operação Salvar como foi cancelada porque você mudou de espaço de trabalho. Escolha um local para o espaço atual.",
         "workspace.save.locked": "Não foi possível bloquear o espaço de trabalho para salvar. Tente novamente ou use Salvar como em uma pasta com permissão de escrita.",
         "workspace.recovery.locked": "Outra instância do VoxPlane pode estar usando a cópia de recuperação ou a pasta pode ser somente leitura. Use Salvar como para salvar o espaço de trabalho em outro local.",

@@ -44,6 +44,55 @@ def test_skip_all_missing_sources_restores_settings_from_visible_button(sidebar_
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("action", ["locate", "skip"])
+def test_missing_source_button_protects_a_later_measurement(sidebar_scene, tmp_path, monkeypatch, action):
+    from test_workspace_deferred_open import pending_target
+    from test_workspace_dialog_layout import workspace_dialog
+    from test_workspace_persistence import draw_length
+    from voxplane.i18n.widgets import QMessageBox
+    from voxplane.ui.dialogs import local_import_dialog
+
+    window, app, records, warnings = sidebar_scene
+    doc, ws = app.workspaceDocumentController, app.workspaceController
+    doc._autosave.stop()
+    ws.createTab(records[0].series_instance_uid, "CT", "2d")
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    source = tmp_path / "current.voxworkspace"
+    assert doc.save_to(source)
+    wait_until(lambda: not doc.busy, timeout=15000)
+    before = source.read_bytes()
+    tab = ws.activeTab
+    target, folder = pending_target(tmp_path)
+    original = target.read_bytes()
+    monkeypatch.setattr(local_import_dialog, "select_import_paths", lambda: [str(folder)])
+    answers = [QMessageBox.Cancel, QMessageBox.Save]
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: answers.pop(0))
+    assert doc.restore_from(target)
+    wait_until(lambda: not doc.busy and doc.hasMissingSources, timeout=15000)
+    dialog = window.findChild(QObject, "workspaceDocumentDialog")
+    wait_until(lambda: dialog.property("visible"))
+    QMetaObject.invokeMethod(dialog, "close")
+    wait_until(lambda: not dialog.property("visible"))
+    mark = draw_length(ws.activeViewport)
+    wait_until(lambda: doc.dirty)
+    dialog, native = workspace_dialog(window)
+    button = dialog.findChild(QObject, action + "WorkspaceSources")
+    wait_until(lambda: native.isVisible() and button.isVisible() and button.isEnabled())
+    click(native, button)
+    wait_until(lambda: len(answers) == 1 and not doc.busy)
+    assert dialog.property("visible") and button.isEnabled() and doc.hasMissingSources
+    assert source.read_bytes() == before and ws.activeTab is tab and doc.dirty
+    assert mark in ws.activeViewport._measure_controller._measurements
+    click(native, button)
+    wait_until(lambda: not answers and not doc.busy, timeout=15000)
+    assert not doc.hasMissingSources and ws.activeTab is not tab
+    assert source.read_bytes() != before and target.read_bytes() == original
+    assert doc.restore_from(source)
+    wait_until(lambda: not doc.busy, timeout=15000)
+    assert not doc.isError and mark in ws.activeViewport._measure_controller._measurements
+    assert not warnings, warnings
+
+
 @pytest.mark.parametrize("kind", [
     "2d", "mpr",
     pytest.param("3d", marks=pytest.mark.skipif(

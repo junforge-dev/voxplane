@@ -358,6 +358,8 @@
         "viewer.sourceUnavailable": "无法读取原始影像。请检查文件位置和访问权限，再重新导入。",
         "file.confirmSuffix": "保存时会自动补上扩展名。要替换以下文件吗？\n\n{path}",
         "workspace.save.changed": "此工作区已被其他窗口修改或移除。当前编辑已保留，请另存为新文件。",
+        "workspace.open.edited": "打开文件期间，当前工作区有新更改，已保留在原页签中。请先保存更改，或重新打开文件。",
+        "workspace.save.pendingSource": "此工作区仍在等待定位源图像。请用“另存为”选择其他文件。",
         "workspace.save.replaced": "已切换工作区，本次另存为已取消。请为当前工作区重新选择保存位置。",
         "workspace.save.locked": "暂时无法独占保存此工作区。请稍后重试或另存到可写的文件夹。",
         "workspace.recovery.locked": "恢复副本可能正由另一个 VoxPlane 实例使用，或所在目录不可写。可先另存工作区。",

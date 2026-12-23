@@ -4,6 +4,7 @@ from voxplane.i18n import message as _msg
 from voxplane.i18n.qt import translated_property as _TextProperty
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import file_digest, sha256
 import logging
@@ -29,6 +30,13 @@ from voxplane.ui.background import submit_job
 from voxplane.ui.workspace_snapshot import tab_snapshot, apply_tab_snapshot, apply_fusion_source
 from voxplane.ui.file_location import reveal_path
 from voxplane.i18n.widgets import QFileDialog, QMessageBox
+
+
+@dataclass(frozen=True, slots=True)
+class _ResumeMissing:
+    """One specific relocation offer, including the user's choice after a save."""
+    pending: dict
+    paths: tuple = ()
 
 
 def _reserved_recovery_path(target, recovery):
@@ -127,6 +135,8 @@ class WorkspaceDocumentController(QObject):
         self._document_digest = None
         self._source_hashes = {}
         self._dirty = self._busy = self._closed = self._restoring = False
+        self._edit_revision = 0
+        self._reading_revision = None
         self._recovery_dirty = False
         self._pending = None
         self._load_queue = []
@@ -136,7 +146,6 @@ class WorkspaceDocumentController(QObject):
         self._retired_imports = None
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workspace-files")
         self._wired = WeakSet()
-        self._extra_paths = []
         self._sidebar_layout = {"width": 300., "collapsed": False}
         self._close_after_save = False
         self._remember_exit_after_save = False
@@ -426,9 +435,20 @@ class WorkspaceDocumentController(QObject):
 
     @Slot()
     def mark_dirty(self, *args):
-        if not self._restoring and not self._closed:
+        # The UI is busy while checking a recent path or reading sources, but
+        # the old tabs still own any edits completed during those operations.
+        reading = self._checking_recent is not None or self._reading_revision is not None
+        if not self._closed and (not self._restoring or reading):
+            self._edit_revision += 1
             self._dirty = self._recovery_dirty = True
             self.changed.emit()
+
+    @Slot()
+    def _display_changed(self):
+        # Controls are disabled during a load. Old render completions and
+        # cine frames can still arrive and must not veto an approved switch.
+        if not self._restoring:
+            self.mark_dirty()
 
     @Slot()
     def _tabs_changed(self):
@@ -439,7 +459,7 @@ class WorkspaceDocumentController(QObject):
             for name in ("settingsChanged", "phaseChanged", "fpsChanged", "snapshotCommitted", "viewLayoutChanged", "persistenceChanged"):
                 signal = getattr(tab, name, None)
                 if signal is not None:
-                    signal.connect(self.mark_dirty)
+                    signal.connect(self._display_changed)
             tools = [getattr(tab, "toolController", None)]
             tools.extend(group.toolController for group in getattr(tab, "groups", ()))
             layout = getattr(tab, "mprLayout", None)
@@ -460,7 +480,7 @@ class WorkspaceDocumentController(QObject):
                              "displayStateChanged", "stateChanged", "sliceIndexChanged", "displayCommand", "petDisplayChanged", "crosshairImagePositionChanged"):
                     signal = getattr(view, name, None)
                     if signal is not None:
-                        signal.connect(self.mark_dirty)
+                        signal.connect(self._display_changed)
         self.mark_dirty()
 
     def _flush_edits(self):
@@ -527,6 +547,8 @@ class WorkspaceDocumentController(QObject):
         # Recovery can replace its own copy automatically and remove it at exit.
         if _reserved_recovery_path(target, self._recovery_path):
             raise ValueError(_msg("workspace.recovery.reserved"))
+        if self.hasMissingSources and _same_workspace(target, self._pending["path"]):
+            raise ValueError(_msg("workspace.save.pendingSource"))
 
     def save_to(self, path, *, recovery=False):
         if not self.canSave or (recovery and self._busy):
@@ -669,6 +691,8 @@ class WorkspaceDocumentController(QObject):
         target = self._path or self._choose_save_path()
         if not target or not self.canSave:
             return
+        if isinstance(open_path, _ResumeMissing) and open_path.pending is not self._pending:
+            return
         self._new_after_save = new
         self._open_after_save = open_path
         self._close_after_save = close
@@ -763,7 +787,6 @@ class WorkspaceDocumentController(QObject):
             self._pending = None
             self._load_queue.clear()
             self._loading_tab = None
-            self._extra_paths.clear()
             self._cancel.clear()
             self.app.windowManager.discard_screenshot_previews()
             for tab_id in list(self.workspace._tab_dict):
@@ -835,9 +858,11 @@ class WorkspaceDocumentController(QObject):
                 self._message, self._error = error_message(error), True
                 self.changed.emit()
                 return False
+        self._flush_edits()
+        self._reading_revision = self._edit_revision
         self._busy, self._error, self._restoring = True, False, True
         self._cancel.clear()
-        self._extra_paths = list(extra_paths)
+        extra_paths = tuple(extra_paths)
         self._message = _msg('text.0420')
         self.changed.emit()
         def load():
@@ -864,7 +889,7 @@ class WorkspaceDocumentController(QObject):
                     if any(not can_reopen_stack(available[uid], kind) for uid, kind in views):
                         raise ValueError(_msg("workspace.unsupportedStack"))
                 return dict(kind="load", document=document, snapshot=snapshot, missing=missing, missing_groups=missing_groups,
-                            store=store, path=str(path), identity=identity,
+                            store=store, path=str(path), identity=identity, extra_paths=extra_paths,
                             digest=digest, hashes=digests.by_revision)
             except BaseException:
                 store.cleanup()
@@ -913,6 +938,13 @@ class WorkspaceDocumentController(QObject):
         if payload["kind"] == "reopen":
             self._accept_reopen(payload)
             return
+        if self._reading_revision is not None:
+            self._flush_edits()
+            revision, self._reading_revision = self._reading_revision, None
+            if (payload["kind"] == "load" and "error" not in payload
+                    and not self._cancel.is_set() and revision != self._edit_revision):
+                payload["store"].cleanup()
+                payload = {"kind": "load", "error": _msg("workspace.open.edited")}
         if payload["kind"] == "recovery-changed":
             self._reject_changed_recovery(payload["identity"])
             return
@@ -948,7 +980,10 @@ class WorkspaceDocumentController(QObject):
                     QCoreApplication.quit()
             if self._open_after_save and not self._dirty:
                 target, self._open_after_save = self._open_after_save, None
-                self.restore_from(target)
+                if isinstance(target, _ResumeMissing):
+                    self._resume_missing(target)
+                else:
+                    self.restore_from(target)
         else:
             # A load can finish before cancellation, with its success signal
             # still queued. Do not replace the current workspace in that gap.
@@ -964,6 +999,7 @@ class WorkspaceDocumentController(QObject):
                 self._pending["store"].cleanup()
             self._pending = payload
             if payload["missing"]:
+                payload["edit_revision"] = self._edit_revision
                 self._busy = self._restoring = False
                 self._message = _msg('text.0424', value1=len(payload['missing']))
                 self._error = True
@@ -973,30 +1009,44 @@ class WorkspaceDocumentController(QObject):
 
     @Slot()
     def locateMissing(self):
-        if self._pending is None:
+        if not self.hasMissingSources or self._busy or self._closed or self._close_prompt_active:
             return
         from voxplane.ui.dialogs.local_import_dialog import select_import_paths
-        paths = select_import_paths()
-        if paths:
-            self._extra_paths.extend(paths)
-            self.restore_from(self._pending["path"], extra_paths=self._extra_paths)
+        pending = self._pending
+        with self._replace_prompt():
+            paths = select_import_paths()
+        if paths and isValid(self):
+            self._resume_missing(_ResumeMissing(pending, tuple(paths)))
 
     @Slot()
     def skipMissing(self):
-        if self._busy or self._closed:
+        if self.hasMissingSources:
+            self._resume_missing(_ResumeMissing(self._pending))
+
+    def _resume_missing(self, action):
+        pending = action.pending
+        if self._busy or self._closed or self._close_prompt_active or pending is not self._pending:
             return
         if self.panel.scanning or self.app.pacsController.busy:
             self._message, self._error = (_msg("import.waitForLocal") if self.panel.scanning
                                           else _msg('text.0419')), True
             self.changed.emit()
             return
-        if self._pending is not None:
-            if None in self._pending.get("missing_groups", {}).values():
-                # An earlier v3 display UID cannot always recover the original
-                # series. Keep the current workspace and offer relocation again.
-                self._message, self._error = _msg("workspace.relocateIncomplete"), True
-                self.changed.emit()
-                return
+        if not action.paths and None in pending.get("missing_groups", {}).values():
+            # An earlier v3 display UID cannot always recover the original series.
+            self._message, self._error = _msg("workspace.relocateIncomplete"), True
+            self.changed.emit()
+            return
+        # The original decision to replace the workspace only covered edits
+        # up to that point. The user may have returned to the old tabs since.
+        self._flush_edits()
+        if pending["edit_revision"] != self._edit_revision and not self._confirm_replace(action):
+            return
+        if pending is not self._pending or not self.canCreateNew:
+            return
+        if action.paths:
+            self.restore_from(pending["path"], extra_paths=pending["extra_paths"] + action.paths)
+        else:
             # Skipping missing sources is a new user-requested restore, not a
             # continuation of a cancelled location retry.
             self._cancel.clear()
@@ -1471,6 +1521,7 @@ class WorkspaceDocumentController(QObject):
         self._closed = True
         self._recent_checks.clear()
         self._checking_recent = None
+        self._reading_revision = None
         if QCoreApplication.instance() is not None:
             QCoreApplication.instance().removeEventFilter(self)
         self._cancel.set()

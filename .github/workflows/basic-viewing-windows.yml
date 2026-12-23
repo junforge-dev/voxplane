@@ -117,6 +117,7 @@ jobs:
           tests/test_workspace_issuer_relocation.py
           tests/test_save_scope.py tests/test_save_suffix.py tests/test_draft_integrity.py
           tests/test_workspace_recovery_status.py tests/test_workspace_pending_edits.py tests/test_task_submission.py
+          tests/test_workspace_deferred_open.py
           tests/test_background_checks.py
           tests/test_mpr_voi_controller.py
           tests/test_four_d.py tests/test_linked_ct_window.py tests/test_workspace_integrity.py

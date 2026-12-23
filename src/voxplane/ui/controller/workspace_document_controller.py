@@ -195,7 +195,7 @@ class WorkspaceDocumentController(QObject):
         self.completed.connect(self._accept)
         self.progress.connect(self._set_message)
         self.workspace.tabsChanged.connect(self._tabs_changed)
-        self.workspace.activeTabChanged.connect(self.mark_dirty)
+        self.workspace.activeTabChanged.connect(self._display_changed)
         self.panel.scanningChanged.connect(self.changed)
         self.app.pacsController.stateChanged.connect(self.changed)
         self.panel.seriesItemsChanged.connect(self.mark_dirty)
@@ -445,8 +445,8 @@ class WorkspaceDocumentController(QObject):
 
     @Slot()
     def _display_changed(self):
-        # Controls are disabled during a load. Old render completions and
-        # cine frames can still arrive and must not veto an approved switch.
+        # Controls are disabled during a load. Window activation after a dialog,
+        # old render completions and cine frames are not new user edits.
         if not self._restoring:
             self.mark_dirty()
 

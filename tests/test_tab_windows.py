@@ -547,6 +547,41 @@ def test_workspace_save_button_during_recovery_includes_both_windows(sidebar_sce
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("measure", [False, True])
+def test_window_activation_during_restore_preserves_only_real_edits(sidebar_scene, tmp_path, measure):
+    _, app, records, warnings = sidebar_scene
+    doc, manager = app.workspaceDocumentController, app.windowManager
+    doc._autosave.stop()
+    tabs = open_tabs(app, records)
+    session, _ = detached(app, tabs[0])
+    manager.focusWindow("main")
+    for tab in tabs[:2]:
+        draw_length(tab.activeViewport)
+    path = tmp_path / "both.voxworkspace"
+    assert doc.save_to(path)
+    wait_until(lambda: not doc.busy, timeout=15000)
+    assert not doc.isError
+    saved = path.read_bytes()
+    manager.focusWindow(session.windowId)
+    assert doc.restore_from(path)
+    # A window activation can arrive after a native dialog has closed, before
+    # the worker's reply. No mouse or keyboard input is required for this.
+    manager.focusWindow("main")
+    assert app.workspaceController.activeTab is tabs[2]
+    if measure:
+        mark = draw_length(tabs[2].activeViewport)
+    wait_until(lambda: not doc.busy, timeout=15000)
+    assert path.read_bytes() == saved
+    if measure:
+        assert doc.isError and doc.dirty and len(manager.sessions) == 2
+        assert mark in tabs[2].activeViewport._measure_controller._measurements
+    else:
+        assert not doc.isError and not doc.dirty and len(manager.sessions) == 1
+        assert [len(tab.activeViewport._measure_controller._measurements)
+                for tab in manager.ordered_tabs()] == [1, 0, 1]
+    assert not warnings, warnings
+
+
 def test_loading_failure_retry_close_and_stale_result_after_transfer(sidebar_scene):
     from voxplane.model import RenderFailure
     window, app, records, warnings = sidebar_scene

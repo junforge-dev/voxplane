@@ -197,7 +197,7 @@ def test_pacs_import_waits_for_workspace_restore(importing_app):
 def test_skip_missing_waits_for_active_pacs_import(importing_app, monkeypatch):
     app, _, entered, release = importing_app
     document, pacs = app.workspaceDocumentController, app.pacsController
-    document._pending = {'snapshot': object()}
+    document._pending = {'snapshot': object(), 'missing': ['1.2.3.4']}
     started = []
     monkeypatch.setattr(document, '_begin_restore', lambda: started.append(True))
     release.clear()
@@ -206,6 +206,7 @@ def test_skip_missing_waits_for_active_pacs_import(importing_app, monkeypatch):
     try:
         document.skipMissing()
         assert not started and document.isError
+        assert document.hasMissingSources and document._message.key == "text.0419"
     finally:
         document._pending = None
         pacs.cancel()

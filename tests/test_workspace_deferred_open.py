@@ -336,9 +336,15 @@ def sibling_target(tmp_path, source):
 
     target, relocated = pending_target(tmp_path)
     data = loads(target.read_bytes())
-    series = phantom_series(target.parent, 2, "B", "1.2.3.99", "20261020")
+    if source == "other_phase":
+        from test_four_d import _cross_series_four_d
+        series = _cross_series_four_d(target.parent / "phases")[1]
+        last = series.phases[-1].instances[-1].path
+        assert last not in {item.path for item in series.instances}
+    else:
+        series = phantom_series(target.parent, 2, "B", "1.2.3.99", "20261020")
+        last = series.instances[-1].path
     record = source_manifest(series, LocalImportStore(), target)
-    last = series.instances[-1].path
     if source.startswith("legacy"):
         for item in record["instances"]:
             item.pop("content_digest")
@@ -353,7 +359,7 @@ def sibling_target(tmp_path, source):
     return target, relocated, series, last
 
 
-@pytest.mark.parametrize("source", ["last", "legacy", "zip"])
+@pytest.mark.parametrize("source", ["last", "legacy", "zip", "other_phase"])
 @pytest.mark.parametrize("changed", [True, False])
 def test_skip_rechecks_all_retained_sources(edited, tmp_path, source, changed):
     doc, ws, current = named(edited, tmp_path)
@@ -467,3 +473,39 @@ def test_replaced_document_while_scanning_cannot_replace_the_tabs(edited, tmp_pa
     wait_until(lambda: not doc.busy, timeout=15000)
     assert doc.isError and doc._message.key == "workspace.open.changed"
     assert ws.activeTab is tab and doc.path == str(current)
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_replacing_archive_between_extraction_and_scan_does_not_replace_tabs(
+        edited, tmp_path, monkeypatch, missing):
+    from zipfile import ZipFile
+    from voxplane.core.local_import import LocalImportStore
+    from voxplane.core.workspace_state import dumps, loads
+
+    doc, ws, current = named(edited, tmp_path)
+    target, relocated, series, archive = sibling_target(tmp_path, "zip")
+    if not missing:
+        data = loads(target.read_bytes())
+        for entry in data["series"][0]["sources"]:
+            entry["path"] = str(relocated / Path(entry["path"]).name)
+        target.write_bytes(dumps(data))
+    original = ws.activeTab
+    replacement = tmp_path / "new.zip"
+    with ZipFile(replacement, "w") as output:
+        output.writestr("other", b"different files")
+    prepare = LocalImportStore.prepare
+    extracted = []
+
+    def replace_after_extract(store, *args, **kwargs):
+        files = prepare(store, *args, **kwargs)
+        extracted.extend(p for p in files if store.source_for(p) == archive.resolve())
+        replacement.replace(archive)
+        return files
+
+    monkeypatch.setattr(LocalImportStore, "prepare", replace_after_extract)
+    assert doc.restore_from(target)
+    wait_until(lambda: not doc.busy, timeout=15000)
+    assert doc.isError and doc._message.key == "workspace.open.sourceChanged"
+    assert not doc.hasMissingSources and doc.path == str(current) and ws.activeTab is original
+    assert not edited[0]._series_catalog.get_series(series.series_instance_uid)
+    assert extracted and all(not item.exists() for item in extracted)

@@ -57,7 +57,13 @@ class SourceDigests:
         self._previous = previous or {}
         self._seen = {}
         self.by_revision = {}
+        self.archive_revisions = {}
         self._cancelled = cancelled
+
+    def before_archive(self, path):
+        # A surviving extract cannot establish that the outer archive still
+        # exists or contains the same study once scanning has completed.
+        self.archive_revisions[path] = file_revision(path)
 
     def verify_unchanged(self):
         # Earlier sources can change while hashing a later one or flushing a
@@ -66,6 +72,7 @@ class SourceDigests:
             self._check_cancelled()
             if file_revision(path) != revision:
                 raise ValueError(_msg("results.changedSource"))
+        _verify_sources(self.archive_revisions, self._cancelled)
 
     def _check_cancelled(self):
         if self._cancelled():
@@ -347,23 +354,19 @@ def read_document_version(path, *, expected_digest=None):
     return validate_document(loads(data)), digest
 
 
-def pending_source_revisions(snapshot, store):
+def pending_source_revisions(snapshot, digests):
     """Retain scan versions even for older workspaces without content hashes."""
-    revisions = {}
+    revisions = dict(digests.archive_revisions)
     if snapshot is not None:
         for series in snapshot.series:
             for group in (series, *series.phases):
                 for instance in group.instances:
                     known = revisions.get(instance.path, instance.source_revision)
                     revisions[instance.path] = check_source_revision(instance, known)
-    # Extracted members can stay intact after the original ZIP was replaced.
-    for path in set(store.accepted_archives):
-        revisions[path] = file_revision(path)
     return revisions
 
 
-def verify_pending_sources(path, digest, revisions, cancelled):
-    """Recheck once per file on the worker, without extracting the study again."""
+def _verify_sources(revisions, cancelled):
     for source, expected in revisions.items():
         if cancelled():
             from voxplane.core.local_import import ImportCancelled
@@ -374,6 +377,11 @@ def verify_pending_sources(path, digest, revisions, cancelled):
             raise ValueError(_msg("workspace.open.sourceChanged")) from exc
         if current != expected:
             raise ValueError(_msg("workspace.open.sourceChanged"))
+
+
+def verify_pending_sources(path, digest, revisions, cancelled):
+    """Recheck once per file on the worker, without extracting the study again."""
+    _verify_sources(revisions, cancelled)
     _read_version(path, digest)
 
 
@@ -719,7 +727,7 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             if candidate.is_file():
                 paths.setdefault(candidate, LocalImportSource(str(candidate), False))
     files = store.prepare([paths[key] for key in sorted(paths)],
-                          cancelled=cancelled, progress=progress) if paths else ()
+                          cancelled=cancelled, progress=progress, before_archive=digests.before_archive) if paths else ()
     latest = None
     progress(_msg('text.0226'))
     for latest in DicomFolderScanner().scan_files(files, folder=Path(path).parent,

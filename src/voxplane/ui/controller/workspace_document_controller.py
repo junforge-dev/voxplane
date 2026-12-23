@@ -917,7 +917,7 @@ class WorkspaceDocumentController(QObject):
                 # Check aliases on the worker. A pending crash copy must survive
                 # even if opened through a different path in the file picker.
                 recovery_source = recovering or (bool(missing) and _same_workspace(source, self._recovery_path))
-                revisions = pending_source_revisions(snapshot, store) if missing else None
+                revisions = pending_source_revisions(snapshot, digests) if missing else None
                 require_original()
                 return dict(kind="load", document=document, snapshot=snapshot, missing=missing, missing_groups=missing_groups,
                             recovery_source=recovery_source, revisions=revisions, legacy_hashes=legacy_hashes,

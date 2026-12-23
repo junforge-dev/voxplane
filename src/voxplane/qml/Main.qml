@@ -374,7 +374,10 @@ ApplicationWindow {
             seriesSidebar.collapsed = layout.collapsed
         }
         function onChanged() {
-            const nextAttention = window.documentController.isError || window.documentController.hasMissingSources
+            // A retry closes the dialog but retains the offer until the
+            // worker finishes. Reopen on failure, even with the same gaps.
+            const nextAttention = !window.documentController.restoring
+                && (window.documentController.isError || window.documentController.hasMissingSources)
             if (nextAttention && !needsAttention && !workspaceDocumentDialog.showing
                     && (!window.windowManager || window.windowManager.focusedWindowId === window.workspaceController.windowId))
                 workspaceDocumentDialog.open()

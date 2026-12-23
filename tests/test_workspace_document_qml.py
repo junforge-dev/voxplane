@@ -486,3 +486,50 @@ def test_aborted_workspace_open_shows_reason_and_keeps_image(sidebar_scene, tmp_
     assert window.grabWindow().save(str(tmp_path / f'workspace-{outcome}.png'))
     assert message.window().grabWindow().save(str(tmp_path / f'workspace-{outcome}-message.png'))
     assert not warnings, warnings
+
+
+@pytest.mark.parametrize("problem", ["wrong_folder", "different_document"])
+def test_failed_source_retry_returns_to_visible_controls(sidebar_scene, tmp_path, monkeypatch, problem):
+    from test_workspace_deferred_open import pending_target
+    from voxplane.ui.dialogs import local_import_dialog
+
+    window, app, records, warnings = sidebar_scene
+    doc, ws = app.workspaceDocumentController, app.workspaceController
+    ws.createTab(records[0].series_instance_uid, "CT", "2d")
+    wait_until(lambda: ws.activeLoadState.status == "ready")
+    current = ws.activeTab
+    target, relocated = pending_target(tmp_path)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert doc.restore_from(target)
+    wait_until(lambda: not doc.busy and doc.hasMissingSources, timeout=15000)
+    dialog = window.findChild(QObject, "workspaceDocumentDialog")
+    wait_until(lambda: dialog.property("visible"))
+    locate = dialog.findChild(QObject, "locateWorkspaceSources")
+    wait_until(lambda: locate.isVisible() and locate.isEnabled())
+    selected = []
+
+    def choose():
+        selected.append(True)
+        return [str(empty)]
+
+    if problem == "different_document":
+        target.write_bytes(b"[]")
+    monkeypatch.setattr(local_import_dialog, "select_import_paths", choose)
+    click(locate.window(), locate)
+    wait_until(lambda: selected and not doc.busy, timeout=15000)
+    assert doc.isError and not doc.restoring and ws.activeTab is current
+    message = dialog.findChild(QObject, "workspaceDocumentMessage")
+    wait_until(lambda: dialog.property("visible") and message.isVisible() and message.window().isVisible())
+    assert message.property("text") == doc.message
+    assert not message.window().grabWindow().isNull()
+    if problem == "different_document":
+        assert doc._message.key == "workspace.open.changed"
+        assert dialog.findChild(QObject, "openWorkspace").isEnabled()
+    else:
+        assert locate.isEnabled() and locate.isVisible()
+        monkeypatch.setattr(local_import_dialog, "select_import_paths", lambda: [str(relocated)])
+        click(locate.window(), locate)
+        wait_until(lambda: not doc.busy and not doc.hasMissingSources, timeout=15000)
+        assert not doc.isError and ws.activeTab is not current and not dialog.property("visible")
+    assert not warnings, warnings

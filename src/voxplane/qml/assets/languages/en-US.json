@@ -358,6 +358,8 @@
         "viewer.sourceUnavailable": "The source image could not be read. Check the file location and access permissions, then import it again.",
         "file.confirmSuffix": "The extension will be added automatically. Replace this file?\n\n{path}",
         "workspace.save.changed": "This workspace has been changed or removed. Your edits are still open. Use Save As to save a separate copy.",
+        "workspace.open.changed": "The workspace file changed or is unavailable. Your tabs are still open. Select the workspace again.",
+        "workspace.open.sourceChanged": "An image or archive changed or became unavailable. Your tabs are still open. Locate the sources again.",
         "workspace.open.edited": "Your workspace changed while the file was opening. Your work is still here. Save your changes or open the file again.",
         "workspace.save.pendingSource": "A workspace is waiting for its source images. Use Save As to choose a different file.",
         "workspace.save.replaced": "Save As was canceled because you switched workspaces. Choose a location for the current workspace.",

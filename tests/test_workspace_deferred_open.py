@@ -300,3 +300,170 @@ def test_only_an_explicit_discard_removes_a_pending_recovery(edited, tmp_path, a
         monkeypatch.setattr(doc, "_ask_new_workspace", lambda: QMessageBox.Discard)
         assert doc.newWorkspace()
         assert backup.read_bytes() == original and doc.recoveryAvailable
+
+
+@pytest.mark.parametrize("action", ["locate", "skip"])
+@pytest.mark.parametrize("change", ["replace", "remove"])
+def test_deferred_open_requires_the_reviewed_document(edited, tmp_path, monkeypatch, action, change):
+    doc, ws, current = named(edited, tmp_path)
+    tab, before = ws.activeTab, current.read_bytes()
+    target, relocated = pending_target(tmp_path)
+    assert doc.restore_from(target)
+    wait_until(lambda: not doc.busy, timeout=15000)
+    assert doc.hasMissingSources
+    if change == "remove":
+        target.unlink()
+    else:
+        other = json.loads(target.read_bytes())
+        other["tabs"][0]["label"] = "Another session"
+        target.write_text(json.dumps(other), encoding="utf-8")
+    monkeypatch.setattr(local_import_dialog, "select_import_paths", lambda: [str(relocated)])
+    if action == "locate":
+        doc.locateMissing()
+    else:
+        doc.skipMissing()
+    wait_until(lambda: not doc.busy, timeout=15000)
+    assert doc.isError and doc._message.key == "workspace.open.changed"
+    assert ws.activeTab is tab and doc.path == str(current) and current.read_bytes() == before
+
+
+def sibling_target(tmp_path, source):
+    from zipfile import ZipFile
+    from test_series_sidebar import phantom_series
+    from voxplane.core.local_import import LocalImportStore
+    from voxplane.core.workspace_document import source_manifest
+    from voxplane.core.workspace_state import dumps, loads
+
+    target, relocated = pending_target(tmp_path)
+    data = loads(target.read_bytes())
+    series = phantom_series(target.parent, 2, "B", "1.2.3.99", "20261020")
+    record = source_manifest(series, LocalImportStore(), target)
+    last = series.instances[-1].path
+    if source.startswith("legacy"):
+        for item in record["instances"]:
+            item.pop("content_digest")
+    if source.endswith("zip"):
+        last = target.parent / "original.zip"
+        with ZipFile(last, "w") as output:
+            for item in series.instances:
+                output.write(item.path, item.path.name)
+        record["sources"] = [{"path": str(last), "relative": last.name}]
+    data["series"].append(record)
+    target.write_bytes(dumps(data))
+    return target, relocated, series, last
+
+
+@pytest.mark.parametrize("source", ["last", "legacy", "zip"])
+@pytest.mark.parametrize("changed", [True, False])
+def test_skip_rechecks_all_retained_sources(edited, tmp_path, source, changed):
+    doc, ws, current = named(edited, tmp_path)
+    tab = ws.activeTab
+    target, _, series, last = sibling_target(tmp_path, source)
+    assert doc.restore_from(target)
+    wait_until(lambda: not doc.busy, timeout=15000)
+    assert doc.hasMissingSources and ws.activeTab is tab
+    assert [s.series_instance_uid for s in doc._pending["snapshot"].series] == [series.series_instance_uid]
+    if changed:
+        with last.open("r+b") as stream:
+            stream.seek(-1, 2)
+            byte = stream.read(1)[0]
+            stream.seek(-1, 2)
+            stream.write(bytes([byte ^ 1]))
+    doc.skipMissing()
+    wait_until(lambda: not doc.busy, timeout=15000)
+    if changed:
+        assert ws.activeTab is tab and doc.path == str(current)
+        assert doc.hasMissingSources and doc.isError and doc._message.key == "workspace.open.sourceChanged"
+    else:
+        assert not doc.hasMissingSources and ws.activeTab is not tab
+        assert edited[0]._series_catalog.get_series(series.series_instance_uid) is not None
+
+
+@pytest.mark.parametrize("source", ["legacy", "legacy_zip"])
+@pytest.mark.parametrize("changed", [True, False])
+def test_legacy_siblings_remain_bound_across_location_attempts(edited, tmp_path, monkeypatch, source, changed):
+    from zipfile import ZipFile
+
+    doc, ws, current = named(edited, tmp_path)
+    target, relocated, series, last = sibling_target(tmp_path, source)
+    tab, original = ws.activeTab, target.read_bytes()
+    assert doc.restore_from(target)
+    wait_until(lambda: not doc.busy, timeout=15000)
+    assert doc.hasMissingSources and len(doc._pending["snapshot"].series) == 1
+    member = series.instances[-1].path
+    data = member.read_bytes()
+    if changed:
+        data = data[:-1] + bytes([data[-1] ^ 1])
+    if source == "legacy_zip":
+        with ZipFile(last, "w") as output:
+            output.comment = b"Repacked"
+            for item in series.instances:
+                output.writestr(item.path.name, data if item.path == member else item.path.read_bytes())
+    else:
+        last.write_bytes(data)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    for folder in (empty, relocated):
+        monkeypatch.setattr(local_import_dialog, "select_import_paths", lambda: [str(folder)])
+        doc.locateMissing()
+        wait_until(lambda: not doc.busy, timeout=15000)
+    assert target.read_bytes() == original
+    if changed:
+        assert doc.isError and doc.hasMissingSources and doc.path == str(current)
+        assert ws.activeTab is tab and series.series_instance_uid in doc._pending["missing"]
+    else:
+        assert not doc.isError and not doc.hasMissingSources and ws.activeTab is not tab
+
+
+@pytest.mark.parametrize("outcome", ["edit", "cancel"])
+def test_changes_while_skipping_preserve_the_extracted_offer(edited, tmp_path, monkeypatch, outcome):
+    doc, ws, current = named(edited, tmp_path)
+    target, _, _, _ = sibling_target(tmp_path, "zip")
+    tab = ws.activeTab
+    assert doc.restore_from(target)
+    wait_until(lambda: not doc.busy, timeout=15000)
+    pending = doc._pending
+    extracted = pending["snapshot"].series[0].instances[-1].path
+    assert extracted.is_file()
+    jobs = []
+    with monkeypatch.context() as patch:
+        patch.setattr(doc, "_submit", lambda job, kind: jobs.append(job) or True)
+        doc.skipMissing()
+        assert doc.busy and len(jobs) == 1
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(jobs.pop()).result(timeout=15)
+        if outcome == "edit":
+            mark = draw_length(ws.activeViewport)
+        else:
+            doc.cancel()
+        doc._accept(result)
+    assert ws.activeTab is tab and doc.isError and doc.path == str(current)
+    assert doc._pending is pending and extracted.is_file()
+    if outcome == "edit":
+        assert doc.dirty and mark in ws.activeViewport._measure_controller._measurements
+        answer_prompt(monkeypatch, QMessageBox.Discard)
+    doc.skipMissing()
+    wait_until(lambda: not doc.busy, timeout=15000)
+    assert not doc.hasMissingSources and ws.activeTab is not tab and extracted.is_file()
+
+
+def test_replaced_document_while_scanning_cannot_replace_the_tabs(edited, tmp_path, monkeypatch):
+    from voxplane.ui.controller import workspace_document_controller as controller
+
+    doc, ws, current = named(edited, tmp_path)
+    tab, other = ws.activeTab, tmp_path / "scanning.voxworkspace"
+    other.write_bytes(current.read_bytes())
+    scan = controller.load_referenced_series
+
+    def replace_after_scan(*args, **kwargs):
+        result = scan(*args, **kwargs)
+        current_copy = tmp_path / "replacement.voxworkspace"
+        current_copy.write_bytes(other.read_bytes() + b" ")
+        current_copy.replace(other)
+        return result
+
+    monkeypatch.setattr(controller, "load_referenced_series", replace_after_scan)
+    assert doc.restore_from(other)
+    wait_until(lambda: not doc.busy, timeout=15000)
+    assert doc.isError and doc._message.key == "workspace.open.changed"
+    assert ws.activeTab is tab and doc.path == str(current)

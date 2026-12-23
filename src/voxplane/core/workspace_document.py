@@ -327,11 +327,54 @@ def _validate_phase_manifest(record):
         raise ValueError(_msg('text.0215'))
 
 
-def read_document_version(path):
+def _read_version(path, expected_digest):
+    try:
+        with Path(path).open("rb") as stream:
+            data = stream.read(MAX_DOCUMENT_BYTES + 1)
+    except OSError as exc:
+        if expected_digest is None:
+            raise
+        raise ValueError(_msg("workspace.open.changed")) from exc
+    digest = sha256(data).digest()
+    if expected_digest is not None and digest != expected_digest:
+        raise ValueError(_msg("workspace.open.changed"))
+    return data, digest
+
+
+def read_document_version(path, *, expected_digest=None):
     """The returned digest identifies the exact bytes parsed by this load."""
-    with Path(path).open("rb") as stream:
-        data = stream.read(MAX_DOCUMENT_BYTES + 1)
-    return validate_document(loads(data)), sha256(data).digest()
+    data, digest = _read_version(path, expected_digest)
+    return validate_document(loads(data)), digest
+
+
+def pending_source_revisions(snapshot, store):
+    """Retain scan versions even for older workspaces without content hashes."""
+    revisions = {}
+    if snapshot is not None:
+        for series in snapshot.series:
+            for group in (series, *series.phases):
+                for instance in group.instances:
+                    known = revisions.get(instance.path, instance.source_revision)
+                    revisions[instance.path] = check_source_revision(instance, known)
+    # Extracted members can stay intact after the original ZIP was replaced.
+    for path in set(store.accepted_archives):
+        revisions[path] = file_revision(path)
+    return revisions
+
+
+def verify_pending_sources(path, digest, revisions, cancelled):
+    """Recheck once per file on the worker, without extracting the study again."""
+    for source, expected in revisions.items():
+        if cancelled():
+            from voxplane.core.local_import import ImportCancelled
+            raise ImportCancelled(_msg("text.0421"))
+        try:
+            current = file_revision(source)
+        except OSError as exc:
+            raise ValueError(_msg("workspace.open.sourceChanged")) from exc
+        if current != expected:
+            raise ValueError(_msg("workspace.open.sourceChanged"))
+    _read_version(path, digest)
 
 
 def read_document(path):
@@ -661,10 +704,11 @@ def _file_order(item):
 
 
 def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=lambda: False,
-                           progress=lambda text: None, digests=None, missing_gap_groups=None):
+                           progress=lambda text: None, digests=None, missing_gap_groups=None, legacy_hashes=None):
     if digests is None:
         digests = SourceDigests(cancelled=cancelled)
     pending, observations = _pending_gaps(document)
+    legacy_matches = {}
     # Keep the picker's file/directory decision until the import store
     # dispatches each path, even if the filesystem changes in the meantime.
     paths = {Path(value): value for value in extra_paths}
@@ -760,10 +804,21 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
         candidates = defaultdict(list)
         for instance in current.values():
             candidates[instance.sop_instance_uid, instance.frame_index].append(instance)
+        # For a retry the caller has verified the same document bytes. The
+        # series and manifest index still refer to exactly the same frame.
+        signatures = record["instances"]
+        if legacy_hashes:
+            signatures = [dict(sig, content_digest=legacy_hashes[record["uid"], index])
+                          if (record["uid"], index) in legacy_hashes else sig
+                          for index, sig in enumerate(signatures)]
         groups = [(sig, candidates[sig["sop_instance_uid"], sig.get("frame_index")])
-                  for sig in record["instances"]]
+                  for sig in signatures]
         digests.prepare(item for sig, group in groups if "content_digest" in sig for item in group)
         resolved = [_resolve_signature(sig, group, digests) for sig, group in groups]
+        if legacy_hashes is not None:
+            for index, (sig, item) in enumerate(zip(signatures, resolved)):
+                if item is not None and "content_digest" not in sig:
+                    legacy_matches[record["uid"], index] = item
         unavailable = series is None or any(instance is None for instance in resolved)
         if gaps := _unreadable_instances(record):
             group = _gap_group(record, resolved)
@@ -890,6 +945,11 @@ def load_referenced_series(document, path, store, *, extra_paths=(), cancelled=l
             for phase in phases:
                 _check_stack_order(membership.get(_scanned_frame(phase.instances[0]), ()), phase.instances)
         series[index] = replace(record, instances=stack, phases=phases if phases is not None else record.phases)
+    if missing and legacy_matches:
+        # Even a partially available old series must keep its first observed
+        # content through wrong-folder retries. No extra hashing on normal opens.
+        digests.prepare(legacy_matches.values())
+        legacy_hashes.update((key, digests.digest(item)) for key, item in legacy_matches.items())
     digests.verify_unchanged()
     file_count = len({path for path, _ in verified_frames})
     pending, observations = _rescan_pending(pending | skipped, observations | skipped_evidence,

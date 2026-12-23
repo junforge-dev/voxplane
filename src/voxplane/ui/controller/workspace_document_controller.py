@@ -23,7 +23,7 @@ from voxplane.application.view_capabilities import can_reopen_stack
 from voxplane.core.local_import import LocalImportStore, ImportCancelled
 from voxplane.core.workspace_document import (
     FORMAT, VERSION, MAX_TABS, SourceDigests, source_manifest, read_document_version,
-    validate_document, load_referenced_series)
+    validate_document, load_referenced_series, pending_source_revisions, verify_pending_sources)
 from voxplane.core.workspace_state import atomic_write, dumps, loads, needs_background_decode, retained_tabs
 from voxplane.model import TabType
 from voxplane.ui.background import submit_job
@@ -843,7 +843,7 @@ class WorkspaceDocumentController(QObject):
         if path and self._confirm_replace(path):
             self.restore_from(path)
 
-    def restore_from(self, path, *, extra_paths=()):
+    def restore_from(self, path, *, extra_paths=(), _resume=None):
         if self._busy or self.panel.scanning or self._closed:
             return False
         if self.app.pacsController.busy:
@@ -870,18 +870,39 @@ class WorkspaceDocumentController(QObject):
         extra_paths = tuple(extra_paths)
         self._message = _msg('text.0420')
         self.changed.emit()
+
         def load():
+            source = Path(path)
+            initial = identity if recovering else _file_identity(source)
+
+            def require_original():
+                if recovering:
+                    _check_recovery(source, identity)
+                elif initial != _file_identity(source):
+                    raise ValueError(_msg("workspace.open.changed"))
+
+            if recovering:
+                require_original()
+            if _resume is not None and not _resume.paths:
+                pending = _resume.pending
+                verify_pending_sources(path, pending["digest"], pending["revisions"], self._cancel.is_set)
+                require_original()
+                # Keep the pending extract alive on cancellation or a new edit.
+                return dict(kind="load", verified_skip=True)
             store = LocalImportStore()
             try:
+                if _resume is None:
+                    document, digest = read_document_version(path)
+                else:
+                    document, digest = read_document_version(path, expected_digest=_resume.pending["digest"])
                 if recovering:
-                    _check_recovery(Path(path), identity)
-                document, digest = read_document_version(path)
-                if recovering:
-                    _check_recovery(Path(path), identity)
+                    require_original()
                 digests = SourceDigests(cancelled=self._cancel.is_set)
+                legacy_hashes = dict(_resume.pending["legacy_hashes"]) if _resume is not None else {}
                 missing_groups = {}
                 snapshot, missing = load_referenced_series(document, path, store, extra_paths=extra_paths, digests=digests,
-                    cancelled=self._cancel.is_set, progress=self.progress.emit, missing_gap_groups=missing_groups)
+                    cancelled=self._cancel.is_set, progress=self.progress.emit, missing_gap_groups=missing_groups,
+                    legacy_hashes=legacy_hashes)
                 if self._cancel.is_set():
                     raise ImportCancelled(_msg('text.0421'))
                 # Reject incompatible stack views before _begin_restore
@@ -895,9 +916,11 @@ class WorkspaceDocumentController(QObject):
                         raise ValueError(_msg("workspace.unsupportedStack"))
                 # Check aliases on the worker. A pending crash copy must survive
                 # even if opened through a different path in the file picker.
-                recovery_source = recovering or (bool(missing) and _same_workspace(Path(path), self._recovery_path))
+                recovery_source = recovering or (bool(missing) and _same_workspace(source, self._recovery_path))
+                revisions = pending_source_revisions(snapshot, store) if missing else None
+                require_original()
                 return dict(kind="load", document=document, snapshot=snapshot, missing=missing, missing_groups=missing_groups,
-                            recovery_source=recovery_source,
+                            recovery_source=recovery_source, revisions=revisions, legacy_hashes=legacy_hashes,
                             store=store, path=str(path), identity=identity, extra_paths=extra_paths,
                             digest=digest, hashes=digests.by_revision)
             except BaseException:
@@ -952,7 +975,8 @@ class WorkspaceDocumentController(QObject):
             revision, self._reading_revision = self._reading_revision, None
             if (payload["kind"] == "load" and "error" not in payload
                     and not self._cancel.is_set() and revision != self._edit_revision):
-                payload["store"].cleanup()
+                if payload.get("store") is not None:
+                    payload["store"].cleanup()
                 payload = {"kind": "load", "error": _msg("workspace.open.edited")}
         if payload["kind"] == "recovery-changed":
             self._reject_changed_recovery(payload["identity"])
@@ -997,11 +1021,16 @@ class WorkspaceDocumentController(QObject):
             # A load can finish before cancellation, with its success signal
             # still queued. Do not replace the current workspace in that gap.
             if self._cancel.is_set():
-                payload["store"].cleanup()
+                if payload.get("store") is not None:
+                    payload["store"].cleanup()
                 self._busy = self._restoring = False
                 if not self._owns_recovery:
                     self._recovery_owner.unlock()
                 self._message, self._error = _msg('text.0421'), True
+                self.changed.emit()
+                return
+            if payload.get("verified_skip"):
+                self._begin_restore()
                 self.changed.emit()
                 return
             if self._pending is not None:
@@ -1060,13 +1089,7 @@ class WorkspaceDocumentController(QObject):
             return
         if pending is not self._pending or not self.canCreateNew:
             return
-        if action.paths:
-            self.restore_from(pending["path"], extra_paths=pending["extra_paths"] + action.paths)
-        else:
-            # Skipping missing sources is a new user-requested restore, not a
-            # continuation of a cancelled location retry.
-            self._cancel.clear()
-            self._begin_restore()
+        self.restore_from(pending["path"], extra_paths=pending["extra_paths"] + action.paths, _resume=action)
 
     def _begin_restore(self):
         payload = self._pending
@@ -1550,7 +1573,7 @@ class WorkspaceDocumentController(QObject):
         if self._retired_imports is not None:
             self._retired_imports.stop()
         self._executor.shutdown(wait=True, cancel_futures=True)
-        if self._pending is not None and not self._restoring:
+        if self._pending is not None and self._pending["store"] is not self.panel._import_store:
             self._pending["store"].cleanup()
         try:
             self._remove_owned_recovery()

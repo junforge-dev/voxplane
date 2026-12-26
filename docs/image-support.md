@@ -1,8 +1,8 @@
 # 支持的影像与格式
 
-本页对应开发分支。2.14.0 的安装包仍按[已发布的支持表](https://github.com/junforge-dev/voxplane/blob/v2.14.0/docs/image-support.md)使用。下面三个里程碑尚未发布。
+本页对应 2.15.0 候选版，合并了下表三个开发阶段的基础阅片功能。表内编号沿用原计划。使用 2.14.0 安装包时请查阅[已发布的支持表](https://github.com/junforge-dev/voxplane/blob/v2.14.0/docs/image-support.md)。
 
-### 2.15–2.17 基础阅片
+### 基础阅片
 
 从文件、文件夹、压缩包或 PACS 导入后，双击序列打开 **2D**。先核对对象、用途、传输语法和像素组织。可在标签页查看受限原因及源字段。
 

@@ -254,3 +254,21 @@ def test_direction_labels_follow_geometry_and_display_transform() -> None:
         "left": "P",
     }
     assert len(changes) == 2
+
+
+def test_invalid_dicom_axes_clear_previous_labels_without_hiding_pixels() -> None:
+    controller = _controller()
+    valid = _render_result(controller)
+    controller.handleRenderResult(valid)
+    assert controller.directionLabels["right"] == "L"
+
+    geometry = replace(valid.frame_meta.geometry, image_orientation_patient=(1, 0, 0, 1, 0, 0))
+    controller.handleRenderResult(replace(
+        valid, response_id="bad-axes", frame_meta=replace(valid.frame_meta, geometry=geometry),
+    ))
+    assert controller.loadState == "ready"
+    assert not any(controller.directionLabels.values())
+    controller.applyTransformAction("rotate:cw90")
+    assert not any(controller.directionLabels.values())
+    controller.handleRenderResult(replace(valid, response_id="valid-again"))
+    assert controller.directionLabels["right"] == "A"

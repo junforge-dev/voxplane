@@ -4,9 +4,10 @@ from threading import Event
 
 import pytest
 from pydicom import dcmread, uid
+from PySide6.QtCore import QObject
 
 from basic_images import image, scan
-from test_bulk_import import dismiss_import_result
+from test_bulk_import import dismiss_import_result, task_dialog
 from test_dicom_tags import qt_app, wait_until
 from test_mixed_study_recovery import corrupt_header, encoded
 from test_multiframe_review import committed
@@ -337,6 +338,36 @@ def test_incomplete_ct_and_uncertain_units_remain_independent_after_repair(scene
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("locale,term", [
+    ("zh-CN", "核对原图和层数"),
+    ("en-US", "slice count"),
+    ("pt-BR", "número de cortes"),
+])
+def test_unassigned_damaged_image_calls_for_a_completeness_check(scene, tmp_path, locale, term):
+    window, app, warnings = scene
+    app.languageController.selectLanguage(locale)
+    panel = app.panelController
+    folder = tmp_path / "input"
+    folder.mkdir()
+    series = phantom_series(folder, 1, "A", "1.2.3.1", "20260101")
+    path = series.instances[1].path
+    ds = dcmread(path)
+    del ds.SeriesInstanceUID
+    ds.save_as(path, enforce_file_format=True)
+    assert panel._start_import([folder])
+    wait_until(lambda: not panel.scanning and panel.importTaskOpen)
+    dialog = task_dialog(window)
+    message = dialog.findChild(QObject, "importTaskMessage")
+    assert panel.importWarning and panel._last_import_snapshot.unreadable_file_count == 1
+    assert panel._last_import_snapshot.skipped_file_count == 1
+    assert not panel._last_import_snapshot.series[0].unreadable_instances
+    assert term in panel.statusMessage
+    assert message.isVisible() and term in message.property("text")
+    assert path.name not in message.property("text")
+    dismiss_import_result(window, panel)
+    assert not warnings, warnings
+
+
 def test_incomplete_stack_only_offers_original_and_tags_until_repaired(scene, tmp_path):
     window, app, warnings = scene
     full = phantom_series(tmp_path, 1, "A", "1.2.3.1", "20260101")
@@ -380,7 +411,8 @@ def test_incomplete_stack_only_offers_original_and_tags_until_repaired(scene, tm
 @pytest.mark.skipif(not hasattr(DicomSeriesRecord, "unreadable_instances"),
                     reason="Requires Isotome to identify the affected series")
 @pytest.mark.parametrize("separate_batches", [False, True])
-def test_import_and_repair_alternating_ct_headers(scene, tmp_path, separate_batches):
+@pytest.mark.parametrize("damage", ["bad-vr", "missing-uids"])
+def test_import_and_repair_alternating_ct_headers(scene, tmp_path, separate_batches, damage):
     if separate_batches and not hasattr(DicomFolderScanSnapshot, "unreadable_sources"):
         pytest.skip("Requires Isotome to propagate gaps across batches")
     window, app, warnings = scene
@@ -397,7 +429,15 @@ def test_import_and_repair_alternating_ct_headers(scene, tmp_path, separate_batc
         ds.ImagePositionPatient = [0, 0, z]
         path = folder / f"unreadable-{z}.dcm"
         repairs[path] = encoded(ds)
-        path.write_bytes(corrupt_header(repairs[path]))
+        if damage == "bad-vr":
+            path.write_bytes(corrupt_header(repairs[path]))
+        else:
+            # Without the class name the two bad images used to vanish from
+            # the scan, leaving a seemingly regular but incomplete volume.
+            del ds.SOPInstanceUID
+            del ds.SOPClassUID
+            del ds.file_meta.MediaStorageSOPClassUID
+            ds.save_as(path, enforce_file_format=False)
     assert panel._start_import([i.path for i in original.instances] if separate_batches else [folder])
     wait_until(lambda: not panel.scanning)
     if separate_batches:

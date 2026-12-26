@@ -14,6 +14,7 @@
         "import.duplicates": "Arquivos duplicados ignorados: {count}.",
         "import.partial": "Alguns arquivos não foram importados",
         "import.incompleteSeries": "Falha ao ler alguns arquivos. Importe as imagens que faltam antes da reconstrução.",
+        "import.verifySliceCount": "A série pode estar incompleta. Confira as imagens originais e o número de cortes antes de reconstruir.",
         "import.scanPreview": "Prévia. Aguarde o fim da leitura antes de reconstruir.",
         "import.invalidPatientAuthority": "Algumas imagens têm dados de identificação inválidos. Confira a origem das imagens originais antes de reconstruir.",
         "import.fusionIdentityChanged": "Os novos cortes alteram os dados do paciente usados na fusão. As imagens originais foram mantidas. Salve este espaço, importe as séries completas em um novo espaço e confira o paciente.",

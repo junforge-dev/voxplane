@@ -35,8 +35,11 @@ def _skipped_summary(snapshot):
     summary = ""
     if unreadable:
         summary += "\n" + _msg("import.unreadable", count=unreadable)
-        if any(incomplete_series(s) for s in getattr(snapshot, "series", ())):
+        series = getattr(snapshot, "series", ())
+        if any(incomplete_series(s) for s in series):
             summary += "\n" + _msg("import.incompleteSeries")
+        elif series:
+            summary += "\n" + _msg("import.verifySliceCount")
     if duplicates:
         summary += "\n" + _msg("import.duplicates", count=duplicates)
     if other:

@@ -14,6 +14,7 @@
         "import.duplicates": "Duplicate files skipped: {count}.",
         "import.partial": "Some files could not be imported",
         "import.incompleteSeries": "Some files could not be read. Import the missing images before reconstruction.",
+        "import.verifySliceCount": "The series may be incomplete. Check the source images and slice count before reconstruction.",
         "import.scanPreview": "Preview. Wait for the scan to finish before reconstruction.",
         "import.invalidPatientAuthority": "Some images have invalid patient ID information. Review the original images and verify their source before reconstruction.",
         "import.fusionIdentityChanged": "The new slices change the patient details used for fusion. The original images were kept. Save this workspace, then import the complete series in a new one and verify the patient.",

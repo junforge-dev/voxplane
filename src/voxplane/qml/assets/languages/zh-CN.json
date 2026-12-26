@@ -14,6 +14,7 @@
         "import.duplicates": "已跳过 {count} 个重复文件。",
         "import.partial": "部分文件未能导入",
         "import.incompleteSeries": "部分文件读取失败。补齐后再重建。",
+        "import.verifySliceCount": "无法确认序列是否完整。重建前请核对原图和层数。",
         "import.scanPreview": "预览中。请等扫描完成后再重建。",
         "import.invalidPatientAuthority": "部分影像的患者编号来源无法核实。请先查看原片，核对来源后再重建。",
         "import.fusionIdentityChanged": "新增切片的患者信息与融合时不同，已保留原图。请先保存工作区，再在新工作区导入完整序列并核对患者。",

@@ -78,6 +78,7 @@ jobs:
           tests/test_source_integrity.py tests/test_pet_rwvm_decode.py tests/test_pet_grid.py tests/test_scan_recovery.py
           tests/test_large_display_frames.py tests/test_deflated_frames.py
           tests/test_pacs_completed_scan.py tests/test_pacs_pixel_transport.py tests/test_pacs_query_identity.py
+          tests/test_pacs_patient_names.py
           tests/test_pet_timing.py tests/test_local_import.py tests/test_mpr_sampling.py tests/test_mr_window.py
           tests/test_pet_mip.py tests/test_planar_sampling.py tests/test_temporal_cache.py
           tests/test_volume_render_data.py tests/test_segmentation_source.py tests/test_patient_identity.py

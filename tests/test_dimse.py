@@ -43,6 +43,7 @@ class DimsePeer:
         self.requests = []
         self.study_issuer = ""
         self.image_patient_id = ""
+        self.image_patient_name = ""
         self.destination = free_port()
         self.ae = AE(ae_title='LABPACS')
         self.ae.require_called_aet = True
@@ -98,6 +99,9 @@ class DimsePeer:
                 row.SOPInstanceUID, row.SOPClassUID = ds.SOPInstanceUID, ds.SOPClassUID
                 if self.image_patient_id:
                     row.PatientID = self.image_patient_id
+                if self.image_patient_name:
+                    row.SpecificCharacterSet = 'ISO_IR 192'
+                    row.PatientName = self.image_patient_name
                 yield 0xFF00, row
         yield 0x0000, None
 

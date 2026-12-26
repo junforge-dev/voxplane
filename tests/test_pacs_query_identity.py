@@ -117,6 +117,60 @@ def test_when_an_id_is_missing_a_disagreeing_name_cannot_go_unnoticed(
     assert 'UNRELATED' not in controller.message
 
 
+@pytest.mark.parametrize('level', ['study', 'series', 'instance', 'agree'])
+def test_query_name_forms_are_checked_across_the_entire_download_without_exposing_aliases(
+        controller, pacs_server, monkeypatch, level):
+    # A study can be displayed in one writing system and sent in another.
+    row = pacs_server.study_rows[0]
+    del row['00100020']
+    row['00100010'] = element('PN', {'Alphabetic': 'Demo^Person', 'Ideographic': '私用^姓名'})
+    pacs_server.series_rows[0]['00100010'] = element('PN', {
+        'Ideographic': '其他^姓名' if level == 'series' else '私用^姓名'})
+    pacs_server.instance_rows[2]['00100010'] = element('PN', {
+        'Ideographic': '其他^姓名' if level == 'instance' else '私用^姓名'})
+    original = web.dicom_bytes
+
+    def response(index):
+        ds = pydicom.dcmread(BytesIO(original(index)))
+        ds.PatientID = ''
+        ds.SpecificCharacterSet = 'ISO_IR 192'
+        ds.PatientName = 'Demo^Person' if level == 'study' else '私用^姓名'
+        data = BytesIO()
+        ds.save_as(data, enforce_file_format=True)
+        return data.getvalue()
+
+    monkeypatch.setattr(web, 'dicom_bytes', response)
+    query(controller, {'name': 'PACS', 'url': pacs_server.url})
+    assert controller.studies[0]['patientName'] == 'Demo Person'
+    assert controller.series
+    for item in (*controller.studies, *controller.series):
+        assert 'patientNameForms' not in item
+        assert '姓名' not in str(item)
+    retrieve(controller, conflict=level != 'agree')
+    assert all(part not in controller.message for part in ('私用', '其他^姓名', '其他 姓名', 'Person'))
+
+
+@pytest.mark.parametrize('level', ['series', 'instance'])
+def test_query_rejects_an_unlisted_conflicting_name_before_any_file(
+        controller, pacs_server, monkeypatch, level):
+    row = pacs_server.study_rows[0]
+    row.pop('00100020')
+    target = pacs_server.series_rows[0] if level == 'series' else pacs_server.instance_rows[2]
+    target['00100010'] = element('PN', {'Alphabetic': 'Other^Name'})
+    requests = []
+    original = web.dicom_bytes
+
+    def track(index):
+        requests.append(index)
+        return original(index)
+
+    monkeypatch.setattr(web, 'dicom_bytes', track)
+    query(controller, {'name': 'PACS', 'url': pacs_server.url})
+    retrieve(controller, conflict=True)
+    assert not requests
+    assert 'Other' not in controller.message
+
+
 def test_web_does_not_relabel_another_study_as_the_selected_one(controller, pacs_server):
     pacs_server.series_rows[0]['0020000D'] = element('UI', STUDY + '.992')
     query(controller, {'name': 'PACS', 'url': pacs_server.url})
@@ -139,3 +193,16 @@ def test_move_checks_the_selected_study_after_c_store(controller, peer, case):
     retrieve(controller, conflict=case != 'compatible')
     if case == 'compatible':
         assert 'IssuerOfPatientID' in peer.requests[0]
+
+
+@pytest.mark.parametrize('conflict', [False, True])
+def test_move_uses_all_returned_name_forms_when_the_image_find_has_no_id(controller, peer, conflict):
+    peer.image_patient_name = 'Unrelated^Alias' if conflict else 'Demo^Person=测试^患者'
+    for ds in peer.datasets:
+        ds.SpecificCharacterSet = 'ISO_IR 192'
+        ds.PatientName = '测试^患者'
+    query(controller, dict(name='Loopback', protocol='dimse', host='127.0.0.1', port=peer.port,
+                           called_ae='LABPACS', calling_ae='VOXPLANE', listen_host='127.0.0.1',
+                           listen_port=peer.destination, timeout=8))
+    retrieve(controller, conflict=conflict)
+    assert 'Unrelated' not in controller.message

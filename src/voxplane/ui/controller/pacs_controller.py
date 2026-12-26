@@ -15,8 +15,13 @@ from voxplane.pacs.config import PacsConfigStore, PacsProfile
 from voxplane.pacs.importer import PacsImportResult, import_series
 
 
+def _display_row(row):
+    # Keep alternate writing systems in the transfer checks, not the QML model.
+    return {k: v for k, v in row.items() if k != "patientNameForms"}
+
+
 def _display_study(row):
-    study = dict(row)
+    study = _display_row(row)
     scope = dict(study.pop("patientIdScope", ()) or ())
     universal = " ".join(scope.get("UniversalEntityID", ()))
     study["issuerDisplay"] = " · ".join(filter(None, (study.get("patientIdIssuer"), universal)))
@@ -182,7 +187,7 @@ class PacsController(QObject):
 
     @_TextProperty('QVariantList', notify=_i18n_series, notify_name='_i18n_series', source_notify='seriesChanged')
     def series(self):
-        return [{**row, "selected": row["uid"] in self._selected} for row in self._series]
+        return [{**_display_row(row), "selected": row["uid"] in self._selected} for row in self._series]
 
     @Property('QVariantList', notify=stateChanged)
     def selectedSeriesUids(self):

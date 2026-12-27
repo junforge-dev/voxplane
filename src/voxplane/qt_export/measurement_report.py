@@ -8,7 +8,7 @@ import math
 import re
 from voxplane.application.measurement_values import format_length_mm, report_slice_number
 from voxplane.core.measurement_format import DEFAULT_DECIMAL_PLACES, format_measurement
-from voxplane.qt_export.report_labels import anonymous_unit
+from voxplane.qt_export.report_labels import redact_report_labels
 
 COLUMNS = (
     ("patient", _msg('text.0159')), ("patient_id", _msg('text.0029')), ("series", _msg('text.0160')),
@@ -108,8 +108,7 @@ def _anonymous_pdf_labels(rows, images):
     patient = aliases("patient", "text.0381")
     series = aliases("series", "text.0382")
     for row in rows:
-        if "unit" in row:
-            row["unit"] = anonymous_unit(row["unit"], withheld="[unit withheld]")
+        redact_report_labels(row, pdf=True)
         if row.get("research"):
             from voxplane.qt_export.workspace_results import check_feature_units, research_provenance
             check_feature_units(row)

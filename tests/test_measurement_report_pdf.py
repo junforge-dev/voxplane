@@ -167,7 +167,7 @@ def test_pdf_continues_multiline_results_with_their_identifiers(qt_app, tmp_path
 
 
 def test_anonymous_research_pdf_uses_only_known_provenance_labels(qt_app, tmp_path):
-    row = dict(patient="P004", series="S002", modality="CT", view="3D", id="M001", kind="Nodule",
+    row = dict(patient="P004", series="S002", modality="PRIVATEORG", view="3D", id="M001", kind="Nodule",
                research=True, type="nodules", algorithm="PRIVATEENGINE", version="PRIVATEVERSION",
                result_id="1234", revision="5678", features={})
     target = tmp_path / "research.pdf"
@@ -177,7 +177,8 @@ def test_anonymous_research_pdf_uses_only_known_provenance_labels(qt_app, tmp_pa
     try:
         assert doc.load(str(target)) == QPdfDocument.Error.None_
         text = "".join(doc.getAllText(0).text().split())
-        assert "PRIVATE" not in text
+        assert "PRIVATE" not in text and "[modalitywithheld]" in text
+        assert row["modality"] == "PRIVATEORG"
         assert "P004/S002" in text and "MONAI" in text
         assert row["algorithm"] == "PRIVATEENGINE" and row["version"] == "PRIVATEVERSION"
     finally:
@@ -272,3 +273,17 @@ def test_anonymous_research_pdf_checks_saved_feature_units(qt_app):
     row["feature_units"][key] = "HU PRIVATETEXT"
     with pytest.raises(ValueError):
         pdf_bytes([row], anonymous=True)
+
+
+def test_anonymous_report_preserves_complete_modality_codes_only():
+    from pydicom.sr.codedict import codes
+    from voxplane.qt_export.report_labels import redact_report_labels
+
+    dicom = {getattr(codes.cid33, key).value for key in codes.cid33.dir()}
+    for code in dicom | {"SC", "PET", "CBCT"}:
+        row = {"modality": code}
+        redact_report_labels(row)
+        assert row["modality"] == code
+        row["modality"] += " PRIVATE"
+        redact_report_labels(row)
+        assert row["modality"] == "MODALITY_WITHHELD"

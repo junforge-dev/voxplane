@@ -16,7 +16,7 @@ from PySide6.QtGui import QImage, QPainter, QPen, QColor, QPolygonF, QFont, QPai
 from shiboken6 import isValid
 
 from voxplane.qt_export.measurement_report import csv_bytes, pdf_bytes
-from voxplane.qt_export.report_labels import anonymous_unit
+from voxplane.qt_export.report_labels import redact_report_labels
 from voxplane.core.mtf_quality import actual_method_text
 from voxplane.core.ramp_fwhm import ramp_slice_thickness
 from voxplane.ui.controller.settings_controller import resolve_settings
@@ -235,8 +235,7 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
     if not rows: raise ValueError(_msg('text.0393'))
     if anonymous:
         for row in rows:
-            if "unit" in row:
-                row["unit"] = anonymous_unit(row["unit"])
+            redact_report_labels(row)
     return rows, pictures, sources
 
 

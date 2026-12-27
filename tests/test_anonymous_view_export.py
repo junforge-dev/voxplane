@@ -348,13 +348,12 @@ def test_anonymous_capture_never_shares_or_loses_privacy_flags(exporter, change,
     assert not warnings, warnings
 
 
-def _open_retained_roi(app, tmp_path, kind, marker):
+def _open_retained_roi(app, tmp_path, kind, modality, marker):
     from basic_images import image, scan
     from test_measurement_controller import _position, _drag
     from voxplane.model import MeasurementKind
 
-    sop, modality = ((pydicom.uid.CTImageStorage, "CT") if kind == "2d"
-                     else (pydicom.uid.MRImageStorage, "MR"))
+    sop = pydicom.uid.CTImageStorage if kind == "2d" else pydicom.uid.MRImageStorage
     ids = [pydicom.uid.generate_uid() for _ in range(3)]
     sources = []
     for z in range(5):
@@ -363,6 +362,9 @@ def _open_retained_roi(app, tmp_path, kind, marker):
         ds.ImageType = ["DERIVED", "SECONDARY", "AXIAL"]
         ds.InstanceNumber, ds.SliceThickness, ds.PixelSpacing = z + 1, 1, [1, 1]
         ds.ImagePositionPatient, ds.ImageOrientationPatient = [0, 0, z], [1, 0, 0, 0, 1, 0]
+        ds.ProtocolName, ds.StudyDescription = "SECRET_PROTOCOL", "SECRET_STUDY"
+        ds.InstitutionName, ds.StationName = "SECRET_FACILITY", "SECRET_DEVICE"
+        ds.SeriesDescription, ds.PatientName = "SECRET_SERIES", "SECRET_PATIENT"
         ds.RescaleSlope, ds.RescaleIntercept, ds.RescaleType = 2, 5, marker
         ds.WindowCenter, ds.WindowWidth = 355, 256
         sources.append(ds)
@@ -392,11 +394,12 @@ def _open_retained_roi(app, tmp_path, kind, marker):
     return workspace.activeViewport
 
 
-def _check_exported_unit(target, route, marker):
+def _check_exported_labels(target, route, modality, marker):
     import csv
     from PySide6.QtPdf import QPdfDocument
 
     anonymous = route != "plain"
+    hide_modality = anonymous and modality == "PRIVATEORG"
     if target.suffix == ".pdf":
         pdf = QPdfDocument()
         try:
@@ -404,7 +407,10 @@ def _check_exported_unit(target, route, marker):
             assert pdf.pageCount() >= 2  # Includes the reference image.
             text = " ".join(pdf.getAllText(i).text() for i in range(pdf.pageCount()))
             assert "355" in text and ("[unitwithheld]" in "".join(text.split())) == anonymous
-            assert all(marker not in str(pdf.metaData(field)) for field in QPdfDocument.MetaDataField)
+            expected = "[modality withheld]" if hide_modality else modality
+            assert expected.replace(" ", "") in "".join(text.split())
+            if anonymous:
+                text += " ".join(str(pdf.metaData(field)) for field in QPdfDocument.MetaDataField)
         finally:
             pdf.close()
     else:
@@ -413,16 +419,20 @@ def _check_exported_unit(target, route, marker):
         mean, unit = (header.index("mean"), header.index("unit")) if route == "study" else (16, 20)
         assert float(values[mean]) == 355
         assert values[unit] == ("UNIT_WITHHELD" if anonymous else marker)
+        if route != "study":
+            assert values[3] == ("MODALITY_WITHHELD" if hide_modality else modality)
+    if anonymous:
+        assert "PRIVATEORG" not in text and "SECRET_" not in text
     assert (marker in text) == (not anonymous)
 
 
-@pytest.mark.parametrize("kind", ["2d", "mpr"])
-def test_anonymous_reports_and_capture_with_untrusted_intensity_unit(scene, tmp_path, monkeypatch, kind):
-    """A saved ROI can contain free text from RescaleType even without a user label."""
+@pytest.mark.parametrize("kind,modality", [("2d", "CT"), ("mpr", "MR"), ("2d", "PRIVATEORG")])
+def test_anonymous_reports_and_capture_with_untrusted_intensity_unit(scene, tmp_path, monkeypatch, kind, modality):
+    """A saved ROI can carry free text through both RescaleType and Modality."""
     window, app, warnings = scene
     window.resize(1280, 810)
     marker = "PRIVATEUNIT"
-    view = _open_retained_roi(app, tmp_path, kind, marker)
+    view = _open_retained_roi(app, tmp_path, kind, modality, marker)
     root = find(window, "imageViewport-" + view.viewportId)
     control = view.measurementController
     roi, = control.committed_measurements
@@ -439,7 +449,8 @@ def test_anonymous_reports_and_capture_with_untrusted_intensity_unit(scene, tmp_
     root.setProperty("anonymousExport", True)
     root.setProperty("capturingPng", True)
     expected = capture(root)
-    assert not card.isVisible() and marker not in visible_text(root)
+    assert not card.isVisible()
+    assert not any(token in visible_text(root) for token in (marker, "PRIVATEORG", "SECRET_"))
     root.setProperty("anonymousExport", False)
     root.setProperty("capturingPng", False)
     target = tmp_path / "clean.png"
@@ -466,6 +477,6 @@ def test_anonymous_reports_and_capture_with_untrusted_intensity_unit(scene, tmp_
                 job = report
             wait_until(lambda: not job.busy, timeout=10000)
             assert not job.isError, job.message
-            _check_exported_unit(target, route, marker)
+            _check_exported_labels(target, route, modality, marker)
     assert control.committed_measurements[0].metrics.unit == marker
     assert not warnings, warnings

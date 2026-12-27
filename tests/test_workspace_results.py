@@ -653,7 +653,11 @@ def test_mpr_comparison_groups_are_distinct_and_close_without_duplicate_rows(com
 
 @pytest.mark.parametrize("studies,patients,grouped,pdf_allowed", [
     (("", ""), ("ID1", "ID2"), False, False),
-    (("", ""), ("ID1", "ID1"), False, True),
+    # Even with the same local ID, unverified studies stay scoped to a series.
+    (("", ""), ("ID1", "ID1"), False, False),
+    (("0.0", "0.0"), ("ID1", "ID1"), False, False),
+    (("1.2.3", ""), ("ID1", "ID1"), False, False),
+    (("1.2.3", "1.2.4"), ("ID1", "ID1"), False, True),
     (("1.2.3", "1.2.3"), ("ID1", "ID2"), False, False),
     (("1.2.3", "1.2.4"), ("", ""), False, False),
     (("1.2.3", "1.2.3"), ("ID1", "ID1"), True, True),
@@ -688,12 +692,16 @@ def test_current_study_never_joins_unknown_or_conflicting_owners(
     choices = legacy.availableResults(True)
     assert len(choices) == 2
     if not pdf_allowed:
+        assert len({r["_patient_key"] for r in ctrl.selected_results()}) == 2
         assert not ctrl.preview(False)
         assert ctrl.error and not ctrl.report.busy
         assert not legacy.previewReport(True, {}, {}, [r["id"] for r in choices])
         assert legacy.isError and not legacy.busy
     else:
         assert len({r["_patient_key"] for r in ctrl.selected_results()}) == 1
+        assert ctrl.preview(False)
+        wait_until(lambda: not ctrl.report.busy)
+        assert ctrl.report.previewController.ready, ctrl.report.message
 
 
 def test_inventory_skips_3d_display_layers_but_verifies_and_locates_closed_segmentation(

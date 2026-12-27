@@ -463,7 +463,9 @@ def test_open_analysis_page_rejects_playing_phase_and_keeps_the_active_job_still
         panel.heightChanged.connect(record)
         reading.heightChanged.connect(record)
         click(window, run)
-        wait_until(entered.is_set)
+        # The worker can enter analysis before Qt consumes its running signal.
+        # Let the installation-boundary refresh finish before counting phase changes.
+        wait_until(lambda: entered.is_set() and not ai.preparingPackage)
         title = ai.activeSourceTitle
         assert title and run.property("hintText").endswith(title)
         checked_models.clear()

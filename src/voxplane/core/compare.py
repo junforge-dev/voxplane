@@ -32,8 +32,9 @@ def relative_slice(index, source_count, target_count):
 def supports_mpr_compare(series):
     """Offer reconstructable scalar stacks; the volume loader validates geometry."""
     from voxplane.core.ct import ct_series_error
+    from voxplane.core.volume_manager import fallback_volume_issue
     if (not supports_compare(series) or any(i.image_facts for i in series.instances)
-            or ct_series_error(series, volume=True)):
+            or ct_series_error(series, volume=True) or fallback_volume_issue(series)):
         return False
     instances = series.instances
     return bool(len(instances) >= 2 and all(

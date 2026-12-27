@@ -229,3 +229,42 @@ def test_dropping_and_restoring_an_image_cannot_turn_it_into_an_mpr(scene, tmp_p
     assert not layout.loadSeries(0, dx.SeriesInstanceUID)
     assert layout.cells[0]["viewport"] is original
     assert not warnings
+
+
+@pytest.mark.parametrize("modality", ["CBCT", ""])
+@pytest.mark.parametrize("failure", ["", "pixel.mixedUnits", "pixel.invalidRescale"])
+def test_generic_volume_checks_every_plane_before_open(scene, tmp_path, modality, failure):
+    from voxplane.i18n import message
+
+    window, app, warnings = scene
+    study, series, frame = (uid.generate_uid() for _ in range(3))
+    sources = []
+    for z in range(3):
+        ds = image(uid.CTImageStorage, modality)
+        if not modality:
+            del ds.Modality
+        ds.StudyInstanceUID, ds.SeriesInstanceUID, ds.FrameOfReferenceUID = study, series, frame
+        ds.InstanceNumber, ds.PixelSpacing, ds.ImagePositionPatient = z + 1, [1, 1], [0, 0, z]
+        ds.ImageOrientationPatient = [1, 0, 0, 0, 1, 0]
+        ds.RescaleSlope, ds.RescaleIntercept, ds.RescaleType = z + 1, -1024, "HU"
+        if z == 1:
+            if failure == "pixel.mixedUnits":
+                ds.RescaleType = "Bq/ml"
+            if failure == "pixel.invalidRescale":
+                del ds.RescaleSlope
+        sources.append(ds)
+    record, = scan(tmp_path, *sources).series
+    assert supports_compare(record)
+    assert supports_mpr_compare(record) == (not failure)
+    view = open_images(app, tmp_path, *sources)
+    panel, workspace = app.panelController, app.workspaceController
+    panel.selectSeries(series)
+    assert view.imageSource and workspace.activeTabType == "2d"
+    assert all(panel.canOpenSeriesView(series, kind) for kind in ("2d", "tag", "montage"))
+    for kind in ("mpr", "3d"):
+        button = find(window, "openView-" + kind)
+        assert button.isEnabled() == panel.canOpenSeriesView(series, kind) == (not failure)
+        if failure:
+            assert panel.seriesViewError(series, kind) == message(failure) != failure
+            workspace.createTab(series, "", kind)
+    assert len(workspace.tabs) == 1 and not window.grabWindow().isNull() and not warnings

@@ -40,9 +40,12 @@ class ViewCapabilities:
     reason: str = ""
     partial: bool = False
     original_only_reason: str = ""
+    volume_reason: str = ""
 
     def permits(self, view: str) -> bool:
         if self.original_only_reason and view not in ("2d", "tag"):
+            return False
+        if self.volume_reason and view not in ("2d", "tag", "montage", "compare2d"):
             return False
         if not self.presentation_only or view == "tag":
             return True
@@ -58,7 +61,7 @@ class ViewCapabilities:
             return ""
         if self.original_only_reason and view != "2d":
             return self.original_only_reason
-        return self.reason or ("basic.partial" if self.partial else "basic.twoDOnly")
+        return self.volume_reason or self.reason or ("basic.partial" if self.partial else "basic.twoDOnly")
 
 
 def presentation_label(facts) -> str:
@@ -72,7 +75,9 @@ def view_capabilities(series: DicomSeriesRecord) -> ViewCapabilities:
     """Keep an inspectable failed object without losing other images in its series."""
     facts = [item.image_facts for item in series.instances if item.image_facts]
     if not facts:
-        return ViewCapabilities(series.modality, original_only_reason=original_only_reason(series))
+        from voxplane.core.volume_manager import fallback_volume_issue
+        return ViewCapabilities(series.modality, original_only_reason=original_only_reason(series),
+                                volume_reason=fallback_volume_issue(series))
     kinds = {presentation_label(f) for f in facts}
     mixed = len(facts) != len(series.instances) or len(kinds) != 1
     blocked = [f.reason for f in facts if f.reason]

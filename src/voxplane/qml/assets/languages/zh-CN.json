@@ -2343,6 +2343,7 @@
         "ct.geometry": "CT 重建需要同一时相、同一重建方式且空间位置规则的切片。请使用 2D、平铺或可用的 4D 视图。",
         "ct.mappingUnavailable": "实际物理量映射不可用，当前显示的是源图像缩放后的数值。",
         "pixel.invalidRescale": "像素标定缺失或无效。可浏览原始值，无法使用该标定进行定量或重建。",
+        "pixel.mixedUnits": "切片的像素单位不同或部分缺失，无法重建。仍可逐张查看原图。",
         "pet.nonzeroIntercept": "PET 标定截距不为零，不能据此换算 SUV。",
         "pixel.invalidSamples": "像素换算超出有效数值范围。",
         "series.mrGroup": "第 {index} 组",

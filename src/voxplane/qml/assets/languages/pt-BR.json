@@ -2237,6 +2237,7 @@
         "ct.geometry": "A reconstrução de TC requer cortes regulares de uma mesma fase e reconstrução. Use 2D, mosaico ou a vista 4D disponível.",
         "ct.mappingUnavailable": "Mapeamento de valores reais indisponível. São exibidos os valores da escala de origem.",
         "pixel.invalidRescale": "Calibração de pixels ausente ou inválida. Os valores armazenados estão disponíveis apenas para visualização.",
+        "pixel.mixedUnits": "As unidades dos pixels diferem ou estão ausentes em alguns cortes. É possível ver as imagens separadamente, mas não reconstruir o volume.",
         "pet.nonzeroIntercept": "O intercepto de reescala do PET é diferente de zero. Não é possível usá-lo para calcular o SUV.",
         "pixel.invalidSamples": "A conversão dos pixels excede o intervalo numérico válido.",
         "series.mrGroup": "Grupo {index}",

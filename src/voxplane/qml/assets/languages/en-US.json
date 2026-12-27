@@ -2343,6 +2343,7 @@
         "ct.geometry": "CT reconstruction needs regular slices from one phase and reconstruction. Use 2D, montage or an available 4D view.",
         "ct.mappingUnavailable": "Real-world mapping is unavailable. Values use the source rescale.",
         "pixel.invalidRescale": "Pixel calibration is missing or invalid. Stored values are available for viewing only.",
+        "pixel.mixedUnits": "Pixel units differ or are missing on some slices. You can view individual images, but cannot reconstruct this volume.",
         "pet.nonzeroIntercept": "This PET rescale intercept is nonzero. It cannot be used to derive SUV.",
         "pixel.invalidSamples": "Pixel conversion exceeds the valid numeric range.",
         "series.mrGroup": "Group {index}",

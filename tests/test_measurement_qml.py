@@ -21,7 +21,9 @@ from test_viewport_transform import _controller, _render_result
 @pytest.fixture(scope="module")
 def qt_app():
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    os.environ.setdefault("QT_QUICK_BACKEND", "software")
+    # A software scene graph bypasses an explicitly requested Metal / D3D renderer.
+    if not os.environ.get("QSG_RHI_BACKEND"):
+        os.environ.setdefault("QT_QUICK_BACKEND", "software")
     app = QApplication.instance() or QApplication([])
     from i18n_support import install_default_language
     install_default_language(app)

@@ -172,10 +172,15 @@ def test_series_open_reuses_tab_and_tab_menu_undo_preserves_fresh_view(sidebar_s
 
     path = tmp_path / 'independent.voxworkspace'
     assert doc.save_to(path)
-    wait_until(lambda: not doc.busy)
-    assert doc.restore_from(path)
-    wait_until(lambda: not doc.busy)
+    # Committing a workspace and reading its sources run on the file worker.
+    # Keep the shorter UI deadline above for tab activation and reopening.
+    wait_until(lambda: not doc.busy, timeout=15000)
     assert not doc.isError, doc.message
+    assert doc.path == str(path) and path.stat().st_size > 0
+    assert doc.restore_from(path)
+    wait_until(lambda: not doc.busy, timeout=15000)
+    assert not doc.isError, doc.message
+    assert doc.path == str(path)
     assert sorted(len(tab.activeViewport._measure_controller._measurements)
                   for tab in app.windowManager.ordered_tabs()) == [0, 1]
     assert not warnings, warnings

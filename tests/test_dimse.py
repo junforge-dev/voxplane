@@ -42,6 +42,7 @@ class DimsePeer:
         self.entered = Event()
         self.requests = []
         self.study_issuer = ""
+        self.study_patient_id = "PACS-DEMO"
         self.image_patient_id = ""
         self.image_patient_name = ""
         self.destination = free_port()
@@ -78,7 +79,7 @@ class DimsePeer:
             return
         if q.QueryRetrieveLevel == 'STUDY':
             row = Dataset()
-            row.StudyInstanceUID, row.PatientID, row.PatientName = STUDY, 'PACS-DEMO', '测试^患者'
+            row.StudyInstanceUID, row.PatientID, row.PatientName = STUDY, self.study_patient_id, '测试^患者'
             if self.study_issuer:
                 row.IssuerOfPatientID = self.study_issuer
             row.SpecificCharacterSet = 'ISO_IR 192'

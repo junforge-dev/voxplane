@@ -206,3 +206,39 @@ def test_move_uses_all_returned_name_forms_when_the_image_find_has_no_id(control
                            listen_port=peer.destination, timeout=8))
     retrieve(controller, conflict=conflict)
     assert 'Unrelated' not in controller.message
+
+
+@pytest.mark.parametrize('conflict', [False, True])
+def test_web_placeholder_number_with_late_name_change(controller, pacs_server, monkeypatch, conflict):
+    pacs_server.study_rows[0]['00100020'] = element('LO', '000')
+    original = web.dicom_bytes
+
+    def response(index):
+        ds = pydicom.dcmread(BytesIO(original(index)))
+        ds.PatientID = '000'
+        if conflict and int(ds.InstanceNumber) == 3:
+            ds.PatientName = 'Unrelated^Alias'
+        data = BytesIO()
+        ds.save_as(data, enforce_file_format=True)
+        return data.getvalue()
+
+    monkeypatch.setattr(web, 'dicom_bytes', response)
+    query(controller, {'name': 'PACS', 'url': pacs_server.url})
+    retrieve(controller, conflict=conflict)
+    assert 'Unrelated' not in controller.message
+
+
+@pytest.mark.parametrize('conflict', [False, True])
+def test_move_placeholder_number_with_late_name_change(controller, peer, conflict):
+    peer.study_patient_id = peer.image_patient_id = 'UNKNOWN'
+    for ds in peer.datasets:
+        ds.SpecificCharacterSet = 'ISO_IR 192'
+        ds.PatientID = 'UNKNOWN'
+        ds.PatientName = '测试^患者'
+    if conflict:
+        peer.datasets[-1].PatientName = 'Unrelated^Alias'
+    query(controller, dict(name='Loopback', protocol='dimse', host='127.0.0.1', port=peer.port,
+                           called_ae='LABPACS', calling_ae='VOXPLANE', listen_host='127.0.0.1',
+                           listen_port=peer.destination, timeout=8))
+    retrieve(controller, conflict=conflict)
+    assert 'Unrelated' not in controller.message

@@ -8,6 +8,7 @@ import numpy as np
 
 from voxplane.i18n import message
 from voxplane.core.render_cancellation import render_cancellation, check_render_cancelled
+from voxplane.qt_export.report_labels import anonymous_unit
 from voxplane.ui.workspace_results import evaluate_region, mask_source, region_metrics
 
 
@@ -17,17 +18,22 @@ METRICS = ("length_mm", "angle_deg", "width_mm", "height_mm", "area_mm2", "perim
 COLUMNS = ("schema", "study", "series", "result_id", "revision", "type", "view", "slice",
            "frame", "phase", "algorithm", "version", "region_id", "mask_revision",
            "review", "unit", *METRICS)
-# Retain the multiplier of material maps. Never pass arbitrary DICOM text to CSV.
-UNITS = {"HU", "HU_MOD", "mg/mL", "mg/ml", "mg/cm3", "ml/100ml/s", "Z_EFF", "ED", "EDW",
-         "10^-2MGML", "10^-2 Z_EFF", "10^-2ED", "10^-3EDW", "10^-1 PCT",
-         "10*23/ml", "{ratio}", "[hnsf'U]", "[arb'U]", "SUV", "SUVbw", "SUVlbm", "SUVbsa", "Bq/ml", "Bq/mL", "kBq/ml", "kBq/mL",
-         "BQML", "CNTS", "counts", "%", "mm", "ms", "s", "1/s", "mm²/s", "Source", "a.u.", "AU"}
 VIEWS = {"stack", "axial", "coronal", "sagittal", "fusion", "mip", "ct", "pet", "3D"}
 
 
 def feature_units():
     from isotome_ai.radiomics_bridge import FEATURES
     return {f"original_{group}_{key}": unit for group, batch in FEATURES.items() for key, unit in batch.items()}
+
+
+def check_feature_units(row, units=None):
+    """A radiomics feature has a prescribed unit, including in retained workspaces."""
+    if not row["features"]:
+        return
+    if units is None:
+        units = feature_units()
+    if any(k not in units or row["feature_units"].get(k) != units[k] for k in row["features"]):
+        raise ValueError(message("inventory.changed"))
 
 
 def numeric(value):
@@ -59,9 +65,9 @@ def research_csv(rows):
     for r in rows:
         kind = r["type"]
         engine, release = research_provenance(r)
-        if r["status"] != "ready" or any(r["feature_units"].get(k) != units.get(k) or k not in units
-                                         for k in r["features"]):
+        if r["status"] != "ready":
             raise ValueError(message("inventory.changed"))
+        check_feature_units(r, units)
         mask = result_id("segmentation", r["_mask_id"]) if r["_mask_id"] else ""
         frame_index = r.get("_frame_index")
         writer.writerow(("voxplane.results.v1", r["study"], r["series"], r["result_id"], r["revision"], kind,
@@ -69,7 +75,7 @@ def research_csv(rows):
                          frame_index + 1 if frame_index is not None else "", numeric(r["phase"]),
                          engine, release, r["result_id"] if kind == "voi" else mask,
                          r.get("mask_revision", ""), "accepted" if r.get("review") == "accepted" else "",
-                         r["unit"] if r["unit"] in UNITS else "", *(numeric(r.get(k)) for k in METRICS),
+                         anonymous_unit(r["unit"]), *(numeric(r.get(k)) for k in METRICS),
                          *(numeric(r["features"].get(k)) for k in units)))
     return stream.getvalue().encode("utf-8-sig")
 

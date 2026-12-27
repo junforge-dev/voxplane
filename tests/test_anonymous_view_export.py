@@ -12,6 +12,7 @@ from PySide6.QtTest import QTest
 from voxplane.ui.controller.export_controller import ExportController, copy_dicom_series
 from test_measurement_qml import viewport, qt_app, _visual_children
 from test_dicom_tags import make_series, wait_until
+from test_pacs_qml import scene
 
 
 def capture(item):
@@ -344,4 +345,127 @@ def test_anonymous_capture_never_shares_or_loses_privacy_flags(exporter, change,
     assert controller.isError and target.read_bytes() == b"previous"
     assert not root.property("anonymousExport")
     assert root.property("capturingPng") == (change == "alreadyCapturing")
+    assert not warnings, warnings
+
+
+def _open_retained_roi(app, tmp_path, kind, marker):
+    from basic_images import image, scan
+    from test_measurement_controller import _position, _drag
+    from voxplane.model import MeasurementKind
+
+    sop, modality = ((pydicom.uid.CTImageStorage, "CT") if kind == "2d"
+                     else (pydicom.uid.MRImageStorage, "MR"))
+    ids = [pydicom.uid.generate_uid() for _ in range(3)]
+    sources = []
+    for z in range(5):
+        ds = image(sop, modality, np.full((64, 64), 175, dtype="<i2"))
+        ds.StudyInstanceUID, ds.SeriesInstanceUID, ds.FrameOfReferenceUID = ids
+        ds.ImageType = ["DERIVED", "SECONDARY", "AXIAL"]
+        ds.InstanceNumber, ds.SliceThickness, ds.PixelSpacing = z + 1, 1, [1, 1]
+        ds.ImagePositionPatient, ds.ImageOrientationPatient = [0, 0, z], [1, 0, 0, 0, 1, 0]
+        ds.RescaleSlope, ds.RescaleIntercept, ds.RescaleType = 2, 5, marker
+        ds.WindowCenter, ds.WindowWidth = 355, 256
+        sources.append(ds)
+    snapshot = scan(tmp_path / "source", *sources)
+    panel, workspace = app.panelController, app.workspaceController
+    panel.update_series_session(snapshot)
+    panel._update_series_record(snapshot)
+    workspace.createTab(snapshot.series[0].series_instance_uid, "Synthetic", kind)
+    wait_until(lambda: workspace.activeLoadState.status == "ready")
+    view = workspace.activeViewport
+    first, last = _position(23, 23), _position(36, 35)
+    control = view.measurementController
+    control.begin(first, view._measurement_context(1, 1, kind=MeasurementKind.RECT))
+    control.update(_drag(first, last))
+    control.end(last)
+    assert control.committed_measurements[0].metrics.mean == 175 * 2 + 5
+
+    document = app.workspaceDocumentController
+    saved = tmp_path / "retained.voxworkspace"
+    assert document.save_to(saved)
+    wait_until(lambda: not document.busy)
+    assert not document.isError, document.message
+    assert document.restore_from(saved)
+    wait_until(lambda: not document.busy)
+    assert not document.isError, document.message
+    wait_until(lambda: workspace.activeLoadState.status == "ready" and workspace.activeViewport.exportReady)
+    return workspace.activeViewport
+
+
+def _check_exported_unit(target, route, marker):
+    import csv
+    from PySide6.QtPdf import QPdfDocument
+
+    anonymous = route != "plain"
+    if target.suffix == ".pdf":
+        pdf = QPdfDocument()
+        try:
+            assert pdf.load(str(target)) == QPdfDocument.Error.None_
+            assert pdf.pageCount() >= 2  # Includes the reference image.
+            text = " ".join(pdf.getAllText(i).text() for i in range(pdf.pageCount()))
+            assert "355" in text and ("[unitwithheld]" in "".join(text.split())) == anonymous
+            assert all(marker not in str(pdf.metaData(field)) for field in QPdfDocument.MetaDataField)
+        finally:
+            pdf.close()
+    else:
+        text = target.read_text("utf-8-sig")
+        header, values = list(csv.reader(text.splitlines()))
+        mean, unit = (header.index("mean"), header.index("unit")) if route == "study" else (16, 20)
+        assert float(values[mean]) == 355
+        assert values[unit] == ("UNIT_WITHHELD" if anonymous else marker)
+    assert (marker in text) == (not anonymous)
+
+
+@pytest.mark.parametrize("kind", ["2d", "mpr"])
+def test_anonymous_reports_and_capture_with_untrusted_intensity_unit(scene, tmp_path, monkeypatch, kind):
+    """A saved ROI can contain free text from RescaleType even without a user label."""
+    window, app, warnings = scene
+    window.resize(1280, 810)
+    marker = "PRIVATEUNIT"
+    view = _open_retained_roi(app, tmp_path, kind, marker)
+    root = find(window, "imageViewport-" + view.viewportId)
+    control = view.measurementController
+    roi, = control.committed_measurements
+    control.select_completed(roi.measurement_id)
+    view.updateCursorPosition(24, 24, 24, 24, 24, 24, True, 1, 1)
+
+    def visible_text(item):
+        return " ".join(str(i.property("text")) for i in _visual_children(item)
+                        if i.isVisible() and i.inherits("QQuickText"))
+
+    card = find(window, "roiMetricCard")
+    wait_until(lambda: marker in visible_text(card))
+    assert view.cursorController.cursorInfo["unit"] == marker
+    root.setProperty("anonymousExport", True)
+    root.setProperty("capturingPng", True)
+    expected = capture(root)
+    assert not card.isVisible() and marker not in visible_text(root)
+    root.setProperty("anonymousExport", False)
+    root.setProperty("capturingPng", False)
+    target = tmp_path / "clean.png"
+    monkeypatch.setattr("voxplane.ui.controller.export_controller.QFileDialog.getSaveFileName",
+                        lambda *args: (str(target), "PNG"))
+    app.exportController.exportPng(root, 1.0, True)
+    wait_until(lambda: not app.exportController.busy)
+    assert not app.exportController.isError, app.exportController.message
+    png = QImage(str(target))
+    assert not png.textKeys() and pixels(png) == pixels(expected)
+    assert card.isVisible() and marker in visible_text(card)
+
+    report, inventory = app.exportController.measurementReport, app.workspaceResults
+    inventory.refresh("study")
+    inventory.select([row["key"] for row in inventory.rows])
+    for route in ("plain", "anonymous", "study"):
+        for fmt in ("csv", "pdf"):
+            target = tmp_path / f"{route}.{fmt}"
+            if route == "study":
+                assert inventory.export_to(target, format=fmt, include_images=fmt == "pdf")
+                job = inventory.report
+            else:
+                assert report.export_to(target, format=fmt, anonymous=route == "anonymous", include_images=fmt == "pdf")
+                job = report
+            wait_until(lambda: not job.busy, timeout=10000)
+            assert not job.isError, job.message
+            _check_exported_unit(target, route, marker)
+    assert control.committed_measurements[0].metrics.unit == marker
     assert not warnings, warnings

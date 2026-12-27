@@ -233,3 +233,42 @@ def test_detailed_pdf_translates_plane_geometry_with_units(qt_app, tmp_path, lan
         assert orientation + ":1/0/0/0/1/0" in text
     finally:
         doc.close()
+
+
+def test_anonymous_units_preserve_scale_and_reject_free_text(qt_app, tmp_path):
+    import csv
+    from io import StringIO
+    from voxplane.qt_export.workspace_results import research_csv
+
+    known = ("HU", "mg/mL", "10^-2MGML", "10^-1 PCT", "ADC", "SUL", "SUVibw", "counts/s",
+             "g/ml (SUVbw)", "%ID/g", "Gy", "Bq/mL", "mBq/mL", "MBq/mL")
+    private = ("PRIVATETEXT", "HU PRIVATETEXT", "10^-2MGML\nPRIVATETEXT", "SUV(PRIVATETEXT)")
+    rows = [dict(patient="P001", study="A", series="S001", modality="MR", view="stack",
+                 id=f"M{i:03}", kind="ROI", type="rect", status="ready", result_id=str(i),
+                 revision="1", features={}, feature_units={}, _mask_id="", slice=1, phase=None,
+                 mean=17.5, unit=unit) for i, unit in enumerate(known + private, 1)]
+    data = list(csv.DictReader(StringIO(research_csv(rows).decode("utf-8-sig"))))
+    assert [r["unit"] for r in data] == [*known] + ["UNIT_WITHHELD"] * len(private)
+    assert all(float(r["mean"]) == 17.5 for r in data)
+    target = tmp_path / "units.pdf"
+    target.write_bytes(pdf_bytes(rows, anonymous=True, translations=builtin("en-US")["messages"]))
+    doc = QPdfDocument()
+    try:
+        assert doc.load(str(target)) == QPdfDocument.Error.None_
+        text = "".join("".join(doc.getAllText(i).text().split()) for i in range(doc.pageCount()))
+        assert "PRIVATETEXT" not in text and text.count("[unitwithheld]") == len(private)
+        assert all(unit.replace(" ", "") in text for unit in known)
+    finally:
+        doc.close()
+    assert [r["unit"] for r in rows] == [*known, *private]
+
+
+def test_anonymous_research_pdf_checks_saved_feature_units(qt_app):
+    key = "original_firstorder_Mean"
+    row = dict(patient="P001", series="S001", modality="CT", view="3D", id="M001", kind="ROI",
+               research=True, type="radiomics", result_id="1234", revision="5678",
+               features={key: 12.5}, feature_units={key: "HU"})
+    assert pdf_bytes([row], anonymous=True).startswith(b"%PDF")
+    row["feature_units"][key] = "HU PRIVATETEXT"
+    with pytest.raises(ValueError):
+        pdf_bytes([row], anonymous=True)

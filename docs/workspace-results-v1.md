@@ -15,7 +15,7 @@
 | `review` | 已接受的 AI 候选为 accepted。未决、排除或过期结果不参与本表 |
 | `length_mm`、`angle_deg`、`width_mm`、`height_mm`、`area_mm2`、`perimeter_mm` | 长度、角度、宽高、面积及周长，单位见列名 |
 | `volume_cm3`、`pixel_count` | 原始网格计数体积（cm³）及 ROI 像素数或区域体素数 |
-| `mean`、`std`、`minimum`、`maximum`、`threshold`、`unit` | 灰度均值、标准差、最小值、最大值、实际阈值及这些数值的单位 |
+| `mean`、`std`、`minimum`、`maximum`、`threshold`、`unit` | 灰度均值、标准差、最小值、最大值、实际阈值及这些数值的单位。为保护隐私，无法确认的单位名称写作 `UNIT_WITHHELD`，数值保留原始量纲。两行出现相同的隐藏标记并不代表单位相同 |
 | `score`、`estimate_ml` | 模型候选评分或原始体积估算（ml）。修改后的分割体积另见对应分割行 |
 | `original_shape_*` | PyRadiomics 的 VoxelVolume、MeshVolume（mm³）、SurfaceArea（mm²）、Sphericity（无量纲） |
 | `original_firstorder_*` | Minimum、10Percentile、Mean、Median、90Percentile、Maximum（HU）、Variance（HU²）、Entropy（bit） |

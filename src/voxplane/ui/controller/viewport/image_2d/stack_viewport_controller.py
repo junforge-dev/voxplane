@@ -126,12 +126,16 @@ class StackViewportController(Image2DViewportController):
     def refresh_stack(self, meta, change):
         """Refresh geometry, results and the visible slice as one catalog update."""
         index = self._state.slice_index
+        previous_ct = self.supportsCtWindow
+        self.viewport_config = replace(self.viewport_config, series_meta=meta)
+        self._cursor_controller.viewport_config = self.viewport_config
+        if previous_ct != self.supportsCtWindow:
+            self._qa_controller.set_available(self.supportsCtWindow)
+            self.windowPresetsChanged.emit()
         if index is not None and 0 <= index < len(change.old) and change.can_keep_source(change.old[index]):
-            self.viewport_config = replace(self.viewport_config, series_meta=meta)
             self.overlayChanged.emit()
             return
         self._pause_cine()
-        self.viewport_config = replace(self.viewport_config, series_meta=meta)
         self._last_good_slice = change.positions.get(self._last_good_slice)
         if index is None:
             self.request_first_loader()
@@ -161,6 +165,20 @@ class StackViewportController(Image2DViewportController):
         if meta.presentation_only and hasattr(meta, "clip_index"):
             return meta.clip_index.initial
         return max(0, meta.slice_count // 2) if meta.modality.upper() == "MR" else 0
+
+    def _prepare_slice_index_change(self, index: int, *, reposition: bool = False) -> bool:
+        domains = getattr(self.viewport_config.series_meta, "window_domains", ())
+        previous = self.viewport_state.slice_index
+        if (domains and previous is not None and 0 <= previous < len(domains)
+                and 0 <= index < len(domains) and domains[index] != domains[previous]):
+            # A saved range can have the same label on incompatible scales.
+            from voxplane.model.display_mapping import DisplayMappingIntent
+
+            self.prefer_voi_lut = self._baseline_prefer_voi_lut = True
+            self._baseline_window = None
+            self._window_level_operation.cancel()
+            self._state = replace(self._state, window=None, display_mapping=DisplayMappingIntent())
+        return super()._prepare_slice_index_change(index, reposition=reposition)
 
     def apply_slice_index(self, index: int) -> None:
         self._pause_cine()
@@ -198,10 +216,9 @@ class StackViewportController(Image2DViewportController):
             index = min(index, count - 1)
 
         slice_changed = self._prepare_slice_index_change(index)
-        normalized_window = WindowLevel(
-            center=float(window.center),
-            width=max(float(window.width), self.minimumWindowWidth),
-        )
+        # The target file determines the legal width. The current frame
+        # may use LINEAR even if the selected frame uses LINEAR_EXACT.
+        normalized_window = WindowLevel(center=float(window.center), width=float(window.width))
         window_changed = (
             normalized_window != self.viewport_state.window
             or bool(inverted) != self.viewport_state.inverted

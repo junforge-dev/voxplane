@@ -120,6 +120,77 @@ def test_late_unverifiable_authority_keeps_original_frames_and_tags(scene, tmp_p
     assert len(workspace.tabs) == 1 and not window.grabWindow().isNull() and not warnings
 
 
+def _window_stack(modality):
+    import numpy as np
+
+    study, series, frame = (uid.generate_uid() for _ in range(3))
+    data = np.tile(np.repeat([0, 85, 170, 255], 16), (64, 1)).astype("<u2")
+    sources = []
+    for z, (offset, unit) in enumerate(((0, "HU"), (1024, "MGML"), (1024, "MGML"), (0, "HU"))):
+        ds = image(uid.CTImageStorage, modality, data)
+        ds.StudyInstanceUID, ds.SeriesInstanceUID, ds.FrameOfReferenceUID = study, series, frame
+        ds.InstanceNumber, ds.PixelSpacing, ds.ImagePositionPatient = z + 1, [1, 1], [0, 0, z]
+        ds.ImageOrientationPatient = [1, 0, 0, 0, 1, 0]
+        ds.RescaleSlope, ds.RescaleIntercept, ds.RescaleType = 1, offset, unit
+        ds.WindowCenter, ds.WindowWidth = offset + 128, 256
+        sources.append(ds)
+    return sources
+
+
+@pytest.mark.parametrize("modality", ["CBCT", "CT"])
+def test_stack_window_tracks_calibration_and_preserves_same_unit_edits(scene, tmp_path, modality):
+    from voxplane.model import ToolType, WindowLevel, WindowLevelChange
+
+    window, app, warnings = scene
+    view = open_images(app, tmp_path, *_window_stack(modality))
+    tab = app.workspaceController.activeTab
+
+    def check_slice(index, center, width=256):
+        view.setSliceIndex(index)
+        wait_until(lambda: view.exportReady and not view.render_pending and view._frame_meta.slice_index == index)
+        assert view.current_window == WindowLevel(center, width)
+        assert not tab.toolController.windowPresets
+
+    check_slice(0, 128)
+    check_slice(1, 1152)
+    layer = next(item for item in descendants(find(window, "imageViewport-" + view.viewportId))
+                 if item.objectName() == "dicomPixelLayer")
+    screenshot = window.grabWindow()
+    samples = [screenshot.pixelColor((layer.mapToScene(QPointF(x, 22)) * screenshot.devicePixelRatio()).toPoint()).red()
+               for x in (8, 24, 40, 56)]
+    assert samples == pytest.approx([0, 85, 170, 255], abs=1)
+    view.apply_window_level(WindowLevelChange(WindowLevel(1180, 400), False))
+    check_slice(2, 1180, 400)
+    view.reset_tool_state(ToolType.WINDOW)
+    check_slice(2, 1152)
+    check_slice(3, 128)
+    view.setSliceIndex(1)
+    check_slice(0, 128)
+    assert not warnings, warnings
+
+
+def test_montage_opens_each_mixed_slice_with_its_own_window(scene, tmp_path):
+    window, app, warnings = scene
+    from voxplane.model import WindowLevel
+
+    images = _window_stack("CBCT")
+    open_images(app, tmp_path, *images)
+    ws = app.workspaceController
+    ws.createTab(images[0].SeriesInstanceUID, "", "montage")
+    grid = ws.activeViewport
+    grid.setVisibleRange(0, 3)
+    wait_until(lambda: len(grid._display_frames) == 4 and not grid._active_request)
+    assert [grid._display_frames[i].window.center for i in range(4)] == [128, 1152, 1152, 128]
+    assert grid.usesSourceWindows
+    grid._set_window(WindowLevel(100, 201))
+    wait_until(lambda: not grid._dirty_indices and not grid._active_request)
+    assert [grid._display_frames[i].window.center for i in range(4)] == [100, 1152, 1152, 100]
+    grid.openSlice(1)
+    wait_until(lambda: ws.activeTabType == "2d" and ws.activeViewport.exportReady and ws.activeViewport.sliceIndex == 1)
+    assert ws.activeViewport.current_window.center == 1152
+    assert not window.grabWindow().isNull() and not warnings
+
+
 @pytest.mark.parametrize("modality", ["CT", "PT", "MR"])
 def test_sc_render_tools_and_programmatic_open(scene, tmp_path, modality):
     window, app, warnings = scene
@@ -268,3 +339,80 @@ def test_generic_volume_checks_every_plane_before_open(scene, tmp_path, modality
             assert panel.seriesViewError(series, kind) == message(failure) != failure
             workspace.createTab(series, "", kind)
     assert len(workspace.tabs) == 1 and not window.grabWindow().isNull() and not warnings
+
+
+def test_mixed_scale_reset_and_same_label_broken_calibration(scene, tmp_path):
+    from voxplane.model import WindowLevel, WindowLevelChange
+
+    window, app, warnings = scene
+    images = _window_stack("CBCT")
+    for item in images:
+        item.RescaleType = "US"
+    del images[1].RescaleSlope
+    images[1].WindowCenter = 7700
+    view = open_images(app, tmp_path, *images)
+    view.setDisplayMappingMode("custom")
+    view.setDisplayRange(30, 60)
+    wait_until(lambda: view.exportReady and not view.render_pending)
+    assert view.displayMapping["mode"] == "custom"
+    view.setSliceIndex(1)
+    wait_until(lambda: view.exportReady and not view.render_pending and view._frame_meta.slice_index == 1)
+    assert view.displayMapping["mode"] == "source"
+    assert view.current_window.center < 256
+    view.apply_window_level(WindowLevelChange(WindowLevel(320, 200), False))
+    view.setSliceIndex(2)
+    wait_until(lambda: view.exportReady and not view.render_pending and view._frame_meta.slice_index == 2)
+    assert view.current_window == WindowLevel(1152, 256)
+    layout = app.workspaceController.activeTab.twoDLayout
+    assert not layout.cells[0]["allowPlanes"]
+    layout.setMode(0, "coronal")
+    assert layout.cells[0]["mode"] == "stack"
+    assert not warnings, warnings
+
+
+def test_montage_open_preserves_a_narrow_continuous_window(scene, tmp_path):
+    window, app, warnings = scene
+    sources = _window_stack("MR")
+    for ds in sources:
+        ds.SOPClassUID = ds.file_meta.MediaStorageSOPClassUID = uid.MRImageStorage
+        ds.RescaleType, ds.RescaleSlope, ds.RescaleIntercept = "US", .001, 0
+        ds.VOILUTFunction, ds.WindowWidth, ds.WindowCenter = "LINEAR_EXACT", .25, .125
+    initial = open_images(app, tmp_path, *sources)
+    ws = app.workspaceController
+    ws.createTab(initial.viewport_config.series_uid, "", "montage")
+    grid = ws.activeViewport
+    grid.setVisibleRange(0, 3)
+    wait_until(lambda: len(grid._display_frames) == 4 and not grid._active_request)
+    assert grid._display_frames[0].window.width == .25
+    grid.openSlice(0)
+    wait_until(lambda: ws.activeTabType == "2d" and ws.activeViewport.exportReady and ws.activeViewport.sliceIndex == 0)
+    assert ws.activeViewport.current_window == grid._display_frames[0].window
+    assert not window.grabWindow().isNull() and not warnings
+
+
+def test_supplementing_an_open_stack_with_another_scale_rechecks_tools(scene, tmp_path):
+    window, app, warnings = scene
+    images = _window_stack("CT")
+    view = open_images(app, tmp_path / "original", images[0], images[3])
+    tab, panel = app.workspaceController.activeTab, app.panelController
+    assert tab.toolController.windowPresets
+    view.setSliceIndex(1)
+    wait_until(lambda: not view.render_pending and view._frame_meta.slice_index == 1)
+    view.applyWindowPreset(80, 400)
+    wait_until(lambda: not view.render_pending)
+    from PySide6.QtCore import QUrl
+
+    more = scan(tmp_path / "additional", images[1], images[2])
+    assert panel.importUrls([QUrl.fromLocalFile(str(item.path)) for item in more.series[0].instances])
+    wait_until(lambda: not panel.scanning)
+    assert not panel.importError, panel._refresh_error
+    assert view.viewport_config.series_meta.slice_count == 4
+    wait_until(lambda: not view.render_pending and view._frame_meta.slice_count == 4)
+    assert view.sliceIndex == 3 and view.current_window.width == 400
+    assert not tab.toolController.windowPresets
+    assert not view.qaController.available and not view.supportsCtWindow
+    assert not tab.twoDLayout.cells[0]["allowPlanes"]
+    view.setSliceIndex(2)
+    wait_until(lambda: not view.render_pending and view._frame_meta.slice_index == 2)
+    assert view.current_window.center == 1152
+    assert not window.grabWindow().isNull() and not warnings

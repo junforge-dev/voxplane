@@ -102,7 +102,8 @@ class CompareMprTabController(TabController):
 
     @Property(bool, constant=True)
     def windowLinkAvailable(self):
-        return all(meta.modality.upper() == "CT" for meta in self.tab_config.series_metas)
+        return all(meta.modality.upper() == "CT" and meta.supports_ct_analysis
+                   for meta in self.tab_config.series_metas)
 
     @Property(bool, notify=settingsChanged)
     def zoomLimitReached(self):

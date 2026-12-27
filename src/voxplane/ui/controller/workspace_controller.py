@@ -820,7 +820,13 @@ class WorkspaceController(QObject):
         if series is None:
             return
         source = self.sender()
-        prefer_voi_lut = getattr(getattr(source, "activeViewport", None), "prefer_voi_lut", False)
+        from math import isfinite
+
+        if not (isfinite(window_center) and isfinite(window_width) and window_width > 0):
+            return
+        grid = getattr(source, "activeViewport", None)
+        prefer_voi_lut = (grid.prefer_source_lut(slice_index) if hasattr(grid, "prefer_source_lut")
+                          else getattr(grid, "prefer_voi_lut", False))
         session = (self._window_manager.owner(source.tab_config.tab_id)
                    if self._window_manager and hasattr(source, 'tab_config') else None)
         args = (series_uid, series.patient_name, TabType.TWO_D)
@@ -832,7 +838,7 @@ class WorkspaceController(QObject):
             slice_index,
             WindowLevel(
                 center=float(window_center),
-                width=max(float(window_width), 1.0),
+                width=float(window_width),
             ),
             bool(inverted),
             prefer_voi_lut=prefer_voi_lut,

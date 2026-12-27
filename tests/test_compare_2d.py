@@ -259,8 +259,15 @@ def test_mixed_pet_ct_compare_window_controls(comparison, paired_series):
     app._series_catalog.update(DicomFolderScanSnapshot(records[0].instances[0].path.parent, 6, 6, 0, [ct, pet]))
     assert supports_compare(pet)
     tab, (left, right) = open_pair(app, [ct, pet])
+    ct_window = left.viewport_state.window
+    assert not tab.syncOperations["window"]
+    tab.setSyncOperation("window", True)
+    assert not tab.syncOperations["window"]
+    tab.restore_sync(dict(window=True))
+    assert not tab.syncOperations["window"]
     right.setPetDisplayUpper(7)
-    wait_until(lambda: left.windowWidth == 7)
+    wait_until(lambda: right._pet_display.target.window.width == 7 and not right.render_pending)
+    assert left.viewport_state.window == ct_window
     tab.activateViewport(right.viewportId)
     assert not tab.toolController.windowPresets
     assert not any(tool['toolType'] == 'service' for tool in tab.toolController.tools)

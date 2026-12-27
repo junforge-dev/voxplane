@@ -296,9 +296,19 @@ class WaterQaController(QObject):
     def settingsController(self):
         return self._settings_controller
 
-    @Property(bool, constant=True)
+    @Property(bool, notify=stateChanged)
     def available(self):
         return self._available
+
+    def set_available(self, value):
+        if self._available == value or self._closed:
+            return
+        self._available = value
+        if not value:
+            self._enabled = False
+            self.set_current_slice(None)
+        else:
+            self.stateChanged.emit()
 
     @Property(bool, notify=stateChanged)
     def enabled(self):

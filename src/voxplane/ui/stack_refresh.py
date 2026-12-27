@@ -374,6 +374,7 @@ def prepare_refresh(workspace, replacements, *, recheck_sources=()):
                     continue
                 if kind == TabType.MONTAGE:
                     tab.activeViewport.refresh_montage(meta)
+                    tab.toolController.set_series_capabilities(meta)
                     continue
                 if hasattr(tab, "pet_display"):
                     tab.refresh_pet_series(change, meta, reconstruction)
@@ -406,7 +407,11 @@ def prepare_refresh(workspace, replacements, *, recheck_sources=()):
                 for view in views:
                     view.refresh_stack(meta, change)
                     refreshed.add(view)
-                if change.completeness_changed and hasattr(tab, "twoDLayout"):
+                if views and tab.activeViewport in views:
+                    tab.toolController.set_series_capabilities(tab.activeViewport.viewport_config.series_meta)
+                if views and hasattr(tab, "refresh_window_link"):
+                    tab.refresh_window_link()
+                if (change.grid_changed or change.completeness_changed) and hasattr(tab, "twoDLayout"):
                     tab.twoDLayout.cellsChanged.emit()
                 for view in planes:
                     reconstruction.refresh_plane(view, meta, referenced)

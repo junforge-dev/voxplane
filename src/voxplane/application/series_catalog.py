@@ -1,5 +1,5 @@
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from voxplane.core.clip_index import ClipIndex, EMPTY, clip_index
@@ -11,6 +11,20 @@ from voxplane.model import DicomFolderScanSnapshot, DicomSeriesRecord, SeriesDis
 class DisplaySeries(SeriesDisplayMeta):
     clip_index: ClipIndex = EMPTY
     original_only_reason: str = ""
+    volume_reason: str = ""
+    # Only mixed stacks need a per-slice table. Keys stay local to this series.
+    window_domains: tuple[int, ...] = field(default=(), repr=False)
+
+
+def _window_domains(series):
+    items = series.instances
+    if len(items) < 2 or series.modality.upper() == "PT":
+        return ()
+    first = items[0].fallback_calibration
+    if all(i.fallback_calibration == first for i in items):
+        return ()
+    domains = {}
+    return tuple(domains.setdefault(i.fallback_calibration, len(domains)) for i in items)
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,14 +144,19 @@ class SeriesCatalog:
         caps = view_capabilities(series)
         color = any(i.samples_per_pixel > 1 or i.photometric_interpretation == "PALETTE COLOR" for i in series.instances)
         calibrated = all(physical_spacing(i) for i in series.instances)
+        modality = series.modality.upper()
+        hu_ct = modality == "CT" and ct_hu_tools_supported(series)
         return DisplaySeries(
             clip_index=clips,
             original_only_reason=caps.original_only_reason,
+            volume_reason=caps.volume_reason,
+            window_domains=() if caps.presentation_only or hu_ct else _window_domains(series),
             presentation_only=caps.presentation_only,
             presentation_calibrated=caps.presentation_only and calibrated,
             pixel_aspect=first_instance.image_facts.pixel_aspect if first_instance and first_instance.image_facts else 1.,
             is_color=color, color_calibrated=bool(calibrated),
-            supports_ct_analysis=not caps.presentation_only and not color and ct_hu_tools_supported(series),
+            supports_ct_analysis=(not caps.presentation_only and not color
+                                  and (hu_ct or modality in ("MR", "PT"))),
             scalar_ct=bool(series.modality.upper() == "CT" and first_instance
                            and first_instance.ct_scalar_domain and all(
                                i.ct_scalar_domain == first_instance.ct_scalar_domain for i in series.instances)),

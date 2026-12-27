@@ -293,7 +293,7 @@ class DicomRenderWorker(QObject):
                     image_facts=instance.image_facts,
                     slice_count=len(instances),
                     window=effective_window,
-                    source_window=cached.default_window if instance.image_facts else None,
+                    source_window=cached.default_window,
                     instance_meta=cached.instance_meta,
                     automatic_window=cached.automatic_window,
                     pixel_value_meta=cached.pixel_value_meta,

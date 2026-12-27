@@ -104,8 +104,9 @@ class CompareTabController(TabController):
         self._scroll_mode = "spatial" if any(m.modality.upper() == "MR" for m in config.series_metas) else "relative"
         self._sync_operations = dict.fromkeys(SYNC_OPERATIONS, not any(m.presentation_only for m in config.series_metas))
         if any(meta.modality.upper() == "MR" or not meta.supports_ct_analysis for meta in config.series_metas):
-            self._sync_operations["window"] = False
             self._sync_operations["invert"] = False
+        if not self._share_hu_window(config.series_metas):
+            self._sync_operations["window"] = False
         self._syncing = False
         self._initialized = False
         super().__init__(config, parent)
@@ -159,8 +160,23 @@ class CompareTabController(TabController):
     def setSliceIndex(self, index):
         self._slider_view().setSliceIndex(index)
 
+    @staticmethod
+    def _share_hu_window(metas):
+        return all(meta.modality.upper() == "CT" and meta.supports_ct_analysis for meta in metas)
+
+    @Property(bool, notify=settingsChanged)
+    def windowLinkAvailable(self):
+        return self._share_hu_window(view.viewport_config.series_meta for view in self._viewport_dict.values())
+
+    def refresh_window_link(self):
+        if not self.windowLinkAvailable:
+            self._sync_operations["window"] = False
+        self.settingsChanged.emit()
+
     @Slot(str, bool)
     def setSyncOperation(self, operation, enabled):
+        if operation == "window" and enabled and not self.windowLinkAvailable:
+            return
         if operation not in self._sync_operations or self._sync_operations[operation] == enabled:
             return
         self._sync_operations[operation] = enabled
@@ -227,7 +243,7 @@ class CompareTabController(TabController):
 
     def restore_sync(self, values):
         self._sync_operations = {key: values.get(key, True) for key in SYNC_OPERATIONS}
-        self.settingsChanged.emit()
+        self.refresh_window_link()
         self.navigationChanged.emit()
 
     def handleRenderResult(self, result):
@@ -239,7 +255,8 @@ class CompareTabController(TabController):
     def _sync_from(self, source, operations):
         if self._syncing:
             return
-        operations = [key for key in operations if self._sync_operations.get(key)]
+        operations = [key for key in operations if self._sync_operations.get(key)
+                      and (key != "window" or self.windowLinkAvailable)]
         if not operations:
             return
         self._syncing = True

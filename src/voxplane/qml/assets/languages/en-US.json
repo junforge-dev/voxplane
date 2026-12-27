@@ -5,6 +5,7 @@
     "messages": {
         "basic.waitForFrame": "The current image is not confirmed. Reopen export when the image is ready or select the entire series.",
         "montage.byFile": "Source display per file",
+        "montage.mixedScales": "Mixed scales · Edits affect only images calibrated like slice {index}",
         "cine.spatial": "Spatial frames · Manual speed",
         "basic.clipPosition": "Clip {clip}/{clips}",
         "basic.stillPosition": "Image {image}/{images}",
@@ -2121,7 +2122,7 @@
         "manual.compare2d.section0.title": "2D · Open comparison",
         "manual.compare2d.section0.body": "Select **2–4 series** in the sidebar and choose **2D series comparison**. Alternatively, right-click a series and choose 1–3 more. Two series appear side by side; three/four use a four-cell grid. Opening the same combination from the series list activates its existing comparison tab and preserves its state. Press **⌘D (macOS) or Ctrl+D (Windows)**: 2–4 selected series open directly, one opens the picker, and no selection uses the active viewport.",
         "manual.compare2d.section1.title": "2D · Browsing and linking",
-        "manual.compare2d.section1.body": "Select a viewport and browse with the wheel, **shared slider** or slice controls. New comparisons synchronize display operations by default; if either side is **MR**, **windowing and inversion start independently**. Adjust each option under **Viewport settings → Compare sync operations**. Re-enabling an option uses the selected viewport as the source. With slice sync off, the slider controls only the selected viewport.",
+        "manual.compare2d.section1.body": "Select a viewport and browse with the wheel, **shared slider** or slice controls. Windowing links only when all views show **CT in HU**. Inversion starts independently for comparisons that include **MR**. Choose what to link under **Viewport settings → Compare sync operations**. Re-enabling an option uses the selected viewport as its source. With slice sync off, the slider controls only the selected viewport.",
         "manual.compare2d.section2.title": "2D · Patient coordinates and relative progress",
         "manual.compare2d.section2.body": "Choose the linking mode in **Viewport settings**. MR defaults to **patient coordinates**: parallel series in the same study and Frame of Reference link within coverage; the shared slider controls the active cell. Cross-plane reference lines and **Alt-click** point navigation are available. Unmatched spaces do not link. **Relative progress** maps different slice counts using the first multi-slice cell; equal progress does not imply the same anatomy. Neither mode performs registration.",
         "manual.compare2d.section3.title": "2D · Measurements, saving and export",

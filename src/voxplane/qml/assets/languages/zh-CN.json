@@ -5,6 +5,7 @@
     "messages": {
         "basic.waitForFrame": "当前画面尚未确认。请等图像就绪后重新打开导出，或选择整个序列。",
         "montage.byFile": "按源文件显示",
+        "montage.mixedScales": "混合标定 · 仅调整与第 {index} 层同标定的图像",
         "cine.spatial": "空间帧 · 手动速度",
         "basic.clipPosition": "片段 {clip}/{clips}",
         "basic.stillPosition": "图像 {image}/{images}",
@@ -2121,7 +2122,7 @@
         "manual.compare2d.section0.title": "2D · 打开对比",
         "manual.compare2d.section0.body": "在左侧**勾选 2–4 个序列**，右键选择 **序列 2D 对比**。也可右键一个序列，在弹窗中再选 1–3 个。两组左右排列，三／四组使用四宫格。从序列列表再次打开同一组合，会切换到已打开的同类对比页签并保留状态。按 **⌘D（macOS）或 Ctrl+D（Windows）** 也可打开对比：选中 2–4 组时直接打开，一组时打开选择器，未选时使用当前视口。",
         "manual.compare2d.section1.title": "2D · 翻页与同步",
-        "manual.compare2d.section1.body": "点击影像选中视口，使用滚轮、**共用滑块**或翻页快捷按钮浏览。新建对比默认同步显示操作；任一侧为 **MR** 时，**调窗和反白默认不同步**。在 **视口设置 → 对比同步操作** 中逐项调整；重新开启某项时，以当前选中视口为准。关闭翻页同步后，共用滑块仅控制选中视口。",
+        "manual.compare2d.section1.body": "点击影像选中视口，使用滚轮、**共用滑块**或翻页按钮浏览。仅在所有视口都使用 **CT 的 HU 刻度**时同步调窗。含 **MR** 的对比默认分别控制反白。在 **视口设置 → 对比同步操作** 中逐项调整。重新开启某项时，以当前选中视口为准。关闭翻页同步后，滑块仅控制选中视口。",
         "manual.compare2d.section2.title": "2D · 患者坐标与相对进度",
         "manual.compare2d.section2.body": "在**视口设置**选择联动方式。MR 默认按**患者坐标**：共享 Frame of Reference、同检查且平行的序列在覆盖范围内同步；共用滑块控制当前视口。不同方向显示定位线，**Alt＋单击**可定位对应点。缺少匹配空间时不联动。**相对进度**模式可比较不同层数，以首个多层视口为基准；相同进度不代表同一解剖位置。均不执行自动配准。",
         "manual.compare2d.section3.title": "2D · 测量、保存与导出",

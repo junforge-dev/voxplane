@@ -233,6 +233,7 @@ class MontageViewportController(PaletteViewportController):
         self._baseline_window: WindowLevel | None = None
         self.prefer_voi_lut = True
         self._baseline_window_unit: str | None = None
+        self._window_reference = 0
         self._automatic_window: WindowLevel | None = None
         self._visible_indices: set[int] = set()
         self._retained_indices: set[int] = set()
@@ -272,7 +273,7 @@ class MontageViewportController(PaletteViewportController):
     def activeColorMap(self):
         return self._state.display_style.color_map
 
-    @Property(bool, constant=True)
+    @Property(bool, notify=displayStateChanged)
     def supportsCtWindow(self):
         return self.modality.upper() == "CT" and self.viewport_config.series_meta.supports_ct_analysis
 
@@ -439,9 +440,9 @@ class MontageViewportController(PaletteViewportController):
 
     @Property(bool, notify=exportReadinessChanged)
     def voiLutActive(self):
-        return self.prefer_voi_lut and any(
-            frame.instance_meta.voi_lut is not None
-            and not self._state.display_mapping.applies_to(frame.pixel_value_meta.unit)
+        return any(
+            self.prefer_source_lut(index) and frame.instance_meta.voi_lut is not None
+            and not self._cell_mapping(index).applies_to(frame.pixel_value_meta.unit)
             for index, frame in self._display_frames.items() if index in self._visible_indices
         )
 
@@ -528,10 +529,19 @@ class MontageViewportController(PaletteViewportController):
         self._dirty_indices.clear()
         self._retained_indices = set()
         self._visible_indices = set()
+        if self.windowReferenceSlice or getattr(meta, "window_domains", ()):
+            # A rescan can insert another scale ahead of the reference tile.
+            from voxplane.model.display_mapping import DisplayMappingIntent
+
+            self._window_reference = 0
+            self._baseline_window = self._baseline_window_unit = self._automatic_window = None
+            self.prefer_voi_lut = True
+            self._state = replace(self._state, window=None, display_mapping=DisplayMappingIntent())
         self.viewport_config = replace(self.viewport_config, series_meta=meta)
         self._state = replace(self._state, slice_count=meta.slice_count)
         self._slice_model.reset_cells(meta.slice_count)
         self.sliceCountChanged.emit()
+        self.displayStateChanged.emit()
         if visible:
             self.setVisibleRange(min(visible), max(visible))
         elif self._baseline_window is None:
@@ -545,8 +555,24 @@ class MontageViewportController(PaletteViewportController):
 
     @Property(bool, notify=displayStateChanged)
     def usesSourceWindows(self) -> bool:
-        # Source display is per file. An explicit window is a grid-wide edit.
-        return self.viewport_config.series_meta.presentation_only and self.prefer_voi_lut
+        meta = self.viewport_config.series_meta
+        return bool(meta.presentation_only or getattr(meta, "window_domains", ())) and self.prefer_voi_lut
+
+    @Property(int, notify=displayStateChanged)
+    def windowReferenceSlice(self):
+        return self._window_reference + 1 if getattr(self.viewport_config.series_meta, "window_domains", ()) else 0
+
+    def _same_scale(self, index):
+        domains = getattr(self.viewport_config.series_meta, "window_domains", ())
+        return not domains or (0 <= index < len(domains) and domains[self._window_reference] == domains[index])
+
+    def _cell_mapping(self, index):
+        from voxplane.model.display_mapping import DisplayMappingIntent
+
+        return self._state.display_mapping if self._same_scale(index) else DisplayMappingIntent()
+
+    def prefer_source_lut(self, index):
+        return self.prefer_voi_lut or not self._same_scale(index)
 
     def request_render(self) -> None:
         if self._disposed:
@@ -557,7 +583,8 @@ class MontageViewportController(PaletteViewportController):
             for index, pixels in self._display_samples.items():
                 from voxplane.core.display_mapping import map_display
                 frame = self._display_frames[index]
-                window = (frame.source_window or frame.window) if self.usesSourceWindows else self._state.window
+                by_file = self.usesSourceWindows or not self._same_scale(index)
+                window = (frame.source_window or frame.window) if by_file else self._state.window
                 minimum = self.minimumWindowWidth
                 if is_pet:
                     if frame.pixel_value_meta.unit != self._baseline_window_unit:
@@ -567,9 +594,9 @@ class MontageViewportController(PaletteViewportController):
                     self.inverted if is_pet else frame.instance_meta.grayscale_inverted(self.inverted),
                     frame.instance_meta.minimum_window_width(minimum),
                     voi_lut_function=frame.instance_meta.voi_lut_function,
-                    voi_lut=frame.instance_meta.voi_lut if self.prefer_voi_lut else None)
+                    voi_lut=frame.instance_meta.voi_lut if self.prefer_source_lut(index) else None)
                 image = map_display(gray, self._display_values[index], frame.pixel_value_meta,
-                    frame.supplemental_overlay, frame.source_palette, self._state.display_mapping, self.activeColorMap)
+                    frame.supplemental_overlay, frame.source_palette, self._cell_mapping(index), self.activeColorMap)
                 self.imageUpdateRequested.emit(self.image_key(index), image)
                 self._publish_slice(index)
         self._dirty_indices.update(self._retained_indices)
@@ -647,12 +674,13 @@ class MontageViewportController(PaletteViewportController):
             viewport_id=self.viewport_config.viewport_id,
             series_uid=self.viewport_config.series_uid,
             slice_index=slice_index,
-            window=self._state.window if self._baseline_window and not self.usesSourceWindows else None,
-            prefer_voi_lut=self.prefer_voi_lut,
+            window=(self._state.window if self._baseline_window and not self.usesSourceWindows
+                    and self._same_scale(slice_index) else None),
+            prefer_voi_lut=self.prefer_source_lut(slice_index),
             window_unit=self._baseline_window_unit if self.modality.upper() == "PT" else None,
             inverted=self.inverted,
             color_map=self.activeColorMap,
-            display_mapping=self._state.display_mapping,
+            display_mapping=self._cell_mapping(slice_index),
         )
         self._active_request = (
             request.request_id,
@@ -705,6 +733,7 @@ class MontageViewportController(PaletteViewportController):
         if self._baseline_window is None:
             self._baseline_window = result.frame_meta.window
             self._baseline_window_unit = result.frame_meta.pixel_value_meta.unit
+            self._window_reference = result.slice_index
             self._automatic_window = result.frame_meta.automatic_window
             self._state = replace(
                 self._state,
@@ -741,7 +770,8 @@ class MontageViewportController(PaletteViewportController):
                 self._display_samples[slice_index] = result.frame_meta.window_pixels if result.frame_meta.window_pixels is not None else result.modality_pixel
                 self._display_palettes[slice_index] = result.frame_meta.supplemental_overlay
                 self._display_values[slice_index] = result.modality_pixel
-                self.accept_mapping_frame(result.frame_meta)
+                if self._same_scale(slice_index):
+                    self.accept_mapping_frame(result.frame_meta)
             self._publish_slice(slice_index)
         else:
             # The initial slice can finish before the asynchronous grid exists.
@@ -997,7 +1027,7 @@ class MontageViewportController(PaletteViewportController):
         state = self._state
         match tool_type:
             case ToolType.WINDOW:
-                if self.displayMapping["customRange"]:
+                if self.displayMapping["mode"] == "custom":
                     self.setDisplayMappingMode("source")
                     return
                 if self._baseline_window is not None:
@@ -1077,7 +1107,7 @@ class MontageViewportController(PaletteViewportController):
         if not 0 <= slice_index < self.sliceCount or self._state.window is None:
             return
         window = self._state.window
-        if self.usesSourceWindows:
+        if self.usesSourceWindows or not self._same_scale(slice_index):
             frame = self._display_frames.get(slice_index)
             if frame is None:
                 return

@@ -5,6 +5,7 @@
     "messages": {
         "basic.waitForFrame": "A imagem atual ainda não foi confirmada. Quando a imagem estiver pronta, reabra a exportação ou selecione a série inteira.",
         "montage.byFile": "Exibição por arquivo",
+        "montage.mixedScales": "Escalas mistas · Ajuste apenas em imagens com a calibração do corte {index}",
         "cine.spatial": "Quadros espaciais · Velocidade manual",
         "basic.clipPosition": "Clipe {clip}/{clips}",
         "basic.stillPosition": "Imagem {image}/{images}",
@@ -2015,7 +2016,7 @@
         "manual.compare2d.section0.title": "2D · Abrir comparação",
         "manual.compare2d.section0.body": "Selecione **2 a 4 séries** na barra lateral e escolha **Comparação de séries 2D**. Alternativamente, clique com o botão direito do mouse em uma série e escolha mais 1 a 3. Duas séries aparecem lado a lado; três/quatro usam uma grade de quatro células. Abrir a mesma combinação pela lista de séries cria uma aba de comparação independente. Pressione **⌘D (macOS) ou Ctrl+D (Windows)**: as 2 a 4 séries selecionadas abrem diretamente, se uma estiver selecionada, o seletor é aberto; nenhuma seleção usa a janela de visualização ativa.",
         "manual.compare2d.section1.title": "2D · Navegação e vinculação",
-        "manual.compare2d.section1.body": "Selecione uma janela de visualização e navegue com a roda do mouse, **controle deslizante compartilhado** ou controles de fatia. Novas comparações sincronizam operações de exibição por padrão; se um dos lados for **RM**, **o janelamento e a inversão iniciam de modo independente**. Ajuste cada opção em **Configurações da janela de visualização → Operações de sincronização de comparação**. Reativar uma opção usa a janela de visualização selecionada como origem. Com a sincronização de fatia desativada, o controle deslizante controla apenas a janela selecionada.",
+        "manual.compare2d.section1.body": "Selecione uma janela e navegue com a roda do mouse, o **controle deslizante compartilhado** ou os botões de corte. O janelamento só é sincronizado quando todas as janelas mostram **TC em HU**. A inversão começa independente em comparações com **RM**. Ajuste as opções em **Configurações da janela de visualização → Operações de sincronização de comparação**. Ao reativar uma opção, a janela selecionada passa a ser a referência. Com os cortes independentes, o controle deslizante atua só na janela selecionada.",
         "manual.compare2d.section2.title": "2D · Coordenadas do paciente e progresso relativo",
         "manual.compare2d.section2.body": "Escolha o modo de vinculação em **Configurações da janela de visualização**. Para RM, o padrão é **coordenadas do paciente**: séries paralelas no mesmo estudo e Quadro de Referência são vinculadas dentro da cobertura; o controle deslizante compartilhado controla a célula ativa. Linhas de referência transversais e a navegação pontual **Alt-clique** estão disponíveis. Espaços não correspondentes não são vinculados. **Progresso relativo** mapeia diferentes contagens de fatias usando a primeira célula de múltiplas fatias; progresso igual não implica na mesma anatomia. Nenhum dos modos realiza o registro de imagens.",
         "manual.compare2d.section3.title": "2D · Medições, salvamento e exportação",

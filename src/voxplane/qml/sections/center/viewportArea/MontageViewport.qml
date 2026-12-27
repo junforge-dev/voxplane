@@ -113,6 +113,11 @@ Rectangle {
                                 const width = view?.hasWindow ? montageRoot.formatNumber(view.windowWidth) : "—"
                                 const center = view?.hasWindow ? montageRoot.formatNumber(view.windowCenter) : "—"
                                 const modality = view?.modality || "—"
+                                if (view?.windowReferenceSlice) {
+                                    const rule = I18n.format(qsTrId("montage.mixedScales"), {index: view.windowReferenceSlice})
+                                    return rule + " · " + (view.usesSourceWindows ? qsTrId("montage.byFile")
+                                                                                  : "WW " + width + " / WL " + center)
+                                }
                                 if (counts?.count) {
                                     const count = I18n.format(counts.clips ? qsTrId("basic.clips") : qsTrId("basic.stills"), counts)
                                     const display = view.usesSourceWindows ? qsTrId("montage.byFile") : "WW " + width + " / WL " + center

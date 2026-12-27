@@ -87,6 +87,7 @@ ColumnLayout {
                     Layout.minimumWidth: 0
                     implicitHeight: 34
                     text: qsTrId("compare.sync." + modelData)
+                    enabled: modelData !== "window" || (settingsPanel.compareWorkspace?.windowLinkAvailable ?? false)
                     checked: settingsPanel.compareWorkspace?.syncOperations[modelData] ?? false
                     onToggled: settingsPanel.compareWorkspace?.setSyncOperation(modelData, checked)
                 }

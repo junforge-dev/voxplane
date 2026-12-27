@@ -1257,7 +1257,7 @@ class Image2DViewportController(PaletteViewportController):
     def windowWidth(self):
         return self.current_window.width if self.current_window is not None else float("nan")
 
-    @Property(bool, constant=True)
+    @Property(bool, notify=windowPresetsChanged)
     def supportsCtWindow(self):
         return (not self.viewport_config.series_meta.is_color and self.viewport_config.series_meta.modality.strip().upper() == "CT"
                 and self.viewport_config.series_meta.supports_ct_analysis)
@@ -1681,7 +1681,7 @@ class Image2DViewportController(PaletteViewportController):
 
         match tool_type:
             case ToolType.WINDOW:
-                if self.displayMapping["customRange"]:
+                if self.displayMapping["mode"] == "custom":
                     self.setDisplayMappingMode("source")
                     return
                 if self.isPetViewport:

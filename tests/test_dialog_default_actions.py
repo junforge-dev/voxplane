@@ -253,6 +253,7 @@ def test_fusion_keyboard_focus_leaves_the_selected_series_unchanged(scene, paire
     window, app, warnings = scene
     activate_window(window)
     _, ct, pet = paired_series
+    ct, pet = (replace(s, patient_id_issuer="TEST-SITE") for s in (ct, pet))
     prior = replace(pet, series_instance_uid="1.2.3.99", study_instance_uid="1.2.3.98")
     snapshot = DicomFolderScanSnapshot(tmp_path, 3, 3, 0, [ct, pet, prior])
     panel = app.panelController
@@ -284,8 +285,15 @@ def test_fusion_enter_respects_identity_confirmation(scene, paired_series, tmp_p
     panel._update_series_record(snapshot)
     panel.selectSeries(ct.series_instance_uid)
     panel.requestFusionView()
-    click(window, find(window, "fusionCandidate-" + pet.series_instance_uid))
     opened = QSignalSpy(panel.fusionCreateRequested)
+    assert not panel.fusionCandidates and not panel.fusionPartnerUid
+    assert not find(window, "confirmFusion").isEnabled()
+    QTest.keyClick(window, Qt.Key_Return)
+    assert panel.fusionDialogOpen and opened.count() == 0
+    click(window, find(window, "fusionShowAllPatients"))
+    click(window, find(window, "fusionCandidate-" + pet.series_instance_uid))
+    warning = find(window, "fusionPatientWarning")
+    assert warning.isVisible() and "签发机构" in warning.property("text")
     assert not find(window, "confirmFusion").isEnabled()
     QTest.keyClick(window, Qt.Key_Return)
     assert panel.fusionDialogOpen and opened.count() == 0

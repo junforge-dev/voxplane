@@ -183,6 +183,8 @@ jobs:
           tests/test_import_ui.py::test_expanded_sidebar_labels_fit_at_minimum_width_with_and_without_import
           tests/test_viewport_maximize.py::test_maximized_reading_still_offers_cancel_for_a_slow_import
           tests/test_dialog_default_actions.py::test_import_enter_never_cancels_progress_and_escape_requests_cancellation
+          tests/test_dialog_default_actions.py::test_fusion_keyboard_focus_leaves_the_selected_series_unchanged
+          tests/test_dialog_default_actions.py::test_fusion_enter_respects_identity_confirmation
           tests/test_local_import.py::test_native_volume_receives_file_drop
           tests/test_series_sidebar.py::test_context_fusion_uses_clicked_study_outside_the_selection
           tests/test_series_sidebar.py::test_thumbnail_arrivals_only_update_the_matching_rows

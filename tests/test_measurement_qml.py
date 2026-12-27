@@ -231,12 +231,19 @@ def test_roi_card_width_and_columns_stay_stable_during_draw_and_resize(
     start = _scene(pixel_layer, 30, 35)
 
     def snapshot():
+        def visible_columns():
+            return [item for item in _visual_children(view.rootObject())
+                    if item.objectName().startswith("roiGeometry-") and item.isVisible()]
+
+        # Text may still have its implicit size until the first layout pass.
+        wait_until(lambda: len(columns := visible_columns()) == 2 and all(
+            item.width() > 0 and abs(item.width() - item.parentItem().width()) < 1
+            for item in columns))
+        columns = visible_columns()
         card = next(item for item in _visual_children(view.rootObject())
                     if item.objectName() == "roiMetricCard" and item.isVisible())
-        columns = [item for item in _visual_children(card)
-                   if item.objectName().startswith("roiGeometry-")]
         return (card.width(), tuple((item.x(), item.width()) for item in columns),
-                tuple(item.property("text") for item in columns))
+                tuple(item.property("text") for item in columns), columns)
 
     def drag_samples(origin, points):
         QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, origin)
@@ -244,7 +251,11 @@ def test_roi_card_width_and_columns_stay_stable_during_draw_and_resize(
         for point in points:
             QTest.mouseMove(view, point, 20)
             QTest.qWait(30)
-            samples.append(snapshot())
+            sample = snapshot()
+            if samples:
+                # Keep the same text items while the dimensions and area change.
+                assert all(a is b for a, b in zip(samples[0][3], sample[3], strict=True))
+            samples.append(sample)
         QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, points[-1])
         QTest.qWait(40)
         samples.append(snapshot())
@@ -255,8 +266,8 @@ def test_roi_card_width_and_columns_stay_stable_during_draw_and_resize(
               [(39, 44), (40, 45), (129, 100), (131, 140), (95, 95)]]
     samples = drag_samples(start, points)
     assert len({sample[2] for sample in samples}) > 2  # Metrics remain live.
-    expected_width, expected_columns, _ = samples[0]
-    for width, columns, _ in samples:
+    expected_width, expected_columns, _, _ = samples[0]
+    for width, columns, _, _ in samples:
         assert width == pytest.approx(expected_width)
         assert np.array(columns) == pytest.approx(np.array(expected_columns))
 
@@ -266,7 +277,7 @@ def test_roi_card_width_and_columns_stay_stable_during_draw_and_resize(
         _scene(pixel_layer, 131, 140), _scene(pixel_layer, 40, 45),
         _scene(pixel_layer, 95, 95),
     ])
-    for width, columns, _ in samples:
+    for width, columns, _, _ in samples:
         assert width == pytest.approx(expected_width)
         assert np.array(columns) == pytest.approx(np.array(expected_columns))
     assert not warnings, warnings

@@ -128,21 +128,23 @@ Rectangle {
                 Layout.preferredWidth: root.geometryReservedWidth
                 spacing: 2
                 Repeater {
-                    model: root.geometryRows
+                    // Keep delegates and their settled layout while a drag changes the numbers.
+                    model: root.geometryRows.length
                     delegate: Text {
                         id: geometryValue
-                        required property var modelData
-                        objectName: "roiGeometry-" + modelData.key
+                        required property int index
+                        readonly property var entry: root.geometryRows[index] ?? ({key: "", label: "", value: ""})
+                        objectName: "roiGeometry-" + entry.key
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         elide: Text.ElideRight
                         horizontalAlignment: Text.AlignRight
-                        text: modelData.value
+                        text: entry.value
                         font.pixelSize: root.metricFontSize
                         color: Theme.overlayText
-                        Accessible.name: modelData.label + " " + modelData.value
+                        Accessible.name: entry.label + " " + entry.value
                         Components.AppToolTip {
-                            text: geometryValue.modelData.label + " " + geometryValue.modelData.value
+                            text: geometryValue.entry.label + " " + geometryValue.entry.value
                             requested: hover.hovered
                         }
                         HoverHandler { id: hover }
@@ -161,26 +163,27 @@ Rectangle {
             Accessible.name: text
         }
         Repeater {
-            model: root.rows
+            model: root.rows.length
             RowLayout {
                 id: metricRow
-                required property var modelData
+                required property int index
+                readonly property var entry: root.rows[index] ?? ({key: "", label: "", value: ""})
                 Layout.fillWidth: true
                 spacing: 8
                 Text {
                     Layout.minimumWidth: 0
                     Layout.preferredWidth: implicitWidth
                     wrapMode: Text.Wrap
-                    Accessible.name: metricRow.modelData.label + " " + metricRow.modelData.value
-                    Accessible.description: metricRow.modelData.key === "std" ? qsTrId("roiCard.sdHint") : ""
-                    text: metricRow.modelData.label
+                    Accessible.name: metricRow.entry.label + " " + metricRow.entry.value
+                    Accessible.description: metricRow.entry.key === "std" ? qsTrId("roiCard.sdHint") : ""
+                    text: metricRow.entry.label
                     color: Theme.overlayMuted
                     font.pixelSize: root.metricFontSize
                 }
                 Loader {
                     // The viewport's interaction layer owns image hover and drag input.
                     // Settings previews can observe the row directly.
-                    active: metricRow.visible && metricRow.modelData.key === "std"
+                    active: metricRow.visible && metricRow.entry.key === "std"
                     visible: false
                     sourceComponent: Components.AppToolTip {
                         parent: metricRow
@@ -193,12 +196,12 @@ Rectangle {
                 }
                 HoverHandler {
                     id: deviationHover
-                    enabled: !root.hoverSource && metricRow.modelData.key === "std"
+                    enabled: !root.hoverSource && metricRow.entry.key === "std"
                     blocking: false
                 }
                 Text {
                     Layout.fillWidth: true
-                    text: metricRow.modelData.value
+                    text: metricRow.entry.value
                     color: Theme.overlayText
                     font.pixelSize: root.metricFontSize
                     horizontalAlignment: Text.AlignRight

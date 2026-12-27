@@ -537,3 +537,99 @@ def test_reopen_volume_decodes_off_thread_and_checks_snapshot_before_restoring(
     finally:
         resume.set()
         app.shutdown()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("packed", [False, True])
+def test_restore_retired_bed_layer_keeps_manual_crop_and_forgets_hidden_voxels(
+        qt_app, loaded_tab, monkeypatch, enabled, packed):
+    from voxplane.core import volume_edit_storage
+    from voxplane.ui.workspace_snapshot import apply_tab_snapshot, tab_snapshot, view_key
+
+    if packed:
+        monkeypatch.setattr(volume_edit_storage, "_PACK_THRESHOLD", 1)
+    tab = loaded_tab
+    view = tab.activeViewport
+    assert view.bedRemovalAvailable
+    crop = np.ones(view.volume.modality_pixels.shape, dtype=bool)
+    crop[:, :2] = False
+    old = np.ones_like(crop)
+    old[:, -2:] = False
+    view.crop_mask = crop
+    view._bed_mask, view._bed_enabled = old, enabled
+    view._update_mask()
+    record = tab_snapshot(tab)
+    layer = record["edits"]["views"][view_key(view)]
+    layer.pop("bedModel", None)
+    loaded = codec.loads(codec.dumps(record))
+    notice = apply_tab_snapshot(tab, loaded)
+    assert view._bed_mask is None and not view.bedRemovalEnabled
+    np.testing.assert_array_equal(view.visible_mask, crop)
+    assert bool(notice) == enabled
+    # A new snapshot cannot revive a stale layer, even if it was turned off.
+    saved = tab_snapshot(tab)["edits"]["views"][view_key(view)]
+    assert saved["bed"] is None and saved["bedEnabled"] is False
+
+
+def test_current_table_model_can_reopen_and_undo_without_recomputing(qt_app, loaded_tab, tiny_packing):
+    from voxplane.ui.workspace_snapshot import apply_tab_snapshot, editable_state, apply_edits, tab_snapshot
+
+    tab = loaded_tab
+    view = tab.activeViewport
+    crop = np.ones(view.volume.modality_pixels.shape, dtype=bool)
+    crop[:, :2] = False
+    bed = np.ones_like(crop)
+    bed[:, -2:] = False
+    view.crop_mask = crop
+    view._bed_mask, view._bed_enabled = bed, True
+    view._update_mask()
+    history = editable_state(tab, history=True)
+    saved = codec.loads(codec.dumps(tab_snapshot(tab)))
+    view._bed_mask, view._bed_enabled = None, False
+    assert not apply_tab_snapshot(tab, saved)
+    assert view.bedRemovalEnabled
+    np.testing.assert_array_equal(view.visible_mask, crop & bed)
+    view.setBedRemovalEnabled(False)
+    assert not view.bedRemovalEnabled
+    apply_edits(tab, history)
+    assert view.bedRemovalEnabled
+    np.testing.assert_array_equal(view.visible_mask, crop & bed)
+
+
+def test_old_saved_table_mask_reopens_with_a_notice_and_the_original_crop(qt_app, tmp_path):
+    from voxplane.i18n import message
+
+    app, series = populated_app(tmp_path)
+    try:
+        workspace = app.workspaceController
+        workspace.createTab(series.series_instance_uid, "3D", "3d")
+        view = workspace.activeViewport
+        wait_until(lambda: view.loadState == "ready")
+        assert view.bedRemovalAvailable
+        crop = np.ones_like(view.volume.modality_pixels, dtype=bool)
+        crop[:, :10] = False
+        view.crop_mask = crop
+        view._bed_mask = np.zeros_like(crop)
+        view._bed_enabled = True
+        view._update_mask()
+        path = tmp_path / "legacy.voxworkspace"
+        manager = app.workspaceDocumentController
+        manager.save_to(path)
+        wait_until(lambda: not manager.busy)
+        assert not manager.isError, manager.message
+        doc = json.loads(path.read_bytes())
+        edits = doc["tabs"][-1]["edits"]["views"]
+        layer, = [v for v in edits.values() if v.get("bedEnabled")]
+        assert layer.pop("bedModel")
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        before = path.read_bytes()
+        manager.restore_from(path)
+        wait_until(lambda: not manager.busy, timeout=20000)
+        assert not manager.isError, manager.message
+        assert message("workspace.retiredBedRemoval") in manager.message
+        view = workspace.activeViewport
+        assert not view.bedRemovalEnabled and view._bed_mask is None
+        np.testing.assert_array_equal(view.visible_mask, crop)
+        assert path.read_bytes() == before
+    finally:
+        app.shutdown()

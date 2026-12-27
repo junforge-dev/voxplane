@@ -316,7 +316,7 @@ def _result_fields(record):
     # Only omit the display layers of a retained 3D view. Never use this
     # projection for saving, reopening or validating an external document.
     if "bedEnabled" in record and "crop" in record and "bed" in record:
-        for key in ("bedEnabled", "crop", "bed", "cropGrid"):
+        for key in ("bedEnabled", "bedModel", "crop", "bed", "cropGrid"):
             record.pop(key, None)
     return record
 

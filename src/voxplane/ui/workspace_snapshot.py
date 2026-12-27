@@ -10,6 +10,11 @@ from voxplane.model import TabType, TwoDViewType
 from voxplane.model.measure import RoiMeasurement
 
 
+# Automatic table layers can be regenerated. A user-drawn crop must always
+# survive retirement of a previous automatic mask, including in history.
+_TABLE_MODEL = "support-projection-v1"
+
+
 def view_key(view):
     config = view.viewport_config
     return f"{config.series_uid}|{config.viewport_type.value}|{config.role}"
@@ -49,6 +54,8 @@ def _volume_edits(view, *, history):
 
     crop, bed = view.crop_mask, view._bed_mask
     state = dict(crop=crop, bed=bed, bedEnabled=view._bed_enabled)
+    if bed is not None:
+        state["bedModel"] = _TABLE_MODEL
     if crop is None or isinstance(crop, PackedEditMask):
         return state
     # Keep the legacy file layout whenever these masks fit. For a larger
@@ -151,6 +158,7 @@ def _registration_matrix(record):
 
 
 def apply_edits(tab, state, *, restore_qa=True, previous_signature=None):
+    retired_table = False
     matrix = None
     if "registration" in state and hasattr(tab, "matrix"):
         matrix = _registration_matrix(state["registration"])
@@ -183,10 +191,15 @@ def apply_edits(tab, state, *, restore_qa=True, previous_signature=None):
             annotations.restore_state(record)
         if hasattr(view, "crop_mask"):
             crop, bed = _volume_masks(view, record)
+            # Validate both layers before ignoring a retired automatic mask.
+            # Discard disabled caches too, so the next toggle recomputes them.
+            if bed is not None and record.get("bedModel") != _TABLE_MODEL:
+                retired_table |= record.get("bedEnabled", False)
+                bed = None
             view._cancel_edit()
             view._clear_crop_selection()
             view.crop_mask, view._bed_mask = crop, bed
-            view._bed_enabled = record.get("bedEnabled", False) and view.bedRemovalAvailable
+            view._bed_enabled = bed is not None and record.get("bedEnabled", False) and view.bedRemovalAvailable
             view._update_mask()
     voi = getattr(tab, "_voi_controller", None)
     if voi is not None:
@@ -219,6 +232,7 @@ def apply_edits(tab, state, *, restore_qa=True, previous_signature=None):
         if changed:
             tab.settingsChanged.emit()
             tab.request_render()
+    return retired_table
 
 
 def tab_snapshot(tab):
@@ -487,7 +501,9 @@ def _apply_tab_snapshot(tab, record):
             # Older workspaces stored only the visible nodule box.
             if "selectedCandidate" in group:
                 selected_run(group, "nodules").setdefault("lesionIndex", group["selectedCandidate"])
-    apply_edits(tab, record["edits"], restore_qa=False)
+    if apply_edits(tab, record["edits"], restore_qa=False):
+        warning = _msg("workspace.retiredBedRemoval")
+        notice = f"{notice} {warning}" if notice else warning
     if tab.tab_config.tab_type == TabType.CPR:
         tab.restore_measurement_planes(record["views"])
     if record.get("linkedWindow") is not None:

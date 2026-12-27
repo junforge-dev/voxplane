@@ -1318,7 +1318,9 @@ class WorkspaceDocumentController(QObject):
                         state.restart()
                     notice = apply_tab_snapshot(tab, record)
                     if notice:
-                        self._pending["restore_notice"] = notice
+                        notices = self._pending.setdefault("restore_notices", [])
+                        if notice not in notices:
+                            notices.append(notice)
                     self._loading_tab = (index, record, tab, started, False, True)
                     return
                 if getattr(tab, "_edit_history", None) is not None:
@@ -1360,8 +1362,8 @@ class WorkspaceDocumentController(QObject):
             self._finish_restore(_msg('text.0431', value1=error), error=True)
 
     def _finish_restore(self, message, *, error=False):
-        if not error and self._pending.get("restore_notice"):
-            message += " " + self._pending["restore_notice"]
+        if not error and self._pending.get("restore_notices"):
+            message += " " + " ".join(self._pending["restore_notices"])
         if self._reopening_key is not None:
             self._restore_timer.stop()
             key, self._reopening_key = self._reopening_key, None

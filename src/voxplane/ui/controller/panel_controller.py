@@ -4,6 +4,8 @@ from voxplane.i18n.qt import translated_property as _TextProperty
 from typing import Dict
 from dataclasses import replace
 
+from isotome_core.patient_identity import is_linkable_patient_id, is_linkable_uid
+from voxplane.core.series_ownership import study_owner
 from voxplane.core.local_import import LocalImportSource, LocalImportStore
 
 from PySide6.QtCore import QObject, Signal, QThread, QTimer, Slot, Property, QUrl, QPointF
@@ -45,6 +47,12 @@ def _skipped_summary(snapshot):
     if other:
         summary += "\n" + _msg("import.unrecognized", count=other)
     return summary
+
+
+def _fusion_owner(record):
+    if not record.patient_id or record.patient_id_scope is None:
+        return None
+    return study_owner(record)[0]
 
 
 def _fusion_series_error(record):
@@ -737,10 +745,8 @@ class PanelController(QObject):
 
     @staticmethod
     def _same_patient(a, b):
-        return bool(a.patient_id and b.patient_id and
-                    a.patient_name == b.patient_name and
-                    a.patient_id_scope is not None and a.patient_id_scope == b.patient_id_scope and
-                    (a.patient_id, a.patient_id_issuer) == (b.patient_id, b.patient_id_issuer))
+        owner = _fusion_owner(a)
+        return owner is not None and owner == _fusion_owner(b)
 
     @_TextProperty('QVariantMap', notify=_i18n_fusionAnchor, notify_name='_i18n_fusionAnchor', source_notify='fusionDialogChanged')
     def fusionAnchor(self):
@@ -790,6 +796,14 @@ class PanelController(QObject):
                 return ""
             return _msg('text.0479', value1=a.study_date or _msg('text.0257'), value2=b.study_date or _msg('text.0257'))
         if a.patient_id and a.patient_id == b.patient_id:
+            if not is_linkable_patient_id(a.patient_id):
+                return _msg("fusion.placeholderPatientId")
+            if not is_linkable_uid(a.study_instance_uid) or not is_linkable_uid(b.study_instance_uid):
+                return _msg("fusion.invalidStudy")
+            if (a.study_instance_uid != b.study_instance_uid and a.patient_name == b.patient_name and
+                    a.patient_id_issuer == b.patient_id_issuer and a.patient_id_scope == b.patient_id_scope and
+                    a.patient_id_scope is not None):
+                return _msg("fusion.localNumber")
             return _msg("fusion.unverifiedIssuer")
         return (_msg('text.0480', value1=a.patient_name, value2=a.patient_id or _msg('text.0481'), value3=b.patient_name, value4=b.patient_id or _msg('text.0481')))
 
@@ -805,22 +819,32 @@ class PanelController(QObject):
         if anchor is None:
             return []
         target = "CT" if anchor.modality.upper() == "PT" else "PT"
-        records = [r for r in self._scan_series_record.values() if r.modality.upper() == target
-                   and (self._fusion_show_all or self._same_patient(anchor, r))]
-        def rank(r):
-            same = self._same_patient(anchor, r)
+        reference = anchor.frame_of_reference_uid if is_linkable_uid(anchor.frame_of_reference_uid) else ""
+        # The visible order, filter and caption must all use the same check.
+        # Keep the result only for this snapshot. A rescan can change ownership.
+        owner = _fusion_owner(anchor)
+        records = []
+        for record in self._scan_series_record.values():
+            if record.modality.upper() != target:
+                continue
+            same = (owner is not None and anchor.patient_id == record.patient_id
+                    and owner == _fusion_owner(record))
+            if same or self._fusion_show_all:
+                records.append((record, same))
+
+        def rank(pair):
+            r, same = pair
             return (0 if same and r.study_instance_uid == anchor.study_instance_uid else 1 if same else 2,
-                    0 if anchor.frame_of_reference_uid and anchor.frame_of_reference_uid == r.frame_of_reference_uid else 1,
+                    0 if reference and reference == r.frame_of_reference_uid else 1,
                     r.study_date, r.series_description, r.series_instance_uid)
+
         items = []
-        for record in sorted(records, key=rank):
+        for record, same in sorted(records, key=rank):
             item = self._fusion_record_item(record)
-            same = self._same_patient(anchor, record)
             item["relationship"] = (_msg('text.0482') if same and anchor.study_instance_uid
                                     and anchor.study_instance_uid == record.study_instance_uid else
                                     _msg('text.0483') if same else _msg('text.0484'))
-            item["spatialStatus"] = (_msg('text.0485') if anchor.frame_of_reference_uid
-                                     and anchor.frame_of_reference_uid == record.frame_of_reference_uid
+            item["spatialStatus"] = (_msg('text.0485') if reference and reference == record.frame_of_reference_uid
                                      else _msg('text.0486'))
             items.append(item)
         return items

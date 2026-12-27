@@ -503,11 +503,13 @@ def test_selection_flows_and_identity_confirmation(qt_app, paired_series):
     assert len(opened) == 1
     panel.confirmFusion(True)
     assert len(opened) == 2
-    panel._scan_series_record[pet.series_instance_uid] = replace(pet, study_instance_uid="different-study")
+    panel._scan_series_record[pet.series_instance_uid] = replace(pet, study_instance_uid="2.25.72")
     panel.requestFusionView()
+    assert not panel.fusionCandidates
+    panel.setFusionShowAllPatients(True)
     panel.selectFusionPartner(pet.series_instance_uid)
     panel.confirmFusion(False)
-    assert "不同检查" in panel.fusionIdentityWarning
+    assert "不同检查" in panel.fusionIdentityWarning and "签发机构" in panel.fusionIdentityWarning
     assert len(opened) == 2
     panel.requestFusionView()
     panel.selectFusionPartner(ct.series_instance_uid)
@@ -525,8 +527,9 @@ def test_selection_flows_and_identity_confirmation(qt_app, paired_series):
 def test_pair_candidates_only_offer_complementary_patient_series(qt_app, paired_series):
     from voxplane.ui.controller.panel_controller import PanelController
     catalog, ct, pet = paired_series
+    ct, pet = (replace(s, patient_id_issuer="DEMO-SITE") for s in (ct, pet))
     other = replace(ct, series_instance_uid="unrelated", patient_id="other-patient")
-    old = replace(ct, series_instance_uid="prior", study_instance_uid="prior-study")
+    old = replace(ct, series_instance_uid="prior", study_instance_uid="2.25.83")
     invalid = replace(ct, series_instance_uid="localizer", instances=ct.instances[:1])
     panel = PanelController(series_catalog=catalog)
     panel._scan_series_record = {r.series_instance_uid: r for r in (other, old, ct, invalid, pet)}

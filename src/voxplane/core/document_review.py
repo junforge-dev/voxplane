@@ -13,7 +13,7 @@ from pydicom.uid import (
 )
 
 from voxplane.i18n import message as _msg
-from isotome_core.patient_identity import patient_id_scope
+from isotome_core.patient_identity import is_linkable_uid, patient_id_scope
 
 
 class DocumentReviewError(ValueError):
@@ -194,7 +194,8 @@ def read_document(path, series, *, ambiguous=(), cancelled=lambda: False):
     ds = pydicom.dcmread(path, stop_before_pixels=True)
     scope = patient_id_scope(ds)
     name = str(ds.get("PatientName") or "")
-    if (not ds.get("StudyInstanceUID") or ds.StudyInstanceUID != series.study_instance_uid
+    if (not all(is_linkable_uid(ds.get(key)) for key in ("StudyInstanceUID", "SeriesInstanceUID", "SOPInstanceUID"))
+            or ds.StudyInstanceUID != series.study_instance_uid
             or scope is None or scope != series.patient_id_scope
             or (name and series.patient_name and name != series.patient_name)
             or (ds.get("PatientID") and series.patient_id and ds.PatientID != series.patient_id)
@@ -210,7 +211,8 @@ def read_document(path, series, *, ambiguous=(), cancelled=lambda: False):
     sources = {
         item.sop_instance_uid: (index, item)
         for index, item in enumerate(series.instances)
-        if item.sop_instance_uid and counts[item.sop_instance_uid] == 1 and item.sop_instance_uid not in ambiguous
+        if is_linkable_uid(item.sop_instance_uid) and is_linkable_uid(item.series_instance_uid)
+        and counts[item.sop_instance_uid] == 1 and item.sop_instance_uid not in ambiguous
         and item.number_of_frames == 1 and item.frame_index is None and item.rows and item.columns
         and item.study_instance_uid == ds.StudyInstanceUID
         and item.patient_id_scope == scope

@@ -3,6 +3,7 @@ from voxplane.i18n import message as _msg
 
 from hashlib import sha1
 
+from voxplane.core.series_ownership import study_owner
 from voxplane.model import DicomSeriesRecord
 from voxplane.core.clip_index import clip_index
 from voxplane.core.study_datetime import format_study_date, format_study_time
@@ -10,19 +11,7 @@ from voxplane.application.view_capabilities import original_only_reason, present
 
 
 def patient_key(series: DicomSeriesRecord) -> str:
-    # Names are not unique identifiers. With no patient ID, keep studies separate.
-    if series.patient_id_scope is None:
-        identity = ("incomplete", series.study_instance_uid, series.series_instance_uid)
-    elif series.patient_id:
-        identity = (series.patient_id, series.patient_id_issuer)
-        if series.patient_id_scope:
-            identity += (series.patient_id_scope,)
-    else:
-        identity = ("study", series.study_instance_uid or series.series_instance_uid,
-                    series.patient_id_issuer, series.patient_id_scope)
-    # A name cannot establish a match. It can contradict a reused local ID.
-    if series.patient_name:
-        identity += (("name", series.patient_name),)
+    identity, _ = study_owner(series)
     return "patient-" + sha1(repr(identity).encode()).hexdigest()
 
 
@@ -101,8 +90,15 @@ def build_sidebar_rows(records, query: str, collapsed: set[str], thumbnails: dic
                     modality="", thumbnailUrl="", dicomFileCount=0, frameCount=0, clipCount=0, countLabel="", shortCountLabel="",
                     supports4D=False, expanded=True, **kwargs)
 
-    for key, patient in sorted(patients.items(), key=lambda entry: (
-        entry[1]["series"].patient_name.casefold(), entry[1]["series"].patient_id, entry[0])):
+    # Visually identical patient rows may be intentionally separate. Break ties
+    # by latest study before the internal key, independent of discovery order.
+    def latest(entry):
+        return max((group[0].study_date, group[0].study_time, entry[0])
+                   for group in entry[1]["studies"].values())
+
+    ordered_patients = sorted(patients.items(), key=latest, reverse=True)
+    for key, patient in sorted(ordered_patients, key=lambda entry: (
+        entry[1]["series"].patient_name.casefold(), entry[1]["series"].patient_id)):
         first = patient["series"]
         if query and not any(query in f"{s.patient_name} {s.patient_id}".casefold()
                              for study in patient["studies"].values() for s in study):

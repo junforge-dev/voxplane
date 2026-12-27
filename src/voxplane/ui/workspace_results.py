@@ -13,6 +13,7 @@ import numpy as np
 
 from voxplane import __version__
 from voxplane.application.measurement_values import report_slice_number
+from voxplane.core.series_ownership import study_owner
 from voxplane.core.workspace_state import fingerprint, loads
 from voxplane.i18n import message
 from voxplane.model import MprPlane
@@ -24,21 +25,6 @@ def result_id(kind, *ids):
     # Existing measurements and masks already carry UUIDs. Hash legacy identifiers
     # too so that a free-form identifier can never leak into a research table.
     return fingerprint((kind, *ids)).hex()[:32]
-
-
-def study_owner(series):
-    """Local grouping only. A name cannot establish identity across studies."""
-    study = (("study", series.study_instance_uid) if series.study_instance_uid
-             else ("series", series.series_instance_uid))
-    # Preserve the additional name consistency check when IDs collide.
-    patient = (series.patient_id_issuer, series.patient_id, series.patient_name)
-    if series.patient_id_scope is None:
-        patient += (("incomplete", series.series_instance_uid),)
-    elif series.patient_id_scope:
-        patient += (series.patient_id_scope,)
-    if not series.patient_id:
-        patient += (study,)
-    return patient, study
 
 
 def evaluate_region(volume, record):

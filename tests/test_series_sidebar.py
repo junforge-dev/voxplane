@@ -46,11 +46,12 @@ def test_study_label_never_invents_or_repairs_invalid_times(tmp_path, date, time
 
 def test_patient_study_series_grouping_identity_search_and_collapse(tmp_path):
     base = make_series(tmp_path, 1)
-    a = replace(base, patient_name="同名患者", patient_id="A", study_instance_uid="study-1",
+    a = replace(base, patient_name="同名患者", patient_id="A", patient_id_issuer="SITE",
+                study_instance_uid="2.25.11",
                 study_date="20260903", study_time="093012.5", series_number=2)
     b = replace(a, series_instance_uid="series-2", series_number=1, series_description="")
-    c = replace(a, series_instance_uid="series-3", study_instance_uid="study-2", study_date="20260801")
-    d = replace(a, patient_id="B", series_instance_uid="series-4", study_instance_uid="study-3")
+    c = replace(a, series_instance_uid="series-3", study_instance_uid="2.25.12", study_date="20260801")
+    d = replace(a, patient_id="B", series_instance_uid="series-4", study_instance_uid="2.25.13")
     e = replace(a, patient_id_issuer="Another hospital", series_instance_uid="series-5")
     rows = build_sidebar_rows([a, b, c, d, e], "", set(), {})
     assert sum(row["kind"] == "patient" for row in rows) == 3
@@ -59,6 +60,12 @@ def test_patient_study_series_grouping_identity_search_and_collapse(tmp_path):
     assert [row["seriesInstanceUid"] for row in own if row["kind"] == "series"] == [b.series_instance_uid, a.series_instance_uid, c.series_instance_uid]
     assert own[1]["label"] == "2026/09/03 09:30:12"
     assert own[2]["label"] == "[无描述]"
+    # Missing assigning authority: show separate studies, newest first,
+    # retaining study siblings even when the older study is discovered first.
+    separate = build_sidebar_rows([replace(s, patient_id_issuer="") for s in (c, a, b)], "", set(), {})
+    assert sum(row["kind"] == "patient" for row in separate) == 2
+    assert [row["label"] for row in separate if row["kind"] == "study"] == [
+        "2026/09/03 09:30:12", "2026/08/01 09:30:12"]
     key = patient_key(a)
     assert len(build_sidebar_rows([a, b, c], "", {key}, {})) == 1
     assert len(build_sidebar_rows([a, b, c], "同名", {key}, {})) == len(own)
@@ -180,6 +187,7 @@ def phantom_series(tmp_path, series_index, patient_id, study_uid, date):
         path = tmp_path / f"series-{series_index}-{index}.dcm"
         ds = make_dicom(path, series_index * 10 + index + 1)
         ds.PatientID = patient_id
+        ds.IssuerOfPatientID = "DEMO-SITE"
         ds.PatientName = "演示患者 " + patient_id[-1]
         ds.StudyInstanceUID = study_uid
         ds.SeriesInstanceUID = "1.2.826.0.1.3680043.10.888." + str(series_index)

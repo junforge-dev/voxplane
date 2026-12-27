@@ -1,5 +1,7 @@
 """Eligibility and relative stack navigation for side-by-side comparison."""
 
+from isotome_core.patient_identity import is_linkable_uid
+
 
 SYNC_OPERATIONS = ("scroll", "window", "pan", "zoom", "rotate", "flip",
                    "pseudocolor", "invert", "viewport")
@@ -46,9 +48,9 @@ def supports_mpr_compare(series):
 
 def compatible_patient_space(first, second):
     """Frame of Reference is necessary; matching demographics alone is not."""
-    return bool(first.frame_of_reference_uid and
+    return bool(is_linkable_uid(first.frame_of_reference_uid) and
                 first.frame_of_reference_uid == second.frame_of_reference_uid and
-                first.study_uid and first.study_uid == second.study_uid and
+                is_linkable_uid(first.study_uid) and first.study_uid == second.study_uid and
                 first.patient_id == second.patient_id and
                 first.patient_id_issuer == second.patient_id_issuer and
                 first.patient_id_scope is not None and first.patient_id_scope == second.patient_id_scope and

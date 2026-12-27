@@ -62,7 +62,7 @@ def test_workspace_batch_lifecycle(qt_app, paired_series, monkeypatch):
 
 
 @pytest.fixture
-def paired_series(tmp_path):
+def paired_series(tmp_path, request):
     study, reference = generate_uid(), generate_uid()
     records = []
     for modality in ("CT", "PT"):
@@ -73,6 +73,7 @@ def paired_series(tmp_path):
             pixels[1, 2] = (z + 1) * 1000
             ds = _pet_dataset(pixels)
             ds.Modality = modality
+            ds.PatientWeight = getattr(request, 'param', ds.PatientWeight)
             ds.StudyInstanceUID = study
             ds.SeriesInstanceUID = uid
             ds.FrameOfReferenceUID = reference
@@ -549,6 +550,44 @@ def test_pair_candidates_only_offer_complementary_patient_series(qt_app, paired_
     assert panel.fusionTargetModality == "PET"
     assert [r["seriesUid"] for r in panel.fusionCandidates] == [pet.series_instance_uid]
     panel.shutdown()
+
+
+@pytest.mark.parametrize("role", ["pet", "fusion", "mip"])
+def test_pet_range_drag_cannot_cross_a_linked_unit_change(qt_app, paired_series, role):
+    catalog, ct, pet = paired_series
+    workspace = WorkspaceController(catalog, DicomImageProvider())
+    renderer = PetReconstructor(catalog, VolumeManager())
+    requests = []
+    workspace.renderRequested.connect(requests.append)
+    try:
+        workspace.createFusionTab(ct.series_instance_uid, pet.series_instance_uid)
+        tab = workspace.activeTab
+        tab.handleRenderResult(renderer.render(requests[-1]))
+        tab.toolController.activateTool("pet-window")
+        view = next(v for v in tab.viewports_by_id.values() if v.viewportRole == role)
+
+        def press():
+            view.beginInteraction(20., 20., 1, True, .1, .1, .01, .01)
+
+        press()
+        assert view.hasActiveDrag()
+        tab.petController.setPetUnit("kbqml")
+        assert view.petUnitPending and not view.hasActiveDrag()
+        press()
+        assert not view.hasActiveDrag()
+        # The independent CT range can still be adjusted during PET loading.
+        tab.toolController.activateTool("ct-window")
+        ct_view = next(v for v in tab.viewports_by_id.values() if v.viewportRole == "ct")
+        ct_view.beginInteraction(20., 20., 1, True, .1, .1, .01, .01)
+        assert ct_view.hasActiveDrag()
+        tab.handleRenderResult(renderer.render(requests[-1]))
+        assert not view.petUnitPending and view.petActiveUnitId == "kbqml"
+        assert view.petDisplayUpper == pytest.approx(2.5)
+        tab.toolController.activateTool("pet-window")
+        press()
+        assert view.hasActiveDrag()
+    finally:
+        workspace.shutdown()
 
 
 def test_registration_tool_and_window_are_independent(qt_app, paired_series):

@@ -252,6 +252,9 @@ def test_real_standalone_pet_volume_drops_draft_during_unit_load(pet_volume, pet
     assert not warnings, warnings
 
 
+# With this weight the SUVbw and kBq/ml conversion factors are both 0.001.
+# Require equal numbers without forcing a new window mid-conversion.
+@pytest.mark.parametrize("paired_series", [35], indirect=True)
 def test_real_fusion_volume_load_and_equal_range_unit_change_drop_draft(fusion_scene, pet_numeric_panel):
     workspace, source, renderer, requests = fusion_scene
     source.openVolumeView()
@@ -268,7 +271,9 @@ def test_real_fusion_volume_load_and_equal_range_unit_change_drop_draft(fusion_s
     controller._set_status('ready')
     type_text(view, field, '2')
     source.petController.setPetUnit('kbqml')
-    source.petController.setPetDisplayUpper(original[0])
+    count = len(requests)
+    source.petController.setPetDisplayUpper(original[0] + 1)
+    assert len(requests) == count
     source.handleRenderResult(renderer.render(requests[-1]))
     assert controller.petUnitId == 'kbqml'
     assert (controller.petUpper, controller.petThreshold) == pytest.approx(original)

@@ -222,6 +222,7 @@ class Image2DViewportController(PaletteViewportController):
         self._window_level_operation = WindowLevelOperation()
         self._window_config_mode = "default"
         self._pet_display = PetDisplayController(self)
+        self.petDisplayChanged.connect(self._cancel_pending_pet_window_drag)
         self._pet_display.changed.connect(self.petDisplayChanged.emit)
         self._pet_display.changed.connect(self.overlayChanged.emit)
         self._pet_display.invalidated.connect(self._pet_display_invalidated)
@@ -910,6 +911,8 @@ class Image2DViewportController(PaletteViewportController):
                 interaction = InteractionType.WINDOW
             match interaction:
                 case InteractionType.WINDOW:
+                    if self.isPetViewport and self.petUnitPending:
+                        return
                     mapping_window = self.mapping_drag_window(self.current_window)
                     if mapping_window is None:
                         return
@@ -1399,6 +1402,15 @@ class Image2DViewportController(PaletteViewportController):
         overlay = frame.supplemental_overlay
         self.present_display_image(map_display(gray, self._modality_pixel, frame.pixel_value_meta,
             overlay, frame.source_palette, self._state.display_mapping, self.activeColorMap))
+
+    @Slot()
+    def _cancel_pending_pet_window_drag(self):
+        # The press latched a range in the old unit. The release may arrive
+        # after the new frame, including in a sibling MPR or MIP viewport.
+        if (self._pet_display.pending and isinstance(self._active_drag_operation, WindowLevelOperation)
+                and getattr(self, "_fusion_window_target", None) != "ct"):
+            self._active_drag_operation.cancel()
+            self._active_drag_operation = self._active_drag_start_position = None
 
     @Slot()
     def _pet_display_invalidated(self):

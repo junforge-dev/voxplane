@@ -42,7 +42,7 @@ def _begin_fusion_window(view, x, y, buttons, valid, column, row):
     view.cancelMeasurement()
     target = "ct" if view._tool_controller.activeTool == ToolType.CT_WINDOW else "pet"
     eligible = ("ct", "fusion") if target == "ct" else ("pet", "fusion", "mip")
-    if view.viewportRole not in eligible or not valid:
+    if view.viewportRole not in eligible or not valid or (target == "pet" and view.owner.pet_display.pending):
         return True
     view._fusion_window_target = target
     window = view.owner._ct_window if target == "ct" else view.owner.pet_display.target.window

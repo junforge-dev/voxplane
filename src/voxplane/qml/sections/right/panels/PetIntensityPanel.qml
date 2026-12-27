@@ -30,22 +30,37 @@ ColumnLayout {
         return Number(value).toFixed(3).replace(/\.?0+$/, "")
     }
 
-    Text {
+    // Reuse the heading while waiting. A delayed label must not move the inputs.
+    Item {
         Layout.fillWidth: true
-        wrapMode: Text.WordWrap
-        text: qsTrId("text.1146")
-        color: Theme.textPrimary
-        font.pixelSize: 14
-        font.weight: Font.DemiBold
-    }
-    Text {
-        visible: unitFeedback.showing
-        text: qsTrId("text.1147")
-        color: Theme.textMuted
-        font.pixelSize: 12
+        implicitHeight: Math.max(rangeTitle.implicitHeight, unitMessage.implicitHeight)
+
+        Text {
+            id: rangeTitle
+            width: parent.width
+            visible: !unitFeedback.showing
+            wrapMode: Text.WordWrap
+            text: qsTrId("text.1146")
+            color: Theme.textPrimary
+            font.pixelSize: 14
+            font.weight: Font.DemiBold
+        }
+        Text {
+            id: unitMessage
+            objectName: "petUnitFeedback"
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width
+            visible: unitFeedback.showing
+            wrapMode: Text.WordWrap
+            text: qsTrId("text.1147")
+            color: Theme.textPrimary
+            font.pixelSize: 13
+        }
     }
 
     Rectangle {
+        enabled: !unitFeedback.active
+        opacity: enabled ? 1 : 0.65
         Layout.fillWidth: true
         Layout.preferredHeight: rangeContent.implicitHeight + 24
         color: Theme.cardBackground
@@ -276,8 +291,10 @@ ColumnLayout {
                         objectName: "petUnit-" + modelData.unitId
                         id: unitButton
                         Layout.fillWidth: true
-                        checkable: true
+                        // The selected unit belongs to the last image, not the last click.
                         checked: modelData.active
+                        Accessible.checkable: true
+                        Accessible.checked: checked
                         enabled: modelData.enabled
                         text: modelData.label
                         fontPixelSize: 11

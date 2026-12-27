@@ -99,12 +99,12 @@ class PetDisplayController(QObject):
         self.invalidated.emit()
 
     def set_upper(self, value):
-        if self.target is None or not isfinite(value):
+        if self.target is None or self.pending or not isfinite(value):
             return
         self._set(replace(self.target, upper=min(max(value, self.target.minimum), self.target.control)))
 
     def set_control(self, value):
-        if self.target is None or not isfinite(value) or value <= 0:
+        if self.target is None or self.pending or not isfinite(value) or value <= 0:
             return
         control = max(value, self.target.minimum)
         self._set(replace(self.target, control=control, upper=min(self.target.upper, control)))

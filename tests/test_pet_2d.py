@@ -800,6 +800,37 @@ def test_pet_display_upper_and_unit_switch_drive_render_requests() -> None:
     assert reset_roi.metrics.unit == "SUVbw"
 
 
+@pytest.mark.parametrize("during_switch", [False, True])
+def test_pending_pet_unit_holds_range_and_cancels_window_drag(during_switch):
+    controller, _ = _pet_viewport()
+    controller.handleRenderResult(_pet_render_result())
+    requests = []
+    controller.renderRequested.connect(requests.append)
+
+    if during_switch:
+        controller.setPetUnit("kbqml")
+    controller.beginInteraction(100, 100, 1, True, 1, 1, 1, 1)
+    if not during_switch:
+        assert controller.hasActiveDrag()
+        controller.setPetUnit("kbqml")
+
+    assert controller.petUnitPending
+    controller.setPetDisplayUpper(4.)
+    controller.setPetControlUpper(10.)
+    assert len(requests) == 1
+    assert requests[0].value_unit == "kbqml"
+    assert requests[0].window == WindowLevel(1.25, 2.5)
+    assert not controller.hasActiveDrag()
+    controller.handleRenderFailure(RenderFailure(
+        request_id=requests[0].request_id, viewport_id=controller.viewportId,
+        error=ValueError("unit unavailable"),
+    ))
+    assert not controller.petUnitPending
+    assert controller.petActiveUnitId == "suvbw"
+    assert controller.petDisplayUpper == 5.
+    assert controller.petControlUpper == 30.
+
+
 def test_non_suv_pet_uses_intensity_range_without_window_presets() -> None:
     controller, _ = _pet_viewport()
     result = _pet_render_result(
@@ -882,6 +913,15 @@ def test_pet_qml_uses_intensity_panel_without_wl_ww(qt_app, tmp_path) -> None:
             for item in items
             if item.objectName() or item.property("text")
         ]
+        def control(name):
+            return next(item for item in _visual_children(view.rootObject())
+                        if item.isVisible() and item.objectName() == name)
+
+        def slider_top():
+            return control("petDisplayUpperSlider").mapToScene(QPointF(0, 0)).y()
+
+        original_top = slider_top()
+        assert control("petDisplayUpperSlider").isEnabled()
         kbq_button = kbq_buttons[0]
         center = kbq_button.mapToScene(
             QPointF(kbq_button.width() / 2, kbq_button.height() / 2)
@@ -891,6 +931,18 @@ def test_pet_qml_uses_intensity_panel_without_wl_ww(qt_app, tmp_path) -> None:
         assert controller.petUnitPending
         assert controller.petActiveUnitId == "suvbw"
         assert requests[-1].value_unit == "kbqml"
+        for name in ("petDisplayUpperInput", "petDisplayUpperSlider", "petControlUpperInput", "petControlPreset-0"):
+            assert not control(name).isEnabled()
+        assert control("petUnit-suvbw").property("checked")
+        assert not control("petUnit-kbqml").property("checked")
+        assert slider_top() == original_top
+        for _ in range(60):
+            if any(item.objectName() == "petUnitFeedback" and item.isVisible()
+                   for item in _visual_children(view.rootObject())):
+                break
+            QTest.qWait(20)
+        assert control("petUnitFeedback").property("text")
+        assert slider_top() == original_top
         assert not warnings, warnings
         preview = tmp_path / "pet-intensity-panel.png"
         assert view.grabWindow().save(str(preview))

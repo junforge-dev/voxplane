@@ -153,10 +153,16 @@ def test_spatial_navigation_matches_positions_not_relative_progress():
     assert nearest_patient_slice((5,5,4),b,(1,0,0)) is None
     sagittal=((3,0,0),(0,1,0,0,0,1),PixelSpacing(1,1),11,11)
     line=reference_line(sagittal,a[2]);assert line in ((3.,0.,3.,10.),(3.,10.,3.,0.))
-    m=SeriesDisplayMeta('MR','1','','MR','MR','one',study_uid='study',frame_of_reference_uid='space')
-    assert compatible_patient_space(m,replace(m,series_uid='two'))
+    m=SeriesDisplayMeta('MR','1','','MR','MR','2.25.75',study_uid='2.25.71',frame_of_reference_uid='2.25.72')
+    assert compatible_patient_space(m,replace(m,series_uid='2.25.76'))
     assert not compatible_patient_space(m,replace(m,frame_of_reference_uid=''))
-    assert not compatible_patient_space(m,replace(m,frame_of_reference_uid='other'))
+    assert not compatible_patient_space(m,replace(m,frame_of_reference_uid='2.25.73'))
+    assert not compatible_patient_space(m,replace(m,study_uid='2.25.74'))
+    for invalid in ('study', '0.0', '1.2.03'):
+        other = replace(m, study_uid=invalid)
+        assert not compatible_patient_space(other, replace(other, series_uid='2.25.76'))
+        other = replace(m, frame_of_reference_uid=invalid)
+        assert not compatible_patient_space(other, replace(other, series_uid='2.25.76'))
 
 
 def test_enhanced_four_series_compare_and_workspace_preserve_every_frame(qt_app,tmp_path):

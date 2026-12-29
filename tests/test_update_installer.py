@@ -28,9 +28,20 @@ def test_scripts_quote_paths_and_do_not_execute_release_notes(tmp_path):
     assert command[0] == '/bin/sh'
     script = Path(command[1]).read_text()
     assert '/usr/bin/codesign --verify --deep --strict' in script
-    assert script.index('while kill -0') < script.index('/bin/mv "$target" "$backup"')
+    assert script.index('while kill -0') < script.index('/bin/mv -hn "$target" "$backup"')
     if sys.platform != 'win32':
         subprocess.run(['/bin/sh', '-n', command[1]], check=True)
+
+
+@pytest.mark.parametrize("kind", ["macos", "windows_installer"])
+def test_directory_update_requires_a_separate_staging_folder(tmp_path, kind):
+    target = tmp_path / 'VoxPlane.app'
+    package = target / 'download' / 'setup'
+    package.parent.mkdir(parents=True)
+    package.write_bytes(b'package')
+    with pytest.raises(OSError):
+        prepare_installer(Installation(kind, target), release(package.name), package, 'a' * 64)
+    assert not (package.parent / 'health.json').exists()
 
 
 def test_detached_helper_uses_fresh_pyinstaller_environment(tmp_path, monkeypatch):
@@ -79,7 +90,10 @@ launch_installer([shell, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'B
 
 
 @pytest.mark.skipif(sys.platform != 'darwin', reason='Native macOS DMG and app replacement')
-@pytest.mark.parametrize('failure', ['', 'checksum', 'replace', 'startup', 'timeout'])
+@pytest.mark.parametrize('failure', [
+    '', 'checksum', 'replace', 'startup', 'timeout',
+    'before_backup', 'after_backup', 'before_rollback', 'backup_taken', 'fresh_taken', 'added_file',
+])
 def test_macos_real_dmg_update_and_failure_preserves_original(tmp_path, failure):
     def app_at(path, version):
         (path / 'Contents/MacOS').mkdir(parents=True)
@@ -121,20 +135,67 @@ int main(int argc, char **argv) {
     digest = hashlib.sha256(package.read_bytes()).hexdigest()
     command = prepare_installer(Installation('macos', target), release(package.name), package,
                                 '0' * 64 if failure == 'checksum' else digest, pid=2147483647)
+    script = Path(command[1])
+    helper = script.read_text()
+    # Record the recovery choice without asking Launch Services to open a test bundle.
+    assert '/usr/bin/open -n "$relaunch"' in helper
+    helper = helper.replace('/usr/bin/open -n "$relaunch"', 'printf "%s" "$relaunch" > "$stage/relaunch"')
+    replacement = 'mkdir "$target"; printf keep > "$target/user-file"'
     if failure == 'timeout':
-        script = Path(command[1])
-        script.write_text(script.read_text().replace('health_timeout=60', 'health_timeout=3'))
-    if failure == 'replace':
-        script = Path(command[1])
-        script.write_text(script.read_text().replace('/bin/mv "$fresh" "$target"', 'false # inject rename failure'))
+        helper = helper.replace('health_timeout=60', 'health_timeout=3')
+    elif failure == 'replace':
+        helper = helper.replace('/bin/mv -hn "$fresh" "$target"', 'false # inject rename failure')
+    elif failure == 'before_backup':
+        target.rename(stage / 'original')
+        target.mkdir()
+        (target / 'user-file').write_text('keep')
+    elif failure == 'after_backup':
+        helper = helper.replace('\nmoved=1\n', '\nmoved=1\n' + replacement + '\n')
+    elif failure == 'added_file':
+        helper = helper.replace('\ninstalled=1\n', '\ninstalled=1\nprintf keep > "$target/user-file"\nexit 1\n')
+    elif failure == 'before_rollback':
+        helper = helper.replace('\ninstalled=1\n', '\ninstalled=1\nmv "$target" "$stage/displaced"\n'
+                                + replacement + '\nexit 1\n')
+    elif failure in {'backup_taken', 'fresh_taken'}:
+        slot = failure.split('_')[0]
+        occupied = f'mkdir "${slot}"; printf keep > "${slot}/user-file"\n'
+        helper = helper.replace('\nexited=1\n', '\nexited=1\n' + occupied)
+    script.write_text(helper)
     result = subprocess.run(command, capture_output=True, text=True, timeout=60)
     log = result.stdout + result.stderr
     assert result.returncode == (1 if failure else 0), log
     assert (stage / 'result').read_text() == ('failed' if failure else 'success'), log
+    relaunched = stage / 'relaunch'
+    assert not package.exists()
+    if failure in {'before_backup', 'after_backup', 'before_rollback'}:
+        assert sorted(p.name for p in target.iterdir()) == ['user-file']
+        assert (target / 'user-file').read_text() == 'keep'
+        if failure == 'before_backup':
+            assert not relaunched.exists()
+            assert not list(target.parent.glob('.voxplane-backup-*'))
+            original = stage / 'original'
+        else:
+            original, = target.parent.glob('.voxplane-backup-*')
+            assert Path(relaunched.read_text()).samefile(original)
+        assert plistlib.loads((original / 'Contents/Info.plist').read_bytes())['CFBundleShortVersionString'] == '1.6.0'
+        return
+    if failure:
+        assert Path(relaunched.read_text()).samefile(target)
+    else:
+        assert not relaunched.exists()
     metadata = plistlib.loads((target / 'Contents/Info.plist').read_bytes())
     assert metadata['CFBundleShortVersionString'] == ('1.6.0' if failure else '1.7.0'), log
-    assert not package.exists()
-    assert not list(target.parent.glob('.voxplane-backup-*'))
+    if failure == 'added_file':
+        saved, = target.parent.glob('.voxplane-update-*.app')
+        assert (saved / 'user-file').read_text() == 'keep'
+        assert not (target / 'user-file').exists()
+    if failure in {'backup_taken', 'fresh_taken'}:
+        prefix = 'backup' if failure == 'backup_taken' else 'update'
+        occupied, = target.parent.glob(f'.voxplane-{prefix}-*')
+        assert sorted(p.name for p in occupied.iterdir()) == ['user-file']
+        assert (occupied / 'user-file').read_text() == 'keep'
+    else:
+        assert not list(target.parent.glob('.voxplane-backup-*'))
 
 
 def windows_ready_app(stage, target):
@@ -280,7 +341,7 @@ def test_windows_portable_rollback_never_overwrites_a_replacement(tmp_path, when
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Native Windows installer handoff and rollback')
-@pytest.mark.parametrize('failure', [False, True])
+@pytest.mark.parametrize('failure', ['', 'setup', 'before_backup', 'before_rollback', 'added_file', 'backup_taken'])
 def test_windows_installer_exit_code_and_backup_restore(tmp_path, failure):
     target = tmp_path / "Installed app's directory"
     target.mkdir()
@@ -309,9 +370,55 @@ def test_windows_installer_exit_code_and_backup_restore(tmp_path, failure):
     subprocess.run([shell, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(build)], check=True, capture_output=True)
     digest = hashlib.sha256(package.read_bytes()).hexdigest()
     command = prepare_installer(Installation('windows_installer', target), release(package.name), package, digest, pid=2147483647)
+    script = Path(command[-1])
+    helper = script.read_text(encoding='utf-8-sig')
+    check_exit = 'if ($setup.ExitCode -ne 0)'
+    before_backup = 'Copy-Item -LiteralPath $c.target -Destination $c.backup'
+    assert check_exit in helper and before_backup in helper
+    if failure == 'before_backup':
+        target.rename(stage / 'original')
+        target.mkdir()
+        (target / 'user-file').write_text('keep')
+    elif failure in {'added_file', 'before_rollback'}:
+        replace = '''[System.IO.Directory]::Move($c.target, (Join-Path $c.stage 'displaced'))
+        [void][System.IO.Directory]::CreateDirectory($c.target)
+        ''' if failure == 'before_rollback' else ''
+        add = "[IO.File]::WriteAllText((Join-Path $c.target 'user-file'), 'keep')"
+        helper = helper.replace(check_exit, replace + add + '\n        ' + check_exit)
+    elif failure == 'backup_taken':
+        intercept = '''[void][System.IO.Directory]::CreateDirectory($c.backup)
+        [IO.File]::WriteAllText((Join-Path $c.backup 'user-file'), 'keep')
+        '''
+        helper = helper.replace("if ((Get-UpdateDigest $payload)", intercept + "if ((Get-UpdateDigest $payload)")
+    script.write_text(helper, encoding='utf-8-sig')
     log = stage / 'helper.log'
     with launch_installer(command, log) as helper:
         assert helper.wait(timeout=60) == (1 if failure else 0), log.read_text(errors='replace')
+    assert (stage / 'result').read_text().strip() == ('failed' if failure else 'success')
+    backups = list(target.parent.glob('.voxplane-backup-*'))
+    failed = list(target.parent.glob('.voxplane-failed-*'))
+    if failure in {'before_backup', 'before_rollback'}:
+        assert sorted(p.name for p in target.iterdir()) == ['user-file']
+        assert (target / 'user-file').read_text() == 'keep'
+        if failure == 'before_backup':
+            assert not backups
+            original = stage / 'original'
+        else:
+            original, = backups
+        assert (original / 'version.txt').read_text() == 'old'
+        assert (original / 'VoxPlane.exe').read_bytes() == native.read_bytes()
+        return
+    if failure == 'backup_taken':
+        backup, = backups
+        assert sorted(p.name for p in backup.iterdir()) == ['user-file']
+        assert (backup / 'user-file').read_text() == 'keep'
+    else:
+        assert not backups
+    if failure == 'added_file':
+        saved, = failed
+        assert (saved / 'user-file').read_text() == 'keep'
+    elif not failure:
+        assert not failed
+    assert not list(target.glob('.voxplane-owner-*'))
     assert (target / 'version.txt').read_text() == ('old' if failure else 'new')
     assert (target / 'VoxPlane.exe').read_bytes() == (native.read_bytes() if failure else ready_app.read_bytes())
-    assert (stage / 'result').read_text().strip() == ('failed' if failure else 'success')

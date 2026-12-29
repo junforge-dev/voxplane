@@ -22,12 +22,14 @@ def prepare_installer(installation: Installation, release: Release, package: Pat
     target = installation.target
     if target is None or not target.exists() or target.is_symlink():
         raise OSError("Application installation is unavailable")
-    if installation.kind == "windows_portable":
-        # The helper runs from the log directory, not necessarily this process's cwd.
-        if package.is_symlink() or not package.is_file():
-            raise OSError("Invalid portable update package")
-        target = target.resolve(strict=True)
-        package = package.resolve(strict=True)
+    # The helper runs from the log directory. It must not move its own staging files.
+    if package.is_symlink() or not package.is_file():
+        raise OSError("Invalid update package")
+    target = target.resolve(strict=True)
+    package = package.resolve(strict=True)
+    if installation.kind in {"macos", "windows_installer"}:
+        if not target.is_dir() or package.is_relative_to(target):
+            raise OSError("Invalid application or update path")
     # Do not prompt for administrator credentials or install elsewhere silently.
     if not os.access(target.parent, os.W_OK):
         raise PermissionError("Application folder is not writable")
@@ -42,12 +44,20 @@ def prepare_installer(installation: Installation, release: Release, package: Pat
                   executable=str(executable), health_timeout=60,
                   version=release.version, pid=pid if pid is not None else os.getpid(),
                   stage=str(stage), backup=str(backup), fresh=str(fresh), kind=installation.kind)
+    if installation.kind == "macos":
+        old = target.stat()
+        values.update(target_id=f"{old.st_dev}:{old.st_ino}")
     if installation.kind == "windows_portable":
         if windows_installation(target).kind != installation.kind or target.samefile(package):
             raise OSError("Invalid portable application or update path")
-        old = target.stat()
+    if installation.kind in {"windows_installer", "windows_portable"}:
+        if executable.is_symlink() or not executable.is_file():
+            raise OSError("Invalid Windows executable")
+        old = executable.stat()
         # Compare 100 ns Windows timestamps without passing a large number through JSON.
         values.update(target_size=old.st_size, target_mtime=str(old.st_mtime_ns // 100))
+        if installation.kind == "windows_installer":
+            values["failed"] = str(target.with_name(f".voxplane-failed-{token}"))
     (stage / "health.json").write_text(json.dumps(dict(token=token, version=release.version,
         executable=str(executable))), encoding="utf-8")
     if installation.kind == "macos":
@@ -116,14 +126,25 @@ def restart_current_application():
 MAC_SCRIPT = r'''
 set -eu
 mount="$stage/mount"
+mounted=0
 moved=0
 installed=0
 exited=0
 newpid=""
+fresh_id=""
+identity() {
+    [ -d "$1" ] && [ ! -L "$1" ] && /usr/bin/stat -f '%d:%i' "$1"
+}
+matches() {
+    [ -n "$2" ] && [ "$(identity "$1")" = "$2" ]
+}
+vacant() {
+    [ ! -e "$1" ] && [ ! -L "$1" ]
+}
 finish() {
     code=$?
     trap - EXIT
-    if [ -d "$mount" ]; then /usr/bin/hdiutil detach "$mount" -quiet || true; fi
+    if [ "$mounted" -eq 1 ]; then /usr/bin/hdiutil detach "$mount" -quiet || true; fi
     if [ "$code" -ne 0 ]; then
         if [ -n "$newpid" ] && kill -0 "$newpid" 2>/dev/null; then
             kill "$newpid" 2>/dev/null || true
@@ -131,15 +152,23 @@ finish() {
             kill -9 "$newpid" 2>/dev/null || true
             wait "$newpid" 2>/dev/null || true
         fi
-        relaunch="$target"
-        if [ "$moved" -eq 1 ] && [ -d "$backup" ]; then
-            if [ "$installed" -eq 1 ]; then /bin/rm -rf "$target" || true; fi
-            if ! /bin/mv "$backup" "$target"; then relaunch="$backup"; fi
+        # A second install may have occupied either path while startup was pending.
+        # Preserve the failed install (including any files added after the swap).
+        relaunch=""
+        if [ "$moved" -eq 1 ] && matches "$backup" "$target_id"; then
+            if [ "$installed" -eq 1 ] && matches "$target" "$fresh_id" && vacant "$fresh"; then
+                /bin/mv -hn "$target" "$fresh" || true
+            fi
+            if vacant "$target"; then /bin/mv -hn "$backup" "$target" || true; fi
+            if matches "$backup" "$target_id"; then relaunch="$backup"; fi
         fi
-        /bin/rm -rf "$fresh" || true
+        if matches "$target" "$target_id"; then relaunch="$target"; fi
+        if [ "$installed" -eq 0 ] && matches "$fresh" "$fresh_id"; then
+            /bin/rm -rf "$fresh" || true
+        fi
         /bin/rm -f "$package" || true
         printf 'failed' > "$stage/result"
-        if [ "$exited" -eq 1 ]; then /usr/bin/open -n "$relaunch" || true; fi
+        if [ "$exited" -eq 1 ] && [ -n "$relaunch" ]; then /usr/bin/open -n "$relaunch" || true; fi
     fi
     exit "$code"
 }
@@ -152,24 +181,36 @@ while kill -0 "$pid" 2>/dev/null; do
     sleep 1
 done
 exited=1
+matches "$target" "$target_id"
 actual=$(/usr/bin/shasum -a 256 "$package")
 [ "${actual%% *}" = "$digest" ]
 /bin/mkdir "$mount"
 /usr/bin/hdiutil attach "$package" -readonly -nobrowse -noautoopen -mountpoint "$mount" -quiet
+mounted=1
 source="$mount/VoxPlane.app"
 [ -d "$source" ] && [ ! -L "$source" ]
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$source/Contents/Info.plist")" = 'com.junliu.voxplane' ]
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$source/Contents/Info.plist")" = "$version" ]
 /usr/bin/codesign --verify --deep --strict "$source"
 # Copy and verify on the destination filesystem before the two renames.
+/bin/mkdir "$fresh"
+fresh_id=$(identity "$fresh")
 /usr/bin/ditto "$source" "$fresh"
 /usr/bin/codesign --verify --deep --strict "$fresh"
-/bin/mv "$target" "$backup"
+matches "$target" "$target_id"
+vacant "$backup"
+/bin/mv -hn "$target" "$backup"
+matches "$backup" "$target_id"
 moved=1
-/bin/mv "$fresh" "$target"
+matches "$fresh" "$fresh_id"
+vacant "$target"
+/bin/mv -hn "$fresh" "$target"
+matches "$target" "$fresh_id"
 installed=1
 /usr/bin/hdiutil detach "$mount" -quiet
+mounted=0
 /bin/rm -f "$package"
+matches "$target" "$fresh_id"
 "$executable" --voxplane-update-check "$stage/health.json" >> "$stage/startup.log" 2>&1 &
 newpid=$!
 attempt=0
@@ -180,9 +221,10 @@ while :; do
     [ "$attempt" -lt "$health_timeout" ] || exit 1
     sleep 1
 done
+matches "$target" "$fresh_id"
 printf 'success' > "$stage/result"
 trap - EXIT
-/bin/rm -rf "$backup" || true
+if matches "$backup" "$target_id"; then /bin/rm -rf "$backup" || true; fi
 '''
 
 
@@ -191,14 +233,28 @@ $ErrorActionPreference = 'Stop'
 $backedUp = $false
 $changed = $false
 $freshOwned = $false
+$marked = $false
+$receipt = '.voxplane-owner-' + $c.token
 $exited = $false
 $newProcess = $null
 $result = Join-Path $c.stage 'result'
-function Test-OriginalPortable([string]$path) {
+function Test-OriginalFile([string]$path) {
     $file = [System.IO.FileInfo]::new($path)
     $epoch = [DateTime]::new(1970, 1, 1)
     return ($file.Exists -and $file.Length -eq $c.target_size -and
         [string]($file.LastWriteTimeUtc.Ticks - $epoch.Ticks) -eq $c.target_mtime)
+}
+function Test-InstallDirectory([string]$path) {
+    $folder = [System.IO.DirectoryInfo]::new($path)
+    return ($folder.Exists -and -not ($folder.Attributes -band [System.IO.FileAttributes]::ReparsePoint))
+}
+function Test-Receipt([string]$path) {
+    return ((Test-InstallDirectory $path) -and [System.IO.File]::Exists((Join-Path $path $receipt)))
+}
+function Remove-Receipt([string]$path) {
+    if (Test-Receipt $path) {
+        Remove-Item -LiteralPath (Join-Path $path $receipt) -Force -ErrorAction SilentlyContinue
+    }
 }
 function Get-UpdateDigest([string]$path) {
     # Do not depend on PowerShell module discovery inherited from another shell.
@@ -227,24 +283,33 @@ try {
     }
     if ($c.kind -eq 'windows_installer') {
         # Keep a full application backup before Inno updates its managed runtime.
-        Copy-Item -LiteralPath $c.target -Destination $c.backup -Recurse
+        if (-not (Test-InstallDirectory $c.target) -or -not (Test-OriginalFile $c.executable) -or
+            (Test-Path -LiteralPath $c.backup)) { throw 'Installation or backup path changed.' }
+        # Inno updates in place. The unique file must survive in both copies.
+        [System.IO.File]::Open((Join-Path $c.target $receipt), [System.IO.FileMode]::CreateNew).Dispose()
+        $marked = $true
+        Copy-Item -LiteralPath $c.target -Destination $c.backup -Recurse -Force
+        if (-not (Test-Receipt $c.backup) -or -not (Test-Receipt $c.target) -or
+            -not (Test-OriginalFile (Join-Path $c.backup 'VoxPlane.exe')) -or
+            -not (Test-OriginalFile $c.executable)) { throw 'Could not verify application backup.' }
         $backedUp = $true
         $args = @('/SILENT', '/SP-', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCLOSEAPPLICATIONS', '/NORESTARTAPPLICATIONS',
             ('/DIR="' + $c.target + '"'), ('/LOG="' + (Join-Path $c.stage 'setup.log') + '"'))
         $changed = $true
         $setup = Start-Process -FilePath $c.package -ArgumentList $args -PassThru -Wait
         if ($setup.ExitCode -ne 0) { throw ('Installer failed: ' + $setup.ExitCode) }
+        if (-not (Test-Receipt $c.target)) { throw 'Installation path changed.' }
         $executable = Join-Path $c.target 'VoxPlane.exe'
     } else {
         # File.Move fails if the destination is already occupied, including by a directory.
         # A one-file bootloader may outlive its Python child briefly.
         for ($retry = 0; ; $retry++) {
-            if (-not (Test-OriginalPortable $c.target)) { throw 'Portable application changed.' }
+            if (-not (Test-OriginalFile $c.target)) { throw 'Portable application changed.' }
             try { [System.IO.File]::Move($c.target, $c.backup); break }
             catch { if ($retry -ge 30) { throw }; Start-Sleep -Seconds 1 }
         }
         $backedUp = $true
-        if (-not (Test-OriginalPortable $c.backup)) { throw 'Portable application changed.' }
+        if (-not (Test-OriginalFile $c.backup)) { throw 'Portable application changed.' }
         $candidateTime = [System.IO.File]::GetLastWriteTimeUtc($c.fresh)
         [System.IO.File]::Move($c.fresh, $c.target)
         $freshOwned = $false
@@ -264,8 +329,12 @@ try {
         if ([DateTime]::UtcNow -ge $deadline) { throw 'New application did not confirm startup.' }
         Start-Sleep -Milliseconds 250
     }
+    if ($marked -and -not (Test-Receipt $c.target)) { throw 'Installation path changed.' }
     Set-Content -LiteralPath $result -Value 'success' -Encoding ASCII
-    Remove-Item -LiteralPath $c.backup -Recurse:($c.kind -eq 'windows_installer') -Force -ErrorAction SilentlyContinue
+    if ($marked) { Remove-Receipt $c.target }
+    if (-not $marked -or (Test-Receipt $c.backup)) {
+        Remove-Item -LiteralPath $c.backup -Recurse:$marked -Force -ErrorAction SilentlyContinue
+    }
 } catch {
     $_ | Out-String | Write-Output
     if ($newProcess -and -not $newProcess.HasExited) {
@@ -289,8 +358,19 @@ try {
                 }
                 [System.IO.File]::Move($c.backup, $c.target)
             } elseif ($changed) {
-                if (Test-Path -LiteralPath $c.target) { Remove-Item -LiteralPath $c.target -Recurse -Force }
-                Move-Item -LiteralPath $c.backup -Destination $c.target
+                if (-not (Test-Receipt $c.backup)) { throw 'Backup directory changed.' }
+                if (Test-Path -LiteralPath $c.target) {
+                    if (-not (Test-Receipt $c.target)) { throw 'Installation path occupied.' }
+                    # Keep files added while setup was running. Directory.Move never
+                    # merges into an occupied destination, even when it is empty.
+                    [System.IO.Directory]::Move($c.target, $c.failed)
+                    if (-not (Test-Receipt $c.failed)) {
+                        [System.IO.Directory]::Move($c.failed, $c.target)
+                        throw 'Installation directory changed.'
+                    }
+                    Remove-Receipt $c.failed
+                }
+                [System.IO.Directory]::Move($c.backup, $c.target)
             }
         } catch { $restored = $false; $_ | Out-String | Write-Output }
     }
@@ -301,7 +381,13 @@ try {
     if (-not $restored) {
         $old = if ($c.kind -eq 'windows_installer') { Join-Path $c.backup 'VoxPlane.exe' } else { $c.backup }
     }
-    if ($exited -and ($c.kind -ne 'windows_portable' -or (Test-OriginalPortable $old))) {
+    $canReopen = $exited -and (Test-OriginalFile $old)
+    if ($marked) {
+        $folder = Split-Path -Parent $old
+        $canReopen = $canReopen -and (Test-Receipt $folder)
+        Remove-Receipt $folder
+    }
+    if ($canReopen) {
         Start-Process -FilePath $old -ErrorAction SilentlyContinue
     }
     exit 1

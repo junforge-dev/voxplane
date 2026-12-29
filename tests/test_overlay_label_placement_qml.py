@@ -198,6 +198,38 @@ def test_reserved_metadata_measures_literal_text(viewport):
     assert not warnings, warnings
 
 
+def test_direction_reservation_survives_quarter_turns(qt_app):
+    from PySide6.QtCore import QUrl
+    from PySide6.QtQuick import QQuickView
+    from shiboken6 import delete
+
+    view = QQuickView()
+    try:
+        qml = Path(__file__).parents[1] / "src/voxplane/qml/sections/center/viewportArea/DirectionOverlay.qml"
+        names = ["top", "right", "bottom", "left"]
+        labels = ["A", "L", "P", "R"]
+        view.setInitialProperties(dict(directionLabels=dict(zip(names, labels))))
+        view.setSource(QUrl.fromLocalFile(str(qml)))
+        assert view.status() == QQuickView.Ready, view.errors()
+        view.resize(240, 400)
+        view.show()
+        overlay = view.rootObject()
+        for axis in (labels, ["S", "LP", "I", "RA"]):
+            widths = []
+            for quarter in range(4):
+                rotated = axis[quarter:] + axis[:quarter]
+                overlay.setProperty("directionLabels", dict(zip(names, rotated)))
+                QTest.qWait(20)
+                widths.append(overlay.property("horizontalLabelWidth"))
+                shown = {item.property("text"): item.implicitWidth() for item in overlay.childItems()}
+                assert set(shown) == set(axis)
+                assert widths[-1] >= max(shown[rotated[0]], shown[rotated[2]])
+            assert max(widths) == min(widths)
+    finally:
+        view.hide()
+        delete(view)
+
+
 @pytest.mark.parametrize("width", [184, 234, 328])
 def test_three_column_mpr_keeps_technical_readings_in_their_corner(qt_app, width, tmp_path):
     from PySide6.QtCore import QUrl

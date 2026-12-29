@@ -266,17 +266,19 @@ Item {
             && !root.petWorkspace && !root.cprWorkspace && !root.technicalOnly
         function wrapReadings(lines) {
             let spare = rowLimit - lines.length
-            if (!reflowMpr || spare <= 0 || width >= root.thicknessWidth) return lines
+            // Adjacent MPR columns can differ by a fraction of a pixel.
+            const available = Math.floor(width)
+            if (!reflowMpr || spare <= 0 || available >= root.thicknessWidth) return lines
             const result = []
             for (const line of lines) {
                 let pair
-                if (line === root.positionLine && width < root.positionWidth)
+                if (line === root.positionLine && available < root.positionWidth)
                     pair = root.positionParts
                 else if (line === root.thicknessLine)
                     pair = root.thicknessParts
-                else if (line === root.sliceLine && width < root.sliceWidth)
+                else if (line === root.sliceLine && available < root.sliceWidth)
                     pair = root.sliceParts
-                else if (line === root.transformLine && width < root.transformWidth)
+                else if (line === root.transformLine && available < root.transformWidth)
                     pair = line.split(" · ")
                 if (spare > 0 && pair?.length === 2) {
                     result.push(pair[0], pair[1])

@@ -8,7 +8,10 @@ Item {
 
     required property var directionLabels
     readonly property int directionMargin: 4
-    readonly property real horizontalLabelWidth: Math.max(topDirection.implicitWidth, bottomDirection.implicitWidth)
+    // A quarter turn exchanges the two axes. Reserve the same gap throughout
+    // so the wider direction labels cannot push corner readings onto a new row.
+    readonly property real horizontalLabelWidth: Math.max(topDirection.implicitWidth, bottomDirection.implicitWidth,
+                                                          leftDirection.implicitWidth, rightDirection.implicitWidth)
 
     readonly property var occupiedRegions: visible
         ? [topDirection, bottomDirection, leftDirection, rightDirection].filter(item => item.visible)

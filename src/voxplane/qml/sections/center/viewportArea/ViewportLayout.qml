@@ -25,6 +25,18 @@ Rectangle {
         && !!currentTabAllViewports[0]?.reconstructionController
     readonly property bool fusionWorkspace: petWorkspace && petController?.isFusion === true
     readonly property var petController: petWorkspace ? currentTabAllViewports[0].reconstructionController : null
+    // Uniform column widths can differ by one pixel after grid rounding.
+    // Fit every column to the smallest gap left by its centre labels.
+    readonly property real mprCornerWidth: {
+        if (singleViewMode || fusionWorkspace || layoutController?.layout !== "columns") return 0
+        let limit = Infinity
+        for (const cell of viewportGrid.children) {
+            const overlay = cell.exportItem?.cornerOverlay
+            if (overlay && overlay.localCornerWidth > 0)
+                limit = Math.min(limit, overlay.localCornerWidth)
+        }
+        return Number.isFinite(limit) ? limit : 0
+    }
     readonly property var petPlacements: ({
         "axial": {row: 0, column: 0}, "coronal": {row: 0, column: 1},
         "sagittal": {row: 1, column: 0}, "mip": {row: 1, column: 1},
@@ -273,6 +285,7 @@ Rectangle {
                     Viewport {
                         onPointToolFocusToggleRequested: viewportLayout.toggleSingleView(viewportCell.modelData.viewportId)
                         id: imageViewport
+                        sharedCornerWidth: viewportLayout.mprCornerWidth
                         objectName: "imageViewport-" + viewportCell.modelData.viewportId
                         multiViewport: !viewportLayout.singleViewMode && viewportLayout.currentTabAllViewports.length > 1
                         anchors.fill: parent

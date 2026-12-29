@@ -42,6 +42,8 @@ Item {
     property bool multiViewport: false
     property string viewMode: ""
     property real centerLabelGap: 24
+    property real sharedCornerWidth: 0
+    readonly property real localCornerWidth: Math.max(0, (width - centerLabelGap) / 2)
     property string statusText: ""
     readonly property bool hasViewSelector: viewMode !== "" && !value("presentationKind")
     readonly property string modeLabel: ({stack: qsTrId("layout.originalSlices"), axial: qsTrId("layout.axialReconstruction"),
@@ -302,7 +304,7 @@ Item {
             text: corner.windowLine
             font: inkSizing.font
         }
-        width: Math.max(0, (root.width - root.centerLabelGap) / 2)
+        width: root.sharedCornerWidth > 0 ? Math.min(root.localCornerWidth, root.sharedCornerWidth) : root.localCornerWidth
         height: rows.length * rowHeight
         clip: true
         visible: root.viewportController !== null && text.length > 0

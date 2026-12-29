@@ -18,6 +18,7 @@ Item {
     // Only independent 2D cells supply a mode; other workspaces retain their overlay.
     property string twoDViewMode: ""
     readonly property alias cornerOverlay: metadataOverlay
+    property alias sharedCornerWidth: metadataOverlay.sharedCornerWidth
     property bool outsideImageRange: false
     readonly property alias doubleClickEditsPoints: interactionLayer.reservesDoubleClick
     property bool cprKeysActive: false
@@ -272,7 +273,8 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: metadataOverlay.visible && metadataOverlay.petWorkspace
+        anchors.bottomMargin: metadataOverlay.visible && (metadataOverlay.petWorkspace
+            || (metadataOverlay.sharedCornerWidth > 0 && viewportRoot.height / 2 > metadataOverlay.bottomTextHeight + 56))
             ? Math.max(32, metadataOverlay.bottomTextHeight + 20) : 32
         z: 11
         pixelsPerMm: imageCanvas.pixelsPerMillimeter

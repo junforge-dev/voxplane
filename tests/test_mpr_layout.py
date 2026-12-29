@@ -490,6 +490,17 @@ def test_real_qml_layout_choices_bounds_and_state(loaded, monkeypatch, size):
             cells = [i for i in items if i.objectName().startswith("viewportCell-") and i.isVisible()]
             reference = next(i for i in items if i.objectName() == "mprReferenceViewport")
             assert reference.isVisible() == (key == "quad")
+            if key == "columns":
+                # The grid can distribute a spare pixel to just one column.
+                # A quarter turn can also exchange wider and narrower letters.
+                corners = [i for i in items if i.objectName() == "overlay-bottomLeft"]
+                assert len(corners) == 3
+                assert len({i.width() for i in corners}) == 1
+                scales = [i for i in items if i.objectName() == "imageScaleBar"]
+                assert len(scales) == 3
+                for scale in scales:
+                    if scale.property("calibrated") and scale.property("lengthMm") > 0:
+                        assert scale.isVisible() and not scale.property("overlapsLabels")
             if reference.isVisible(): cells.append(reference)
             for i, a in enumerate(cells):
                 assert a.width() > 0 and a.height() > 0

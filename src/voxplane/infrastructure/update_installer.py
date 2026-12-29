@@ -17,6 +17,9 @@ import uuid
 from voxplane.core.app_updates import Installation, Release, windows_installation
 
 
+MAC_MOVER = Path(sys.executable).resolve().parent.parent / "Helpers/move-bundle"
+
+
 def prepare_installer(installation: Installation, release: Release, package: Path,
                       digest: str, *, pid: int | None = None) -> list[str]:
     target = installation.target
@@ -46,7 +49,15 @@ def prepare_installer(installation: Installation, release: Release, package: Pat
                   stage=str(stage), backup=str(backup), fresh=str(fresh), kind=installation.kind)
     if installation.kind == "macos":
         old = target.stat()
-        values.update(target_id=f"{old.st_dev}:{old.st_ino}")
+        payload = package.stat()
+        values.update(target_id=f"{old.st_dev}:{old.st_ino}",
+                      package_id=f"{payload.st_dev}:{payload.st_ino}:{payload.st_size}:{int(payload.st_mtime)}")
+        # The original installation itself will be renamed. Keep its signed
+        # helper available through either rollback path.
+        mover = stage / "move-bundle"
+        with mover.open("xb") as handle:
+            handle.write(MAC_MOVER.read_bytes())
+        mover.chmod(0o700)
     if installation.kind == "windows_portable":
         if windows_installation(target).kind != installation.kind or target.samefile(package):
             raise OSError("Invalid portable application or update path")
@@ -141,6 +152,13 @@ matches() {
 vacant() {
     [ ! -e "$1" ] && [ ! -L "$1" ]
 }
+remove_package() {
+    if [ -n "$package_id" ] && [ -f "$package" ] && [ ! -L "$package" ] &&
+        [ "$(/usr/bin/stat -f '%d:%i:%z:%m' "$package")" = "$package_id" ]; then
+        /bin/rm -f "$package"
+        package_id=""
+    fi
+}
 finish() {
     code=$?
     trap - EXIT
@@ -157,16 +175,14 @@ finish() {
         relaunch=""
         if [ "$moved" -eq 1 ] && matches "$backup" "$target_id"; then
             if [ "$installed" -eq 1 ] && matches "$target" "$fresh_id" && vacant "$fresh"; then
-                /bin/mv -hn "$target" "$fresh" || true
+                "$stage/move-bundle" "$target" "$fresh" "$fresh_id" || true
             fi
-            if vacant "$target"; then /bin/mv -hn "$backup" "$target" || true; fi
+            if vacant "$target"; then "$stage/move-bundle" "$backup" "$target" "$target_id" || true; fi
             if matches "$backup" "$target_id"; then relaunch="$backup"; fi
         fi
         if matches "$target" "$target_id"; then relaunch="$target"; fi
-        if [ "$installed" -eq 0 ] && matches "$fresh" "$fresh_id"; then
-            /bin/rm -rf "$fresh" || true
-        fi
-        /bin/rm -f "$package" || true
+        # A failed copy can contain later additions. Leave it for inspection.
+        remove_package || true
         printf 'failed' > "$stage/result"
         if [ "$exited" -eq 1 ] && [ -n "$relaunch" ]; then /usr/bin/open -n "$relaunch" || true; fi
     fi
@@ -199,17 +215,17 @@ fresh_id=$(identity "$fresh")
 /usr/bin/codesign --verify --deep --strict "$fresh"
 matches "$target" "$target_id"
 vacant "$backup"
-/bin/mv -hn "$target" "$backup"
+"$stage/move-bundle" "$target" "$backup" "$target_id"
 matches "$backup" "$target_id"
 moved=1
 matches "$fresh" "$fresh_id"
 vacant "$target"
-/bin/mv -hn "$fresh" "$target"
+"$stage/move-bundle" "$fresh" "$target" "$fresh_id"
 matches "$target" "$fresh_id"
 installed=1
 /usr/bin/hdiutil detach "$mount" -quiet
 mounted=0
-/bin/rm -f "$package"
+remove_package
 matches "$target" "$fresh_id"
 "$executable" --voxplane-update-check "$stage/health.json" >> "$stage/startup.log" 2>&1 &
 newpid=$!

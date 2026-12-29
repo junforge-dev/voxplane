@@ -39,6 +39,22 @@ def symbol_reduction_targets(frameworks: Path):
                 yield path
 
 
+def build_update_mover(application: Path, *, identity: str | None) -> None:
+    # A signed helper travels with the old app. Updating does not need Xcode
+    # or a system Python, and never runs installer code from the new DMG.
+    mover = application / "Contents/Helpers/move-bundle"
+    mover.parent.mkdir(exist_ok=True)
+    source = PROJECT_ROOT / "packaging/macos/rename_bundle.c"
+    arch = platform.machine()
+    minimum = "15.0" if arch == "arm64" else "12.0"
+    subprocess.run(["/usr/bin/clang", "-Os", "-Wall", "-arch", arch, "-mmacosx-version-min=" + minimum,
+                    str(source), "-o", str(mover)], check=True)
+    signing = ["codesign", "--force", "--sign", identity or "-", "--options", "runtime"]
+    if identity and identity != "-":
+        signing.append("--timestamp")
+    subprocess.run([*signing, str(mover)], check=True)
+
+
 def strip_and_sign(library: Path, *, identity: str | None) -> None:
     # PyInstaller --strip on macOS uses -S, which leaves local symbols in the
     # large prebuilt VTK wheels. Keep exports and all original dependencies.
@@ -100,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
         application = PROJECT_ROOT / "dist/macos" / f"{APP_NAME}.app"
         if not (application / "Contents/MacOS" / APP_NAME).is_file():
             raise FileNotFoundError(f"没有生成预期应用：{application}")
+        build_update_mover(application, identity=args.sign_identity)
         for library in symbol_reduction_targets(application / "Contents/Frameworks"):
             strip_and_sign(library, identity=args.sign_identity)
         # PyInstaller 没有 bundle-version CLI 选项；修改构建产物后重新签署外层 bundle。

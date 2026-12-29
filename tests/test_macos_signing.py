@@ -183,6 +183,11 @@ def test_dmg_replaced_only_after_successful_notarization(monkeypatch, tmp_path, 
     monkeypatch.setattr(mac.subprocess, 'run', run)
     result = mac.main(['--release', '--sign-identity', IDENTITY, '--notary-profile', 'profile'])
     assert result == (0 if accepted else 1)
-    assert any(cmd[0] == 'codesign' and '--sign' in cmd and cmd[-1] == str(app) for cmd in commands)
+    mover = str(app / 'Contents/Helpers/move-bundle')
+    compile_at = next(i for i, cmd in enumerate(commands) if cmd[0] == '/usr/bin/clang' and cmd[-1] == mover)
+    sign_at = next(i for i, cmd in enumerate(commands) if cmd[0] == 'codesign' and cmd[-1] == mover)
+    assert '--timestamp' in commands[sign_at] and 'runtime' in commands[sign_at]
+    assert compile_at < sign_at < next(i for i, cmd in enumerate(commands)
+                                       if cmd[0] == 'codesign' and '--sign' in cmd and cmd[-1] == str(app))
     assert output.read_bytes() == (b'new artifact' if accepted else b'previous successful artifact')
     assert not list(output.parent.glob('.macos-build-*'))

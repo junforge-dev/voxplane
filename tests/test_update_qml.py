@@ -8,7 +8,7 @@ from PySide6.QtTest import QTest
 from voxplane.core.app_updates import Installation, parse_release
 from voxplane.i18n import message
 from voxplane.ui.controller.settings_controller import SettingsController
-from test_app_updates import release_payload, Network, PAYLOAD, DIGEST
+from test_app_updates import release_payload, Network, PAYLOAD, DIGEST, use_stub_mover
 from test_pacs_qml import scene
 from test_tag_qml import find, click, descendants
 from test_dicom_tags import qt_app, wait_until
@@ -101,6 +101,7 @@ def test_update_action_keeps_its_destination_during_download(scene, tmp_path, lo
 
 
 def test_workspace_cancel_prevents_installer_handoff(scene, tmp_path, monkeypatch):
+    use_stub_mover(tmp_path, monkeypatch)
     """A real Qt Quit event must pass through the existing workspace guard."""
     import json
     from PySide6.QtCore import QCoreApplication, QEvent

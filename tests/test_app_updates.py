@@ -80,8 +80,16 @@ class Network(QObject):
     def last(self): return self.replies[-1]
 
 
+def use_stub_mover(tmp_path, monkeypatch):
+    # The controller tests stop at handoff and do not run the signed Mac helper.
+    mover = tmp_path / "move-bundle"
+    mover.write_bytes(b"test-only mover")
+    monkeypatch.setattr("voxplane.infrastructure.update_installer.MAC_MOVER", mover)
+
+
 @pytest.fixture
-def updater(qt_app, tmp_path):
+def updater(qt_app, tmp_path, monkeypatch):
+    use_stub_mover(tmp_path, monkeypatch)
     target = tmp_path / 'VoxPlane.app'
     target.mkdir()
     settings = SettingsController(path=tmp_path / 'settings.json')
@@ -292,6 +300,17 @@ def test_streamed_download_handoff_only_after_exit(updater, monkeypatch):
     controller.shutdown()
     controller.install_after_exit()
     assert len(launches) == 1
+
+
+def test_missing_bundled_mover_does_not_exit_or_install(updater, tmp_path, monkeypatch):
+    controller, _, network = updater
+    exits = []
+    controller.exitRequested.connect(lambda: exits.append(True))
+    monkeypatch.setattr("voxplane.infrastructure.update_installer.MAC_MOVER", tmp_path / "missing")
+    download(updater)
+    network.last.deliver(PAYLOAD)
+    assert controller.state == "error" and not exits and controller._command is None
+    assert not (controller._cache / "pending.json").exists()
 
 
 @pytest.mark.parametrize('payload', [b'bad', PAYLOAD + b'excess', PAYLOAD[:-1] + b'X'])

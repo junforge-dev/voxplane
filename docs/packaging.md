@@ -34,6 +34,8 @@
 
 ## macOS
 
+构建 Mac 包需要 Xcode Command Line Tools 的 `clang`。构建脚本将排他重命名工具编译到 `Contents/Helpers/move-bundle`，先签工具再签应用。终端用户无需安装编译器。文件系统不支持排他移动时，更新助手会停止替换。
+
 Apple 芯片版需要 macOS 15 或更高版本。更新 PySide6 或 Shiboken 后，在签名前核对打包扩展的 `LC_BUILD_VERSION` 与 `Info.plist` 中的 `LSMinimumSystemVersion`。只检查启动程序会低估系统要求。
 
 在目标架构的 Mac 上执行：

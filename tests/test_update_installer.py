@@ -19,7 +19,10 @@ def release(name, version='1.7.0'):
     return Release(version, '', name, '', '', 1, '')
 
 
-def test_scripts_quote_paths_and_do_not_execute_release_notes(tmp_path):
+def test_scripts_quote_paths_and_do_not_execute_release_notes(tmp_path, monkeypatch):
+    stub = tmp_path / 'test-mover'
+    stub.write_bytes(b'not used by the syntax check')
+    monkeypatch.setattr('voxplane.infrastructure.update_installer.MAC_MOVER', stub, raising=False)
     target = tmp_path / "My app's $(touch NOT_ALLOWED).app"
     target.mkdir()
     package = tmp_path / 'update.dmg'
@@ -28,7 +31,8 @@ def test_scripts_quote_paths_and_do_not_execute_release_notes(tmp_path):
     assert command[0] == '/bin/sh'
     script = Path(command[1]).read_text()
     assert '/usr/bin/codesign --verify --deep --strict' in script
-    assert script.index('while kill -0') < script.index('/bin/mv -hn "$target" "$backup"')
+    assert script.index('while kill -0') < script.index('"$stage/move-bundle" "$target" "$backup"')
+    assert '/bin/mv' not in script and (tmp_path / 'move-bundle').read_bytes() == stub.read_bytes()
     if sys.platform != 'win32':
         subprocess.run(['/bin/sh', '-n', command[1]], check=True)
 
@@ -89,12 +93,23 @@ launch_installer([shell, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'B
     assert marker.read_text().strip() == 'completed'
 
 
+@pytest.fixture(scope="module")
+def mac_mover(tmp_path_factory):
+    mover = tmp_path_factory.mktemp("mac-mover") / "move-bundle"
+    src = Path(__file__).resolve().parents[1] / 'packaging/macos/rename_bundle.c'
+    subprocess.run(['/usr/bin/clang', '-Wall', '-Werror', str(src), '-o', str(mover)], check=True)
+    return mover
+
+
 @pytest.mark.skipif(sys.platform != 'darwin', reason='Native macOS DMG and app replacement')
 @pytest.mark.parametrize('failure', [
     '', 'checksum', 'replace', 'startup', 'timeout',
     'before_backup', 'after_backup', 'before_rollback', 'backup_taken', 'fresh_taken', 'added_file',
+    'late_backup', 'late_target', 'late_restore', 'late_failed', 'late_package', 'late_fresh',
 ])
-def test_macos_real_dmg_update_and_failure_preserves_original(tmp_path, failure):
+def test_macos_real_dmg_update_and_failure_preserves_original(tmp_path, failure, mac_mover, monkeypatch):
+    monkeypatch.setattr('voxplane.infrastructure.update_installer.MAC_MOVER', mac_mover, raising=False)
+
     def app_at(path, version):
         (path / 'Contents/MacOS').mkdir(parents=True)
         if version == '1.6.0' or failure == 'startup':
@@ -144,7 +159,23 @@ int main(int argc, char **argv) {
     if failure == 'timeout':
         helper = helper.replace('health_timeout=60', 'health_timeout=3')
     elif failure == 'replace':
-        helper = helper.replace('/bin/mv -hn "$fresh" "$target"', 'false # inject rename failure')
+        helper = helper.replace('"$stage/move-bundle" "$fresh" "$target" "$fresh_id"', 'false # inject rename failure')
+    elif failure in {'late_backup', 'late_target', 'late_restore', 'late_failed'}:
+        # Create a directory *after* all shell checks, immediately before the rename.
+        source, dest = {
+            'late_backup': ('target', 'backup'), 'late_target': ('fresh', 'target'),
+            'late_restore': ('backup', 'target'), 'late_failed': ('target', 'fresh'),
+        }[failure]
+        move = f'"$stage/move-bundle" "${source}" "${dest}"'
+        assert helper.count(move) == 1
+        take = f'mkdir "${dest}"; printf keep > "${dest}/user-file"; '
+        helper = helper.replace(move, take + move)
+        if failure in {'late_restore', 'late_failed'}:
+            helper = helper.replace('\ninstalled=1\n', '\ninstalled=1\nexit 1\n')
+    elif failure == 'late_package':
+        helper = helper.replace('\nnewpid=$!\n', '\nnewpid=$!\nprintf keep > "$package"\nexit 1\n')
+    elif failure == 'late_fresh':
+        helper = helper.replace('\nmoved=1\n', '\nmoved=1\nprintf keep > "$fresh/user-file"\nexit 1\n')
     elif failure == 'before_backup':
         target.rename(stage / 'original')
         target.mkdir()
@@ -166,8 +197,19 @@ int main(int argc, char **argv) {
     assert result.returncode == (1 if failure else 0), log
     assert (stage / 'result').read_text() == ('failed' if failure else 'success'), log
     relaunched = stage / 'relaunch'
-    assert not package.exists()
-    if failure in {'before_backup', 'after_backup', 'before_rollback'}:
+    if failure == 'late_package':
+        assert package.read_text() == 'keep'
+    else:
+        assert not package.exists()
+    if failure == 'late_failed':
+        occupied, = target.parent.glob('.voxplane-update-*')
+        assert sorted(p.name for p in occupied.iterdir()) == ['user-file']
+        assert (occupied / 'user-file').read_text() == 'keep'
+        original, = target.parent.glob('.voxplane-backup-*')
+        assert Path(relaunched.read_text()).samefile(original)
+        assert plistlib.loads((original / 'Contents/Info.plist').read_bytes())['CFBundleShortVersionString'] == '1.6.0'
+        return
+    if failure in {'before_backup', 'after_backup', 'before_rollback', 'late_target', 'late_restore'}:
         assert sorted(p.name for p in target.iterdir()) == ['user-file']
         assert (target / 'user-file').read_text() == 'keep'
         if failure == 'before_backup':
@@ -189,8 +231,11 @@ int main(int argc, char **argv) {
         saved, = target.parent.glob('.voxplane-update-*.app')
         assert (saved / 'user-file').read_text() == 'keep'
         assert not (target / 'user-file').exists()
-    if failure in {'backup_taken', 'fresh_taken'}:
-        prefix = 'backup' if failure == 'backup_taken' else 'update'
+    if failure == 'late_fresh':
+        saved, = target.parent.glob('.voxplane-update-*.app')
+        assert (saved / 'user-file').read_text() == 'keep'
+    if failure in {'backup_taken', 'fresh_taken', 'late_backup'}:
+        prefix = 'backup' if failure != 'fresh_taken' else 'update'
         occupied, = target.parent.glob(f'.voxplane-{prefix}-*')
         assert sorted(p.name for p in occupied.iterdir()) == ['user-file']
         assert (occupied / 'user-file').read_text() == 'keep'

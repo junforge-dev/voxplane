@@ -1,5 +1,6 @@
 """Native updater integration against tiny disposable apps, never the installed app."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -33,7 +34,6 @@ def test_scripts_quote_paths_and_do_not_execute_release_notes(tmp_path):
 
 
 def test_detached_helper_uses_fresh_pyinstaller_environment(tmp_path, monkeypatch):
-    import json
     bundle = tmp_path / 'old-bundle'
     bundle.mkdir()
     monkeypatch.setattr(sys, '_MEIPASS', str(bundle), raising=False)
@@ -157,10 +157,38 @@ class ReadyApp { static int Main(string[] args) {
                    check=True, capture_output=True)
 
 
+def test_windows_portable_stage_uses_the_running_path_and_rejects_self_replacement(tmp_path):
+    from base64 import b64decode
+    target = tmp_path / 'VoxPlane-1.5.0-windows-x64-portable.exe'
+    target.write_bytes(b'current')
+    app = Installation('windows_portable', target)
+    with pytest.raises(OSError):
+        prepare_installer(app, release(target.name), target, '0' * 64)
+    assert not (tmp_path / 'health.json').exists()
+    stage = tmp_path / 'stage'
+    stage.mkdir()
+    package = stage / 'VoxPlane-1.7.0-windows-x64-portable.exe'
+    package.write_bytes(b'next')
+    other = tmp_path / 'unrelated.exe'
+    other.write_bytes(b'unrelated')
+    with pytest.raises(OSError):
+        prepare_installer(Installation('windows_portable', other), release(package.name), package, '1' * 64)
+    assert other.read_bytes() == b'unrelated' and not (stage / 'health.json').exists()
+    command = prepare_installer(app, release(package.name), package, '1' * 64)
+    health = json.loads((stage / 'health.json').read_bytes())
+    script = Path(command[-1]).read_text(encoding='utf-8-sig')
+    config = json.loads(b64decode(script.split("'")[1]))
+    assert health['executable'] == config['target'] == config['executable'] == str(target)
+    assert health['version'] == '1.7.0' and config['package'] == str(package)
+    assert config['target_size'] == target.stat().st_size
+    assert config['target_mtime'] == str(target.stat().st_mtime_ns // 100)
+
+
 @pytest.mark.skipif(sys.platform != 'win32', reason='Native Windows PowerShell replacement')
 @pytest.mark.parametrize('wrong_digest', [False, True])
-def test_windows_portable_update_and_recovery(tmp_path, wrong_digest):
-    target = tmp_path / 'Portable with spaces' / 'VoxPlane.exe'
+@pytest.mark.parametrize('name', ['VoxPlane.exe', 'VoxPlane-1.5.0-windows-x64-portable.exe'])
+def test_windows_portable_update_and_recovery(tmp_path, wrong_digest, name):
+    target = tmp_path / 'Portable with spaces' / name
     target.parent.mkdir()
     # where.exe exits harmlessly without arguments and is present on supported Windows.
     executable = Path(os.environ['SystemRoot']) / 'System32/where.exe'
@@ -169,6 +197,8 @@ def test_windows_portable_update_and_recovery(tmp_path, wrong_digest):
     stage = tmp_path / 'update-test'
     stage.mkdir()
     package = stage / 'VoxPlane-1.7.0-windows-x64-portable.exe'
+    sibling = target.with_name(package.name)
+    sibling.write_bytes(b'another copy')
     windows_ready_app(stage, package)
     # An overlay differentiates new/old files while preserving a runnable PE.
     with package.open('ab') as stream: stream.write(b'new version')
@@ -180,7 +210,51 @@ def test_windows_portable_update_and_recovery(tmp_path, wrong_digest):
     with launch_installer(command, log) as helper:
         assert helper.wait(timeout=60) == (1 if wrong_digest else 0), log.read_text(errors='replace')
     assert target.read_bytes() == (original if wrong_digest else new)
+    assert sibling.read_bytes() == b'another copy'
     assert (stage / 'result').read_text().strip() == ('failed' if wrong_digest else 'success')
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Native Windows PowerShell rollback')
+@pytest.mark.parametrize('when', ['normal', 'before_backup', 'after_backup', 'before_rollback', 'same_content'])
+def test_windows_portable_rollback_never_overwrites_a_replacement(tmp_path, when):
+    target = tmp_path / 'Portable copy' / 'VoxPlane-1.6.0-windows-x64-portable.exe'
+    target.parent.mkdir()
+    native = Path(os.environ['SystemRoot']) / 'System32/where.exe'
+    shutil.copy2(native, target)
+    stage = tmp_path / 'stage'
+    stage.mkdir()
+    package = stage / 'VoxPlane-1.7.0-windows-x64-portable.exe'
+    package.write_bytes(b'candidate')
+    digest = hashlib.sha256(package.read_bytes()).hexdigest()
+    command = prepare_installer(Installation('windows_portable', target), release(package.name),
+                                package, digest, pid=2147483647)
+    script = Path(command[-1])
+    source = script.read_text(encoding='utf-8-sig')
+    # Interrupt only the generated helper in this temporary test directory.
+    move = '[System.IO.File]::Move($c.fresh, $c.target)'
+    start = '$executable = $c.target'
+    other = "[System.IO.File]::WriteAllText($c.target, 'other')"
+    assert move in source and source.count(start) == 1
+    if when == 'before_backup':
+        target.write_bytes(b'other')
+    elif when == 'after_backup':
+        source = source.replace(move, other + '\n        ' + move, 1)
+    elif when == 'before_rollback':
+        source = source.replace(start, other + '\n        ' + start)
+    elif when == 'same_content':
+        stamp = '[System.IO.File]::SetLastWriteTimeUtc($c.target, $candidateTime.AddDays(-1))'
+        source = source.replace(start, stamp + '\n        ' + start)
+    script.write_text(source.replace(start, "throw 'Simulated startup failure'"), encoding='utf-8-sig')
+    log = stage / 'helper.log'
+    with launch_installer(command, log) as helper:
+        assert helper.wait(timeout=60) == 1, log.read_text(errors='replace')
+    assert (stage / 'result').read_text().strip() == 'failed'
+    expected = {'normal': native.read_bytes(), 'same_content': b'candidate'}
+    assert target.read_bytes() == expected.get(when, b'other')
+    backups = list(target.parent.glob('.voxplane-backup-*.exe'))
+    assert [p.read_bytes() for p in backups] == ([native.read_bytes()] if when in (
+        'after_backup', 'before_rollback', 'same_content') else [])
+    assert not list(target.parent.glob('.voxplane-update-*.exe'))
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Native Windows installer handoff and rollback')

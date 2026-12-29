@@ -14,7 +14,7 @@ import subprocess
 import sys
 import uuid
 
-from voxplane.core.app_updates import Installation, Release
+from voxplane.core.app_updates import Installation, Release, windows_installation
 
 
 def prepare_installer(installation: Installation, release: Release, package: Path,
@@ -32,12 +32,18 @@ def prepare_installer(installation: Installation, release: Release, package: Pat
     fresh = target.with_name(f".voxplane-update-{token}" + (".app" if installation.kind == "macos" else ".exe"))
     executable = (target / "Contents/MacOS/VoxPlane" if installation.kind == "macos" else
                   target / "VoxPlane.exe" if installation.kind == "windows_installer" else target)
-    (stage / "health.json").write_text(json.dumps(dict(token=token, version=release.version,
-        executable=str(executable))), encoding="utf-8")
     values = dict(target=str(target), package=str(package), digest=digest, token=token,
                   executable=str(executable), health_timeout=60,
                   version=release.version, pid=pid if pid is not None else os.getpid(),
                   stage=str(stage), backup=str(backup), fresh=str(fresh), kind=installation.kind)
+    if installation.kind == "windows_portable":
+        if windows_installation(target).kind != installation.kind or target.samefile(package):
+            raise OSError("Invalid portable application or update path")
+        old = target.stat()
+        # Compare 100 ns Windows timestamps without passing a large number through JSON.
+        values.update(target_size=old.st_size, target_mtime=str(old.st_mtime_ns // 100))
+    (stage / "health.json").write_text(json.dumps(dict(token=token, version=release.version,
+        executable=str(executable))), encoding="utf-8")
     if installation.kind == "macos":
         script = stage / "install.sh"
         assignments = "\n".join(f"{key}={shlex.quote(str(value))}" for key, value in values.items())
@@ -178,24 +184,39 @@ WINDOWS_SCRIPT = r'''
 $ErrorActionPreference = 'Stop'
 $backedUp = $false
 $changed = $false
+$freshOwned = $false
 $exited = $false
 $newProcess = $null
 $result = Join-Path $c.stage 'result'
-try {
-    $owner = Get-Process -Id $c.pid -ErrorAction SilentlyContinue
-    if ($owner -and -not $owner.WaitForExit(120000)) { throw 'Application did not exit.' }
-    $exited = $true
+function Test-OriginalPortable([string]$path) {
+    $file = [System.IO.FileInfo]::new($path)
+    $epoch = [DateTime]::new(1970, 1, 1)
+    return ($file.Exists -and $file.Length -eq $c.target_size -and
+        [string]($file.LastWriteTimeUtc.Ticks - $epoch.Ticks) -eq $c.target_mtime)
+}
+function Get-UpdateDigest([string]$path) {
     # Do not depend on PowerShell module discovery inherited from another shell.
     $sha = [System.Security.Cryptography.SHA256]::Create()
     $stream = $null
     try {
-        $stream = [System.IO.File]::OpenRead($c.package)
-        $digest = [System.BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+        $stream = [System.IO.File]::OpenRead($path)
+        return [System.BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
     } finally {
         if ($null -ne $stream) { $stream.Dispose() }
         $sha.Dispose()
     }
-    if ($digest -ne $c.digest) {
+}
+try {
+    $owner = Get-Process -Id $c.pid -ErrorAction SilentlyContinue
+    if ($owner -and -not $owner.WaitForExit(120000)) { throw 'Application did not exit.' }
+    $exited = $true
+    $payload = $c.package
+    if ($c.kind -eq 'windows_portable') {
+        [System.IO.File]::Copy($c.package, $c.fresh)
+        $freshOwned = $true
+        $payload = $c.fresh
+    }
+    if ((Get-UpdateDigest $payload) -ne $c.digest) {
         throw 'Package checksum mismatch.'
     }
     if ($c.kind -eq 'windows_installer') {
@@ -209,15 +230,19 @@ try {
         if ($setup.ExitCode -ne 0) { throw ('Installer failed: ' + $setup.ExitCode) }
         $executable = Join-Path $c.target 'VoxPlane.exe'
     } else {
-        Copy-Item -LiteralPath $c.package -Destination $c.fresh
+        # File.Move fails if the destination is already occupied, including by a directory.
         # A one-file bootloader may outlive its Python child briefly.
         for ($retry = 0; ; $retry++) {
-            try { Move-Item -LiteralPath $c.target -Destination $c.backup; break }
+            if (-not (Test-OriginalPortable $c.target)) { throw 'Portable application changed.' }
+            try { [System.IO.File]::Move($c.target, $c.backup); break }
             catch { if ($retry -ge 30) { throw }; Start-Sleep -Seconds 1 }
         }
         $backedUp = $true
+        if (-not (Test-OriginalPortable $c.backup)) { throw 'Portable application changed.' }
+        $candidateTime = [System.IO.File]::GetLastWriteTimeUtc($c.fresh)
+        [System.IO.File]::Move($c.fresh, $c.target)
+        $freshOwned = $false
         $changed = $true
-        Move-Item -LiteralPath $c.fresh -Destination $c.target
         $executable = $c.target
     }
     Remove-Item -LiteralPath $c.package -Force
@@ -234,7 +259,7 @@ try {
         Start-Sleep -Milliseconds 250
     }
     Set-Content -LiteralPath $result -Value 'success' -Encoding ASCII
-    Remove-Item -LiteralPath $c.backup -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $c.backup -Recurse:($c.kind -eq 'windows_installer') -Force -ErrorAction SilentlyContinue
 } catch {
     $_ | Out-String | Write-Output
     if ($newProcess -and -not $newProcess.HasExited) {
@@ -242,20 +267,37 @@ try {
         $null = $newProcess.WaitForExit(10000)
     }
     $restored = $true
-    if ($backedUp -and $changed) {
+    if ($backedUp) {
         try {
-            if (Test-Path -LiteralPath $c.target) { Remove-Item -LiteralPath $c.target -Recurse -Force }
-            Move-Item -LiteralPath $c.backup -Destination $c.target
+            if ($c.kind -eq 'windows_portable') {
+                # Claim the failed file before checking its contents. Never delete a new
+                # occupant of the original path, even when the second rename failed.
+                if ($changed -and [System.IO.File]::Exists($c.target)) {
+                    [System.IO.File]::Move($c.target, $c.fresh)
+                    try {
+                        $freshOwned = ([System.IO.File]::GetLastWriteTimeUtc($c.fresh) -eq $candidateTime -and
+                            (Get-UpdateDigest $c.fresh) -eq $c.digest)
+                    } finally {
+                        if (-not $freshOwned) { [System.IO.File]::Move($c.fresh, $c.target) }
+                    }
+                }
+                [System.IO.File]::Move($c.backup, $c.target)
+            } elseif ($changed) {
+                if (Test-Path -LiteralPath $c.target) { Remove-Item -LiteralPath $c.target -Recurse -Force }
+                Move-Item -LiteralPath $c.backup -Destination $c.target
+            }
         } catch { $restored = $false; $_ | Out-String | Write-Output }
     }
-    Remove-Item -LiteralPath $c.fresh -Recurse -Force -ErrorAction SilentlyContinue
+    if ($freshOwned) { Remove-Item -LiteralPath $c.fresh -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $c.package -Force -ErrorAction SilentlyContinue
     Set-Content -LiteralPath $result -Value 'failed' -Encoding ASCII
     $old = if ($c.kind -eq 'windows_installer') { Join-Path $c.target 'VoxPlane.exe' } else { $c.target }
     if (-not $restored) {
         $old = if ($c.kind -eq 'windows_installer') { Join-Path $c.backup 'VoxPlane.exe' } else { $c.backup }
     }
-    if ($exited) { Start-Process -FilePath $old -ErrorAction SilentlyContinue }
+    if ($exited -and ($c.kind -ne 'windows_portable' -or (Test-OriginalPortable $old))) {
+        Start-Process -FilePath $old -ErrorAction SilentlyContinue
+    }
     exit 1
 }
 '''

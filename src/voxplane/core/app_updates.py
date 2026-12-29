@@ -12,10 +12,11 @@ REPOSITORY = "junforge-dev/voxplane"
 RELEASE_API = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 RELEASE_PAGE = f"https://github.com/{REPOSITORY}/releases/latest"
 MAX_PACKAGE_SIZE = 2 * 1024**3
+_STABLE_VERSION = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 
 
 def version_tuple(value: str) -> tuple[int, int, int]:
-    if not isinstance(value, str) or not re.fullmatch(r"v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", value):
+    if not isinstance(value, str) or not re.fullmatch("v?" + _STABLE_VERSION, value):
         raise ValueError("Invalid stable version")
     return tuple(map(int, value.removeprefix("v").split(".")))
 
@@ -27,11 +28,32 @@ class Installation:
     reason: str = ""
 
 
+def windows_installation(executable: Path, runtime: str | None = None) -> Installation:
+    unsupported = Installation("", None, "updates.unsupported")
+    if executable.is_symlink() or not executable.is_file():
+        return unsupported
+    executable = executable.resolve()
+    name = executable.name.lower()
+    internal = executable.parent / "_internal"
+    uninstaller = executable.parent / "unins000.exe"
+    # A one-file build extracts its runtime elsewhere. Never replace its entire
+    # folder because an unrelated runtime or uninstaller happens to be present.
+    if internal.exists() or uninstaller.exists():
+        if (name == "voxplane.exe" and internal.is_dir() and uninstaller.is_file()
+                and (runtime is None or Path(runtime).resolve() == internal.resolve())):
+            return Installation("windows_installer", executable.parent)
+        return unsupported
+    # Keep the running path even with an older version in its name.
+    if name == "voxplane.exe" or re.fullmatch("voxplane-" + _STABLE_VERSION + r"-windows-x64-portable\.exe", name):
+        return Installation("windows_portable", executable)
+    return unsupported
+
+
 def detect_installation() -> Installation:
     if not getattr(sys, "frozen", False):
         return Installation("", None, "updates.development")
-    executable = Path(sys.executable).resolve()
     if sys.platform == "darwin" and platform.machine().lower() in {"arm64", "aarch64"}:
+        executable = Path(sys.executable).resolve()
         if executable.parent.name == "MacOS" and executable.parent.parent.name == "Contents":
             bundle = executable.parent.parent.parent
             if bundle.suffix == ".app":
@@ -39,13 +61,7 @@ def detect_installation() -> Installation:
                     return Installation("", None, "updates.moveApplication")
                 return Installation("macos", bundle)
     if sys.platform == "win32" and platform.machine().lower() in {"amd64", "x86_64"}:
-        if executable.name.lower() == "voxplane.exe":
-            if (executable.parent / "unins000.exe").is_file():
-                return Installation("windows_installer", executable.parent)
-            # A directory portable build has no matching release archive. Do not
-            # silently convert it into an installed or single-file application.
-            if not (executable.parent / "_internal").is_dir():
-                return Installation("windows_portable", executable)
+        return windows_installation(Path(sys.executable), getattr(sys, "_MEIPASS", None))
     return Installation("", None, "updates.unsupported")
 
 

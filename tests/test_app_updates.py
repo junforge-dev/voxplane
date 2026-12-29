@@ -417,21 +417,106 @@ def test_disk_full_and_file_write_failure_keep_running(updater, monkeypatch):
     assert controller.state == 'error' and not exits and controller._command is None
 
 
-def test_runtime_detection_never_confuses_installer_portable_or_source(tmp_path, monkeypatch):
+@pytest.fixture
+def windows_runtime(monkeypatch):
     import voxplane.core.app_updates as module
-    monkeypatch.setattr(module.sys, 'frozen', True, raising=False)
-    monkeypatch.setattr(module.sys, 'platform', 'win32')
-    monkeypatch.setattr(module.platform, 'machine', lambda: 'AMD64')
+    monkeypatch.setattr(module, 'sys', SimpleNamespace(frozen=True, platform='win32'))
+    monkeypatch.setattr(module, 'platform', SimpleNamespace(machine=lambda: 'AMD64'))
+    return module
+
+
+def test_runtime_detection_never_confuses_installer_portable_or_source(tmp_path, windows_runtime):
     exe = tmp_path / 'VoxPlane.exe'
     exe.touch()
-    monkeypatch.setattr(module.sys, 'executable', str(exe))
-    assert module.detect_installation().kind == 'windows_portable'
+    windows_runtime.sys.executable = str(exe)
+    assert windows_runtime.detect_installation().kind == 'windows_portable'
     (tmp_path / '_internal').mkdir()
-    assert not module.detect_installation().kind
+    assert not windows_runtime.detect_installation().kind
     (tmp_path / 'unins000.exe').touch()
-    assert module.detect_installation().kind == 'windows_installer'
-    monkeypatch.setattr(module.sys, 'frozen', False)
-    assert module.detect_installation().reason == 'updates.development'
+    assert windows_runtime.detect_installation().kind == 'windows_installer'
+    windows_runtime.sys.frozen = False
+    assert windows_runtime.detect_installation().reason == 'updates.development'
+
+
+@pytest.mark.parametrize('name', [
+    'VoxPlane-2.15.0-windows-x64-portable.exe',
+    'VOXPLANE-2.14.0-WINDOWS-X64-PORTABLE.EXE',
+    'VoxPlane-1.0.10-windows-x64-portable.exe',
+])
+def test_windows_release_portable_keeps_its_download_path_after_updating(tmp_path, windows_runtime, name):
+    exe = tmp_path / name
+    exe.touch()
+    # A different download and the internal build name can coexist.
+    (tmp_path / 'VoxPlane-2.16.0-windows-x64-portable.exe').touch()
+    (tmp_path / 'VoxPlane.exe').touch()
+    windows_runtime.sys.executable = str(exe)
+    current = windows_runtime.detect_installation()
+    assert current == Installation('windows_portable', exe.resolve())
+    # The running version, not an older version embedded in the filename, determines eligibility.
+    assert parse_release(release_payload('2.15.0', current.kind), '2.15.0', current.kind) is None
+    candidate = parse_release(release_payload('2.16.0', current.kind), '2.15.0', current.kind)
+    assert candidate.name == 'VoxPlane-2.16.0-windows-x64-portable.exe'
+
+
+@pytest.mark.parametrize('name', [
+    'VoxPlane-2.15.0-windows-x64-setup.exe', 'VoxPlane-2.15.0-windows-x86-portable.exe',
+    'VoxPlane-v2.15.0-windows-x64-portable.exe', 'VoxPlane-2.015.0-windows-x64-portable.exe',
+    'VoxPlane-2.15.0-windows-x64-portable (1).exe', 'VoxPlane-2.15.0-windows-x64-portable.exe.bak',
+    'MyVoxPlane-2.15.0-windows-x64-portable.exe', 'Other.exe',
+])
+def test_windows_portable_only_accepts_release_names(tmp_path, windows_runtime, name):
+    exe = tmp_path / name
+    exe.touch()
+    windows_runtime.sys.executable = str(exe)
+    assert windows_runtime.detect_installation().reason == 'updates.unsupported'
+
+
+def test_windows_mixed_installation_never_selects_another_copy(tmp_path, windows_runtime):
+    portable = tmp_path / 'VoxPlane-2.15.0-windows-x64-portable.exe'
+    main = tmp_path / 'VoxPlane.exe'
+    portable.touch()
+    main.touch()
+    windows_runtime.sys.executable = str(portable)
+    (tmp_path / '_internal').mkdir()
+    assert windows_runtime.detect_installation().reason == 'updates.unsupported'
+    (tmp_path / 'unins000.exe').touch()
+    assert windows_runtime.detect_installation().reason == 'updates.unsupported'
+    windows_runtime.sys.executable = str(main)
+    assert windows_runtime.detect_installation() == Installation('windows_installer', tmp_path.resolve())
+    # A single-file build can also be called VoxPlane.exe. Its extracted runtime
+    # lives elsewhere: never replace its entire directory as an installation.
+    windows_runtime.sys._MEIPASS = str(tmp_path / '_MEI0')
+    assert windows_runtime.detect_installation().reason == 'updates.unsupported'
+    windows_runtime.sys._MEIPASS = str(tmp_path / '_internal')
+    assert windows_runtime.detect_installation() == Installation('windows_installer', tmp_path.resolve())
+    # A stray uninstaller in a download folder is not an installation.
+    (tmp_path / '_internal').rmdir()
+    assert windows_runtime.detect_installation().reason == 'updates.unsupported'
+    windows_runtime.sys.executable = str(portable)
+    assert windows_runtime.detect_installation().reason == 'updates.unsupported'
+
+
+def test_windows_portable_update_handoff_targets_only_the_running_copy(tmp_path, windows_runtime, updater):
+    from voxplane.infrastructure.update_health import acknowledge_startup
+    controller, _, network = updater
+    exe = tmp_path / 'VoxPlane-1.5.0-windows-x64-portable.exe'
+    sibling = tmp_path / 'VoxPlane-1.7.0-windows-x64-portable.exe'
+    exe.write_bytes(b'old')
+    sibling.write_bytes(b'other')
+    windows_runtime.sys.executable = str(exe)
+    controller._installation = windows_runtime.detect_installation()
+    controller.check()
+    network.last.deliver(json.dumps(release_payload(kind='windows_portable')).encode())
+    assert controller.canInstall
+    controller.install()
+    network.last.deliver(f'{DIGEST}  {sibling.name}\n'.encode())
+    network.last.deliver(PAYLOAD)
+    assert controller.state == 'ready'
+    manifest = controller._stage / 'health.json'
+    assert not acknowledge_startup(manifest, executable=sibling, version='1.7.0')
+    assert not acknowledge_startup(manifest, executable=exe, version='1.5.0')
+    assert acknowledge_startup(manifest, executable=exe, version='1.7.0')
+    assert exe.read_bytes() == b'old' and sibling.read_bytes() == b'other'
 
 
 @pytest.mark.parametrize('failure', ['http', 'timeout', 'malformed'])

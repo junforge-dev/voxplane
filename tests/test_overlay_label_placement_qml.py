@@ -284,6 +284,19 @@ def test_three_column_mpr_keeps_technical_readings_in_their_corner(qt_app, width
             heights.append(tuple(c.height() for c in visible(view, 'overlay-')))
             assert view.grabWindow().save(str(tmp_path / f'column-{index}.png'))
         assert heights[0] == heights[1]
+        # A moving pointer can cross a decimal boundary without changing the
+        # area available for the readout. Its digits must keep the same size.
+        samples = []
+        for x, y, hu in [(9, 9, 0), (10, 12, -1), (99, 99, 40), (100, 120, -1023.5)]:
+            live = controller()
+            live["cursorController"]["cursorInfo"].update(x=x, y=y, value=hu)
+            view.rootObject().setProperty("viewportController", live)
+            QTest.qWait(35)
+            reading = displayed("bottomRight")
+            assert f"X: {x} Y: {y}" in reading and f"CT: {hu} HU" in reading
+            samples.append(tuple(row.property("contentHeight") for row in visible(view, "cornerInformationLine")
+                                 if row.property("text").startswith(("X: ", "CT: "))))
+        assert len(samples[0]) == 2 and len(set(samples)) == 1, samples
         view.rootObject().setProperty("technicalOnly", True)
         QTest.qWait(40)
         assert not visible(view, 'cornerInformationLine')

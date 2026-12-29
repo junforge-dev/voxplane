@@ -93,7 +93,6 @@ Item {
     readonly property string sliceLine: field("slice")
     readonly property string transformLine: field("transform")
     readonly property var transformParts: transformLine.split(" · ")
-    readonly property var cursorLines: field("cursor").split("\n")
     readonly property var positionParts: positionLine.split(", ")
     readonly property var sliceParts: sliceLine.startsWith("Slice: ")
         ? ["Slice:", sliceLine.slice("Slice: ".length)] : []
@@ -239,10 +238,10 @@ Item {
         default: return value(key)
         }
     }
-    function lines(corner) {
+    function fieldsFor(corner) {
         // Anonymous exports use a closed allowlist, never configured metadata.
         if (technicalOnly) return cprWorkspace && corner === "topLeft"
-            ? [field("viewPosition"), value("cprDistance")].filter(Boolean).join("\n") : ""
+            ? ["viewPosition", "cprDistance"] : []
         const compactFields = ["viewPosition", "slice", "patientName", "patientId", "studyDate", "window", "transform", "cursor"]
         // CPR uses one source volume. Identity/acquisition metadata belongs to
         // the tab/series context; output indices count path samples, not slices.
@@ -250,11 +249,34 @@ Item {
             ? ["viewPosition", "slice"] : ["viewPosition", "cprDistance", "cprSampling"], topRight: [], bottomLeft: ["window"], bottomRight: ["cursor"]}
         return (cprWorkspace ? cprFields[corner] : options[corner] ?? []).filter((key, index) => !(corner === "topLeft" && inlineViewPosition && index === 0))
             .filter(key => !overlay.compactOverlay || compactFields.includes(key))
-            .map(key => field(key)).filter(Boolean).join("\n")
+    }
+    // Size typical readings once for the current layout. Crossing 99/100 or
+    // moving from air to tissue must not change the apparent size of a digit.
+    // Longer values and units can still shrink further to fit the corner.
+    Text {
+        id: cursorSizing
+        visible: false
+        width: Math.max(1, Math.floor(topLeft.width))
+        readonly property string digits: root.viewportController?.imageColumns >= 1000
+            || root.viewportController?.imageRows >= 1000 ? "8888" : "888"
+        text: (root.petWorkspace ? "Col: " + digits + "   Row: " + digits : "X: " + digits + "   Y: " + digits)
+            + "\nCT: -8888.8 HU"
+        font.pixelSize: root.textPixelSize
+        font.weight: root.overlay.compactOverlay ? Font.Normal : Font.DemiBold
+        fontSizeMode: Text.HorizontalFit
+        minimumPixelSize: 7
     }
     component CornerText: Item {
         id: corner
-        property string text: ""
+        required property string section
+        objectName: "overlay-" + section
+        readonly property var fields: root.fieldsFor(section)
+        // Only the corner selected for the cursor should track mouse events.
+        readonly property string cursorText: fields.includes("cursor") ? root.field("cursor") : ""
+        readonly property var cursorLines: cursorText ? cursorText.split("\n") : []
+        readonly property string values: fields.map(key => key === "cursor" ? cursorText : root.field(key))
+            .filter(Boolean).join("\n")
+        property string text: values
         property int horizontalAlignment: Text.AlignLeft
         property real reservedHeight: 0
         readonly property real pixelSize: root.textPixelSize
@@ -332,10 +354,10 @@ Item {
                     text: corner.rows[index] ?? ""
                     // Keep the complete plane coordinate, source warning and
                     // fractional window values visible in narrow viewports.
-                    fontSizeMode: text === corner.windowLine || corner.windowFields.includes(text)
+                    readonly property bool isReading: corner.cursorLines.includes(text)
+                    fontSizeMode: isReading || text === corner.windowLine || corner.windowFields.includes(text)
                         || text === root.spacingLine || text === root.thicknessLine
                         || text === root.positionLine || text === root.sourceHistory
-                        || root.cursorLines.includes(text)
                         || (corner.reflowMpr && (text === root.sliceLine || text === root.transformLine
                             || root.positionParts.includes(text) || root.thicknessParts.includes(text)
                             || root.sliceParts.includes(text) || root.transformParts.includes(text)))
@@ -344,7 +366,7 @@ Item {
                     color: text === root.unitWarning || text === root.sourceHistory
                         ? (root.lightBackground ? Theme.overlayDarkText : Theme.warningOnCanvas)
                         : root.textColor
-                    font.pixelSize: corner.pixelSize
+                    font.pixelSize: isReading ? cursorSizing.fontInfo.pixelSize : corner.pixelSize
                     font.features: root.cprWorkspace ? ({ "tnum": 1 }) : ({})
                     font.weight: root.overlay.compactOverlay ? Font.Normal : Font.DemiBold
                     horizontalAlignment: corner.horizontalAlignment
@@ -407,23 +429,22 @@ Item {
     }
     CornerText {
         id: topLeft
-        objectName: "overlay-topLeft"
+        section: "topLeft"
         anchors.left: parent.left; anchors.top: parent.top
         anchors.leftMargin: 2
         anchors.topMargin: 2 + reservedHeight
         reservedHeight: root.hasViewSelector && !root.technicalOnly ? modeRow.height : 0
-        text: root.lines("topLeft")
     }
     CornerText {
         id: topRight
-        objectName: "overlay-topRight"
+        section: "topRight"
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.margins: 2
         horizontalAlignment: Text.AlignRight
         text: [root.technicalContext, root.showPendingSlice ? root.pendingSlice : "",
-               root.technicalOnly || root.cprWorkspace ? "" : root.lines("topRight")].filter(Boolean).join("\n")
+               values].filter(Boolean).join("\n")
     }
-    CornerText { id: bottomLeft; objectName: "overlay-bottomLeft"; anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 2; text: root.lines("bottomLeft") }
-    CornerText { id: bottomRight; objectName: "overlay-bottomRight"; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 2; horizontalAlignment: Text.AlignRight; text: root.lines("bottomRight") }
+    CornerText { id: bottomLeft; section: "bottomLeft"; anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 2 }
+    CornerText { id: bottomRight; section: "bottomRight"; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 2; horizontalAlignment: Text.AlignRight }
 }

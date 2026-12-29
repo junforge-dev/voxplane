@@ -318,9 +318,66 @@ function Test-UpdateContent([string]$path, [string]$digest) {
             (Get-UpdateDigest $path) -eq $digest)
     } catch { return $false }
 }
+$originalTree = $null
+function Get-InstallFiles([string]$path) {
+    # Include empty folders and file content. Never follow a link out of an install.
+    $tree = [System.Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    $pending = [System.Collections.Generic.Stack[System.IO.DirectoryInfo]]::new()
+    $root = [System.IO.DirectoryInfo]::new($path)
+    $pending.Push($root)
+    while ($pending.Count) {
+        $dir = $pending.Pop()
+        if ($dir.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Linked directory.' }
+        foreach ($item in $dir.GetFileSystemInfos()) {
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Linked file.' }
+            $key = $item.FullName.Substring($root.FullName.Length + 1)
+            if ($item -is [System.IO.DirectoryInfo]) {
+                $tree.Add($key, 'directory')
+                $pending.Push($item)
+            } else {
+                $tree.Add($key, (Get-UpdateDigest $item.FullName))
+            }
+        }
+    }
+    return ,$tree
+}
+function Test-OriginalTree([string]$path) {
+    try {
+        if ($null -eq $originalTree -or -not (Test-Receipt $path)) { return $false }
+        $actual = Get-InstallFiles $path
+        if ($actual.get_Count() -ne $originalTree.get_Count()) { return $false }
+        foreach ($key in $originalTree.get_Keys()) {
+            if (-not $actual.ContainsKey($key) -or $actual[$key] -ne $originalTree[$key]) { return $false }
+        }
+        return $true
+    } catch { return $false }
+}
 function Test-Backup {
     if ($c.kind -eq 'windows_portable') { return (Test-OriginalFile $c.backup) }
-    return ((Test-Receipt $c.backup) -and (Test-OriginalFile (Join-Path $c.backup 'VoxPlane.exe')))
+    return ((Test-OriginalTree $c.backup) -and (Test-OriginalFile (Join-Path $c.backup 'VoxPlane.exe')))
+}
+function Clear-Backup {
+    # Installation has succeeded. Cleanup failure must never trigger rollback.
+    try {
+        if (-not (Test-Backup)) { return }
+        if ($c.kind -eq 'windows_portable') {
+            [System.IO.File]::Delete($c.backup)
+            return
+        }
+        # A file added after verification must survive even inside a subfolder.
+        [string[]]$names = $originalTree.get_Keys()
+        [Array]::Sort($names, [StringComparer]::Ordinal)
+        [Array]::Reverse($names)
+        foreach ($key in $names) {
+            $item = Join-Path $c.backup $key
+            if ($originalTree[$key] -eq 'directory') {
+                [System.IO.Directory]::Delete($item, $false)
+            } else {
+                [System.IO.File]::Delete($item)
+            }
+        }
+        [System.IO.Directory]::Delete($c.backup, $false)
+    } catch { Write-Output 'Update succeeded. Could not finish removing the old installation.' }
 }
 try {
     $owner = Get-Process -Id $c.pid -ErrorAction SilentlyContinue
@@ -342,9 +399,9 @@ try {
         # Inno updates in place. The unique file must survive in both copies.
         [System.IO.File]::Open((Join-Path $c.target $receipt), [System.IO.FileMode]::CreateNew).Dispose()
         $marked = $true
+        $originalTree = Get-InstallFiles $c.target
         Copy-Item -LiteralPath $c.target -Destination $c.backup -Recurse -Force
-        if (-not (Test-Receipt $c.backup) -or -not (Test-Receipt $c.target) -or
-            -not (Test-OriginalFile (Join-Path $c.backup 'VoxPlane.exe')) -or
+        if (-not (Test-Backup) -or -not (Test-Receipt $c.target) -or
             -not (Test-OriginalFile $c.executable)) { throw 'Could not verify application backup.' }
         $backedUp = $true
         $args = @('/SILENT', '/SP-', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCLOSEAPPLICATIONS', '/NORESTARTAPPLICATIONS',
@@ -392,9 +449,7 @@ try {
         -not (Test-UpdateContent $c.target $c.digest))) { throw 'Portable application changed during startup.' }
     Set-Content -LiteralPath $result -Value 'success' -Encoding ASCII
     if ($marked) { Remove-Receipt $c.target }
-    if (Test-Backup) {
-        Remove-Item -LiteralPath $c.backup -Recurse:$marked -Force -ErrorAction SilentlyContinue
-    }
+    Clear-Backup
 } catch {
     $_ | Out-String | Write-Output
     if ($newProcess -and -not $newProcess.HasExited) {
@@ -448,8 +503,8 @@ try {
     $canReopen = $exited -and (Test-OriginalFile $old)
     if ($marked) {
         $folder = Split-Path -Parent $old
-        $canReopen = $canReopen -and (Test-Receipt $folder)
-        Remove-Receipt $folder
+        $canReopen = $canReopen -and (Test-OriginalTree $folder)
+        if ($restored -or $canReopen) { Remove-Receipt $folder }
     }
     if ($canReopen) {
         Start-Process -FilePath $old -ErrorAction SilentlyContinue

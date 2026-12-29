@@ -525,8 +525,11 @@ def test_windows_portable_rollback_never_overwrites_a_replacement(tmp_path, when
 @pytest.mark.skipif(sys.platform != 'win32', reason='Native Windows installer handoff and rollback')
 @pytest.mark.parametrize('failure', [
     '', 'setup', 'before_backup', 'before_rollback', 'added_file', 'backup_taken', 'matching_stat',
+    'backup_file', 'backup_folder', 'rollback_file', 'rollback_edit',
 ])
 def test_windows_installer_exit_code_and_backup_restore(tmp_path, failure):
+    setup_fails = failure not in {'', 'backup_file', 'backup_folder'}
+    changed_backup = failure in {'backup_file', 'backup_folder', 'rollback_file', 'rollback_edit'}
     target = tmp_path / "Installed app's directory"
     target.mkdir()
     native = Path(os.environ['SystemRoot']) / 'System32/where.exe'
@@ -546,7 +549,7 @@ def test_windows_installer_exit_code_and_backup_restore(tmp_path, failure):
             File.Copy(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ready-app.exe"), Path.Combine(dir, "VoxPlane.exe"), true);
             return EXITCODE;
         }
-    }'''.replace('EXITCODE', '1' if failure else '0')
+    }'''.replace('EXITCODE', '1' if setup_fails else '0')
     build = stage / 'compile.ps1'
     build.write_text("Add-Type -TypeDefinition @'\n" + source + "\n'@ -OutputAssembly '" + str(package).replace("'", "''")
                      + "' -OutputType ConsoleApplication\n", encoding='utf-8-sig')
@@ -568,6 +571,21 @@ def test_windows_installer_exit_code_and_backup_restore(tmp_path, failure):
         target.rename(stage / 'original')
         target.mkdir()
         (target / 'user-file').write_text('keep')
+    elif changed_backup:
+        # Alter only the completed backup, after setup returns but before success or rollback.
+        edit = "[IO.File]::WriteAllText((Join-Path $c.backup 'user-file'), 'keep')"
+        if failure == 'backup_folder':
+            edit = "[void][IO.Directory]::CreateDirectory((Join-Path $c.backup 'user-folder'))"
+        elif failure == 'rollback_edit':
+            edit = '''$file = Join-Path $c.backup 'version.txt'
+        $stamp = [IO.File]::GetLastWriteTimeUtc($file)
+        [IO.File]::WriteAllText($file, 'alt')
+        [IO.File]::SetLastWriteTimeUtc($file, $stamp)'''
+        helper = helper.replace(check_exit, edit + '\n        ' + check_exit)
+        # Record an attempted restart even if the old process would immediately exit.
+        restart = 'Start-Process -FilePath $old -ErrorAction SilentlyContinue'
+        assert helper.count(restart) == 1
+        helper = helper.replace(restart, "[IO.File]::WriteAllText((Join-Path $c.stage 'reopened'), $old)")
     elif failure in {'added_file', 'before_rollback'}:
         replace = '''[System.IO.Directory]::Move($c.target, (Join-Path $c.stage 'displaced'))
         [void][System.IO.Directory]::CreateDirectory($c.target)
@@ -582,10 +600,22 @@ def test_windows_installer_exit_code_and_backup_restore(tmp_path, failure):
     script.write_text(helper, encoding='utf-8-sig')
     log = stage / 'helper.log'
     with launch_installer(command, log) as helper:
-        assert helper.wait(timeout=60) == (1 if failure else 0), log.read_text(errors='replace')
-    assert (stage / 'result').read_text().strip() == ('failed' if failure else 'success')
+        assert helper.wait(timeout=60) == (1 if setup_fails else 0), log.read_text(errors='replace')
+    assert (stage / 'result').read_text().strip() == ('failed' if setup_fails else 'success')
     backups = list(target.parent.glob('.voxplane-backup-*'))
     failed = list(target.parent.glob('.voxplane-failed-*'))
+    if changed_backup:
+        backup, = backups
+        assert not failed and not (stage / 'reopened').exists()
+        assert (target / 'version.txt').read_text() == 'new'
+        assert (target / 'VoxPlane.exe').read_bytes() == ready_app.read_bytes()
+        assert (backup / 'VoxPlane.exe').read_bytes() == native.read_bytes()
+        assert (backup / 'version.txt').read_text() == ('alt' if failure == 'rollback_edit' else 'old')
+        if failure == 'backup_folder':
+            assert (backup / 'user-folder').is_dir()
+        elif failure != 'rollback_edit':
+            assert (backup / 'user-file').read_text() == 'keep'
+        return
     if failure == 'matching_stat':
         assert not backups and not failed
         assert (target / 'VoxPlane.exe').read_bytes() == b'!' * native.stat().st_size

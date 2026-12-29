@@ -219,12 +219,26 @@ def test_lossy_history_follows_committed_stack_and_reconstruction(scene, tmp_pat
     app.settingsController.setValue("corners", "enabled", True)
 
     def complete_geometry_and_notices():
-        texts = [i for i in descendants(window.contentItem()) if i.isVisible()
-                 and i.objectName() == "cornerInformationLine"]
-        values = {v.overlayInfo["viewPosition"] for v in views.values()}
-        labels = [i for i in texts if i.property("text") in values | {notice}]
-        return (len(labels) == 6 and all(not i.property("truncated")
-                and i.property("paintedWidth") > 0 for i in labels))
+        # A narrow MPR pane can split the plane and its physical location
+        # across two rows. Require both in the right pane and in display order.
+        canvases = {i.objectName(): i for i in descendants(window.contentItem())
+                    if i.isVisible() and i.objectName().startswith("imageViewport-")}
+        for view in views.values():
+            canvas = canvases.get("imageViewport-" + view.viewportId)
+            if canvas is None:
+                return False
+            lines = [i for i in descendants(canvas) if i.isVisible()
+                     and i.objectName() == "cornerInformationLine"]
+            shown = [line.property("text") for line in lines]
+            position = view.overlayInfo["viewPosition"]
+            parts = [position] if position in shown else position.split(", ")
+            if (shown.count(notice) != 1 or not any(
+                    shown[j:j+len(parts)] == parts for j in range(len(shown)))):
+                return False
+            if any(line.property("truncated") or line.property("paintedWidth") <= 0
+                   for line, text in zip(lines, shown) if text in parts or text == notice):
+                return False
+        return True
 
     wait_until(complete_geometry_and_notices)
     ws.createTab(snapshot.series[0].series_instance_uid, "HTJ2K", "montage")

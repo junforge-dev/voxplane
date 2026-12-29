@@ -249,6 +249,8 @@ Item {
     // 四角信息
     Overlay {
         id: metadataOverlay
+        scaleTextBudget: sharedCornerWidth > 0 && viewportScale.requested
+            ? Math.max(0, viewportScale.textLimit - 1) : 0
         centerLabelGap: directionOverlay.visible
             ? Math.max(24, directionOverlay.horizontalLabelWidth + 16) : 24
         statusText: viewportRoot.overlayStatusText
@@ -270,17 +272,19 @@ Item {
 
     ScaleBar {
         id: viewportScale
+        readonly property bool requested: viewportRoot.captureScale
+            && viewportRoot.viewportController?.showScaleBar === true && lengthMm > 0
+        readonly property real textLimit: viewportRoot.height / 2 - 56
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.bottomMargin: metadataOverlay.visible && (metadataOverlay.petWorkspace
-            || (metadataOverlay.sharedCornerWidth > 0 && viewportRoot.height / 2 > metadataOverlay.bottomTextHeight + 56))
+            || (metadataOverlay.sharedCornerWidth > 0 && textLimit > metadataOverlay.bottomTextHeight))
             ? Math.max(32, metadataOverlay.bottomTextHeight + 20) : 32
         z: 11
         pixelsPerMm: imageCanvas.pixelsPerMillimeter
         reservedRegions: viewportRoot.edgeLabelRegions
-        visible: viewportRoot.captureScale && viewportRoot.viewportController?.showScaleBar === true
-            && lengthMm > 0 && !overlapsLabels
+        visible: requested && !overlapsLabels
         calibrated: viewportRoot.viewportController?.hasPhysicalSpacing ?? false
         options: viewportRoot.viewportController?.settingsController?.canvasPreferences?.scale ?? ({})
     }

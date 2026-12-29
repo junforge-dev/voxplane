@@ -43,6 +43,7 @@ Item {
     property string viewMode: ""
     property real centerLabelGap: 24
     property real sharedCornerWidth: 0
+    property real scaleTextBudget: 0
     readonly property real localCornerWidth: Math.max(0, (width - centerLabelGap) / 2)
     property string statusText: ""
     readonly property bool hasViewSelector: viewMode !== "" && !value("presentationKind")
@@ -286,9 +287,18 @@ Item {
         property int horizontalAlignment: Text.AlignLeft
         property real reservedHeight: 0
         readonly property real pixelSize: root.textPixelSize
-        readonly property real rowHeight: pixelSize * (root.options.lineHeight ?? 1.2)
-        readonly property int rowLimit: Math.max(0, Math.min(root.overlay.compactOverlay ? 4 : 12,
-            Math.floor((root.height / 2 - 12 - reservedHeight) / rowHeight)))
+        readonly property real preferredHeight: pixelSize * (root.options.lineHeight ?? 1.2)
+        readonly property int maxRows: root.overlay.compactOverlay ? 4 : 12
+        readonly property int originalLimit: Math.max(0, Math.min(maxRows,
+            Math.floor((root.height / 2 - 12 - reservedHeight) / preferredHeight)))
+        // Keep the original rows first. When adding technical readings above
+        // a calibrated scale, use excess leading before consuming its space.
+        readonly property real scaleBudget: section.startsWith("bottom") ? root.scaleTextBudget : 0
+        readonly property int expandedLimit: scaleBudget > 0 ? Math.min(maxRows,
+            Math.floor(scaleBudget / Math.min(preferredHeight, pixelSize * 1.2))) : originalLimit
+        readonly property int rowLimit: Math.max(originalLimit, expandedLimit)
+        readonly property real rowHeight: scaleBudget > 0 && rows.length > primaryRows.length
+            ? Math.min(preferredHeight, scaleBudget / rows.length) : preferredHeight
         readonly property var windowFields: root.windowLabels(root.value("viewRole") === "fusion")
         readonly property string windowLine: windowFields.join("   ")
         // Even at the smallest readable size a full decimal can exceed one
@@ -310,7 +320,7 @@ Item {
         readonly property bool reflowMpr: root.overlay.reformatted === true
             && !root.petWorkspace && !root.cprWorkspace && !root.technicalOnly
         function wrapReadings(lines) {
-            let spare = rowLimit - lines.length
+            let spare = originalLimit - lines.length
             // Adjacent MPR columns can differ by a fraction of a pixel.
             const available = Math.floor(width)
             if (!reflowMpr || spare <= 0 || available >= root.thicknessWidth) return lines
@@ -332,16 +342,44 @@ Item {
             }
             return result
         }
-        readonly property var rows: {
+        readonly property var primaryRows: {
             const lines = text.split("\n").filter(line => line
                 && (line !== root.unitWarning || warningSize.advanceWidth + 2 <= width))
             const index = lines.indexOf(windowLine)
-            if (index < 0 || rowLimit === 0) return wrapReadings(lines.slice(0, rowLimit))
-            const split = rowLimit >= windowFields.length && windowSize.advanceWidth > width
-            const values = !split ? [windowLine]
-                : lines.length - 1 + windowRows.length <= rowLimit ? windowRows : windowFields
-            const before = lines.slice(0, Math.min(index, rowLimit - values.length))
-            return wrapReadings(before.concat(values, lines.slice(index + 1)).slice(0, rowLimit))
+            if (index < 0 || originalLimit === 0) return wrapReadings(lines.slice(0, originalLimit))
+            const split = originalLimit >= windowFields.length && windowSize.advanceWidth > width
+            const values = split ? windowFields : [windowLine]
+            const before = lines.slice(0, Math.min(index, originalLimit - values.length))
+            return wrapReadings(before.concat(values, lines.slice(index + 1)).slice(0, originalLimit))
+        }
+        readonly property var mrReadings: {
+            if (!fields.includes("exposure") || root.value("modality") !== "MR") return []
+            const lines = root.field("exposure").split("\n")
+            return lines.concat(lines.join(" · ").split(" · "))
+        }
+        // Only spend rows left after fitting the window, geometry and warnings.
+        // Keep each MR parameter together with its value and unit.
+        readonly property var rows: {
+            let spare = expandedLimit - primaryRows.length
+            const extra = windowRows.length - windowFields.length
+            if (spare <= 0 || (!mrReadings.length && !extra)) return primaryRows
+            const lines = primaryRows.slice()
+            const index = extra > 0 && spare >= extra ? lines.indexOf(windowFields[0]) : -1
+            if (index >= 0 && windowFields.every((field, i) => lines[index + i] === field)) {
+                lines.splice(index, windowFields.length, ...windowRows)
+                spare -= extra
+            }
+            if (spare <= 0 || !mrReadings.length) return lines
+            const result = []
+            for (const line of lines) {
+                const pair = spare > 0 && mrReadings.includes(line)
+                    && readingMetrics.advanceWidth(line) > Math.floor(width) ? line.split(" · ") : []
+                if (pair.length === 2) {
+                    result.push(pair[0], pair[1])
+                    spare--
+                } else result.push(line)
+            }
+            return result
         }
         TextMetrics {
             id: windowSize
@@ -376,7 +414,7 @@ Item {
                     // fractional window values visible in narrow viewports.
                     readonly property bool isReading: corner.cursorLines.includes(text)
                     fontSizeMode: isReading || text === corner.windowLine || corner.windowFields.includes(text)
-                        || corner.windowRows.includes(text)
+                        || corner.windowRows.includes(text) || corner.mrReadings.includes(text)
                         || text === root.spacingLine || text === root.thicknessLine
                         || text === root.positionLine || text === root.sourceHistory
                         || (corner.reflowMpr && (text === root.sliceLine || text === root.transformLine

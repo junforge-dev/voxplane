@@ -306,6 +306,18 @@ def test_three_column_mpr_keeps_technical_readings_in_their_corner(qt_app, width
         assert "Source" in bottom and "1.25 mm" in bottom
         assert "WW: 0.00123456789123 WL: -0.0012345678912" in bottom
         assert "CT: -1012 HU" in displayed("bottomRight")
+
+        # MR timing, flip angle and diffusion units share that same corner.
+        corners["bottomLeft"] = ["exposure", "sliceThickness", "window"]
+        info.update(modality="MR", mrParameters="TR: 3000 ms · TE: 80 ms\n"
+                    "TI: 1100 ms · FA: 90 °\nB0: 3 T · b: 1000 s/mm²")
+        view.rootObject().setProperty("hideSensitiveInfo", True)
+        view.rootObject().setProperty("viewportController", controller())
+        QTest.qWait(40)
+        bottom = displayed("bottomLeft").replace(" · ", " ")
+        assert "TR: 3000 ms TE: 80 ms TI: 1100 ms FA: 90 ° B0: 3 T b: 1000 s/mm²" in bottom
+        assert "1.25 mm" in bottom and "WW: 0.00123456789123 WL: -0.0012345678912" in bottom
+        assert not visible(view, "overlay-topRight")
         view.rootObject().setProperty("technicalOnly", True)
         QTest.qWait(40)
         assert not visible(view, 'cornerInformationLine')
@@ -313,6 +325,49 @@ def test_three_column_mpr_keeps_technical_readings_in_their_corner(qt_app, width
     finally:
         view.hide()
         delete(view)
+
+
+def test_dense_mr_columns_keep_the_calibrated_scale(scene, tmp_path):
+    from pydicom.dataset import Dataset
+    from test_dicom_tags import wait_until
+    from test_mr import write_mr_series
+    from test_tag_qml import find, click
+    from voxplane.model import DicomFolderScanSnapshot
+
+    def parameters(ds, _):
+        ds.InversionTime = 1100
+        diffusion = Dataset()
+        diffusion.DiffusionBValue = 1000
+        ds.MRDiffusionSequence = [diffusion]
+        ds.RescaleSlope = 0.000001
+        ds.VOILUTFunction = "LINEAR_EXACT"
+        ds.WindowWidth, ds.WindowCenter = "0.00123456789123", "-0.0012345678912"
+
+    window, app, warnings = scene
+    window.resize(1280, 720)
+    for name, value in (("fontSize", 20), ("lineHeight", 1.8)):
+        assert app.settingsController.setValue("corners", name, value)
+    record = write_mr_series(tmp_path / "study", change=parameters)
+    app.panelController.acceptPacsImport(DicomFolderScanSnapshot(tmp_path, 4, 4, 0, [record]))
+    ws = app.workspaceController
+    wait_until(lambda: ws.activeViewport is not None and bool(ws.activeViewport.imageSource))
+    click(window, find(window, "openView-mpr"))
+    wait_until(lambda: ws.activeTabType == "mpr" and ws.activeLoadState.status == "ready")
+    tab = ws.activeTab
+    tab.mprLayout.setLayout("columns")
+    wait_until(lambda: all(v.exportReady for v in tab.viewports_by_id.values()))
+    QTest.qWait(100)
+    items = [i for i in _visual_children(window.contentItem()) if i.isVisible()]
+    scales = [i for i in items if i.objectName() == "imageScaleBar"]
+    assert len(scales) == 3 and all(s.property("lengthMm") > 0 for s in scales)
+    corners = [i for i in items if i.objectName() == "overlay-bottomLeft"]
+    assert len(corners) == 3
+    for corner in corners:
+        rows = [i for i in _visual_children(corner) if i.objectName() == "cornerInformationLine"]
+        assert all(not row.property("truncated") for row in rows)
+        reading = " ".join(" ".join(row.property("text") for row in rows).split())
+        assert "b: 1000 s/mm²" in reading and "WW: 0.00123456789123 WL: -0.0012345678912" in reading
+    assert not warnings, warnings
 
 
 def test_narrow_view_keeps_complete_window_values_and_avoids_scale(viewport, tmp_path):

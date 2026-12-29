@@ -321,6 +321,11 @@ def test_three_column_mpr_keeps_technical_readings_in_their_corner(qt_app, width
         view.rootObject().setProperty("technicalOnly", True)
         QTest.qWait(40)
         assert not visible(view, 'cornerInformationLine')
+        # Phase context remains on a clean export even when identity is hidden.
+        info.update(phaseNumber=3, phaseCount=10)
+        view.rootObject().setProperty("viewportController", controller())
+        QTest.qWait(40)
+        assert displayed("topRight") == "Phase: 3 / 10"
         assert not warnings, warnings
     finally:
         view.hide()

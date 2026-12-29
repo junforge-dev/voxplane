@@ -417,6 +417,7 @@ Item {
                         || corner.windowRows.includes(text) || corner.mrReadings.includes(text)
                         || text === root.spacingLine || text === root.thicknessLine
                         || text === root.positionLine || text === root.sourceHistory
+                        || (text === root.frameContext && root.overlay.phaseNumber > 0)
                         || (corner.reflowMpr && (text === root.sliceLine || text === root.transformLine
                             || root.positionParts.includes(text) || root.thicknessParts.includes(text)
                             || root.sliceParts.includes(text) || root.transformParts.includes(text)))

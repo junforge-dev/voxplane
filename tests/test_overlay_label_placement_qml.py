@@ -230,8 +230,8 @@ def test_direction_reservation_survives_quarter_turns(qt_app):
         delete(view)
 
 
-@pytest.mark.parametrize("width", [184, 234, 328])
-def test_three_column_mpr_keeps_technical_readings_in_their_corner(qt_app, width, tmp_path):
+@pytest.mark.parametrize("width,font_size", [(184, 12), (234, 12), (328, 12), (184, 20)])
+def test_three_column_mpr_keeps_technical_readings_in_their_corner(qt_app, width, font_size, tmp_path):
     from PySide6.QtCore import QUrl
     from PySide6.QtQuick import QQuickView
     from shiboken6 import delete
@@ -241,10 +241,10 @@ def test_three_column_mpr_keeps_technical_readings_in_their_corner(qt_app, width
     view.engine().warnings.connect(lambda errors: warnings.extend(e.toString() for e in errors))
     view.setResizeMode(QQuickView.SizeRootObjectToView)
     view.resize(width, 520)
-    corners = dict(topLeft=["viewPosition", "seriesDescription", "slice"],
+    corners = dict(fontSize=font_size, topLeft=["viewPosition", "seriesDescription", "slice"],
                    topRight=["patientName"], bottomLeft=["sliceThickness", "window"],
                    bottomRight=["transform", "cursor"])
-    info = dict(reformatted=True, viewPosition="Sagittal, R: 0.125mm", seriesDescription="Synthetic CT",
+    info = dict(reformatted=True, viewPosition="Sagittal, R: 0.125mm", seriesDescription="CT" if font_size == 20 else "Synthetic CT",
                 sliceIndex="128.5", sliceCount="256", sliceThickness="1.25",
                 windowWidth="1600", windowCenter="130", patientName="Identity" * 20,
                 transform="Rot: 270° · Flip: HV")
@@ -279,7 +279,8 @@ def test_three_column_mpr_keeps_technical_readings_in_their_corner(qt_app, width
             bottom = displayed("bottomLeft")
             assert "Source" in bottom and "1.25 mm" in bottom and "WW: 1600 WL: 130" in bottom
             right = displayed("bottomRight")
-            assert "Rot: 270°" in right and "Flip: HV" in right and "CT: -1012 HU" in right
+            assert "Rot: 270°" in right and "Flip: HV" in right
+            assert "X: 64 Y: 12" in right and "CT: -1012 HU" in right
             heights.append(tuple(c.height() for c in visible(view, 'overlay-')))
             assert view.grabWindow().save(str(tmp_path / f'column-{index}.png'))
         assert heights[0] == heights[1]

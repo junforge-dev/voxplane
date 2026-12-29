@@ -92,6 +92,8 @@ Item {
     readonly property string positionLine: field("viewPosition")
     readonly property string sliceLine: field("slice")
     readonly property string transformLine: field("transform")
+    readonly property var transformParts: transformLine.split(" · ")
+    readonly property var cursorLines: field("cursor").split("\n")
     readonly property var positionParts: positionLine.split(", ")
     readonly property var sliceParts: sliceLine.startsWith("Slice: ")
         ? ["Slice:", sliceLine.slice("Slice: ".length)] : []
@@ -281,7 +283,7 @@ Item {
                 else if (line === root.sliceLine && available < root.sliceWidth)
                     pair = root.sliceParts
                 else if (line === root.transformLine && available < root.transformWidth)
-                    pair = line.split(" · ")
+                    pair = root.transformParts
                 if (spare > 0 && pair?.length === 2) {
                     result.push(pair[0], pair[1])
                     spare--
@@ -333,9 +335,10 @@ Item {
                     fontSizeMode: text === corner.windowLine || corner.windowFields.includes(text)
                         || text === root.spacingLine || text === root.thicknessLine
                         || text === root.positionLine || text === root.sourceHistory
+                        || root.cursorLines.includes(text)
                         || (corner.reflowMpr && (text === root.sliceLine || text === root.transformLine
                             || root.positionParts.includes(text) || root.thicknessParts.includes(text)
-                            || root.sliceParts.includes(text)))
+                            || root.sliceParts.includes(text) || root.transformParts.includes(text)))
                         ? Text.HorizontalFit : Text.FixedSize
                     minimumPixelSize: 7
                     color: text === root.unitWarning || text === root.sourceHistory

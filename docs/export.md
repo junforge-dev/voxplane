@@ -89,6 +89,8 @@ PNG 和 JPEG 截图在后台检查源影像的身份标记。抓取只临时改�
 匿名导出会替换 `StackID`，并为未识别的 `ConvolutionKernel`、`LUTLabel`、`RescaleType` 及 `ModalityLUTType` 分配代号。相同的源名称在同一次导出内保持一致，不同的自定义标定仍然分开。遇到 `ANON_UNIT_` 开头的代号，请用原始数据核对单位，勿按 HU 或其他物理单位解释。
 常用[灰阶变换单位](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.11.html)与程序识别的 [SUV 单位代码](https://dicom.nema.org/medical/dicom/current/output/chtml/part16/sect_CID_85.html)会保留。程序根据受控词表重建可识别的单位描述，设备附加的自由文本不会随描述写出。
 
+有些设备会将编号或姓名重复写进图像类型等技术编码。匿名导出会对照同批原片中已知的身份信息，发现可疑重复时停止整批导出。程序不会为通过检查而篡改技术参数。此检查不能识别任意文字或所有编码方式。分享前请核对保留的标签和每帧像素，旧副本也需复查。
+
 匿名 DICOM 写入 `PatientIdentityRemoved=YES`，并在 `DeidentificationMethod` 明确说明像素未清理。
 没有声明实现所有 IOD 的合规验证；替换描述、患者体重、日期和私有字段后，某些后处理（例如 PET SUV 重算）可能不可用。
 

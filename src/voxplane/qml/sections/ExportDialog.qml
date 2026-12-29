@@ -192,6 +192,15 @@ Components.AppDialog {
                 color: dialog.controller?.pixelNotice ? Theme.warningColor : Theme.textPrimary
                 font.pixelSize: 13
             }
+            Text {
+                objectName: "exportTechnicalNotice"
+                Layout.fillWidth: true
+                visible: dialog.dicomFormat && anonymous.checked
+                text: qsTrId("export.checkCodes")
+                wrapMode: Text.Wrap
+                color: Theme.textPrimary
+                font.pixelSize: 13
+            }
             RowLayout {
                 Layout.fillWidth: true
                 Components.AppButton {

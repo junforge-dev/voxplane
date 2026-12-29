@@ -189,6 +189,16 @@ def test_anonymous_batch_checks_unused_bits_in_last_frame(tmp_path, entry, encod
     _check_anonymous_batch(tmp_path, entry, clean, last, "export.unusedBits" if marked else None)
 
 
+@pytest.mark.parametrize("entry", ["tab", "paths", "sidebar"])
+@pytest.mark.parametrize("encoding", ["native", "rle"])
+@pytest.mark.parametrize("marked", [False, True])
+def test_anonymous_batch_checks_retained_code_in_second_file(tmp_path, entry, encoding, marked):
+    clean, last = _pixel_sc(encoding), _pixel_sc(encoding)
+    clean.PatientID = last.PatientID = "SYNTHETIC_781"
+    last.ImageType = ["ORIGINAL", "PRIMARY", "DERIVED", "SYNTHETIC_781" if marked else "MPR"]
+    _check_anonymous_batch(tmp_path, entry, clean, last, "export.identifyingCode" if marked else None)
+
+
 def _check_anonymous_batch(tmp_path, entry, clean, last, expected_error):
     from voxplane.ui.controller.export_controller import copy_dicom_series
 

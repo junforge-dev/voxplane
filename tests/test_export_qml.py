@@ -247,6 +247,14 @@ def test_unused_bits_stop_dicom_copy_and_keep_reviewed_png_available(scene, tmp_
 
 
 @pytest.mark.parametrize("language", ["zh-CN", "en-US", "pt-BR"])
+def test_retained_code_stops_anonymous_copy_and_keeps_png_available(scene, tmp_path, language):
+    from test_photo_review import _pixel_sc
+    source = _pixel_sc("native")
+    source.PatientID = source.BodyPartExamined = "SYNTHETIC_781"
+    _check_blocked_source(scene, tmp_path, language, source, "export.identifyingCode")
+
+
+@pytest.mark.parametrize("language", ["zh-CN", "en-US", "pt-BR"])
 def test_color_profile_stops_anonymous_copy_and_keeps_png_available(scene, tmp_path, language):
     from test_photo_review import _pixel_sc, input_profile
     source = _pixel_sc("native")
@@ -278,6 +286,9 @@ def _check_blocked_source(scene, tmp_path, language, source, message_key, *, blo
     click(window, find(window, "sidebarExport"))
     controller = app.seriesExportController
     assert find(window, "exportAnonymous").property("checked")
+    technical = find(window, "exportTechnicalNotice")
+    assert technical.isVisible() and not technical.property("truncated")
+    assert technical.property("text") == builtin(language)["messages"]["export.checkCodes"]
     click(window, find(window, "startExport"))
     wait_until(lambda: not controller.busy and controller.message)
     message = find(window, "exportMessage")
@@ -290,6 +301,7 @@ def _check_blocked_source(scene, tmp_path, language, source, message_key, *, blo
     QTest.keyClick(window, Qt.Key_Return)
     wait_until(lambda: combo.property("currentIndex") == 1)
     assert find(window, "exportAnonymous").property("checked")
+    assert not technical.isVisible()
     click(window, find(window, "startExport"))
     if block_png:
         wait_until(lambda: not controller.busy and controller.message)

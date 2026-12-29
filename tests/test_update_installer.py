@@ -184,6 +184,28 @@ def test_windows_portable_stage_uses_the_running_path_and_rejects_self_replaceme
     assert config['target_mtime'] == str(target.stat().st_mtime_ns // 100)
 
 
+def test_windows_portable_paths_survive_the_helpers_working_directory(tmp_path, monkeypatch):
+    from base64 import b64decode
+    monkeypatch.chdir(tmp_path)
+    target = Path("Área's [测试]") / 'VoxPlane-2.14.0-windows-x64-portable.exe'
+    package = Path('updates') / 'VoxPlane-2.15.0-windows-x64-portable.exe'
+    for path, data in [(target, b'original'), (package, b'package'), (package.parent / target, b'unrelated')]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    app = Installation('windows_portable', target)
+    command = prepare_installer(app, release(package.name, '2.15.0'), package, '0' * 64)
+    # launch_installer starts in the log folder, which can also contain a same-named copy.
+    monkeypatch.chdir(package.parent)
+    script = Path(command[-1])
+    assert script.is_absolute() and script.parent == Path.cwd()
+    config = json.loads(b64decode(script.read_text(encoding='utf-8-sig').split("'")[1]))
+    assert all(Path(config[key]).is_absolute() for key in ('stage', 'package', 'target', 'fresh', 'backup'))
+    assert Path(config['target']).samefile(tmp_path / target)
+    assert Path(config['package']).samefile(tmp_path / package)
+    assert config['target'] == json.loads(Path('health.json').read_bytes())['executable']
+    assert target.read_bytes() == b'unrelated'
+
+
 @pytest.mark.skipif(sys.platform != 'win32', reason='Native Windows PowerShell replacement')
 @pytest.mark.parametrize('wrong_digest', [False, True])
 @pytest.mark.parametrize('name', ['VoxPlane.exe', 'VoxPlane-1.5.0-windows-x64-portable.exe'])

@@ -22,6 +22,12 @@ def prepare_installer(installation: Installation, release: Release, package: Pat
     target = installation.target
     if target is None or not target.exists() or target.is_symlink():
         raise OSError("Application installation is unavailable")
+    if installation.kind == "windows_portable":
+        # The helper runs from the log directory, not necessarily this process's cwd.
+        if package.is_symlink() or not package.is_file():
+            raise OSError("Invalid portable update package")
+        target = target.resolve(strict=True)
+        package = package.resolve(strict=True)
     # Do not prompt for administrator credentials or install elsewhere silently.
     if not os.access(target.parent, os.W_OK):
         raise PermissionError("Application folder is not writable")

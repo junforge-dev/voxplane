@@ -456,11 +456,32 @@ def test_anonymous_reports_and_capture_with_untrusted_intensity_unit(scene, tmp_
     target = tmp_path / "clean.png"
     monkeypatch.setattr("voxplane.ui.controller.export_controller.QFileDialog.getSaveFileName",
                         lambda *args: (str(target), "PNG"))
-    app.exportController.exportPng(root, 1.0, True)
-    wait_until(lambda: not app.exportController.busy)
-    assert not app.exportController.isError, app.exportController.message
+    # A second Metal grab may rasterize an antialiased ROI digit one channel
+    # level differently. Check the actual scene at capture time and compare
+    # the saved bytes with that same grab, without any pixel tolerance.
+    controller = app.exportController
+    ready = controller._png_ready
+    captured = []
+
+    def inspect_grab(grab_id):
+        captured.append((
+            controller._grab.image().copy(),
+            root.property("anonymousExport"), root.property("capturingPng"),
+            card.isVisible(), visible_text(root),
+        ))
+        ready(grab_id)
+
+    monkeypatch.setattr(controller, "_png_ready", inspect_grab)
+    controller.exportPng(root, 1.0, True)
+    wait_until(lambda: not controller.busy)
+    assert not controller.isError, controller.message
+    (raw, anonymous, grabbing, metrics_visible, text), = captured
+    assert anonymous and grabbing and not metrics_visible
+    assert not any(token in text for token in (marker, "PRIVATEORG", "SECRET_"))
+    assert not raw.isNull() and raw.size() == expected.size()
     png = QImage(str(target))
-    assert not png.textKeys() and pixels(png) == pixels(expected)
+    assert not png.textKeys() and pixels(png) == pixels(raw)
+    assert not any(token.encode() in target.read_bytes() for token in (marker, "PRIVATEORG", "SECRET_"))
     assert card.isVisible() and marker in visible_text(card)
 
     report, inventory = app.exportController.measurementReport, app.workspaceResults

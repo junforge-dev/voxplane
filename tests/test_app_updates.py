@@ -82,6 +82,9 @@ class Network(QObject):
 
 def use_stub_mover(tmp_path, monkeypatch):
     # The controller tests stop at handoff and do not run the signed Mac helper.
+    binary = tmp_path / "VoxPlane.app/Contents/MacOS/VoxPlane"
+    binary.parent.mkdir(parents=True)
+    binary.touch()
     mover = tmp_path / "move-bundle"
     mover.write_bytes(b"test-only mover")
     monkeypatch.setattr("voxplane.infrastructure.update_installer.MAC_MOVER", mover)
@@ -91,7 +94,6 @@ def use_stub_mover(tmp_path, monkeypatch):
 def updater(qt_app, tmp_path, monkeypatch):
     use_stub_mover(tmp_path, monkeypatch)
     target = tmp_path / 'VoxPlane.app'
-    target.mkdir()
     settings = SettingsController(path=tmp_path / 'settings.json')
     network = Network()
     controller = UpdateController(settings, installation=Installation('macos', target), network=network,

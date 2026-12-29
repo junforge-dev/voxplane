@@ -108,7 +108,6 @@ def test_workspace_cancel_prevents_installer_handoff(scene, tmp_path, monkeypatc
     window, app, warnings = scene
     updater = app.updateController
     target = tmp_path / 'VoxPlane.app'
-    target.mkdir()
     updater._installation = Installation('macos', target)
     updater._cache = tmp_path / 'updates'
     updater._version = "1.6.0"

@@ -6,6 +6,7 @@ The package is checked again in the helper to cover the exit/install interval.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,7 @@ MAC_MOVER = Path(sys.executable).resolve().parent.parent / "Helpers/move-bundle"
 
 def prepare_installer(installation: Installation, release: Release, package: Path,
                       digest: str, *, pid: int | None = None) -> list[str]:
+    installation.require_current()
     target = installation.target
     if target is None or not target.exists() or target.is_symlink():
         raise OSError("Application installation is unavailable")
@@ -64,11 +66,16 @@ def prepare_installer(installation: Installation, release: Release, package: Pat
     if installation.kind in {"windows_installer", "windows_portable"}:
         if executable.is_symlink() or not executable.is_file():
             raise OSError("Invalid Windows executable")
-        old = executable.stat()
+        # Fingerprint the running copy only at handoff. Another file can have
+        # the same size and restored modification time after the app exits.
+        with executable.open("rb") as current:
+            old = os.fstat(current.fileno())
+            values["target_digest"] = hashlib.file_digest(current, "sha256").hexdigest()
         # Compare 100 ns Windows timestamps without passing a large number through JSON.
         values.update(target_size=old.st_size, target_mtime=str(old.st_mtime_ns // 100))
         if installation.kind == "windows_installer":
             values["failed"] = str(target.with_name(f".voxplane-failed-{token}"))
+    installation.require_current()
     (stage / "health.json").write_text(json.dumps(dict(token=token, version=release.version,
         executable=str(executable))), encoding="utf-8")
     if installation.kind == "macos":
@@ -155,7 +162,9 @@ vacant() {
 remove_package() {
     if [ -n "$package_id" ] && [ -f "$package" ] && [ ! -L "$package" ] &&
         [ "$(/usr/bin/stat -f '%d:%i:%z:%m' "$package")" = "$package_id" ]; then
-        /bin/rm -f "$package"
+        # A file can be rewritten in place without changing its length or timestamp.
+        check=$(/usr/bin/shasum -a 256 < "$package") || return 1
+        if [ "${check%% *}" = "$digest" ]; then /bin/rm -f "$package"; fi
         package_id=""
     fi
 }
@@ -198,7 +207,7 @@ while kill -0 "$pid" 2>/dev/null; do
 done
 exited=1
 matches "$target" "$target_id"
-actual=$(/usr/bin/shasum -a 256 "$package")
+actual=$(/usr/bin/shasum -a 256 < "$package")
 [ "${actual%% *}" = "$digest" ]
 /bin/mkdir "$mount"
 /usr/bin/hdiutil attach "$package" -readonly -nobrowse -noautoopen -mountpoint "$mount" -quiet
@@ -249,6 +258,7 @@ $ErrorActionPreference = 'Stop'
 $backedUp = $false
 $changed = $false
 $freshOwned = $false
+$packagePending = $true
 $marked = $false
 $receipt = '.voxplane-owner-' + $c.token
 $exited = $false
@@ -258,7 +268,8 @@ function Test-OriginalFile([string]$path) {
     $file = [System.IO.FileInfo]::new($path)
     $epoch = [DateTime]::new(1970, 1, 1)
     return ($file.Exists -and $file.Length -eq $c.target_size -and
-        [string]($file.LastWriteTimeUtc.Ticks - $epoch.Ticks) -eq $c.target_mtime)
+        [string]($file.LastWriteTimeUtc.Ticks - $epoch.Ticks) -eq $c.target_mtime -and
+        (Test-UpdateContent $path $c.target_digest))
 }
 function Test-InstallDirectory([string]$path) {
     $folder = [System.IO.DirectoryInfo]::new($path)
@@ -284,6 +295,17 @@ function Get-UpdateDigest([string]$path) {
         $sha.Dispose()
     }
 }
+function Test-UpdateContent([string]$path, [string]$digest) {
+    try {
+        $file = [System.IO.FileInfo]::new($path)
+        return ($file.Exists -and -not ($file.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -and
+            (Get-UpdateDigest $path) -eq $digest)
+    } catch { return $false }
+}
+function Test-Backup {
+    if ($c.kind -eq 'windows_portable') { return (Test-OriginalFile $c.backup) }
+    return ((Test-Receipt $c.backup) -and (Test-OriginalFile (Join-Path $c.backup 'VoxPlane.exe')))
+}
 try {
     $owner = Get-Process -Id $c.pid -ErrorAction SilentlyContinue
     if ($owner -and -not $owner.WaitForExit(120000)) { throw 'Application did not exit.' }
@@ -294,7 +316,7 @@ try {
         $freshOwned = $true
         $payload = $c.fresh
     }
-    if ((Get-UpdateDigest $payload) -ne $c.digest) {
+    if (-not (Test-UpdateContent $payload $c.digest)) {
         throw 'Package checksum mismatch.'
     }
     if ($c.kind -eq 'windows_installer') {
@@ -332,7 +354,11 @@ try {
         $changed = $true
         $executable = $c.target
     }
-    Remove-Item -LiteralPath $c.package -Force
+    if (Test-UpdateContent $c.package $c.digest) { Remove-Item -LiteralPath $c.package -Force }
+    $packagePending = $false
+    if (-not $marked -and -not (Test-UpdateContent $c.target $c.digest)) {
+        throw 'Portable application changed before startup.'
+    }
     $health = Join-Path $c.stage 'health.json'
     $newProcess = Start-Process -FilePath $executable -WorkingDirectory (Split-Path -Parent $executable) `
         -ArgumentList @('--voxplane-update-check', ('"' + $health + '"')) -PassThru
@@ -346,9 +372,11 @@ try {
         Start-Sleep -Milliseconds 250
     }
     if ($marked -and -not (Test-Receipt $c.target)) { throw 'Installation path changed.' }
+    if (-not $marked -and ([System.IO.File]::GetLastWriteTimeUtc($c.target) -ne $candidateTime -or
+        -not (Test-UpdateContent $c.target $c.digest))) { throw 'Portable application changed during startup.' }
     Set-Content -LiteralPath $result -Value 'success' -Encoding ASCII
     if ($marked) { Remove-Receipt $c.target }
-    if (-not $marked -or (Test-Receipt $c.backup)) {
+    if (Test-Backup) {
         Remove-Item -LiteralPath $c.backup -Recurse:$marked -Force -ErrorAction SilentlyContinue
     }
 } catch {
@@ -360,6 +388,7 @@ try {
     $restored = $true
     if ($backedUp) {
         try {
+            if (-not (Test-Backup)) { throw 'Application backup changed.' }
             if ($c.kind -eq 'windows_portable') {
                 # Claim the failed file before checking its contents. Never delete a new
                 # occupant of the original path, even when the second rename failed.
@@ -374,7 +403,6 @@ try {
                 }
                 [System.IO.File]::Move($c.backup, $c.target)
             } elseif ($changed) {
-                if (-not (Test-Receipt $c.backup)) { throw 'Backup directory changed.' }
                 if (Test-Path -LiteralPath $c.target) {
                     if (-not (Test-Receipt $c.target)) { throw 'Installation path occupied.' }
                     # Keep files added while setup was running. Directory.Move never
@@ -390,8 +418,12 @@ try {
             }
         } catch { $restored = $false; $_ | Out-String | Write-Output }
     }
-    if ($freshOwned) { Remove-Item -LiteralPath $c.fresh -Force -ErrorAction SilentlyContinue }
-    Remove-Item -LiteralPath $c.package -Force -ErrorAction SilentlyContinue
+    if ($freshOwned -and (Test-UpdateContent $c.fresh $c.digest)) {
+        Remove-Item -LiteralPath $c.fresh -Force -ErrorAction SilentlyContinue
+    }
+    if ($packagePending -and (Test-UpdateContent $c.package $c.digest)) {
+        Remove-Item -LiteralPath $c.package -Force -ErrorAction SilentlyContinue
+    }
     Set-Content -LiteralPath $result -Value 'failed' -Encoding ASCII
     $old = if ($c.kind -eq 'windows_installer') { Join-Path $c.target 'VoxPlane.exe' } else { $c.target }
     if (-not $restored) {

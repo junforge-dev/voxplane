@@ -1,7 +1,7 @@
 """Release validation and installed-application detection, without UI or network I/O."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import platform
 from pathlib import Path
 import re
@@ -26,6 +26,35 @@ class Installation:
     kind: str
     target: Path | None
     reason: str = ""
+    _identity: tuple[int, ...] = field(init=False, default=(), repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if self.target is not None:
+            try:
+                object.__setattr__(self, "_identity", self._current_identity())
+            except OSError:
+                # A missing source must not become eligible if it reappears later.
+                pass
+
+    def _current_identity(self) -> tuple[int, ...]:
+        if self.target is None or self.target.is_symlink():
+            return ()
+        info = self.target.stat()
+        executable = self.target
+        if self.kind == "macos":
+            executable /= "Contents/MacOS/VoxPlane"
+        elif self.kind == "windows_installer":
+            executable /= "VoxPlane.exe"
+        identity = (info.st_dev, info.st_ino)
+        if executable.is_symlink() or not executable.is_file():
+            return ()
+        binary = executable.stat()
+        return (*identity, binary.st_dev, binary.st_ino, binary.st_size, binary.st_mtime_ns)
+
+    def require_current(self) -> None:
+        """Keep the installation chosen at launch bound through the download."""
+        if not self._identity or self._identity != self._current_identity():
+            raise OSError("Application installation changed")
 
 
 def windows_installation(executable: Path, runtime: str | None = None) -> Installation:

@@ -24,7 +24,8 @@ def test_scripts_quote_paths_and_do_not_execute_release_notes(tmp_path, monkeypa
     stub.write_bytes(b'not used by the syntax check')
     monkeypatch.setattr('voxplane.infrastructure.update_installer.MAC_MOVER', stub, raising=False)
     target = tmp_path / "My app's $(touch NOT_ALLOWED).app"
-    target.mkdir()
+    (target / 'Contents/MacOS').mkdir(parents=True)
+    (target / 'Contents/MacOS/VoxPlane').touch()
     package = tmp_path / 'update.dmg'
     package.write_bytes(b'test')
     command = prepare_installer(Installation('macos', target), release(package.name), package, 'a'*64, pid=2147483647)
@@ -42,10 +43,43 @@ def test_directory_update_requires_a_separate_staging_folder(tmp_path, kind):
     target = tmp_path / 'VoxPlane.app'
     package = target / 'download' / 'setup'
     package.parent.mkdir(parents=True)
+    exe = target / ('Contents/MacOS/VoxPlane' if kind == 'macos' else 'VoxPlane.exe')
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.touch()
     package.write_bytes(b'package')
     with pytest.raises(OSError):
         prepare_installer(Installation(kind, target), release(package.name), package, 'a' * 64)
     assert not (package.parent / 'health.json').exists()
+
+
+@pytest.mark.parametrize("kind", ["macos", "windows_installer", "windows_portable"])
+def test_replacement_during_download_is_not_treated_as_the_running_app(tmp_path, kind, monkeypatch):
+    stub = tmp_path / 'move-bundle'
+    stub.write_bytes(b'stub')
+    monkeypatch.setattr('voxplane.infrastructure.update_installer.MAC_MOVER', stub)
+    target = tmp_path / ('VoxPlane.exe' if kind == 'windows_portable' else 'VoxPlane.app')
+    exe = {'macos': target / 'Contents/MacOS/VoxPlane',
+           'windows_installer': target / 'VoxPlane.exe', 'windows_portable': target}[kind]
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_bytes(b'old')
+    running = Installation(kind, target)
+    # An unrelated application with the same name arrived during the download.
+    moved = tmp_path / 'moved'
+    target.rename(moved)
+    if kind == 'windows_portable':
+        shutil.copy2(moved, target)
+    else:
+        shutil.copytree(moved, target)
+        (target / 'user-file').write_text('keep')
+    package = tmp_path / 'stage' / 'download'
+    package.parent.mkdir()
+    package.write_bytes(b'new')
+    with pytest.raises(OSError):
+        prepare_installer(running, release(package.name), package, 'a' * 64)
+    assert sorted(p.name for p in package.parent.iterdir()) == [package.name]
+    assert exe.read_bytes() == b'old'
+    if kind != 'windows_portable':
+        assert (target / 'user-file').read_text() == 'keep'
 
 
 def test_detached_helper_uses_fresh_pyinstaller_environment(tmp_path, monkeypatch):
@@ -105,7 +139,7 @@ def mac_mover(tmp_path_factory):
 @pytest.mark.parametrize('failure', [
     '', 'checksum', 'replace', 'startup', 'timeout',
     'before_backup', 'after_backup', 'before_rollback', 'backup_taken', 'fresh_taken', 'added_file',
-    'late_backup', 'late_target', 'late_restore', 'late_failed', 'late_package', 'late_fresh',
+    'late_backup', 'late_target', 'late_restore', 'late_failed', 'late_package', 'late_fresh', 'rewritten_package',
 ])
 def test_macos_real_dmg_update_and_failure_preserves_original(tmp_path, failure, mac_mover, monkeypatch):
     monkeypatch.setattr('voxplane.infrastructure.update_installer.MAC_MOVER', mac_mover, raising=False)
@@ -156,6 +190,10 @@ int main(int argc, char **argv) {
     assert '/usr/bin/open -n "$relaunch"' in helper
     helper = helper.replace('/usr/bin/open -n "$relaunch"', 'printf "%s" "$relaunch" > "$stage/relaunch"')
     replacement = 'mkdir "$target"; printf keep > "$target/user-file"'
+    if failure == 'rewritten_package':
+        stat = package.stat()
+        package.write_bytes(b'X' * stat.st_size)
+        os.utime(package, ns=(stat.st_atime_ns, stat.st_mtime_ns))
     if failure == 'timeout':
         helper = helper.replace('health_timeout=60', 'health_timeout=3')
     elif failure == 'replace':
@@ -199,6 +237,10 @@ int main(int argc, char **argv) {
     relaunched = stage / 'relaunch'
     if failure == 'late_package':
         assert package.read_text() == 'keep'
+    elif failure == 'checksum':
+        assert hashlib.sha256(package.read_bytes()).hexdigest() == digest
+    elif failure == 'rewritten_package':
+        assert package.read_bytes() == b'X' * stat.st_size
     else:
         assert not package.exists()
     if failure == 'late_failed':
@@ -286,6 +328,7 @@ def test_windows_portable_stage_uses_the_running_path_and_rejects_self_replaceme
     config = json.loads(b64decode(script.split("'")[1]))
     assert health['executable'] == config['target'] == config['executable'] == str(target)
     assert health['version'] == '1.7.0' and config['package'] == str(package)
+    assert config['target_digest'] == hashlib.sha256(target.read_bytes()).hexdigest()
     assert config['target_size'] == target.stat().st_size
     assert config['target_mtime'] == str(target.stat().st_mtime_ns // 100)
 
@@ -343,7 +386,10 @@ def test_windows_portable_update_and_recovery(tmp_path, wrong_digest, name):
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Native Windows PowerShell rollback')
-@pytest.mark.parametrize('when', ['normal', 'before_backup', 'after_backup', 'before_rollback', 'same_content'])
+@pytest.mark.parametrize('when', [
+    'normal', 'before_backup', 'after_backup', 'before_rollback', 'same_content', 'matching_stat',
+    'replaced_backup', 'replaced_package', 'replaced_fresh',
+])
 def test_windows_portable_rollback_never_overwrites_a_replacement(tmp_path, when):
     target = tmp_path / 'Portable copy' / 'VoxPlane-1.6.0-windows-x64-portable.exe'
     target.parent.mkdir()
@@ -365,6 +411,16 @@ def test_windows_portable_rollback_never_overwrites_a_replacement(tmp_path, when
     assert move in source and source.count(start) == 1
     if when == 'before_backup':
         target.write_bytes(b'other')
+    elif when == 'matching_stat':
+        stamp = target.stat()
+        target.write_bytes(b'!' * stamp.st_size)
+        os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    elif when == 'replaced_package':
+        source = source.replace(start, other.replace('$c.target', '$c.package') + '\n        ' + start)
+    elif when == 'replaced_backup':
+        source = source.replace(start, other.replace('$c.target', '$c.backup') + '\n        ' + start)
+    elif when == 'replaced_fresh':
+        source = source.replace(move, other.replace('$c.target', '$c.fresh') + "\n        throw 'Interrupted'")
     elif when == 'after_backup':
         source = source.replace(move, other + '\n        ' + move, 1)
     elif when == 'before_rollback':
@@ -377,8 +433,20 @@ def test_windows_portable_rollback_never_overwrites_a_replacement(tmp_path, when
     with launch_installer(command, log) as helper:
         assert helper.wait(timeout=60) == 1, log.read_text(errors='replace')
     assert (stage / 'result').read_text().strip() == 'failed'
-    expected = {'normal': native.read_bytes(), 'same_content': b'candidate'}
+    expected = {'normal': native.read_bytes(), 'same_content': b'candidate',
+                'matching_stat': b'!' * native.stat().st_size, 'replaced_backup': b'candidate',
+                'replaced_package': native.read_bytes(), 'replaced_fresh': native.read_bytes()}
     assert target.read_bytes() == expected.get(when, b'other')
+    if when == 'replaced_package':
+        assert package.read_bytes() == b'other'
+    if when == 'replaced_backup':
+        backup, = target.parent.glob('.voxplane-backup-*.exe')
+        assert backup.read_bytes() == b'other'
+        return
+    if when == 'replaced_fresh':
+        fresh, = target.parent.glob('.voxplane-update-*.exe')
+        assert fresh.read_bytes() == b'other'
+        return
     backups = list(target.parent.glob('.voxplane-backup-*.exe'))
     assert [p.read_bytes() for p in backups] == ([native.read_bytes()] if when in (
         'after_backup', 'before_rollback', 'same_content') else [])
@@ -386,7 +454,9 @@ def test_windows_portable_rollback_never_overwrites_a_replacement(tmp_path, when
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Native Windows installer handoff and rollback')
-@pytest.mark.parametrize('failure', ['', 'setup', 'before_backup', 'before_rollback', 'added_file', 'backup_taken'])
+@pytest.mark.parametrize('failure', [
+    '', 'setup', 'before_backup', 'before_rollback', 'added_file', 'backup_taken', 'matching_stat',
+])
 def test_windows_installer_exit_code_and_backup_restore(tmp_path, failure):
     target = tmp_path / "Installed app's directory"
     target.mkdir()
@@ -420,7 +490,12 @@ def test_windows_installer_exit_code_and_backup_restore(tmp_path, failure):
     check_exit = 'if ($setup.ExitCode -ne 0)'
     before_backup = 'Copy-Item -LiteralPath $c.target -Destination $c.backup'
     assert check_exit in helper and before_backup in helper
-    if failure == 'before_backup':
+    if failure == 'matching_stat':
+        executable = target / 'VoxPlane.exe'
+        stat = executable.stat()
+        executable.write_bytes(b'!' * stat.st_size)
+        os.utime(executable, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    elif failure == 'before_backup':
         target.rename(stage / 'original')
         target.mkdir()
         (target / 'user-file').write_text('keep')
@@ -434,7 +509,7 @@ def test_windows_installer_exit_code_and_backup_restore(tmp_path, failure):
         intercept = '''[void][System.IO.Directory]::CreateDirectory($c.backup)
         [IO.File]::WriteAllText((Join-Path $c.backup 'user-file'), 'keep')
         '''
-        helper = helper.replace("if ((Get-UpdateDigest $payload)", intercept + "if ((Get-UpdateDigest $payload)")
+        helper = helper.replace("if (-not (Test-UpdateContent $payload", intercept + "if (-not (Test-UpdateContent $payload")
     script.write_text(helper, encoding='utf-8-sig')
     log = stage / 'helper.log'
     with launch_installer(command, log) as helper:
@@ -442,6 +517,11 @@ def test_windows_installer_exit_code_and_backup_restore(tmp_path, failure):
     assert (stage / 'result').read_text().strip() == ('failed' if failure else 'success')
     backups = list(target.parent.glob('.voxplane-backup-*'))
     failed = list(target.parent.glob('.voxplane-failed-*'))
+    if failure == 'matching_stat':
+        assert not backups and not failed
+        assert (target / 'VoxPlane.exe').read_bytes() == b'!' * native.stat().st_size
+        assert (target / 'version.txt').read_text() == 'old'
+        return
     if failure in {'before_backup', 'before_rollback'}:
         assert sorted(p.name for p in target.iterdir()) == ['user-file']
         assert (target / 'user-file').read_text() == 'keep'

@@ -51,8 +51,13 @@ def prepare_installer(installation: Installation, release: Release, package: Pat
                   stage=str(stage), backup=str(backup), fresh=str(fresh), kind=installation.kind)
     if installation.kind == "macos":
         old = target.stat()
+        binary = executable.stat()
+        seconds, nanos = divmod(binary.st_ctime_ns, 1_000_000_000)
+        dir_seconds, dir_nanos = divmod(old.st_ctime_ns, 1_000_000_000)
         payload = package.stat()
         values.update(target_id=f"{old.st_dev}:{old.st_ino}",
+                      target_ctime=f"{dir_seconds}.{dir_nanos:09d}",
+                      binary_id=f"{binary.st_dev}:{binary.st_ino}:{binary.st_size}:{seconds}.{nanos:09d}",
                       package_id=f"{payload.st_dev}:{payload.st_ino}:{payload.st_size}:{int(payload.st_mtime)}")
         # The original installation itself will be renamed. Keep its signed
         # helper available through either rollback path.
@@ -150,11 +155,27 @@ installed=0
 exited=0
 newpid=""
 fresh_id=""
+old_tree=""
 identity() {
     [ -d "$1" ] && [ ! -L "$1" ] && /usr/bin/stat -f '%d:%i' "$1"
 }
 matches() {
     [ -n "$2" ] && [ "$(identity "$1")" = "$2" ]
+}
+original() {
+    matches "$1" "$target_id" && [ ! -L "$1/Contents" ] && [ ! -L "$1/Contents/MacOS" ] &&
+        [ -f "$1/Contents/MacOS/VoxPlane" ] && [ ! -L "$1/Contents/MacOS/VoxPlane" ] &&
+        [ "$(/usr/bin/stat -f '%d:%i:%z:%.9Fc' "$1/Contents/MacOS/VoxPlane")" = "$binary_id" ]
+}
+tree_digest() (
+    # Relative names, physical links and file contents only. Do not follow app symlinks.
+    set -o pipefail
+    LC_ALL=C /usr/sbin/mtree -cPn -k type,size,link,sha256digest -p "$1" | /usr/bin/shasum -a 256
+)
+unchanged() {
+    [ -n "$old_tree" ] && original "$1" && /usr/bin/codesign --verify --deep --strict "$1" &&
+        current=$(tree_digest "$1") &&
+        [ "$current" = "$old_tree" ] && original "$1"
 }
 vacant() {
     [ ! -e "$1" ] && [ ! -L "$1" ]
@@ -182,18 +203,20 @@ finish() {
         # A second install may have occupied either path while startup was pending.
         # Preserve the failed install (including any files added after the swap).
         relaunch=""
-        if [ "$moved" -eq 1 ] && matches "$backup" "$target_id"; then
+        if [ "$moved" -eq 1 ] && original "$backup"; then
             if [ "$installed" -eq 1 ] && matches "$target" "$fresh_id" && vacant "$fresh"; then
                 "$stage/move-bundle" "$target" "$fresh" "$fresh_id" || true
             fi
             if vacant "$target"; then "$stage/move-bundle" "$backup" "$target" "$target_id" || true; fi
-            if matches "$backup" "$target_id"; then relaunch="$backup"; fi
+            if original "$backup"; then relaunch="$backup"; fi
         fi
-        if matches "$target" "$target_id"; then relaunch="$target"; fi
+        if original "$target"; then relaunch="$target"; fi
         # A failed copy can contain later additions. Leave it for inspection.
         remove_package || true
         printf 'failed' > "$stage/result"
-        if [ "$exited" -eq 1 ] && [ -n "$relaunch" ]; then /usr/bin/open -n "$relaunch" || true; fi
+        if [ "$exited" -eq 1 ] && [ -n "$relaunch" ] && unchanged "$relaunch"; then
+            /usr/bin/open -n "$relaunch" || true
+        fi
     fi
     exit "$code"
 }
@@ -206,7 +229,11 @@ while kill -0 "$pid" 2>/dev/null; do
     sleep 1
 done
 exited=1
-matches "$target" "$target_id"
+original "$target"
+# Keep full bundle I/O out of prepare_installer. Never delete or open an unverified backup.
+old_tree=$(tree_digest "$target")
+# A rename changes the directory ctime. Check it before the first move only.
+[ "$(/usr/bin/stat -f '%.9Fc' "$target")" = "$target_ctime" ] || old_tree=""
 actual=$(/usr/bin/shasum -a 256 < "$package")
 [ "${actual%% *}" = "$digest" ]
 /bin/mkdir "$mount"
@@ -222,10 +249,10 @@ source="$mount/VoxPlane.app"
 fresh_id=$(identity "$fresh")
 /usr/bin/ditto "$source" "$fresh"
 /usr/bin/codesign --verify --deep --strict "$fresh"
-matches "$target" "$target_id"
+original "$target"
 vacant "$backup"
 "$stage/move-bundle" "$target" "$backup" "$target_id"
-matches "$backup" "$target_id"
+original "$backup"
 moved=1
 matches "$fresh" "$fresh_id"
 vacant "$target"
@@ -249,7 +276,7 @@ done
 matches "$target" "$fresh_id"
 printf 'success' > "$stage/result"
 trap - EXIT
-if matches "$backup" "$target_id"; then /bin/rm -rf "$backup" || true; fi
+if unchanged "$backup"; then /bin/rm -rf "$backup" || true; fi
 '''
 
 

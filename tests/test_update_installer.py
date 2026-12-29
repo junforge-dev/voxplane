@@ -135,52 +135,77 @@ def mac_mover(tmp_path_factory):
     return mover
 
 
+def _mac_test_app(path, version, failure=''):
+    (path / 'Contents/MacOS').mkdir(parents=True)
+    if version == '1.6.0' or failure == 'startup':
+        shutil.copyfile('/usr/bin/false' if failure == 'startup' and version == '1.7.0' else '/usr/bin/true',
+                        path / 'Contents/MacOS/VoxPlane')
+    else:
+        source_code = path.parent.parent / 'probe.c'
+        source_code.write_text(r'''#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+if (argc != 3) return 1;
+FILE *f = fopen(argv[2], "r"); char data[16384] = {0};
+if (!f) return 1; fread(data, 1, sizeof(data)-1, f); fclose(f);
+char *p = strstr(data, "\"token\": \""); if (!p) return 1;
+char token[33] = {0}; memcpy(token, p + 10, 32);
+char path[16384]; strcpy(path, argv[2]); strcpy(strrchr(path, '/') + 1, "ready");
+ACKNOWLEDGE
+sleep(5); return 0;
+}'''.replace('ACKNOWLEDGE', 'sleep(30);' if failure == 'timeout' else
+            'f=fopen(path,"w"); if(!f) return 1; fputs(token,f); fclose(f);'))
+        subprocess.run(['/usr/bin/clang', str(source_code), '-o', str(path / 'Contents/MacOS/VoxPlane')],
+                       check=True, stdout=subprocess.PIPE)
+    (path / 'Contents/MacOS/VoxPlane').chmod(0o755)
+    (path / 'Contents/Info.plist').write_bytes(plistlib.dumps(dict(
+        CFBundleIdentifier='com.junliu.voxplane', CFBundleExecutable='VoxPlane',
+        CFBundleName='VoxPlane', CFBundlePackageType='APPL', CFBundleShortVersionString=version)))
+    subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', str(path)], check=True, stdout=subprocess.PIPE)
+
+
+@pytest.fixture(scope="module")
+def mac_test_image(tmp_path_factory):
+    # Every case gets its own mutable copy. Only the app's startup behavior
+    # differs between image builds, so create and verify each input once.
+    images = {}
+
+    def copy(failure, destination):
+        mode = failure if failure in {"startup", "timeout"} else "healthy"
+        if mode not in images:
+            root = tmp_path_factory.mktemp("dmg-" + mode)
+            source = root / "dmg-source"
+            _mac_test_app(source / "VoxPlane.app", "1.7.0", mode)
+            image = root / "fixture.dmg"
+            subprocess.run(["/usr/bin/hdiutil", "create", "-srcfolder", str(source),
+                            "-volname", "VoxPlaneUpdateTest", "-format", "UDZO", str(image)],
+                           check=True, stdout=subprocess.PIPE, timeout=60)
+            subprocess.run(["/usr/bin/hdiutil", "verify", str(image)],
+                           check=True, stdout=subprocess.PIPE, timeout=60)
+            images[mode] = image
+        shutil.copyfile(images[mode], destination)
+
+    return copy
+
+
 @pytest.mark.skipif(sys.platform != 'darwin', reason='Native macOS DMG and app replacement')
 @pytest.mark.parametrize('failure', [
     '', 'checksum', 'replace', 'startup', 'timeout',
     'before_backup', 'after_backup', 'before_rollback', 'backup_taken', 'fresh_taken', 'added_file',
     'late_backup', 'late_target', 'late_restore', 'late_failed', 'late_package', 'late_fresh', 'rewritten_package',
+    'old_binary', 'rollback_binary', 'backup_added', 'backup_rewritten',
+    'root_added_before_snapshot', 'nested_added_before_snapshot',
 ])
-def test_macos_real_dmg_update_and_failure_preserves_original(tmp_path, failure, mac_mover, monkeypatch):
+def test_macos_real_dmg_update_and_failure_preserves_original(tmp_path, failure, mac_mover, mac_test_image, monkeypatch):
     monkeypatch.setattr('voxplane.infrastructure.update_installer.MAC_MOVER', mac_mover, raising=False)
 
-    def app_at(path, version):
-        (path / 'Contents/MacOS').mkdir(parents=True)
-        if version == '1.6.0' or failure == 'startup':
-            shutil.copyfile('/usr/bin/false' if failure == 'startup' and version == '1.7.0' else '/usr/bin/true',
-                            path / 'Contents/MacOS/VoxPlane')
-        else:
-            source_code = tmp_path / 'probe.c'
-            source_code.write_text(r'''#include <stdio.h>
-#include <string.h>
-#include <unistd.h>
-int main(int argc, char **argv) {
-    if (argc != 3) return 1;
-    FILE *f = fopen(argv[2], "r"); char data[16384] = {0};
-    if (!f) return 1; fread(data, 1, sizeof(data)-1, f); fclose(f);
-    char *p = strstr(data, "\"token\": \""); if (!p) return 1;
-    char token[33] = {0}; memcpy(token, p + 10, 32);
-    char path[16384]; strcpy(path, argv[2]); strcpy(strrchr(path, '/') + 1, "ready");
-    ACKNOWLEDGE
-    sleep(5); return 0;
-}'''.replace('ACKNOWLEDGE', 'sleep(30);' if failure == 'timeout' else
-                'f=fopen(path,"w"); if(!f) return 1; fputs(token,f); fclose(f);'))
-            subprocess.run(['/usr/bin/clang', str(source_code), '-o', str(path / 'Contents/MacOS/VoxPlane')],
-                           check=True, capture_output=True)
-        (path / 'Contents/MacOS/VoxPlane').chmod(0o755)
-        (path / 'Contents/Info.plist').write_bytes(plistlib.dumps(dict(
-            CFBundleIdentifier='com.junliu.voxplane', CFBundleExecutable='VoxPlane',
-            CFBundleName='VoxPlane', CFBundlePackageType='APPL', CFBundleShortVersionString=version)))
-        subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', str(path)], check=True, capture_output=True)
     target = tmp_path / "Applications with space's" / 'VoxPlane.app'
-    app_at(target, '1.6.0')
-    source = tmp_path / 'dmg-source' / 'VoxPlane.app'
-    app_at(source, '1.7.0')
+    _mac_test_app(target, '1.6.0')
     stage = tmp_path / 'update-test'
     stage.mkdir()
     package = stage / 'VoxPlane-1.7.0-macos-arm64.dmg'
-    subprocess.run(['/usr/bin/hdiutil', 'create', '-srcfolder', str(source.parent), '-volname', 'VoxPlaneUpdateTest',
-                    '-format', 'UDZO', str(package)], check=True, capture_output=True, timeout=60)
+    mac_test_image(failure, package)
     digest = hashlib.sha256(package.read_bytes()).hexdigest()
     command = prepare_installer(Installation('macos', target), release(package.name), package,
                                 '0' * 64 if failure == 'checksum' else digest, pid=2147483647)
@@ -190,6 +215,27 @@ int main(int argc, char **argv) {
     assert '/usr/bin/open -n "$relaunch"' in helper
     helper = helper.replace('/usr/bin/open -n "$relaunch"', 'printf "%s" "$relaunch" > "$stage/relaunch"')
     replacement = 'mkdir "$target"; printf keep > "$target/user-file"'
+    old_exe = target / 'Contents/MacOS/VoxPlane'
+    old_info = (target / 'Contents/Info.plist').read_bytes()
+    additions = {
+        'root_added_before_snapshot': '.DS_Store',
+        'nested_added_before_snapshot': 'Contents/MacOS/user-file',
+    }
+    if failure in additions:
+        (target / additions[failure]).write_text('keep')
+    if failure == 'old_binary':
+        stat = old_exe.stat()
+        old_exe.rename(stage / 'original')
+        old_exe.write_bytes(b'X' * stat.st_size)
+        os.utime(old_exe, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    elif failure == 'rollback_binary':
+        helper = helper.replace('\nmoved=1\n', '\nmoved=1\n' + replacement +
+                                '\nmv "$backup/Contents/MacOS/VoxPlane" "$stage/original"\n'
+                                'printf keep > "$backup/Contents/MacOS/VoxPlane"\nexit 1\n')
+    elif failure in {'backup_added', 'backup_rewritten'}:
+        edit = ('printf keep > "$backup/user-file"' if failure == 'backup_added' else
+                'printf X | /bin/dd of="$backup/Contents/Info.plist" bs=1 count=1 conv=notrunc 2>/dev/null')
+        helper = helper.replace('\ninstalled=1\n', '\ninstalled=1\n' + edit + '\n')
     if failure == 'rewritten_package':
         stat = package.stat()
         package.write_bytes(b'X' * stat.st_size)
@@ -232,8 +278,10 @@ int main(int argc, char **argv) {
     script.write_text(helper)
     result = subprocess.run(command, capture_output=True, text=True, timeout=60)
     log = result.stdout + result.stderr
-    assert result.returncode == (1 if failure else 0), log
-    assert (stage / 'result').read_text() == ('failed' if failure else 'success'), log
+    preserve_after_success = failure in additions or failure in {'backup_added', 'backup_rewritten'}
+    failed = bool(failure) and not preserve_after_success
+    assert result.returncode == int(failed), log
+    assert (stage / 'result').read_text() == ('failed' if failed else 'success'), log
     relaunched = stage / 'relaunch'
     if failure == 'late_package':
         assert package.read_text() == 'keep'
@@ -243,6 +291,27 @@ int main(int argc, char **argv) {
         assert package.read_bytes() == b'X' * stat.st_size
     else:
         assert not package.exists()
+    if failure in {'old_binary', 'rollback_binary'}:
+        assert not relaunched.exists() and (stage / 'original').exists()
+        if failure == 'old_binary':
+            assert old_exe.read_bytes() == b'X' * (stage / 'original').stat().st_size
+            assert not list(target.parent.glob('.voxplane-backup-*'))
+        else:
+            retained, = target.parent.glob('.voxplane-backup-*')
+            assert (retained / 'Contents/MacOS/VoxPlane').read_text() == 'keep'
+            assert (target / 'user-file').read_text() == 'keep'
+        return
+    if preserve_after_success:
+        assert not relaunched.exists()
+        assert plistlib.loads((target / 'Contents/Info.plist').read_bytes())['CFBundleShortVersionString'] == '1.7.0'
+        retained, = target.parent.glob('.voxplane-backup-*')
+        if failure in additions:
+            assert (retained / additions[failure]).read_text() == 'keep'
+        elif failure == 'backup_added':
+            assert (retained / 'user-file').read_text() == 'keep'
+        else:
+            assert (retained / 'Contents/Info.plist').read_bytes() == b'X' + old_info[1:]
+        return
     if failure == 'late_failed':
         occupied, = target.parent.glob('.voxplane-update-*')
         assert sorted(p.name for p in occupied.iterdir()) == ['user-file']

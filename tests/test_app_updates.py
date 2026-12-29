@@ -516,6 +516,151 @@ def test_scheduled_cleanup_revalidates_the_package_after_dismissal(tmp_path, mon
     assert package.exists() == replace
 
 
+@pytest.mark.parametrize("size", [4096, 1024 ** 2 + 1])
+@pytest.mark.parametrize("change", ["none", "replace", "rewrite", "link", "gone", "still_busy"])
+def test_cleanup_rechecks_after_sharing_violation(tmp_path, monkeypatch, size, change):
+    """A delayed cleanup must re-check both ownership and contents, without holding up Qt."""
+    from voxplane.infrastructure import update_download
+
+    package = tmp_path / "package.bin"
+    payload = b"x" * size
+    with package.open("xb") as output:
+        download = update_download.UpdateDownload(output)
+        output.write(payload)
+        download.record(payload)
+    jobs = []
+    monkeypatch.setattr(update_download, "Thread", lambda *, target, name: SimpleNamespace(
+        start=lambda: jobs.append(target)
+    ))
+    original = Path.lstat
+    attempts = []
+
+    def lstat(path):
+        if path == package:
+            attempts.append(1)
+            if len(attempts) == 1 or change == "still_busy":
+                error = PermissionError("temporarily in use")
+                error.winerror = 32
+                raise error
+        return original(path)
+
+    waits = []
+
+    def wait(delay):
+        waits.append(delay)
+        assert len(waits) <= 8
+        if len(waits) != 1:
+            return
+        if change == "replace":
+            sibling = tmp_path / "other.bin"
+            sibling.write_bytes(payload)
+            sibling.replace(package)
+        elif change == "rewrite":
+            info = package.stat()
+            package.write_bytes(b"y" * size)
+            os.utime(package, ns=(info.st_atime_ns, info.st_mtime_ns))
+        elif change == "link":
+            (tmp_path / "both.bin").hardlink_to(package)
+        elif change == "gone":
+            package.unlink()
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    monkeypatch.setattr(update_download, "sleep", wait, raising=False)
+    download.discard()
+    assert not waits and len(jobs) == 1
+    if size > 1024 ** 2:
+        assert not attempts
+    jobs.pop()()
+    assert waits and len(attempts) >= 2 and sum(waits) <= 2
+    if change in ("none", "gone"):
+        assert not package.exists()
+    else:
+        assert package.read_bytes() == (b"y" * size if change == "rewrite" else payload)
+
+
+@pytest.mark.parametrize("error_code", [5, 33])
+def test_cleanup_handles_a_late_lock_but_not_access_denied(tmp_path, monkeypatch, error_code):
+    from voxplane.infrastructure import update_download
+
+    package = tmp_path / "package.bin"
+    with package.open("xb") as output:
+        download = update_download.UpdateDownload(output)
+        output.write(PAYLOAD)
+        download.record(PAYLOAD)
+
+    jobs, attempts = [], []
+    monkeypatch.setattr(update_download, "Thread", lambda *, target, name: SimpleNamespace(
+        start=lambda: jobs.append(target)
+    ))
+    monkeypatch.setattr(update_download, "sleep", lambda delay: None)
+
+    def busy(*args):
+        attempts.append(1)
+        error = PermissionError("cannot finish cleanup")
+        error.winerror = error_code
+        raise error
+
+    if os.name == "nt":
+        monkeypatch.setattr(update_download, "_delete_windows_download", busy)
+    else:
+        unlink = Path.unlink
+
+        def check_package(path, *args, **kwargs):
+            if path == package:
+                return busy()
+            return unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", check_package)
+    download.discard()
+    assert len(attempts) == 1 and package.read_bytes() == PAYLOAD
+    if error_code == 5:
+        assert not jobs
+        return
+    assert len(jobs) == 1
+    # The original check succeeded. A changed file must not be deleted by the retry.
+    package.write_bytes(b"y" * len(PAYLOAD))
+    jobs.pop()()
+    assert len(attempts) == 1 and package.read_bytes() == b"y" * len(PAYLOAD)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows sharing and handle-based deletion")
+@pytest.mark.parametrize("replace", [True, False])
+def test_windows_download_cleanup_waits_for_reader_and_rechecks(tmp_path, monkeypatch, replace):
+    from voxplane.infrastructure import update_download
+
+    package = tmp_path / "download.bin"
+    with package.open("xb") as output:
+        download = update_download.UpdateDownload(output)
+        output.write(PAYLOAD)
+        download.record(PAYLOAD)
+    jobs = []
+    monkeypatch.setattr(update_download, "Thread", lambda *, target, name: SimpleNamespace(
+        start=lambda: jobs.append(target)
+    ))
+    waits = []
+    with package.open("rb") as reader:
+        def release(delay):
+            waits.append(delay)
+            if reader.closed:
+                return
+            assert reader.read() == PAYLOAD
+            reader.close()
+            if replace:
+                other = tmp_path / "other.bin"
+                other.write_bytes(PAYLOAD)
+                other.replace(package)
+
+        monkeypatch.setattr(update_download, "sleep", release, raising=False)
+        download.discard()
+        assert not reader.closed and not waits and len(jobs) == 1
+        jobs.pop()()
+        assert reader.closed and waits
+    if replace:
+        assert package.read_bytes() == PAYLOAD
+    else:
+        assert not package.exists()
+
+
 def test_replaced_package_cannot_reach_the_installer(updater, monkeypatch):
     from voxplane.infrastructure import update_download
 

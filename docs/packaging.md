@@ -6,11 +6,13 @@
 
 下载严格匹配平台、版本与附件名，并检查大小、SHA-256 文件及 GitHub 提供的摘要。下载完成后走工作区原有保存/退出流程；取消退出时保留待安装状态，只有事件循环结束、工作线程退出后才启动独立更新程序。
 
-- macOS arm64：从只读 DMG 复制新应用，验证 bundle ID、版本和代码签名，在原位置替换并重新启动。替换失败恢复原应用。运行于 DMG 或 App Translocation 中时需先移至可写入的 Applications 目录。
-- Windows x64 安装版：备份当前应用目录，运行 Inno Setup 的 `/SILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /DIR=...`，保留原安装位置；失败时恢复备份，成功后重新启动。
-- Windows x64 单文件便携版：退出后替换原 EXE，失败恢复原文件。目录便携版、源码运行及未支持的架构提供下载页入口，不替换 Python 或混用打包类型。
+- Apple 芯片 Mac 从只读 DMG 将新版复制到原应用所在卷，验证 bundle ID、版本及代码签名后再替换。安装前请将从 DMG 运行或经 App Translocation 启动的应用移至可写的 Applications 目录。
+- Windows x64 安装版先备份应用目录，再调用 Inno Setup 的 `/SILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /DIR=...` 在原位置升级。
+- Windows x64 单文件版退出后替换原 EXE，保留原来的文件名，包括 `VoxPlane.exe` 或 `VoxPlane-<版本>-windows-x64-portable.exe`。升级后请在软件中核对实际版本。2.14.0 便携版如保留下载原名，请退出后手动将新版下载到独立文件夹。源码版、目录便携版及其他架构使用下载页入口。
 
-安装包和日志位于 Qt `CacheLocation/updates`。检查失败静默处理；安装失败恢复并重新启动旧版本，不弹失败提示，日志可从软件更新设置中打开。安装结束删除下载包。 替换程序后会保留旧版本备份：新版主窗口加载、事件循环运行 5 秒后，写入绑定版本与安装路径的一次性启动确认。更新程序最多等待 60 秒；新版提前退出或未确认时终止新版并恢复旧版，确认后才删除备份。后续发布包必须保留启动确认协议。发布包无需 GitHub token。PyInstaller 重启使用独立进程环境，避免新版本依赖旧便携版临时目录。
+安装包和日志位于 Qt `CacheLocation/updates`。更新检查失败时不弹窗，可在软件更新设置中打开日志。新版主窗口加载、事件循环运行 5 秒后，写入绑定版本与安装路径的一次性启动确认。更新助手最多等 60 秒，确认后再清理备份。后续发布包必须保留启动确认协议。发布包无需 GitHub token。PyInstaller 重启使用独立进程环境，避免新版本依赖旧便携版临时目录。
+
+**安装中断时先保留文件。** 新版提前退出或未确认时，更新助手会尝试终止新版、恢复旧版并重新启动。若无法确认原安装位置仍属本次更新，助手会停止替换。请在应用旁查找 `.voxplane-backup-*` 备份。macOS 可能另有 `.voxplane-update-*.app`，Windows 安装版可能另有 `.voxplane-failed-*`，其中可能包含更新期间新增的文件。请先核对软件版本、工作区及这些文件，再决定是否清理。
 
 ## 输出与安装界面
 
@@ -99,7 +101,7 @@ PowerShell 若被组织执行策略阻止，请按组织策略允许脚本，或
 - `VoxPlane-<版本>-windows-x64-portable.exe` 与 `.exe.sha256`
 - `VoxPlane-<版本>-windows-x64-setup.exe` 与 `.exe.sha256`
 
-已有 Release 保留说明、macOS 附件和发布状态；没有时先创建草稿，便于与 macOS 包一并发布。重跑只更新对应版本的 Windows 附件。Release Assets 不受 Actions Artifact 的 14 天保留期影响。
+已有 Release 保留说明、macOS 附件和发布状态。若尚未创建，工作流会先建草稿，便于与 macOS 包一并发布。重跑时只有草稿的 Windows 附件可以替换。对已公开的版本只核验附件名、大小和 SHA-256，缺失或不符即停止。Release Assets 不受 Actions Artifact 的 14 天保留期影响。
 
 也可在手动运行时填写 `release_tag` 补建已有标签；工作流会检出该标签源码，而不是把当前 main 的产物放进旧版本。留空时保持普通构建。控制台诊断选项只生成诊断便携 EXE，禁止与 Release 发布组合使用。构建任务维持只读权限，只有发布任务获得 `contents: write`。**Build native installers** 保留为双平台手动入口。
 

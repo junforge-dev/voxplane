@@ -425,6 +425,18 @@ def test_external_results_section_uses_localized_source_screenshots_and_release_
         assert "MTF50" in page and "MTF10" in page
         assert f'/releases/tag/{release["tag"]}' in page
 
+def test_analysis_page_explains_dicom_tag_replacement_and_image_review(monkeypatch):
+    monkeypatch.setattr(SITE, "encode_webp", lambda *_: b"preview")
+    release = json.loads((SITE.SITE / "release.json").read_text())
+    for lang, rule, review in (
+        ("zh", "替换 StackID", "逐帧检查"),
+        ("en", "replaces StackID", "review every frame"),
+    ):
+        page = SITE.render_features(lang, release)
+        assert rule in page and "ConvolutionKernel" in page
+        assert review in page
+
+
 def test_home_connects_workspace_results_to_the_guide_and_current_downloads():
     release = json.loads((SITE.SITE / "release.json").read_text())
     for lang, prefix, label in (("zh", "", "CT 批量统计"), ("en", "../", "CT batch")):

@@ -46,12 +46,7 @@ Rectangle {
     function formatNumber(value) {
         if (!Number.isFinite(value))
             return "—"
-        const mr = montageRoot.viewportController?.isMrViewport
-        if (montageRoot.viewportController?.minimumWindowWidth < (mr ? 0.001 : 1))
-            return String(value)
-        const scale = mr ? 1000 : 100
-        const rounded = Math.round(value * scale) / scale
-        return String(rounded)
+        return String(value)
     }
 
     function setColumnCount(count) {

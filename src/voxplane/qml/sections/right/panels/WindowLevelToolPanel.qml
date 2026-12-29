@@ -22,7 +22,6 @@ ColumnLayout {
     property bool allowTemplates: true
     property real minimumWidth: 1
     property string description: ""
-    property int inputPrecision: 1
     signal autoWindowRequested()
     property bool inverted: false
     signal inversionRequested()
@@ -54,13 +53,6 @@ ColumnLayout {
         syncInputs()
     }
 
-    function roundedValue(value) {
-        // Source VOI can permit narrower windows than the usual CT/MR editor.
-        if (minimumWidth < (supportsAutoWindow ? 0.001 : 1)) return value
-        const scale = Math.pow(10, inputPrecision)
-        return Math.round(value * scale) / scale
-    }
-
     function discardDraft() {
         dirty = false
         errorText = ""
@@ -74,8 +66,10 @@ ColumnLayout {
 
     function syncInputs() {
         if (dirty) return
-        widthInput.text = Number.isFinite(currentWidth) ? String(roundedValue(currentWidth)) : ""
-        centerInput.text = Number.isFinite(currentCenter) ? String(roundedValue(currentCenter)) : ""
+        // Applying an untouched source window must preserve both values.
+        // Rounding the centre can switch a binary window from white to black.
+        widthInput.text = Number.isFinite(currentWidth) ? String(currentWidth) : ""
+        centerInput.text = Number.isFinite(currentCenter) ? String(currentCenter) : ""
     }
     function values() {
         const width = widthInput.text.trim() ? Number(widthInput.text) : NaN
@@ -86,7 +80,7 @@ ColumnLayout {
             return null
         }
         errorText = ""
-        return {width: roundedValue(width), center: roundedValue(center)}
+        return {width, center}
     }
     function applyInput() {
         if (!ready) return
@@ -444,8 +438,8 @@ ColumnLayout {
             hoverEnabled: true
             checked: !windowPanel.editContext?.voiLutActive
                 && Number.isFinite(windowPanel.currentCenter) && Number.isFinite(windowPanel.currentWidth)
-                && Math.abs(windowPanel.currentCenter - Number(modelData.center)) < 0.01
-                && Math.abs(windowPanel.currentWidth - Number(modelData.width)) < 0.01
+                && windowPanel.currentCenter === Number(modelData.center)
+                && windowPanel.currentWidth === Number(modelData.width)
 
             enabled: windowPanel.ready
             onClicked: windowPanel.applyPreset(modelData)

@@ -231,6 +231,7 @@ class MontageViewportController(PaletteViewportController):
         self._column_count = 4
         self._details_expanded = True
         self._baseline_window: WindowLevel | None = None
+        self._minimum_window_width: float | None = None
         self.prefer_voi_lut = True
         self._baseline_window_unit: str | None = None
         self._window_reference = 0
@@ -289,7 +290,7 @@ class MontageViewportController(PaletteViewportController):
     @Property(float, notify=displayStateChanged)
     def minimumWindowWidth(self):
         default = 0.001 if self.isMrViewport else 1.0
-        return min(default, self._baseline_window.width) if self._baseline_window else default
+        return self._minimum_window_width if self._minimum_window_width is not None else default
 
     @Slot()
     def autoWindow(self):
@@ -535,6 +536,7 @@ class MontageViewportController(PaletteViewportController):
 
             self._window_reference = 0
             self._baseline_window = self._baseline_window_unit = self._automatic_window = None
+            self._minimum_window_width = None
             self.prefer_voi_lut = True
             self._state = replace(self._state, window=None, display_mapping=DisplayMappingIntent())
         self.viewport_config = replace(self.viewport_config, series_meta=meta)
@@ -732,6 +734,9 @@ class MontageViewportController(PaletteViewportController):
 
         if self._baseline_window is None:
             self._baseline_window = result.frame_meta.window
+            self._minimum_window_width = result.frame_meta.instance_meta.minimum_window_width(
+                0.001 if self.isMrViewport else 1.0
+            )
             self._baseline_window_unit = result.frame_meta.pixel_value_meta.unit
             self._window_reference = result.slice_index
             self._automatic_window = result.frame_meta.automatic_window
@@ -836,7 +841,7 @@ class MontageViewportController(PaletteViewportController):
                 mapping_window = self.mapping_drag_window(self._state.window)
                 if mapping_window is None:
                     return
-                self._active_drag_operation = self._window_operation
+                self._active_drag_operation = self._window_operation.with_minimum_width(self.minimumWindowWidth)
                 context = WindowLevelContext(
                     viewport_size=(
                         self._interaction_width,

@@ -633,7 +633,10 @@ def test_registration_tool_and_window_are_independent(qt_app, paired_series):
     assert tab.toolController.activePanel == "ct-window"
     tab.setCtWindow(1999.72, 1589.13)
     np.testing.assert_array_equal(tab.matrix, transform)
-    assert ct_view.overlayInfo["windowCenter"] == "2000"
+    assert ct_view.overlayInfo["windowCenter"] == "1999.72"
+    assert ct_view.overlayInfo["windowWidth"] == "1589.13"
+    assert fusion.overlayInfo["ctWindowCenter"] == "1999.72"
+    assert fusion.overlayInfo["ctWindowWidth"] == "1589.13"
     assert _display_number(29.9, 0) == "30"
     pet_window = tab.pet_display.target
     ct_view.applyColorMap("cardiac")

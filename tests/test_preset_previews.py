@@ -116,6 +116,8 @@ def test_example_fields_follow_viewport_order_privacy_and_modality(qt_app):
     assert rows['topLeft'][-1]=='Slice: 26 / 100'
     assert rows['topRight']==['Patient: DEMO','ID: DEMO-001','Study date: 2026/01/01']
     assert 'WW: 350   WL: 40' in rows['bottomLeft']
+    narrow = example_corner_rows('CT', (1, -700.88433), corners)
+    assert 'WW: 1   WL: -700.88433' in narrow['bottomLeft']
     assert example_corner_rows('CT',(350,40),corners,hide_identity=True)['topRight']==[]
     mr=example_corner_rows('MR',(800,400),corners)
     assert any('TR:' in row for row in mr['bottomLeft'])

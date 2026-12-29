@@ -299,7 +299,6 @@ Rectangle {
             allowEditing: detailPanel.viewportController?.isPetViewport !== true
             supportsAutoWindow: detailPanel.viewportController?.isMrViewport === true
             minimumWidth: detailPanel.viewportController?.minimumWindowWidth ?? 1
-            inputPrecision: supportsAutoWindow ? 3 : 1
             allowTemplates: !supportsAutoWindow && !volumeWindow && detailPanel.viewportController?.supportsCtWindow === true
             onAutoWindowRequested: detailPanel.viewportController?.autoWindow()
             supportsInversion: (detailPanel.viewportController?.supportsGrayscaleWindow ?? detailPanel.viewportController?.supportsCtWindow) === true

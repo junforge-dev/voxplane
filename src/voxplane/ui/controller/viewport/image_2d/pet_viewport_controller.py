@@ -17,6 +17,7 @@ from .image_2d_viewport_controller import (Image2DViewportController, PET_SUV_WI
                                          PET_NATIVE_WINDOW_LEVEL_CONFIG)
 from .mpr_viewport_controller import MprViewportController, _CROSSHAIR_STYLES
 from voxplane.model.ui_models import CrosshairStyle
+from voxplane.utils.utils import _display_number
 
 
 def _compact_locator_style(style):
@@ -46,7 +47,8 @@ def _begin_fusion_window(view, x, y, buttons, valid, column, row):
         return True
     view._fusion_window_target = target
     window = view.owner._ct_window if target == "ct" else view.owner.pet_display.target.window
-    config = (WindowLevelInteractionConfig(allow_inversion=False) if target == "ct" else
+    config = (WindowLevelInteractionConfig(allow_inversion=False, minimum_width=view.owner.ctMinimumWindowWidth)
+              if target == "ct" else
               PET_SUV_WINDOW_LEVEL_CONFIG if view.owner.pet_display.target.meta.is_suv else PET_NATIVE_WINDOW_LEVEL_CONFIG)
     position = PointerPosition(Point(x, y), ImagePoint(column, row))
     view._active_drag_operation = WindowLevelOperation(config)
@@ -203,8 +205,8 @@ class LinkedPetViewport(MprViewportController):
                     ctSeries=self.owner.ct_series.series_description if self.owner.ct_series else "",
                     petSeries=self.owner.pet_series.series_description)
         if self.owner._ct_window:
-            info.update(ctWindowCenter=f"{self.owner._ct_window.center:g}",
-                        ctWindowWidth=f"{self.owner._ct_window.width:g}")
+            info.update(ctWindowCenter=_display_number(self.owner._ct_window.center, None),
+                        ctWindowWidth=_display_number(self.owner._ct_window.width, None))
         info["compactOverlay"] = self.owner.compactOverlay
         info["suppressIdentifiers"] = self.owner.isFusion
         # These planes are resampled in CT space. Their navigation index is not

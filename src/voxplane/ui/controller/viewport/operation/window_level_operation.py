@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from math import floor, log10
 from typing import TYPE_CHECKING
 
 from voxplane.model import Point, WindowLevel, DragUpdateEvent, PointerPosition
@@ -49,6 +50,12 @@ class WindowLevelOperation(DragOperation):
         self._viewport_height = 1.0
         self._start_inverted = False
 
+    def with_minimum_width(self, minimum: float) -> "WindowLevelOperation":
+        """Use the same width limit as the editor for this drag only."""
+        if self._config.fixed_lower_bound is not None or minimum == self._config.minimum_width:
+            return self
+        return WindowLevelOperation(replace(self._config, minimum_width=minimum))
+
     def begin(self, position: PointerPosition,
                     context:OperationStartContext | None) -> None:
         if not isinstance(context, WindowLevelContext):
@@ -84,13 +91,17 @@ class WindowLevelOperation(DragOperation):
             width_axis_size = self._viewport_width
             center_axis_size = self._viewport_height
 
+        # In a sub-unit continuous window the usual 100 HU drag range
+        # can cross the entire visible interval in a single mouse step.
+        fine = 0 < start.width < 1 and config.minimum_width < 1 and config.fixed_lower_bound is None
+        precision = max(config.precision, 3 - floor(log10(start.width))) if fine else config.precision
         width_control_range = min(
-            max(start.width, config.minimum_width_control_range),
+            max(start.width, config.minimum_width if fine else config.minimum_width_control_range),
             config.max_width_control_range,
         )
 
         center_control_range = min(
-            max(start.width, config.minimum_center_control_range),
+            max(start.width, config.minimum_width if fine else config.minimum_center_control_range),
             config.max_center_control_range,
         )
 
@@ -147,20 +158,15 @@ class WindowLevelOperation(DragOperation):
             resolved_width = start.width + width_delta * width_step
             inverted = self._start_inverted
 
-        window = WindowLevel(
-            width=round(
-                max(
-                    config.minimum_width,
-                    resolved_width,
-                ),
-                config.precision,
-            ),
-            center=round(
-                start.center
-                + center_delta * center_step,
-                config.precision,
-            ),
+        # Keep the original value on the untouched axis, including when
+        # the user drags back to the initial pointer position.
+        width = start.width if width_delta == 0 else max(
+            config.minimum_width, round(resolved_width, precision)
         )
+        center = start.center if center_delta == 0 else round(
+            start.center + center_delta * center_step, precision
+        )
+        window = WindowLevel(width=width, center=center)
 
         result = WindowLevelChange(
             window=window,

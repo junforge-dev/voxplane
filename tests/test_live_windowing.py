@@ -63,9 +63,9 @@ def assert_live(view, provider, before_source):
 
 
 def assert_live_labels(view):
-    assert float(view.overlayInfo['windowCenter']) == float(f'{view.current_window.center:.0f}')
+    assert float(view.overlayInfo['windowCenter']) == view.current_window.center
     signed_width = view.current_window.width * (-1 if view.inverted else 1)
-    assert float(view.overlayInfo['windowWidth']) == float(f'{signed_width:.0f}')
+    assert float(view.overlayInfo['windowWidth']) == signed_width
 
 
 def pause_worker(app):

@@ -343,3 +343,32 @@ def test_accessible_slice_number_and_keyboard_jump(scene, tmp_path):
     QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, top.toPoint())
     wait_until(lambda: view._frame_meta.slice_index == 0)
     assert not warnings, warnings
+
+
+def test_linear_mr_window_keeps_decimals_and_rejects_widths_below_one(scene, tmp_path):
+    def source_window(ds, index):
+        ds.WindowWidth, ds.WindowCenter, ds.VOILUTFunction = 1.0625, -0.26789, "LINEAR"
+
+    window, app, warnings = scene
+    series = write_mr_series(tmp_path / "linear-mr", change=source_window)
+    app.panelController.acceptPacsImport(DicomFolderScanSnapshot(tmp_path, 4, 4, 0, [series]))
+    workspace = app.workspaceController
+    for mode in ("stack", "montage", "mpr"):
+        if mode != "stack":
+            click(window, find(window, "openView-" + mode))
+        wait_until(lambda: workspace.activeViewport is not None
+                   and workspace.activeViewport.windowCenter == -0.26789)
+        view = workspace.activeViewport
+        view._tool_controller.activateTool("window")
+        width = find(window, "windowWidthInput")
+        wait_until(lambda: width.isVisible() and width.isEnabled())
+        assert width.property("text") == "1.0625"
+        assert find(window, "windowCenterInput").property("text") == "-0.26789"
+        assert view.minimumWindowWidth == 1
+        if mode != "montage":
+            assert view.overlayInfo["windowCenter"] == "-0.26789"
+        type_text(window, width, "0.5")
+        click(window, find(window, "applyWindowValues"))
+        assert "1" in find(window, "windowInputError").property("text")
+        assert view.windowWidth == 1.0625
+    assert not warnings, warnings

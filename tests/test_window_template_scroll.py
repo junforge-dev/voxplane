@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pydicom
 import pytest
-from PySide6.QtCore import QCoreApplication, QMetaObject, QObject, QPoint, QPointF, Qt
+from PySide6.QtCore import QCoreApplication, QMetaObject, QObject, QPoint, QPointF, Qt, QUrl
 from PySide6.QtGui import QAccessible, QImage, QWheelEvent
 from PySide6.QtTest import QTest
 
@@ -37,6 +37,89 @@ def open_window_panel(scene):
     app.workspaceController.activeViewport._tool_controller.activateTool('window')
     QTest.qWait(100)
     return window, app, app.workspaceController.activeViewport, warnings
+
+
+@pytest.mark.parametrize("mode", ["2d", "mpr", "montage"])
+def test_unchanged_apply_keeps_linear_ct_threshold(scene, tmp_path, mode):
+    window, app, warnings = scene
+    source = tmp_path / "ct-threshold"
+    source.mkdir()
+    series = phantom_series(source, 1, "PHANTOM", "1.2.3.1", "20260903")
+    for instance in series.instances:
+        ds = pydicom.dcmread(instance.path)
+        ds.RescaleType, ds.RescaleSlope, ds.RescaleIntercept = "HU", 1 / 64, -32
+        ds.WindowWidth, ds.WindowCenter, ds.VOILUTFunction = 1, 0.26, "LINEAR"
+        # 2033/64 - 32 = -0.234375 HU. White at WL=0.26 but black at WL=0.3.
+        ds.PixelData = (2033).to_bytes(2, "little") * (ds.Rows * ds.Columns)
+        ds.save_as(instance.path, enforce_file_format=True)
+    assert app.panelController.importUrls([QUrl.fromLocalFile(str(source))])
+    wait_until(lambda: app.panelController.activeSeriesUid == series.series_instance_uid)
+    click(window, find(window, "openView-" + mode))
+    view = app.workspaceController.activeViewport
+    wait_until(lambda: view.windowCenter == 0.26 and view.windowWidth == 1)
+    view._tool_controller.activateTool("window")
+    shown = find(window, "windowCenterInput").property("text")
+    click(window, find(window, "applyWindowValues"))
+    assert (view.windowCenter, float(shown)) == (0.26, 0.26)
+    if mode != "montage":
+        assert float(view.overlayInfo["windowCenter"]) == 0.26
+        image = app._image_provider._images[view.viewportId]
+        assert image.pixelColor(image.width() // 2, image.height() // 2).red() == 255
+    click(window, find(window, "beginSaveWindowTemplate"))
+    type_text(window, find(window, "quickWindowTemplateName"), "Threshold test")
+    click(window, find(window, "quickSaveWindowTemplate"))
+    saved = next(row for row in app.settingsController.windowTemplates if row["label"] == "Threshold test")
+    assert saved["center"] == 0.26 and saved["width"] == 1
+    type_text(window, find(window, "windowWidthInput"), "2")
+    click(window, find(window, "applyWindowValues"))
+    wait_until(lambda: view.windowWidth == 2)
+    assert view.windowCenter == 0.26
+    assert not warnings
+
+
+@pytest.mark.parametrize("mode", ["2d", "mpr", "montage"])
+@pytest.mark.parametrize("width, center, dx, dy", [
+    (0.0375, 0.1051, 0, 12),  # A narrow LINEAR_EXACT source may be below the usual editor minimum.
+    (1.0375, -0.2678, 12, 0),  # Only width moves. Preserve the negative fractional centre.
+])
+def test_window_drag_preserves_untouched_axis(scene, tmp_path, mode, width, center, dx, dy):
+    window, app, warnings = scene
+    source = tmp_path / "fractional"
+    source.mkdir()
+    series = phantom_series(source, 1, "DEMO-CT", "1.2.3.1", "20260903")
+    for instance in series.instances:
+        ds = pydicom.dcmread(instance.path)
+        ds.RescaleType, ds.RescaleSlope, ds.RescaleIntercept = "HU", 0.0001, 0
+        ds.WindowWidth, ds.WindowCenter, ds.VOILUTFunction = width, center, "LINEAR_EXACT"
+        ds.save_as(instance.path, enforce_file_format=True)
+
+    assert app.panelController.importUrls([QUrl.fromLocalFile(str(source))])
+    wait_until(lambda: app.panelController.activeSeriesUid == series.series_instance_uid)
+    click(window, find(window, "openView-" + mode))
+    view = app.workspaceController.activeViewport
+    wait_until(lambda: view.windowCenter == center and view.windowWidth == width)
+    view._tool_controller.activateTool("window")
+    start, delta = QPointF(20, 20), QPointF(dx, dy)
+    if mode == "montage":
+        view.beginInteraction(20, 20, 1, 512, 512)
+        view.updateInteraction(start, start + delta, delta, delta)
+        view.endInteraction(20 + dx, 20 + dy)
+    else:
+        view.setViewportSize(512, 512)
+        view.beginInteraction(20, 20, 1, True, .37, .63, .001, .001)
+        view.updateInteraction(start, start + delta, delta, delta, True, 0, 0)
+        view.endInteraction(20 + dx, 20 + dy, True, 0, 0)
+    if mode == "mpr":
+        views = app.workspaceController.activeTab.viewports_by_id.values()
+        wait_until(lambda: all(v.exportReady for v in views))
+        assert all((v.windowWidth, v.windowCenter) == (view.windowWidth, view.windowCenter) for v in views)
+    if dx:
+        assert view.windowWidth > width
+        assert view.windowCenter == center
+    else:
+        assert view.windowWidth == width
+        assert center - width < view.windowCenter < center
+    assert not warnings, warnings
 
 
 @pytest.mark.parametrize("mode", ["2d", "montage"])

@@ -1058,9 +1058,14 @@ class TabController(QObject):
 
     @Slot(object)
     def _set_mpr_window(self, change: WindowLevelChange, *, render=True) -> None:
-        if (not self._link_mpr_windows
-                or not all(isfinite(v) for v in (change.window.center, change.window.width))
-                or change.window.width < (0.001 if self.tab_config.series_metas[0].modality.upper() == "MR" else 1)):
+        if not self._link_mpr_windows or not all(isfinite(v) for v in (change.window.center, change.window.width)):
+            return
+        # The first MPR plane establishes the shared VOI before its two
+        # peers have frames. Use the same source limits as the editor.
+        minimum = max((view.minimumWindowWidth for view in self._viewport_dict.values()
+                       if isinstance(view, MprViewportController) and view._frame_meta is not None),
+                      default=0.001 if self.tab_config.series_metas[0].modality.upper() == "MR" else 1.0)
+        if change.window.width < minimum:
             return
         if change == self._linked_mpr_window:
             return

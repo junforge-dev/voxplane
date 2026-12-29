@@ -6,6 +6,7 @@ from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer, QBuffer, QIO
 from PySide6.QtGui import QImage, QPainter, QColor, QPen, QFont, QFontMetricsF, QGuiApplication
 from PySide6.QtPdf import QPdfDocument
 from voxplane.i18n import message as _msg
+from voxplane.utils.utils import _display_number
 from voxplane.i18n.messages import localize
 
 
@@ -37,7 +38,7 @@ def example_corner_rows(modality, window, options, *, hide_identity=False, zoom=
                   modality=modality, slice='Slice: 26 / 100', patientName='Patient: DEMO',
                   patientId='ID: DEMO-001', studyDate='Study date: 2026/01/01',
                   exposure='TR: 500 ms   TE: 15 ms' if modality=='MR' else 'kV: 120   mA: 100',
-                  sliceThickness='Thickness: 1.0 mm', window=f'WW: {window[0]:g}   WL: {window[1]:g}',
+                  sliceThickness='Thickness: 1.0 mm', window=f'WW: {_display_number(window[0], None)}   WL: {_display_number(window[1], None)}',
                   transform='Rot: 0° · Flip: —', cursor='X: —   Y: —\n'+('Value: —' if modality=='MR' else 'CT: — HU'),
                   zoom=f"Zoom: {example_geometry(zoom)['size']/512*100:.0f}%", instanceNumber='Instance: 26', matrix='512 × 512',
                   spacing='Spacing: 0.5 × 0.5 mm', seriesUid='DEMO')
@@ -241,7 +242,7 @@ class PresetPreviewController(QObject):
                     if entry: window=(entry['width'],entry['center'])
                 self._source.show(example_image(zoom=options['zoom'],window=window,modality=self._modality,layers={'measurements':False,'hideIdentity':self.settings.section('privacy')['hideIdentity']},corner_options=self.settings.section('corners')))
                 self._page_count = 1
-                self._caption=f'{self._modality} · WW {window[0]:g} / WL {window[1]:g} · '+localize(_msg('initialDisplay.'+('pixel' if options['zoom']=='pixel' else 'fit')))
+                self._caption=f'{self._modality} · WW {_display_number(window[0], None)} / WL {_display_number(window[1], None)} · '+localize(_msg('initialDisplay.'+('pixel' if options['zoom']=='pixel' else 'fit')))
             else:
                 image=example_image(layers={**options,'hideIdentity':self.settings.section('privacy')['hideIdentity']},corner_options=self.settings.section('corners'))
                 if options['scope']=='tab':

@@ -156,6 +156,7 @@ ColumnLayout {
                 contextReady: panel.viewportController.loadState === undefined || panel.viewportController.loadState === "ready"
                 currentCenter: panel.viewportController.windowCenter
                 currentWidth: panel.viewportController.windowWidth
+                minimumWidth: panel.viewportController.minimumWindowWidth ?? 1
                 allowTemplates: false
                 presets: []
                 supportsInversion: true

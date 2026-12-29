@@ -916,7 +916,7 @@ class Image2DViewportController(PaletteViewportController):
                     mapping_window = self.mapping_drag_window(self.current_window)
                     if mapping_window is None:
                         return
-                    self._active_drag_operation = self._window_level_operation
+                    self._active_drag_operation = self._window_level_operation.with_minimum_width(self.minimumWindowWidth)
                     context = WindowLevelContext(
                         viewport_size=self.viewport_size,
                         inverted=self.inverted,

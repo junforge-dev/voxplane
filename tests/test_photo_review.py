@@ -194,9 +194,30 @@ def test_anonymous_batch_checks_unused_bits_in_last_frame(tmp_path, entry, encod
 @pytest.mark.parametrize("marked", [False, True])
 def test_anonymous_batch_checks_retained_code_in_second_file(tmp_path, entry, encoding, marked):
     clean, last = _pixel_sc(encoding), _pixel_sc(encoding)
+    clean.PatientName = last.PatientName = "Review^Demo"
     clean.PatientID = last.PatientID = "SYNTHETIC_781"
     last.ImageType = ["ORIGINAL", "PRIMARY", "DERIVED", "SYNTHETIC_781" if marked else "MPR"]
     _check_anonymous_batch(tmp_path, entry, clean, last, "export.identifyingCode" if marked else None)
+
+
+@pytest.mark.parametrize("entry", ["tab", "paths", "sidebar"])
+@pytest.mark.parametrize("code_first", [False, True])
+@pytest.mark.parametrize("history", [False, True])
+def test_retained_code_uses_identity_from_a_removed_sequence(tmp_path, entry, code_first, history):
+    evidence, coded = _pixel_sc("native"), _pixel_sc("native")
+    evidence.PatientName = coded.PatientName = "Review^Demo"
+    evidence.PatientID = coded.PatientID = "MAIN_781"
+    previous = pydicom.Dataset()
+    previous.PatientID = "SYNTHETIC_781"
+    if history:
+        original = pydicom.Dataset()
+        original.ModifiedAttributesSequence = [previous]
+        evidence.OriginalAttributesSequence = [original]
+    else:
+        evidence.OtherPatientIDsSequence = [previous]
+    coded.ImageType = ["ORIGINAL", "PRIMARY", "DERIVED", "SYNTHETIC_781"]
+    first, last = (coded, evidence) if code_first else (evidence, coded)
+    _check_anonymous_batch(tmp_path, entry, first, last, "export.identifyingCode")
 
 
 def _check_anonymous_batch(tmp_path, entry, clean, last, expected_error):

@@ -250,6 +250,7 @@ def test_unused_bits_stop_dicom_copy_and_keep_reviewed_png_available(scene, tmp_
 def test_retained_code_stops_anonymous_copy_and_keeps_png_available(scene, tmp_path, language):
     from test_photo_review import _pixel_sc
     source = _pixel_sc("native")
+    source.PatientName = "Review^Demo"
     source.PatientID = source.BodyPartExamined = "SYNTHETIC_781"
     _check_blocked_source(scene, tmp_path, language, source, "export.identifyingCode")
 

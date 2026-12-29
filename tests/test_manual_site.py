@@ -326,6 +326,27 @@ def test_manual_paragraphs_keep_emphasis_and_escape_html():
     )
 
 
+@pytest.mark.parametrize("locale", ["zh-CN", "en-US", "pt-BR"])
+def test_ai_instructions_use_current_controls_and_preserve_demo_guidance(locale):
+    messages = SITE.load_json(SITE.ASSETS / "languages" / f"{locale}.json")["messages"]
+    setup = messages["manual.ai-setup.section0.body"]
+    for key in ("ai.models", "ai.enable", "ai.purpose.totalseg", "ai.purpose.nodules"):
+        assert messages[key] in setup
+    for section in ("manual.ai-setup.section3", "manual.segmentation.ctTasks"):
+        for key in ("ctAi.workspace", "ctAi.radiomics"):
+            assert messages[key] in messages[f"{section}.body"]
+    for section in ("manual.ai-setup.section5", "manual.segmentation.ctTasks", "manual.segmentation.auto2"):
+        assert messages["autoSeg.cancel"] in messages[f"{section}.body"]
+
+    # These older recordings show controls that moved. Keep the directions
+    # visible with both the offline poster and the opt-in web animation.
+    for item in SITE.load_json(SITE.HELP / "tutorials.json"):
+        if item["name"] in {"lung-radiomics", "lung-nodule", "toolbar-customization", "language-pack"}:
+            caption = messages[f"manual.tutorial.{item['name']}.caption"]
+            if locale[:2] in item["captions"]:
+                assert item["captions"][locale[:2]] == caption
+
+
 def test_tutorials_are_opt_in_and_all_assets_and_section_targets_exist(tmp_path):
     SITE.build(tmp_path)
     for code in ('zh', 'en'):

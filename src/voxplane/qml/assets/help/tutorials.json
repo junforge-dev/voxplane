@@ -156,8 +156,8 @@
       "en": "en/tutorials/language-pack-voxplane-2.6.0.png"
     },
     "captions": {
-      "zh": "添加语言包后，重新加载并选择新语言。",
-      "en": "After adding a language pack, reload it and select the language."
+      "zh": "添加语言包后，重新加载并选择新语言。 画面来自 2.6 版，工具位置以文字步骤为准。",
+      "en": "After adding a language pack, reload it and select the language. The demo shows version 2.6. Follow the written steps for current tool locations."
     },
     "chinese_ui": false
   },
@@ -192,8 +192,8 @@
       "en": "en/tutorials/toolbar-customization-voxplane-2.6.0.png"
     },
     "captions": {
-      "zh": "选择配置，拖动工具查看插入位置，保存后应用。",
-      "en": "Choose a configuration, drag a tool to its insertion point, then save."
+      "zh": "选择配置，拖动工具查看插入位置，保存后应用。 画面来自 2.6 版，工具位置以文字步骤为准。",
+      "en": "Choose a configuration, drag a tool to its insertion point, then save. The demo shows version 2.6. Follow the written steps for current tool locations."
     },
     "chinese_ui": false
   },
@@ -246,8 +246,8 @@
       "en": "en/tutorials/lung-nodule-voxplane-2.8.0.png"
     },
     "captions": {
-      "zh": "运行 MONAI 肺结节候选检测并定位评分最高的候选框（影像来源：Armato SG III et al., LIDC-IDRI, TCIA 2015, CC BY 3.0）。",
-      "en": "Run MONAI lung nodule candidate detection and jump to the top-scored candidate (image: Armato SG III et al., LIDC-IDRI, TCIA 2015, CC BY 3.0)."
+      "zh": "运行 MONAI 肺结节候选检测并定位评分最高的候选框（影像来源：Armato SG III et al., LIDC-IDRI, TCIA 2015, CC BY 3.0）。示例使用公开 CT 的左肺局部。当前版在右侧分析面板底部启动或取消任务。",
+      "en": "Run MONAI lung nodule candidate detection and jump to the top-scored candidate (image: Armato SG III et al., LIDC-IDRI, TCIA 2015, CC BY 3.0). This example uses a crop of the left lung from a public CT. Start or cancel at the bottom of the right panel in the current version."
     },
     "chinese_ui": false
   },
@@ -264,8 +264,8 @@
       "en": "en/tutorials/lung-radiomics-voxplane-2.8.0.png"
     },
     "captions": {
-      "zh": "确认三维病灶掩膜并计算 14 项 PyRadiomics 形状、灰度与纹理指标（数据来源：LIDC-IDRI & Fedorov A et al., DICOM-LIDC-IDRI-Nodules, TCIA 2018, CC BY 3.0）。",
-      "en": "Confirm the 3D lesion mask and extract 14 PyRadiomics shape, intensity, and texture features (data: LIDC-IDRI & Fedorov A et al., DICOM-LIDC-IDRI-Nodules, TCIA 2018, CC BY 3.0)."
+      "zh": "确认三维病灶掩膜并计算 14 项 PyRadiomics 形状、灰度与纹理指标（数据来源：LIDC-IDRI & Fedorov A et al., DICOM-LIDC-IDRI-Nodules, TCIA 2018, CC BY 3.0）。当前版在结果表下方启动分析或导出 CSV。",
+      "en": "Confirm the 3D lesion mask and extract 14 PyRadiomics shape, intensity, and texture features (data: LIDC-IDRI & Fedorov A et al., DICOM-LIDC-IDRI-Nodules, TCIA 2018, CC BY 3.0). In the current version, start analysis or export CSV below the results table."
     },
     "chinese_ui": false
   }

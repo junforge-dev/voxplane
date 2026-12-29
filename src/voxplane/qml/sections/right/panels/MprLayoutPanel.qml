@@ -33,7 +33,11 @@ ColumnLayout {
                 objectName: "mprLayout-" + modelData.value
                 Layout.fillWidth: true
                 Layout.preferredWidth: 90
-                Layout.preferredHeight: 66
+                Layout.preferredHeight: Math.max(66, contentItem.implicitHeight + topPadding + bottomPadding)
+                leftPadding: 5
+                rightPadding: 5
+                topPadding: 5
+                bottomPadding: 5
                 checkable: true
                 checked: panel.controller?.layout === modelData.value
                 Accessible.name: modelData.label
@@ -60,6 +64,8 @@ ColumnLayout {
                         color: Theme.textPrimary
                         font.pixelSize: 11
                         horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 3
                         elide: Text.ElideRight
                     }
                 }

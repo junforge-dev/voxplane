@@ -415,6 +415,39 @@ def test_pet_reference_restore_before_first_volume_and_reset_uses_shared_unit(lo
         restored.dispose()
 
 
+@pytest.mark.parametrize("locale", ["zh-CN", "en-US", "pt-BR"])
+def test_layout_captions_remain_distinct_in_narrow_sidebar(qt_app, tmp_path, locale):
+    from voxplane.core.mpr_layout import layout_items
+    from voxplane.i18n.messages import builtin
+
+    messages = builtin(locale)["messages"]
+    options = [dict(item, label=messages["mpr.layout." + item["value"]]) for item in layout_items()]
+    view = QQuickView()
+    view.engine().addImageProvider("navigation", SvgIconProvider())
+    view.setResizeMode(QQuickView.SizeRootObjectToView)
+    view.setInitialProperties(dict(controller=dict(options=options, layout="columns", rememberLayout=False)))
+    panel = Path(__file__).parents[1] / "src/voxplane/qml/sections/right/panels/MprLayoutPanel.qml"
+    view.setSource(QUrl.fromLocalFile(str(panel)))
+    try:
+        assert view.status() == QQuickView.Ready, view.errors()
+        view.show()
+        for width in (182, 244, 362):
+            view.resize(width, 410)
+            QTest.qWait(50)
+            children = list(_visual_children(view.rootObject()))
+            for option in options:
+                button = next(b for b in children if b.objectName() == "mprLayout-" + option["value"])
+                caption = next(t for t in _visual_children(button) if t.property("title") == option["label"])
+                assert caption.isVisible() and caption.property("text").startswith(option["label"])
+                assert not caption.property("truncated"), (width, option["label"], caption.width())
+                rect = caption.mapRectToItem(button, caption.boundingRect())
+                assert button.boundingRect().adjusted(-1, -1, 1, 1).contains(rect), (width, option, rect)
+            assert view.grabWindow().save(str(tmp_path / f"layouts-{locale}-{width}.png"))
+    finally:
+        view.hide()
+        delete(view)
+
+
 @pytest.mark.parametrize("size", [(1100, 760), (780, 550)])
 def test_real_qml_layout_choices_bounds_and_state(loaded, monkeypatch, size):
     workspace, tab, provider, _, failures = loaded

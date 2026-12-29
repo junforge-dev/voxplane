@@ -129,8 +129,8 @@ class UpdateController(QObject):
     def _startup_check(self):
         if self._closed:
             return
-        # A failed helper has already restored/restarted the old app. Keep its
-        # log available without presenting another failure or upgrade prompt.
+        # The helper may have failed before launch or during installation.
+        # Keep the log available without prompting again for the same version.
         try:
             record = json.loads((self._cache / "pending.json").read_text(encoding="utf-8"))
             name = record["directory"]
@@ -269,7 +269,9 @@ class UpdateController(QObject):
                 if self._release.digest and self._release.digest != self._digest:
                     self._fail("updates.checksumError")
                     return
-                self._file = (self._stage / self._release.name).open("xb")
+                # Closing a cancelled download must not flush buffered bytes
+                # over a same-file rewrite by another writer.
+                self._file = (self._stage / self._release.name).open("xb", buffering=0)
                 self._download = UpdateDownload(self._file)
                 self._set_state("downloading", _msg("updates.downloading"))
                 self._get(self._release.url, "downloading", self._release.size)

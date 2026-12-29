@@ -125,25 +125,14 @@ def launch_installer(command: list[str], log: Path):
     # Explicitly close our copy of the log descriptor after the child inherits it.
     try:
         with log.open("ab") as output:
-            return subprocess.Popen(command, stdout=output, stderr=output, **kwargs)
+            try:
+                return subprocess.Popen(command, stdout=output, stderr=output, **kwargs)
+            except OSError as error:
+                output.write(f"Update helper did not start (errno {error.errno}).\n".encode("ascii"))
+                raise
     finally:
         if restore_dll:
             restore_dll()
-
-
-def restart_current_application():
-    """Last-resort recovery when the helper itself could not be launched."""
-    import logging
-    try:
-        executable = Path(sys.executable).resolve()
-        if sys.platform == "darwin":
-            subprocess.Popen(["/usr/bin/open", "-n", str(executable.parent.parent.parent)],
-                             start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        elif sys.platform == "win32":
-            subprocess.Popen([str(executable)], env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"),
-                             close_fds=True, creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
-    except OSError:
-        logging.getLogger(__name__).exception("Could not reopen original application")
 
 
 MAC_SCRIPT = r'''

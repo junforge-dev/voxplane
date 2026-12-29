@@ -82,11 +82,9 @@ def main() -> None:
         try:
             engine.app_controller.updateController.install_after_exit()
         except OSError:
+            # No helper took ownership. The original install path might now
+            # point to a different application. Leave the failure for next start.
             logger.exception("Could not launch update installer")
-            # No application files were touched. Reopen the current version
-            # quietly if the operating system could not start the helper.
-            from voxplane.infrastructure.update_installer import restart_current_application
-            restart_current_application()
     return result
 
 

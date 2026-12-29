@@ -395,6 +395,65 @@ def test_startup_failure_notice_cannot_redirect_a_live_download(updater):
     controller.dismiss()
 
 
+@pytest.mark.parametrize("replacement", [b"USER", b"USER-DATA"])
+def test_cancel_does_not_flush_partial_contents_over_a_new_writer(updater, replacement):
+    controller, _, network = updater
+    download(updater)
+    network.last.deliver(PAYLOAD[:4], complete=False)
+    package = controller._stage / controller._release.name
+    package.write_bytes(replacement)
+    assert package.read_bytes() == replacement
+    controller.dismiss()
+    controller.shutdown()
+    assert package.is_file() and package.read_bytes() == replacement
+
+
+def test_failed_helper_records_failure_and_never_reopens_install_path(updater, monkeypatch):
+    from voxplane import app as entry
+    from voxplane.infrastructure import update_installer
+
+    controller, _, network = updater
+    download(updater)
+    network.last.deliver(PAYLOAD)
+    stage = controller._stage
+    assert controller.state == "ready"
+
+    attempts = []
+
+    def cannot_launch(*args, **kwargs):
+        attempts.append(args[0])
+        raise OSError("test process creation failed")
+
+    def noop(*args, **kwargs):
+        pass
+
+    # Exercise the actual event-loop exit path without creating or starting
+    # a second GUI application. No native executable may be launched.
+    root = SimpleNamespace(
+        updateController=controller, shutdown=controller.shutdown,
+        render_service=SimpleNamespace(prepare_decoder=noop))
+    engine = SimpleNamespace(app_controller=root, load=noop, rootObjects=lambda: [object()])
+    app = SimpleNamespace(aboutToQuit=SimpleNamespace(connect=noop), exec=lambda: 0)
+    monkeypatch.setattr(entry, "QApplication", lambda argv: app)
+    monkeypatch.setattr(entry, "bind_controller", lambda: engine)
+    for method in ("configure_process_identity", "configure_application_identity", "configure_logging"):
+        monkeypatch.setattr(entry, method, noop)
+    monkeypatch.setattr("voxplane.infrastructure.brand_settings.configure_storage_identity", noop)
+    monkeypatch.setattr("voxplane.settings.interface_scale.apply_interface_scale", noop)
+    monkeypatch.setattr("voxplane.infrastructure.update_health.arm_startup_confirmation", noop)
+    monkeypatch.setattr(controller, "start", noop)
+    monkeypatch.setattr(update_installer.subprocess, "Popen", cannot_launch)
+    monkeypatch.setattr(update_installer, "sys", SimpleNamespace(
+        platform="darwin", executable=str(stage / "Test.app/Contents/MacOS/Test"),
+    ))
+
+    assert entry.main() == 0
+    assert (stage / "result").read_text() == "failed"
+    assert controller._lock is None
+    assert attempts == [controller._command]
+    assert "helper did not start" in (stage / "install.log").read_text()
+
+
 def test_cannot_delete_file_that_prevented_exclusive_open(updater):
     controller, _, network = updater
     available(updater)

@@ -8,11 +8,11 @@
 
 - Apple 芯片 Mac 从只读 DMG 将新版复制到原应用所在卷，验证 bundle ID、版本及代码签名后再替换。安装前请将从 DMG 运行或经 App Translocation 启动的应用移至可写的 Applications 目录。
 - Windows x64 安装版先备份应用目录，再调用 Inno Setup 的 `/SILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /DIR=...` 在原位置升级。
-- Windows x64 单文件版退出后替换原 EXE，保留原来的文件名，包括 `VoxPlane.exe` 或 `VoxPlane-<版本>-windows-x64-portable.exe`。升级后请在软件中核对实际版本。2.14.0 便携版如保留下载原名，请退出后手动将新版下载到独立文件夹。源码版、目录便携版及其他架构使用下载页入口。
+- Windows x64 单文件版退出后替换原 EXE，保留原来的文件名，包括 `VoxPlane.exe` 或 `VoxPlane-<版本>-windows-x64-portable.exe`。升级后请在软件中核对实际版本。从 2.14.0 便携版升级时，无论文件名是否改过，都请退出旧程序后手动将新版下载到独立文件夹。请勿通过改名强行启用旧版安装流程。同一用户的安装版和便携版共用设置，升级前请单独备份配置和工作区。源码版、目录便携版及其他架构使用下载页入口。
 
 安装包和日志位于 Qt `CacheLocation/updates`。更新检查失败时不弹窗，可在软件更新设置中打开日志。新版主窗口加载、事件循环运行 5 秒后，写入绑定版本与安装路径的一次性启动确认。更新助手最多等 60 秒，确认后再清理备份。后续发布包必须保留启动确认协议。发布包无需 GitHub token。PyInstaller 重启使用独立进程环境，避免新版本依赖旧便携版临时目录。
 
-**安装中断时先保留文件。** 新版提前退出或未确认时，更新助手会尝试终止新版、恢复旧版并重新启动。若无法确认原安装位置仍属本次更新，助手会停止替换。请在应用旁查找 `.voxplane-backup-*` 备份。macOS 可能另有 `.voxplane-update-*.app`，Windows 安装版可能另有 `.voxplane-failed-*`，其中可能包含更新期间新增的文件。请先核对软件版本、工作区及这些文件，再决定是否清理。
+**安装中断时先保留文件。** 若系统未能启动更新助手，程序会记录失败并退出。核实应用路径和版本后可手动打开。新版提前退出或未确认时，更新助手会尝试终止新版、恢复旧版并重新启动。若无法确认原安装位置仍属本次更新，助手会停止替换。请在应用旁查找 `.voxplane-backup-*` 备份。macOS 可能另有 `.voxplane-update-*.app`，Windows 安装版可能另有 `.voxplane-failed-*`，其中可能包含更新期间新增的文件。请先核对软件版本、工作区及这些文件，再决定是否清理。
 
 ## 输出与安装界面
 

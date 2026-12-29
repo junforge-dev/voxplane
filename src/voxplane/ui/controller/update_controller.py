@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-import hashlib
 import json
 import logging
 from pathlib import Path
@@ -18,6 +17,7 @@ from voxplane.core.app_updates import RELEASE_API, RELEASE_PAGE, detect_installa
 from voxplane.core.release_notes import summarize_release_notes
 from voxplane.i18n import message as _msg
 from voxplane.i18n.qt import translated_property
+from voxplane.infrastructure.update_download import UpdateDownload
 from voxplane.infrastructure.update_installer import prepare_installer, launch_installer
 
 logger = logging.getLogger(__name__)
@@ -46,7 +46,9 @@ class UpdateController(QObject):
         self._progress = 0.0
         self._reply = None
         self._file = None
+        self._download: UpdateDownload | None = None
         self._stage = None
+        self._failed_stage = None
         self._command = None
         self._lock = None
         self._manual = False
@@ -102,7 +104,7 @@ class UpdateController(QObject):
 
     @Property(bool, notify=changed)
     def hasLog(self):
-        return bool(self._stage and (self._stage / "install.log").is_file())
+        return bool(self._failed_stage and (self._failed_stage / "install.log").is_file())
 
     @translated_property(str, notify=_i18n_message, notify_name="_i18n_message", source_notify="changed")
     def message(self): return self._message
@@ -138,7 +140,7 @@ class UpdateController(QObject):
             result = (stage / "result").read_text(encoding="ascii").strip()
             (self._cache / "pending.json").unlink()
             if result == "failed":
-                self._stage = stage
+                self._failed_stage = stage
                 self._settings.setValue("updates", "dismissedVersion", record.get("version", ""))
                 self.changed.emit()
         except (OSError, ValueError, KeyError, TypeError):
@@ -211,8 +213,9 @@ class UpdateController(QObject):
                     self._abort("updates.invalidDownload")
                     return
                 if self._phase == "downloading":
-                    self._file.write(chunk)
-                    self._hash.update(chunk)
+                    if self._file.write(chunk) != len(chunk):
+                        raise OSError("Incomplete write to update file")
+                    self._download.record(chunk)
                     self._progress = self._received / self._limit
                 else:
                     self._buffer.extend(chunk)
@@ -267,17 +270,17 @@ class UpdateController(QObject):
                     self._fail("updates.checksumError")
                     return
                 self._file = (self._stage / self._release.name).open("xb")
-                self._hash = hashlib.sha256()
+                self._download = UpdateDownload(self._file)
                 self._set_state("downloading", _msg("updates.downloading"))
                 self._get(self._release.url, "downloading", self._release.size)
             else:
                 self._file.close()
                 self._file = None
-                if self._received != self._release.size or self._hash.hexdigest() != self._digest:
+                if not self._download.complete(self._release.size, self._digest):
                     self._fail("updates.checksumError")
                     return
                 self._command = prepare_installer(self._installation, self._release,
-                                                  self._stage / self._release.name, self._digest)
+                                                  self._download.path, self._digest)
                 self._save_pending()
                 self._set_state("ready", _msg("updates.ready"))
                 self.exitRequested.emit()
@@ -328,6 +331,7 @@ class UpdateController(QObject):
             self._fail("updates.storageError")
 
     def _discard_download(self):
+        download, self._download = self._download, None
         if self._file:
             try:
                 self._file.close()
@@ -335,11 +339,8 @@ class UpdateController(QObject):
                 logger.warning("Could not flush incomplete update", exc_info=True)
             finally:
                 self._file = None
-        if self._stage and self._release and self._release.name:
-            try:
-                (self._stage / self._release.name).unlink(missing_ok=True)
-            except OSError:
-                logger.warning("Could not remove incomplete update", exc_info=True)
+        if download is not None:
+            download.discard()
         self._command = None
         if self._lock:
             self._lock.unlock()
@@ -378,8 +379,8 @@ class UpdateController(QObject):
 
     @Slot()
     def openLog(self):
-        if self._stage:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._stage)))
+        if self.hasLog:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._failed_stage)))
 
     def shutdown(self):
         self._closed = True

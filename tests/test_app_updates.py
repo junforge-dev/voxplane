@@ -1,6 +1,7 @@
 """Update safety and state transitions; no real release is installed by these tests."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -350,6 +351,131 @@ def test_cancel_cleans_package_and_keeps_badge(updater, at_ready):
     controller.check()
     old.finished.emit()
     assert controller.state == 'checking'
+
+
+@pytest.mark.parametrize("action", ["dismiss", "shutdown"])
+def test_old_failure_directory_never_owns_a_new_download(updater, action):
+    controller, settings, _ = updater
+    settings.setValue("updates", "enabled", False)
+    available(updater)
+    old = controller._cache / "update-failed"
+    old.mkdir()
+    (old / "result").write_text("failed")
+    (old / "install.log").write_text("diagnostic")
+    (controller._cache / "pending.json").write_text(json.dumps(
+        {"directory": old.name, "version": controller.latestVersion}
+    ))
+    foreign = old / controller._release.name
+    foreign.write_bytes(PAYLOAD)
+    controller._startup_check()
+    assert controller.hasLog
+    getattr(controller, action)()
+    assert foreign.read_bytes() == PAYLOAD
+    assert controller.hasLog
+
+
+def test_startup_failure_notice_cannot_redirect_a_live_download(updater):
+    controller, settings, network = updater
+    settings.setValue("updates", "enabled", False)
+    download(updater)
+    current = controller._stage
+    old = controller._cache / "update-failed"
+    old.mkdir()
+    (old / "result").write_text("failed")
+    (old / "install.log").write_text("diagnostic")
+    (controller._cache / "pending.json").write_text(json.dumps(
+        {"directory": old.name, "version": "1.6.1"}
+    ))
+    controller._startup_check()
+    assert controller._stage == current
+    network.last.deliver(PAYLOAD)
+    assert controller.state == "ready"
+    assert json.loads((controller._cache / "pending.json").read_text())["directory"] == current.name
+    assert not (old / "install.sh").exists()
+    controller.dismiss()
+
+
+def test_cannot_delete_file_that_prevented_exclusive_open(updater):
+    controller, _, network = updater
+    available(updater)
+    controller.install()
+    occupied = controller._stage / controller._release.name
+    occupied.write_bytes(b"another download")
+    network.last.deliver(DIGEST.encode())
+    assert controller.state == "error" and controller._command is None
+    controller.shutdown()
+    assert occupied.read_bytes() == b"another download"
+
+
+@pytest.mark.parametrize("changed", ["rewrite", "replace", "second_cancel"])
+def test_cancel_leaves_other_files_at_former_download_path(updater, changed):
+    controller, _, network = updater
+    download(updater)
+    network.last.deliver(PAYLOAD)
+    assert controller.state == "ready"
+    package = controller._stage / controller._release.name
+    info = package.stat()
+    content = PAYLOAD
+    if changed == "replace":
+        sibling = package.with_suffix(".another")
+        sibling.write_bytes(content)
+        sibling.replace(package)
+    elif changed == "rewrite":
+        content = PAYLOAD[:-1] + b"!"
+        package.write_bytes(content)
+    else:
+        controller.dismiss()
+        assert not package.exists()
+        package.write_bytes(content)
+    os.utime(package, ns=(info.st_atime_ns, info.st_mtime_ns))
+    controller.dismiss()
+    controller.shutdown()
+    assert package.read_bytes() == content
+
+
+@pytest.mark.parametrize("replace", [True, False])
+def test_scheduled_cleanup_revalidates_the_package_after_dismissal(tmp_path, monkeypatch, replace):
+    from voxplane.infrastructure import update_download
+
+    jobs = []
+    monkeypatch.setattr(update_download, "Thread", lambda *, target, name: SimpleNamespace(
+        start=lambda: jobs.append(target)
+    ))
+    package = tmp_path / "large.bin"
+    payload = b"x" * (1024 ** 2 + 1)
+    with package.open("xb") as stream:
+        download = update_download.UpdateDownload(stream)
+        stream.write(payload)
+        download.record(payload)
+    download.discard()
+    assert package.exists() and len(jobs) == 1
+    if replace:
+        replacement = tmp_path / "other.bin"
+        replacement.write_bytes(payload)
+        replacement.replace(package)
+    jobs.pop()()
+    assert package.exists() == replace
+
+
+def test_replaced_package_cannot_reach_the_installer(updater, monkeypatch):
+    from voxplane.infrastructure import update_download
+
+    controller, _, network = updater
+    download(updater)
+    package = controller._stage / controller._release.name
+    complete = update_download.UpdateDownload.complete
+
+    def swap_after_close(current, size, digest):
+        other = package.with_name("other")
+        other.write_bytes(PAYLOAD)
+        other.replace(package)
+        return complete(current, size, digest)
+
+    monkeypatch.setattr(update_download.UpdateDownload, "complete", swap_after_close)
+    network.last.deliver(PAYLOAD)
+    assert controller.state == "error" and controller._command is None
+    assert not (controller._cache / "pending.json").exists()
+    assert package.read_bytes() == PAYLOAD
 
 
 def test_redirect_and_timeout_are_bounded(updater):

@@ -9,6 +9,7 @@ from pathlib import Path
 from threading import Event
 from dataclasses import replace
 from copy import deepcopy
+from voxplane.application.measurement_values import measurement_plane
 from voxplane.ui.measurement_source import display_parameters, capture_request
 
 from PySide6.QtCore import QObject, Property, Signal, Slot, QPointF, QRectF, Qt
@@ -52,7 +53,7 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
         label = series_names.setdefault(uid, _msg('text.0382', value1=len(series_names) + 1))
         phase = next((i+1 for i, p in enumerate(series.phases)
                       if any(instance.sop_instance_uid == sop for instance in p.instances)), None)
-        identifier, pose = report_frame_details(frame, source) or (None, ())
+        identifier, pose = report_frame_details(frame, source, view_type=view_type) or (None, ())
         if identifier is not None:
             phase = series.phase_identifiers.index(identifier) + 1 if identifier in series.phase_identifiers else None
         row = dict(_series_uid=uid, _sop_uid=sop, _view_type=view_type, _phase_identifier=identifier,
@@ -119,11 +120,8 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
             role = {"left": _msg("compare.leftImage"), "right": _msg("compare.rightImage"),
                     "image": "2D", "stack": "2D", "fusion": _msg("text.0387"),
                     "ct": "CT", "pet": "PET", "mip": "MIP"}.get(key, key)
-            if view_type in ("axial", "coronal", "sagittal"):
-                plane = _msg("plane." + view_type)
-                if key in ("a", "b"):
-                    role = key.upper()
-                role = f"{role} / {plane}" if key in ("a", "b", "left", "right", "ct", "pet", "fusion") else plane
+            if key in ("a", "b") and view_type in ("axial", "coronal", "sagittal"):
+                role = key.upper()
             for item in measure.committed_measurements:
                 mid = item.measurement_id
                 kind = "angle" if isinstance(item, AngleMeasurement) else str(item.kind)
@@ -137,7 +135,12 @@ def capture_results(workspace, catalog, *, all_tabs=False, anonymous=True, inclu
                             # issuing a new length from an unverified image scale.
                             continue
                 frame, source = measure.frame_for(mid), measure.source(mid)
-                row = base(item.series_uid, role, kind, item.slice_index, frame, item.sop_instance_uid,
+                label = role
+                if view_type in ("axial", "coronal", "sagittal"):
+                    details = report_frame_details(frame, source, view_type=view_type)
+                    plane = _msg("plane." + measurement_plane(view_type, details[1] if details else None))
+                    label = f"{role} / {plane}" if key in ("a", "b", "left", "right", "ct", "pet", "fusion") else plane
+                row = base(item.series_uid, label, kind, item.slice_index, frame, item.sop_instance_uid,
                            view_type=view_type, source=source)
                 row["result_id"] = result_id(kind, mid)
                 row["revision"] = fingerprint((item, source, measure.presentation(mid))).hex()

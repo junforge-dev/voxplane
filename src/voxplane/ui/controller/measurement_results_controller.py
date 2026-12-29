@@ -3,7 +3,7 @@ from PySide6.QtCore import QObject, Property, Signal, Slot
 from voxplane.i18n import message as _msg
 from voxplane.i18n.qt import translated_property as _TextProperty
 from voxplane.model.measure import AngleMeasurement, RoiMeasurement
-from voxplane.application.measurement_values import format_length_mm, format_slice_number
+from voxplane.application.measurement_values import format_length_mm, format_slice_number, measurement_plane
 from voxplane.ui.workspace_results import report_frame_details
 from voxplane.core.measurement_format import format_measurement
 from voxplane.core.segmentation_masks import native_roi_plane
@@ -110,8 +110,12 @@ class MeasurementResultsController(QObject):
                 if phase in meta.phase_identifiers:
                     phase = meta.phase_identifiers.index(phase) + 1
                 view_type = view.viewport_config.viewport_type.value
+                details = report_frame_details(measure.frame_for(item.measurement_id), source, view_type=view_type)
+                pose = details[1] if details else None
+                plane = measurement_plane(view_type, pose)
                 view_label = {"stack": _msg("layout.originalSlices"), "axial": _msg("plane.axial"),
-                              "coronal": _msg("plane.coronal"), "sagittal": _msg("plane.sagittal")}.get(view_type, view_type)
+                              "coronal": _msg("plane.coronal"), "sagittal": _msg("plane.sagittal"),
+                              "oblique": _msg("plane.oblique")}.get(plane, plane)
                 role = view.viewportRole
                 if view_type == "cpr":
                     view_label = "CPR"
@@ -120,8 +124,7 @@ class MeasurementResultsController(QObject):
                     group += " · " + (_msg({"cross": "cpr.cross", "reference-a": "cpr.reference-a",
                         "reference-b": "cpr.reference-b"}[role]) if view_type == "cpr" and role in
                         ("cross", "reference-a", "reference-b") else role)
-                details = report_frame_details(measure.frame_for(item.measurement_id), source)
-                number = format_slice_number(item.slice_index + 1, view_type, details[1] if details else None)
+                number = format_slice_number(item.slice_index + 1, view_type, pose)
                 location = _msg("results.slice", value1=number)
                 if source.get("cpr", {}).get("role") == "cross":
                     provenance = source["cpr"]

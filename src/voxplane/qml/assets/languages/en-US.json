@@ -2049,6 +2049,7 @@
         "pacs.accessionPlaceholder": "Accession…",
         "plane.axial": "Axial",
         "plane.coronal": "Coronal",
+        "plane.oblique": "Oblique",
         "plane.sagittal": "Sagittal",
         "appearance.navigation": "Theme & language",
         "series.sourceLabel": "{patient} · {description}",

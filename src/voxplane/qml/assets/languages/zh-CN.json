@@ -2049,6 +2049,7 @@
         "pacs.accessionPlaceholder": "检查号…",
         "plane.axial": "轴位",
         "plane.coronal": "冠状位",
+        "plane.oblique": "斜位",
         "plane.sagittal": "矢状位",
         "appearance.navigation": "外观与语言",
         "series.sourceLabel": "{patient} · {description}",

@@ -1,5 +1,6 @@
 """Numeric slice indices identify nearest samples. Reports also identify the actual plane."""
 import csv
+import math
 from io import StringIO
 from threading import Event
 
@@ -176,3 +177,30 @@ def test_workspace_pdf_identifies_both_planes_after_closing_the_tab(sidebar_scen
     finally:
         doc.close()
     assert not warnings, warnings
+
+
+@pytest.mark.parametrize("angle", [45.0, -45.0, 44.99, 45.01])
+def test_diagonal_direction_matches_the_displayed_measurement_plane(sidebar_scene, tmp_path, angle):
+    from voxplane.model import MprPlane
+    _, app, _, warnings = sidebar_scene
+    view = open_ramp(app, tmp_path / "ramp", "mpr", "axial")
+    workspace = app.workspaceController
+    tab = workspace.activeTab
+    tab.activateViewport(view.viewportId)
+    tab._handle_crosshair_rotation_requested(MprPlane.CORONAL, math.radians(angle))
+    wait_until(lambda: all(v.exportReady for v in tab.viewports_by_id.values()))
+    draw_length(view)
+    rows, pictures, _ = capture_results(workspace, app._series_catalog, include_images=True)
+    label = view.overlayInfo["viewPosition"]
+    assert label.startswith("Oblique, ")
+    expected = label.split(", ")[1].replace(": ", " ").replace("mm", " mm")
+    en = builtin("en-US")["messages"]
+    # Target and slice index still refer to the original viewport. Only
+    # the displayed plane name follows the recorded geometry.
+    assert rows[0]["_view_type"] == "axial"
+    assert collect_results(workspace, app._series_catalog)[0]["view"] == "oblique"
+    for locale, plane in (("en-US", "Oblique"), ("zh-CN", "斜位"), ("pt-BR", "Oblíquo")):
+        assert plane in localize(pictures[0]["caption"], builtin(locale)["messages"])
+    assert expected in localize(pictures[0]["caption"], en)
+    assert expected in localize(tab.measurementResults.items[0]["location"], en)
+    assert not warnings

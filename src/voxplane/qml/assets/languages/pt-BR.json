@@ -1944,6 +1944,7 @@
         "pacs.accessionPlaceholder": "Acesso…",
         "plane.axial": "Axial",
         "plane.coronal": "Coronal",
+        "plane.oblique": "Oblíquo",
         "plane.sagittal": "Sagital",
         "appearance.navigation": "Tema e idioma",
         "series.sourceLabel": "{patient} · {description}",

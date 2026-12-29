@@ -7,6 +7,7 @@ import re
 
 import numpy as np
 
+from voxplane.application.measurement_values import measurement_pose
 from voxplane.model.render_models import StackRenderRequest, MprRenderRequest
 
 REQUESTS = {"stack": StackRenderRequest, "mpr": MprRenderRequest}
@@ -116,7 +117,7 @@ def frame_identity(series_uid, frame, projection=None, slab=0., role="", phase=N
         # Service ROI records also identify the original spacing used for analysis.
         pose += tuple(frame.instance_meta.pixel_spacing or ())
     key = (series_uid, frame.instance_meta.sop_instance_uid, frame.slice_index,
-           geometry.rows, geometry.columns, tuple(round(float(v), 7) for v in pose))
+           geometry.rows, geometry.columns, measurement_pose(pose))
     context = ()
     if projection is not None or role == "mip":
         context = ("projection", str(projection or "mip"), slab)

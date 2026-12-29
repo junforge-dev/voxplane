@@ -36,7 +36,7 @@ def _display(row, places):
     if row["features"]:
         metrics.append(localize(message("inventory.features", count=len(row["features"]))))
     plane = {"stack": "2D", "axial": message("plane.axial"), "coronal": message("plane.coronal"),
-             "sagittal": message("plane.sagittal")}.get(row["view"], row["view"])
+             "sagittal": message("plane.sagittal"), "oblique": message("plane.oblique")}.get(row["view"], row["view"])
     location = [row["patient"], row["study"], row["series"], row["modality"], localize(plane)]
     for field in ("phase", "slice"):
         if row[field] is not None:

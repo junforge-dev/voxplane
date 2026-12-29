@@ -12,7 +12,7 @@ import math
 import numpy as np
 
 from voxplane import __version__
-from voxplane.application.measurement_values import report_slice_number
+from voxplane.application.measurement_values import measurement_plane, report_slice_number
 from voxplane.core.series_ownership import study_owner
 from voxplane.core.workspace_state import fingerprint, loads
 from voxplane.i18n import message
@@ -132,7 +132,7 @@ def reference_slice_label(row):
     return value
 
 
-def report_frame_details(frame, source=None):
+def report_frame_details(frame, source=None, *, view_type=None):
     """Read a saved pose and resolve the phase without trusting either record."""
     if not isinstance(frame, tuple) or len(frame) not in (6, 7):
         return None
@@ -151,6 +151,11 @@ def report_frame_details(frame, source=None):
     if source:
         params = source.get("parameters", {})
         if not isinstance(params, dict):
+            return None
+        if (view_type in tuple(MprPlane) and source.get("kind")
+                and (source["kind"] != "mpr" or params.get("plane") != view_type or source.get("cpr") is not None)):
+            # A measurement moved between panes must not inherit another
+            # pane's geometry, even when the two slice numbers agree.
             return None
         requested = params.get("phase_identifier")
         if requested is not None:
@@ -367,16 +372,16 @@ class _Inventory:
             return
         frame = state.get("frames", {}).get(mid)
         source = state.get("sources", {}).get(mid, {})
-        identifier, pose = report_frame_details(frame, source) or (None, ())
+        plane = key.split("|")[1]
+        identifier, pose = report_frame_details(frame, source, view_type=plane) or (None, ())
         info = state.get("presentation", {}).get(mid, {})
         name = info.get("name", "")
         version = info.get("version", "")
-        plane = key.split("|")[1]
         row = self.add(item.series_uid, kind, (mid,), (key, item, frame, source, name, version),
                        identifier=identifier, slice=item.slice_index + 1,
                        _view_type=plane, _stack_index=item.slice_index if plane == "stack" else None,
                        _sop_uid=item.sop_instance_uid, _view_key=key, _measurement_id=mid,
-                       _frame=frame, _source=source, _item=item, view=plane,
+                       _frame=frame, _source=source, _item=item, view=measurement_plane(plane, pose),
                        status="draft" if state.get("editing") == mid else "ready",
                        name=name, algorithm="VoxPlane", version=version)
         if len(pose) >= 11:

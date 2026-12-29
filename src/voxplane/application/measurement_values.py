@@ -23,6 +23,15 @@ _POSITION_LABELS_BY_AXIS = (
 )
 
 
+def measurement_pose(values: Sequence[float]) -> tuple[float, ...]:
+    """Match the precision retained by a saved frame identity.
+
+    Use this for labels and measurement keys only. Never modify the geometry
+    used for sampling, measurement or registration.
+    """
+    return tuple(round(float(value), 7) for value in values)
+
+
 def plane_position(
     image_position_patient: Sequence[float] | None,
     image_orientation_patient: Sequence[float] | None,
@@ -36,10 +45,10 @@ def plane_position(
     ):
         return None
 
-    position = tuple(float(value) for value in image_position_patient)
-    orientation = tuple(
-        float(value) for value in image_orientation_patient
-    )
+    # A diagonal can have two equal components after serialization.
+    # Resolve that tie from the same pose in a live view and its report.
+    position = measurement_pose(image_position_patient)
+    orientation = measurement_pose(image_orientation_patient)
     if not all(isfinite(value) for value in (*position, *orientation)):
         return None
 
@@ -83,17 +92,27 @@ def format_plane_distance(distance: float) -> str:
     return value[:-1] if value.endswith("0") else value
 
 
-def format_slice_number(number, view_type, pose):
-    """Keep the nearest sample number and distinguish intermediate MPR planes."""
-    if (view_type not in ("axial", "sagittal", "coronal") or number is None
+def _mpr_position(view_type, pose):
+    if (view_type not in ("axial", "sagittal", "coronal")
             or not isinstance(pose, (list, tuple)) or len(pose) < 11
             or any(type(v) not in (int, float) for v in pose[2:11])):
-        return number
+        return None
     try:
-        location = plane_position(pose[2:5], pose[5:11])
+        return plane_position(pose[2:5], pose[5:11])
     except OverflowError:
-        return number
-    if location is None:
+        return None
+
+
+def measurement_plane(view_type, pose):
+    """Name the recorded cut, not the viewport after a rotation."""
+    location = _mpr_position(view_type, pose)
+    return location[0].lower() if location else view_type
+
+
+def format_slice_number(number, view_type, pose):
+    """Keep the nearest sample number and distinguish intermediate MPR planes."""
+    location = _mpr_position(view_type, pose)
+    if number is None or location is None:
         return number
     _, direction, distance = location
     return f"{number} · {direction} {format_plane_distance(distance)} mm"

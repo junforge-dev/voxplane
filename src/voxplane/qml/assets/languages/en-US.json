@@ -3285,6 +3285,7 @@
         "settings.searchAliases.input": "mouse keyboard shortcuts scroll wheel",
         "settings.searchAliases.window": "window width level templates presets WW WL",
         "seg.cancelImport": "Cancel import",
+        "playback.displayedPhase": "Showing phase %1",
         "playback.phasePosition": "Phase %1",
         "playback.phaseFailed": "Couldn’t load phase %1. Select it again to retry.",
         "playback.frameRate": "Frame rate",

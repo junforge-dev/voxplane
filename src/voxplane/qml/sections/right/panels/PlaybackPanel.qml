@@ -216,6 +216,7 @@ ColumnLayout {
                 Item { Layout.fillWidth: true; visible: !phaseRate.visible }
 
                 Text {
+                    id: phasePosition
                     objectName: "phasePositionLabel"
                     text: playbackPanel.tabController
                         ? (playbackPanel.tabController.currentPhaseIndex + 1)
@@ -231,6 +232,8 @@ ColumnLayout {
                 id: phaseSlider
                 implicitHeight: 24
                 objectName: "phaseSlider"
+                Accessible.name: qsTrId("text.1070")
+                Accessible.description: qsTrId("playback.displayedPhase").arg(phasePosition.text)
 
                 Layout.fillWidth: true
                 from: 1
@@ -279,6 +282,9 @@ ColumnLayout {
                     required property var modelData
 
                     objectName: "phaseButton-" + modelData.index
+                    Accessible.name: qsTrId("playback.phasePosition").arg(modelData.index + 1)
+                    Accessible.checkable: true
+                    Accessible.checked: checked
                     width: phaseGrid.cellWidth - 4
                     height: phaseGrid.cellHeight - 4
                     checked: playbackPanel.tabController

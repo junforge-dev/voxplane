@@ -167,6 +167,67 @@ def test_four_d_panel_updates_fps_and_accepts_phase_click(
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("locale, noun, displayed", [
+    ("zh-CN", "时相", "当前显示时相 {} / 6"),
+    ("en-US", "Phase", "Showing phase {} / 6"),
+    ("pt-BR", "Fase", "Exibindo a fase {} / 6"),
+])
+def test_phase_accessibility_tracks_only_the_displayed_phase(four_d_panel, tmp_path, locale, noun, displayed):
+    from PySide6.QtGui import QAccessible, QAccessibleActionInterface
+    from test_four_d import _finish_requests
+    from voxplane.model import MprFrame, RenderFailure
+    from voxplane.ui.controller.language_controller import LanguageController
+    from voxplane.ui.controller.settings_controller import SettingsController
+
+    window, tab, warnings = four_d_panel
+    language = LanguageController(SettingsController(path=tmp_path / "settings.json"), root=False)
+    try:
+        language.attach_engine(window.engine())
+        _click(window, _find(window, "primaryTool-play"))
+        tab.pausePlayback()
+        assert language.selectLanguage(locale)
+        QTest.qWait(40)
+        slider = QAccessible.queryAccessibleInterface(_find(window, "phaseSlider"))
+        assert slider.text(QAccessible.Name) == noun
+        buttons = [
+            QAccessible.queryAccessibleInterface(_find(window, f"phaseButton-{i}"))
+            for i in range(6)
+        ]
+        assert [button.text(QAccessible.Name) for button in buttons] == [
+            f"{noun} {i + 1}" for i in range(6)
+        ]
+        assert all(button.state().checkable for button in buttons)
+
+        def selection():
+            return [i for i, button in enumerate(buttons) if button.state().checked]
+
+        frame = MprFrame.standard_lps((10., 20., 30.))
+        sent = []
+        tab.renderRequested.connect(sent.append)
+        assert selection() == [0]
+        for fail in (True, False):
+            buttons[1].actionInterface().doAction(QAccessibleActionInterface.pressAction())
+            assert len(sent) == 3 and tab.requestedPhaseNumber == 2
+            assert selection() == [0]
+            assert slider.text(QAccessible.Description) == displayed.format(1)
+            if fail:
+                denied = sent.pop(1)
+                tab.handleRenderFailure(RenderFailure(
+                    request_id=denied.request_id, viewport_id=denied.viewport_id,
+                    error=OSError("simulated failure"),
+                ))
+            _finish_requests(tab, sent, frame)
+            QTest.qWait(20)
+            index = 0 if fail else 1
+            assert tab.currentPhaseIndex == index
+            assert selection() == [index]
+            assert slider.text(QAccessible.Description) == displayed.format(index + 1)
+            assert _find(window, "phasePositionLabel").property("text") == f"{index + 1} / 6"
+        assert not warnings, warnings
+    finally:
+        language.shutdown()
+
+
 def test_mpr_right_panel_offers_slice_playback_after_loading(qt_app) -> None:
     controller = _controller(TabType.MPR)
     view = QQuickView()

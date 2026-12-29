@@ -3731,6 +3731,7 @@
         "settings.searchAliases.input": "mouse teclado atalhos roda de rolagem",
         "settings.searchAliases.window": "largura nível janela modelos predefinições WW WL",
         "seg.cancelImport": "Cancelar importação",
+        "playback.displayedPhase": "Exibindo a fase %1",
         "playback.phasePosition": "Fase %1",
         "playback.phaseFailed": "Não foi possível carregar a fase %1. Selecione-a novamente para tentar de novo.",
         "playback.frameRate": "Taxa de quadros",

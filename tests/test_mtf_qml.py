@@ -620,7 +620,9 @@ def test_ramp_metrics_profile_and_explicit_angle_recalculation(workspace, tmp_pa
     assert not any(item.objectName() in ('rampProfileChart', 'mtfAnalysisMethod-gaussian') and item.isVisible()
                    for item in _visual_children(view.rootObject()))
     assert _find(view, 'rampDirection-x').isVisible()
-    assert 'Slice Thickness' in c.roiMetricLabel
+    assert '层厚 (23°)' in c.roiMetricLabel
+    assert any(item.isVisible() and item.property('text') == '层厚 · mm\n23° 斜坡'
+               for item in _visual_children(_find(view, 'rampMetrics')))
     saved_result = c.currentResult
     _click(view, _find(view, 'rampDetailsToggle'))
     assert _find(view, 'rampProfileChart').isVisible()

@@ -88,7 +88,22 @@ Item {
     readonly property bool cprWorkspace: !!overlay.cprRole
     readonly property string spacingLine: field("spacing")
     readonly property string positionLine: field("viewPosition")
+    readonly property string sliceLine: field("slice")
+    readonly property string transformLine: field("transform")
+    readonly property var positionParts: positionLine.split(", ")
+    readonly property var sliceParts: sliceLine.startsWith("Slice: ")
+        ? ["Slice:", sliceLine.slice("Slice: ".length)] : []
+    readonly property var thicknessParts: ["Source thk:", value("sliceThickness") + " mm"]
     readonly property string thicknessLine: field("sliceThickness")
+    FontMetrics {
+        id: readingMetrics
+        font.pixelSize: root.textPixelSize
+        font.weight: root.overlay.compactOverlay ? Font.Normal : Font.DemiBold
+    }
+    readonly property real thicknessWidth: readingMetrics.advanceWidth("Source thickness: 888.888 mm") + 2
+    readonly property real positionWidth: readingMetrics.advanceWidth("Sagittal, R: 8888.888mm") + 2
+    readonly property real sliceWidth: readingMetrics.advanceWidth("Slice: 8888.88 / 8888") + 2
+    readonly property real transformWidth: readingMetrics.advanceWidth("Rot: 270° · Flip: HV") + 2
     readonly property real bottomTextHeight: Math.max(bottomLeft.visible ? bottomLeft.height : 0,
                                                      bottomRight.visible ? bottomRight.height : 0)
     readonly property real topLeftTextHeight: (topLeft.visible ? topLeft.height : 0) + (hasViewSelector ? modeRow.height : 0)
@@ -244,15 +259,41 @@ Item {
             Math.floor((root.height / 2 - 12 - reservedHeight) / rowHeight)))
         readonly property var windowFields: root.windowLabels(root.value("viewRole") === "fusion")
         readonly property string windowLine: windowFields.join("   ")
+        // Split only the configured readings. Reserve space for other rows first,
+        // especially window values and source warnings. Use fixed width examples
+        // so the layout remains stable when the crosshair crosses an integer.
+        readonly property bool reflowMpr: root.overlay.reformatted === true
+            && !root.petWorkspace && !root.cprWorkspace && !root.technicalOnly
+        function wrapReadings(lines) {
+            let spare = rowLimit - lines.length
+            if (!reflowMpr || spare <= 0 || width >= root.thicknessWidth) return lines
+            const result = []
+            for (const line of lines) {
+                let pair
+                if (line === root.positionLine && width < root.positionWidth)
+                    pair = root.positionParts
+                else if (line === root.thicknessLine)
+                    pair = root.thicknessParts
+                else if (line === root.sliceLine && width < root.sliceWidth)
+                    pair = root.sliceParts
+                else if (line === root.transformLine && width < root.transformWidth)
+                    pair = line.split(" · ")
+                if (spare > 0 && pair?.length === 2) {
+                    result.push(pair[0], pair[1])
+                    spare--
+                } else result.push(line)
+            }
+            return result
+        }
         readonly property var rows: {
             const lines = text.split("\n").filter(line => line
                 && (line !== root.unitWarning || warningSize.advanceWidth + 2 <= width))
             const index = lines.indexOf(windowLine)
-            if (index < 0 || rowLimit === 0) return lines.slice(0, rowLimit)
+            if (index < 0 || rowLimit === 0) return wrapReadings(lines.slice(0, rowLimit))
             const split = rowLimit >= windowFields.length && windowSize.advanceWidth > width
             const values = split ? windowFields : [windowLine]
             const before = lines.slice(0, Math.min(index, rowLimit - values.length))
-            return before.concat(values, lines.slice(index + 1)).slice(0, rowLimit)
+            return wrapReadings(before.concat(values, lines.slice(index + 1)).slice(0, rowLimit))
         }
         TextMetrics {
             id: windowSize
@@ -288,6 +329,9 @@ Item {
                     fontSizeMode: text === corner.windowLine || corner.windowFields.includes(text)
                         || text === root.spacingLine || text === root.thicknessLine
                         || text === root.positionLine || text === root.sourceHistory
+                        || (corner.reflowMpr && (text === root.sliceLine || text === root.transformLine
+                            || root.positionParts.includes(text) || root.thicknessParts.includes(text)
+                            || root.sliceParts.includes(text)))
                         ? Text.HorizontalFit : Text.FixedSize
                     minimumPixelSize: 7
                     color: text === root.unitWarning || text === root.sourceHistory

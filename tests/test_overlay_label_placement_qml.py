@@ -198,6 +198,68 @@ def test_reserved_metadata_measures_literal_text(viewport):
     assert not warnings, warnings
 
 
+@pytest.mark.parametrize("width", [184, 234, 328])
+def test_three_column_mpr_keeps_technical_readings_in_their_corner(qt_app, width, tmp_path):
+    from PySide6.QtCore import QUrl
+    from PySide6.QtQuick import QQuickView
+    from shiboken6 import delete
+
+    view = QQuickView()
+    warnings = []
+    view.engine().warnings.connect(lambda errors: warnings.extend(e.toString() for e in errors))
+    view.setResizeMode(QQuickView.SizeRootObjectToView)
+    view.resize(width, 520)
+    corners = dict(topLeft=["viewPosition", "seriesDescription", "slice"],
+                   topRight=["patientName"], bottomLeft=["sliceThickness", "window"],
+                   bottomRight=["transform", "cursor"])
+    info = dict(reformatted=True, viewPosition="Sagittal, R: 0.125mm", seriesDescription="Synthetic CT",
+                sliceIndex="128.5", sliceCount="256", sliceThickness="1.25",
+                windowWidth="1600", windowCenter="130", patientName="Identity" * 20,
+                transform="Rot: 270° · Flip: HV")
+    def controller():
+        return dict(overlayInfo=info, cursorController=dict(cursorInfo=dict(
+                        x=64, y=12, label="CT", value=-1012, unit="HU")),
+                    settingsController=dict(canvasPreferences=dict(corners=corners)))
+
+    view.setInitialProperties(dict(viewportController=controller(), multiViewport=True))
+    qml = Path(__file__).parents[1] / "src/voxplane/qml/sections/center/viewportArea/Overlay.qml"
+    view.setSource(QUrl.fromLocalFile(str(qml)))
+    try:
+        assert view.status() == QQuickView.Ready, view.errors()
+        view.show()
+
+        def displayed(key):
+            corner, = visible(view, "overlay-" + key)
+            rows = [row for row in _visual_children(corner) if row.objectName() == 'cornerInformationLine']
+            assert rows and len(rows) <= corner.property('rowLimit')
+            assert all(not row.property("truncated") and row.property("lineCount") == 1
+                       for row in rows), [(row.property("text"), row.property("truncated")) for row in rows]
+            assert corner.height() < view.height() / 2 - 12
+            return " ".join(" ".join(row.property("text") for row in rows).split())
+
+        heights = []
+        for index, position in [("128.5", "0.125"), ("9", "112.25")]:
+            info.update(sliceIndex=index, viewPosition=f"Sagittal, R: {position}mm")
+            view.rootObject().setProperty('viewportController', controller())
+            QTest.qWait(40)
+            top = displayed('topLeft')
+            assert 'Sagittal' in top and f'R: {position}mm' in top and f'{index} / 256' in top
+            bottom = displayed("bottomLeft")
+            assert "Source" in bottom and "1.25 mm" in bottom and "WW: 1600 WL: 130" in bottom
+            right = displayed("bottomRight")
+            assert "Rot: 270°" in right and "Flip: HV" in right and "CT: -1012 HU" in right
+            heights.append(tuple(c.height() for c in visible(view, 'overlay-')))
+            assert view.grabWindow().save(str(tmp_path / f'column-{index}.png'))
+        assert heights[0] == heights[1]
+        view.rootObject().setProperty("technicalOnly", True)
+        QTest.qWait(40)
+        assert not visible(view, 'cornerInformationLine')
+        assert not warnings, warnings
+    finally:
+        view.hide()
+        delete(view)
+
+
 def test_narrow_view_keeps_complete_window_values_and_avoids_scale(viewport, tmp_path):
     from voxplane.model import WindowLevel, WindowLevelChange
     view, controller, _, warnings = viewport

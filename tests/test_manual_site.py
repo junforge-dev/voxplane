@@ -452,6 +452,11 @@ def test_home_connects_workspace_results_to_the_guide_and_current_downloads():
                 assert ("完整扫描后打开" if lang == "zh" else "after a complete scan") in home
             assert 'href="#research"' in page and 'id="research"' in page
             assert ('class="development-note' in page) == (version == "2.10.0")
+            viewing = page.split('id="viewing"')[1].split("</section>")[0]
+            if version == "2.15.0":
+                for item in ("XA", "RF", "ES", "XC", "CR", "DX", "US", "SC"):
+                    assert item in viewing
+            assert (f'/blob/v{version}/docs/image-support.md' in viewing) == (version == "2.15.0")
             assert label in page.split('id="research"')[1].split("</section>")[0]
             assert f'href="{prefix}{lang}/workspace.html#step-10"' in page
             assert f'href="{prefix}{SITE.OFFLINE_ARCHIVE}" download' in page

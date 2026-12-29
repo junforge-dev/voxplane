@@ -868,6 +868,15 @@ def render_features(code: str, release: dict[str, str]) -> str:
         return product_image_attributes(prefix, localized(name), layout)
 
     copy = PRODUCT_COPY[code]
+    expanded_viewing = tuple(map(int, release["version"].split("."))) >= (2, 15, 0)
+    if expanded_viewing:
+        copy = dict(copy, viewing_body=(
+            "导入时先看 2D。浏览 CR、供显示的 DX、内镜静态图 ES 和照片 XC。回放超声 US、二次采集 SC、经典造影 XA 和透视 RF 片段。"
+            "用 MPR、手动 CPR 和 3D 查看空间结构，或同步播放多时相 CT。"
+            if code == "zh" else
+            "Open 2D during import. Read CR, DX for presentation, ES endoscopy stills and XC photos. "
+            "Play US, SC, classic XA and RF clips. Explore volumes with MPR, manual CPR and 3D, or play multi-phase CT in sync."
+        ))
     if release["version"] == "2.9.0":
         # A Page can deploy before the next release has all platform assets.
         preview = "2.10.0 预览" if code == "zh" else "2.10.0 preview"
@@ -984,12 +993,16 @@ def render_features(code: str, release: dict[str, str]) -> str:
                    'point-mtf': ('点源 MTF', 'Point-source MTF'), 'ramp-fwhm': ('斜坡线 FWHM', 'Ramp FWHM'),
                    'mpr': ('MPR 重建', 'MPR reconstruction'), 'measurement': ('完成一次测量', 'Make a measurement'),
                    'voi': ('VOI 统计', 'VOI statistics'), 'export': ('导出结果', 'Export results')}
-    def guide_links(ids):
-        return '<nav class="tutorial-links">' + ''.join(f'<a href="{prefix}{code}/{key}.html">{escape(guide_names[key][code == "en"])} →</a>' for key in ids) + '</nav>'
+    def guide_links(ids, extra=""):
+        return '<nav class="tutorial-links">' + ''.join(f'<a href="{prefix}{code}/{key}.html">{escape(guide_names[key][code == "en"])} →</a>' for key in ids) + extra + '</nav>'
     for i, row in enumerate(feature_rows):
         for key, ids in [('viewing', ['mpr']), ('analysis', ['measurement','voi','export'])]:
             if f'id="{key}"' in row:
-                feature_rows[i] = row.replace('</section>', guide_links(ids) + '</section>')
+                extra = ""
+                if key == "viewing" and expanded_viewing:
+                    label = "支持的影像与限制" if code == "zh" else "Supported images and limits (Chinese)"
+                    extra = f'<a href="{REPO}/blob/{escape(release["tag"])}/docs/image-support.md">{label} →</a>'
+                feature_rows[i] = row.replace('</section>', guide_links(ids, extra) + '</section>')
     quality_links = guide_links(['qa-water','qa-noise','qa-air','point-mtf','ramp-fwhm'])
     quality_images = []
     for caption, image in zip(copy["quality_captions"], ("feature-water-qa.png", "feature-mtf.png"), strict=True):

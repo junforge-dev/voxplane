@@ -27,7 +27,7 @@ Rectangle {
         }
     }
     readonly property var controller: settingsController.createPresetPreview(root, kind)
-    property int pageIndex: 0
+    readonly property int pageIndex: controller.pageIndex
     readonly property bool ready: previewImage.status === Image.Ready
     readonly property int contentMargin: 8
     readonly property real imageRatio: previewImage.sourceSize.width > 0 ? previewImage.sourceSize.height / previewImage.sourceSize.width : .6
@@ -63,22 +63,18 @@ Rectangle {
                 id: enlargedImage
                 width: enlargedScroll.availableWidth
                 height: root.kind === "report" ? width * root.imageRatio : enlargedScroll.availableHeight
-                source: root.controller.pages[root.pageIndex] ?? ""
+                source: enlarged.visible ? root.controller.imageSource : ""
                 fillMode: Image.PreserveAspectFit
                 cache: false
             }
         }
         footer: RowLayout {
-            Components.AppButton { text: "‹"; Accessible.name: qsTrId("presetPreview.previous"); enabled: root.pageIndex > 0; onClicked: root.pageIndex-- }
-            Text { text: (root.pageIndex+1) + " / " + root.controller.pages.length; color: Theme.textPrimary }
-            Components.AppButton { text: "›"; Accessible.name: qsTrId("presetPreview.next"); enabled: root.pageIndex+1 < root.controller.pages.length; onClicked: root.pageIndex++ }
+            Components.AppButton { text: "‹"; Accessible.name: qsTrId("presetPreview.previous"); enabled: root.pageIndex > 0; onClicked: root.controller.setPage(root.pageIndex - 1) }
+            Text { text: (root.pageIndex+1) + " / " + root.controller.pageCount; color: Theme.textPrimary }
+            Components.AppButton { text: "›"; Accessible.name: qsTrId("presetPreview.next"); enabled: root.pageIndex+1 < root.controller.pageCount; onClicked: root.controller.setPage(root.pageIndex + 1) }
             Item { Layout.fillWidth: true }
             Components.AppButton { id: closePreview; text: qsTrId("report.close"); onClicked: enlarged.close() }
         }
-    }
-    Connections {
-        target: root.controller
-        function onChanged() { root.pageIndex = Math.min(root.pageIndex, Math.max(0, root.controller.pages.length-1)) }
     }
     onPageIndexChanged: {
         previewScroll.contentItem.contentY = 0
@@ -138,7 +134,7 @@ Rectangle {
                     objectName: "presetPreviewImage-" + root.kind
                     width: previewScroll.availableWidth
                     height: root.kind === "report" ? width * root.imageRatio : previewScroll.availableHeight
-                    source: root.controller.pages[root.pageIndex] ?? ""
+                    source: root.controller.imageSource
                     fillMode: Image.PreserveAspectFit
                     cache: false
                 }
@@ -153,11 +149,17 @@ Rectangle {
             }
         }
         RowLayout {
-            visible: !root.collapsed && root.controller.pages.length > 1
+            visible: !root.collapsed && root.controller.pageCount > 1
             Layout.alignment: Qt.AlignHCenter
-            Components.AppButton { text: "‹"; Accessible.name: qsTrId("presetPreview.previous"); enabled: root.pageIndex > 0; onClicked: root.pageIndex-- }
-            Text { text: (root.pageIndex+1) + " / " + root.controller.pages.length; color: Theme.textPrimary }
-            Components.AppButton { text: "›"; Accessible.name: qsTrId("presetPreview.next"); enabled: root.pageIndex+1 < root.controller.pages.length; onClicked: root.pageIndex++ }
+            Components.AppButton { text: "‹"; Accessible.name: qsTrId("presetPreview.previous"); enabled: root.pageIndex > 0; onClicked: root.controller.setPage(root.pageIndex - 1) }
+            Text { text: (root.pageIndex+1) + " / " + root.controller.pageCount; color: Theme.textPrimary }
+            Components.AppButton {
+                objectName: "presetPreviewNext-" + root.kind
+                text: "›"
+                Accessible.name: qsTrId("presetPreview.next")
+                enabled: root.pageIndex + 1 < root.controller.pageCount
+                onClicked: root.controller.setPage(root.pageIndex + 1)
+            }
         }
         Text {
             id: previewCaption

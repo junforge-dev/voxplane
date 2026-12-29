@@ -98,7 +98,8 @@ def test_initial_window_values_and_responsive_order(scene, locale, width, tmp_pa
             assert bottom > 0
             scroll.setProperty('contentY', bottom)
             assert scroll.property('contentY') > 0
-            preview.setProperty('pageIndex', 1)
+            preview.property("controller").setPage(1)
+            assert preview.property("pageIndex") == 1 and preview.property("ready")
             assert scroll.property('contentY') == 0
     assert not warnings, warnings
 
@@ -337,3 +338,56 @@ def test_preset_picker_only_appears_after_saving_and_hides_after_last_delete(sce
     assert name.isVisible() and save.isVisible()
     assert settings.section(kind)==options
     assert not warnings,warnings
+
+
+def test_settings_preview_tracks_the_visible_page_only(scene, tmp_path):
+    from PySide6.QtCore import QSize
+    from PySide6.QtQml import qmlEngine
+    from test_settings_redesign import reveal_setting
+
+    window, app, warnings = scene
+    provider = qmlEngine(window).imageProvider("dicom")
+    workspace = app.workspaceController
+    settings = app.settingsController
+    workspace.openSettings()
+    settings.selectCategory('report')
+    preview = find(window, 'presetPreview-report')
+    wait_until(lambda: preview.property('ready'))
+    controller = preview.property('controller')
+    image = find(window, 'presetPreviewImage-report')
+
+    def current():
+        url = image.property("source").toString()
+        assert url.startswith("image://dicom/preset-")
+        key = url.removeprefix("image://dicom/")
+        page = provider.requestImage(key, QSize(), QSize())
+        assert page.width() >= 1700
+        assert sum(name.startswith("preset-") for name in provider._images) == 1
+        return key, page
+
+    first_key, first = current()
+    count = controller.property("pageCount")
+    assert count >= 2
+    button = find(window, "presetPreviewNext-report")
+    reveal_setting(window, button)
+    click(window, button)
+    wait_until(lambda: preview.property("pageIndex") == 1 and preview.property("ready"))
+    controller.setPage(count - 1)
+    wait_until(lambda: preview.property("pageIndex") == count - 1 and preview.property('ready'))
+    last_key, last = current()
+    assert first_key != last_key and first != last
+    assert provider.requestImage(first_key, QSize(), QSize()).isNull()
+    controller.setPage(0)
+    assert current()[1] == first
+    controller.setPage(count - 1)
+    settings.setExportOptions("report", {"includeImages": False})
+    wait_until(lambda: controller.property("pageCount") < count and preview.property('ready'))
+    assert preview.property("pageIndex") == controller.property("pageCount") - 1
+    assert 0 <= preview.property("pageIndex")
+    assert current()[1] != last
+    assert window.grabWindow().save(str(tmp_path / 'active-report-page.png'))
+    workspace.closeTab("workspace-settings")
+    # The Loader retires the owner via a deferred delete.
+    QTest.qWait(30)
+    wait_until(lambda: not any(name.startswith("preset-") for name in provider._images))
+    assert not warnings, warnings

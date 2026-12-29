@@ -1,5 +1,6 @@
 """Patient-independent, live examples for display and export preferences."""
 import base64
+from uuid import uuid4
 import numpy as np
 from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer, QBuffer, QIODevice, QSize, Qt, QRectF
 from PySide6.QtGui import QImage, QPainter, QColor, QPen, QFont, QFontMetricsF, QGuiApplication
@@ -110,13 +111,71 @@ def example_image(*, layers=None, zoom='fit', window=(350,40), modality='CT',
     return image
 
 
+class _PreviewSource:
+    """Own at most one Qt raster, shared by the inline and enlarged views."""
+
+    def __init__(self, owner):
+        from PySide6.QtQml import qmlEngine
+        engine = qmlEngine(owner) if owner is not None else None
+        self.provider = engine.imageProvider("dicom") if engine is not None else None
+        self.key = ""
+        self.url = ""
+
+    def clear(self):
+        if self.key:
+            self.provider.remove_image(self.key)
+            self.key = ""
+        self.url = ""
+
+    def show(self, image, format="PNG", quality=-1):
+        self.clear()
+        # Keep the JPEG encoder in the preview path so that the selected
+        # compression level remains visible. Standalone callers lack an engine.
+        if format == "JPEG" or self.provider is None:
+            self.url = image_url(image, format, quality if format == "JPEG" else -1)
+            return
+        self.key = "preset-" + uuid4().hex
+        self.provider.set_snapshot(self.key, image)
+        self.url = "image://dicom/" + self.key
+
+
+def _report_page(data, index):
+    source = QBuffer()
+    source.setData(data)
+    source.open(QIODevice.ReadOnly)
+    document = QPdfDocument()
+    try:
+        document.load(source)
+        count = document.pageCount()
+        if not count:
+            raise ValueError("Empty PDF")
+        index = min(index, count - 1)
+        points = document.pagePointSize(index)
+        image = document.render(index, QSize(round(points.width() * 3), round(points.height() * 3)))
+        if image.isNull():
+            raise ValueError("Empty PDF preview")
+        white = QImage(image.size(), QImage.Format_RGB32)
+        white.fill(QColor("white"))
+        painter = QPainter(white)
+        painter.drawImage(0, 0, image)
+        painter.end()
+        return white, index, count
+    finally:
+        document.close()
+        source.close()
+
+
 class PresetPreviewController(QObject):
     changed=Signal()
     def __init__(self, settings, kind, parent=None):
         super().__init__(parent)
         if kind not in ('initialDisplay','screenshot','report'): raise ValueError(kind)
         self.settings,self.kind=settings,kind
-        self._pages=[];self._caption='';self._error='';self._modality='CT'
+        self._source = source = _PreviewSource(parent)
+        self.destroyed.connect(lambda *_: source.clear())
+        self._report_data = None
+        self._page_count = self._page_index = 0
+        self._caption='';self._error='';self._modality='CT'
         self._timer=QTimer(self);self._timer.setSingleShot(True);self._timer.setInterval(160)
         self._timer.timeout.connect(self.refresh)
         settings.sectionChanged.connect(self._section_changed)
@@ -126,8 +185,39 @@ class PresetPreviewController(QObject):
         if section in (self.kind,'window','appearance','corners','privacy') or (section=='export' and self.kind in ('screenshot','report')):
             self._timer.start()
 
-    @Property('QStringList',notify=changed)
-    def pages(self): return self._pages
+    @Property(str, notify=changed)
+    def imageSource(self):
+        return self._source.url
+
+    @Property(int, notify=changed)
+    def pageCount(self):
+        return self._page_count
+
+    @Property(int, notify=changed)
+    def pageIndex(self):
+        return self._page_index
+
+    def _failed(self):
+        self._source.clear()
+        self._report_data = None
+        self._page_index = self._page_count = 0
+        self._caption = ""
+        self._error = localize(_msg('presetPreview.failed'))
+
+    def _show_report(self, index):
+        image, self._page_index, self._page_count = _report_page(self._report_data, index)
+        self._source.show(image)
+
+    @Slot(int)
+    def setPage(self, index):
+        if self._report_data is None or index == self._page_index or not 0 <= index < self._page_count:
+            return
+        try:
+            self._show_report(index)
+        except Exception:
+            self._failed()
+        self.changed.emit()
+
     @Property(str,notify=changed)
     def caption(self): return self._caption
     @Property(str,notify=changed)
@@ -149,7 +239,8 @@ class PresetPreviewController(QObject):
                 if options['windowMode']=='preset':
                     entry=next((e for e in self.settings.windowTemplates if e['presetId']==options[self._modality.lower()+'Preset'] and e['enabled']),None)
                     if entry: window=(entry['width'],entry['center'])
-                self._pages=[image_url(example_image(zoom=options['zoom'],window=window,modality=self._modality,layers={'measurements':False,'hideIdentity':self.settings.section('privacy')['hideIdentity']},corner_options=self.settings.section('corners')))]
+                self._source.show(example_image(zoom=options['zoom'],window=window,modality=self._modality,layers={'measurements':False,'hideIdentity':self.settings.section('privacy')['hideIdentity']},corner_options=self.settings.section('corners')))
+                self._page_count = 1
                 self._caption=f'{self._modality} · WW {window[0]:g} / WL {window[1]:g} · '+localize(_msg('initialDisplay.'+('pixel' if options['zoom']=='pixel' else 'fit')))
             else:
                 image=example_image(layers={**options,'hideIdentity':self.settings.section('privacy')['hideIdentity']},corner_options=self.settings.section('corners'))
@@ -162,12 +253,13 @@ class PresetPreviewController(QObject):
                 width,height=image.width(),image.height()
                 if options['size']=='longEdge':
                     width=options['longEdge'];height=round(width*image.height()/image.width())
-                self._pages=[image_url(image,options['format'].upper(),options['jpegQuality'])]
+                self._source.show(image, options['format'].upper(), options['jpegQuality'])
+                self._page_count = 1
                 dimensions = localize(_msg("screenshot.current")) if options["size"]=="current" else f"{width} × {height} px"
                 self._caption=f"{options['format'].upper()} · {dimensions} · {options['filenamePrefix']}."+('jpg' if options['format']=='jpeg' else 'png')
             self._error=''
         except Exception:
-            self._pages=[];self._error=localize(_msg('presetPreview.failed'))
+            self._failed()
         self.changed.emit()
 
     def _report(self,options):
@@ -175,20 +267,6 @@ class PresetPreviewController(QObject):
         rows=[dict(patient='DEMO-001' if not options['anonymous'] else '—',series='CT DEMO',modality='CT',view='2D',slice=26,id='M001',kind='ROI',mean=3.2,std=5.1,minimum=-12.4,maximum=18.7,area_mm2=490.87,width_mm=25.,height_mm=25.,pixel_count=1970,unit='HU',origin=(0.,0.,25.),orientation=(1.,0.,0.,0.,1.,0.)),
               dict(patient='DEMO-001' if not options['anonymous'] else '—',series='CT DEMO',modality='CT',view='2D',slice=26,id='M002',kind='Length',length_mm=38.4,unit='mm')]
         data=pdf_bytes(rows,options=options,created='2026-01-01 12:00',images=[('M001 · CT DEMO',example_image(layers=dict(parameters=False,directions=False,scale=False))),('M002 · CT DEMO',example_image(layers=dict(parameters=False,directions=False,scale=False),measurement_kind='length'))])
-        source=QBuffer();source.setData(data);source.open(QIODevice.ReadOnly)
-        document=QPdfDocument(self)
-        try:
-            document.load(source)
-            pages=[]
-            for i in range(document.pageCount()):
-                points=document.pagePointSize(i)
-                image=document.render(i,QSize(round(points.width()*3),round(points.height()*3)))
-                if image.isNull(): raise ValueError('Empty PDF preview')
-                white=QImage(image.size(),QImage.Format_RGB32);white.fill(QColor('white'))
-                painter=QPainter(white);painter.drawImage(0,0,image);painter.end()
-                pages.append(image_url(white))
-            if not pages: raise ValueError('Empty PDF')
-            self._pages=pages
-            self._caption='A4 · '+localize(_msg('report.'+options['orientation']))
-        finally:
-            document.close();document.deleteLater();source.close()
+        self._report_data = data
+        self._show_report(self._page_index)
+        self._caption='A4 · '+localize(_msg('report.'+options['orientation']))

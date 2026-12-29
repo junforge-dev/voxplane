@@ -297,6 +297,15 @@ def test_three_column_mpr_keeps_technical_readings_in_their_corner(qt_app, width
             samples.append(tuple(row.property("contentHeight") for row in visible(view, "cornerInformationLine")
                                  if row.property("text").startswith(("X: ", "CT: "))))
         assert len(samples[0]) == 2 and len(set(samples)) == 1, samples
+        # A DICOM decimal string can fill all 16 characters. Neither rounding
+        # nor an ellipsis may change a small window into a different reading.
+        info.update(windowWidth="0.00123456789123", windowCenter="-0.0012345678912")
+        view.rootObject().setProperty("viewportController", controller())
+        QTest.qWait(40)
+        bottom = displayed("bottomLeft")
+        assert "Source" in bottom and "1.25 mm" in bottom
+        assert "WW: 0.00123456789123 WL: -0.0012345678912" in bottom
+        assert "CT: -1012 HU" in displayed("bottomRight")
         view.rootObject().setProperty("technicalOnly", True)
         QTest.qWait(40)
         assert not visible(view, 'cornerInformationLine')

@@ -135,6 +135,21 @@ def test_montage_grid_scrolls_on_wheel_event(qt_app, tmp_path) -> None:
         delete(view)
 
 
+def _has_hover_stroke(strip, background):
+    # A grid edge at a fractional device coordinate may cover two pixels.
+    # In this flat fixture the two RGB samples must add up to one full
+    # selection stroke plus one background pixel (with 8-bit rounding).
+    stroke = QColor("#579fc6")
+    if stroke in strip:
+        return True
+    for left, right in zip(strip, strip[1:]):
+        if all(abs(a + b - fg - bg) <= 2
+               for a, b, fg, bg in zip(left.getRgb(), right.getRgb(),
+                                        stroke.getRgb(), background.getRgb())):
+            return True
+    return False
+
+
 def test_first_tile_renders_when_bootstrap_finishes_before_grid(qt_app, tmp_path):
     from PySide6.QtCore import QTimer
     from voxplane.ui.dicom_image_provider import DicomImageProvider
@@ -181,7 +196,8 @@ def test_first_tile_renders_when_bootstrap_finishes_before_grid(qt_app, tmp_path
         assert first.property("source").toString().startswith("image://dicom/")
         point = first.mapToScene(QPointF(first.width() / 2, first.height() / 2))
         screenshot = view.grabWindow()
-        ratio = screenshot.devicePixelRatio()
+        # The software renderer can return a physical raster with a 1x tag.
+        ratio = screenshot.width() / view.width()
         color = screenshot.pixelColor(round(point.x() * ratio), round(point.y() * ratio))
         assert color.red() == color.green() == color.blue() == 180
         assert screenshot.save(str(tmp_path / "montage-first-tile.png"))
@@ -192,7 +208,7 @@ def test_first_tile_renders_when_bootstrap_finishes_before_grid(qt_app, tmp_path
         bounds = (tile.mapToScene(QPointF()), tile.size())
         move_pointer(view, tile.mapToScene(QPointF(tile.width() * .4, tile.height() * .4)).toPoint())
 
-        def check_border(stage):
+        def check_border(stage, hovered=True):
             QTest.qWait(40)
             image = view.grabWindow()
             assert image.save(str(tmp_path / f"montage-frame-{stage}.png"))
@@ -203,14 +219,14 @@ def test_first_tile_renders_when_bootstrap_finishes_before_grid(qt_app, tmp_path
                          QPointF(tile.width() - 2, tile.height() * fraction),
                          QPointF(tile.width() * fraction, 1),
                          QPointF(tile.width() * fraction, tile.height() - 2)]
-                for local in edges:
+                for edge, local in enumerate(edges):
                     p = tile.mapToScene(local)
                     x, y = round(p.x() * ratio), round(p.y() * ratio)
-                    # Grid cells can have fractional heights; Qt snaps their
-                    # one-pixel borders to the nearest device pixel.
-                    colors = [image.pixelColor(x + dx, y + dy)
-                              for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
-                    assert QColor('#579fc6') in colors, (stage, local, [c.name() for c in colors])
+                    strip = [image.pixelColor(x + d, y) if edge < 2 else image.pixelColor(x, y + d)
+                             for d in (-1, 0, 1)]
+                    background = tile.property("color") if stage == "fit" else QColor(180, 180, 180)
+                    assert _has_hover_stroke(strip, background) == hovered, (
+                        stage, local, [c.name() for c in strip])
             assert (tile.mapToScene(QPointF()), tile.size()) == bounds
 
         controller.setZoom(.5)
@@ -232,12 +248,7 @@ def test_first_tile_renders_when_bootstrap_finishes_before_grid(qt_app, tmp_path
         controller.applyTransformAction('rotate:mirror-h')
         check_border('rotate-flip')
         move_pointer(view, QPoint(2, 2))
-        QTest.qWait(40)
-        image = view.grabWindow()
-        p = tile.mapToScene(QPointF(1, tile.height() / 2))
-        x, y = round(p.x() * ratio), round(p.y() * ratio)
-        assert all(image.pixelColor(x + dx, y + dy) != QColor('#579fc6')
-                   for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+        check_border("leave", hovered=False)
         assert not warnings, "\n".join(warnings)
     finally:
         controller.dispose()

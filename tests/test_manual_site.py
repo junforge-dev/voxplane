@@ -428,13 +428,16 @@ def test_external_results_section_uses_localized_source_screenshots_and_release_
 def test_home_connects_workspace_results_to_the_guide_and_current_downloads():
     release = json.loads((SITE.SITE / "release.json").read_text())
     for lang, prefix, label in (("zh", "", "CT 批量统计"), ("en", "../", "CT batch")):
-        for version in ("2.10.0", "2.13.0", "2.14.0"):
+        for version in ("2.10.0", "2.13.0", "2.14.0", "2.15.0"):
             page = SITE.render_features(lang, {k: v.replace(release["version"], version)
                                                     for k, v in release.items()})
             home = SITE.render_product_home(lang, {k: v.replace(release["version"], version)
                                                    for k, v in release.items()})
             notice = "2.14.0 开发版" if lang == "zh" else "2.14.0 preview"
-            assert (notice in home) == (version != "2.14.0")
+            assert (notice in home) == (version in ("2.10.0", "2.13.0"))
+            if version in ("2.14.0", "2.15.0"):
+                assert "v2.14.0 · Apple M5" in home
+                assert ("完整扫描后打开" if lang == "zh" else "after a complete scan") in home
             assert 'href="#research"' in page and 'id="research"' in page
             assert ('class="development-note' in page) == (version == "2.10.0")
             assert label in page.split('id="research"')[1].split("</section>")[0]

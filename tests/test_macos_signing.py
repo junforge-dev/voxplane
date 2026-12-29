@@ -167,6 +167,11 @@ def test_dmg_replaced_only_after_successful_notarization(monkeypatch, tmp_path, 
         commands.append(command)
         if command[0] == 'security':
             reply = f'1) {FINGERPRINT} "{IDENTITY}"\n'
+        elif command[0] == 'codesign' and command[-1] == str(app) and '--sign' in command:
+            metadata = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+            assert metadata.get('LSMinimumSystemVersion') == '15.0.0'
+            assert metadata['CFBundleIconFile'] == 'app.icns'
+            reply = ''
         elif 'dmgbuild' in command:
             assert ['xcrun', 'stapler', 'validate', str(app)] in commands
             Path(command[-1]).write_bytes(b'new artifact')
@@ -178,5 +183,6 @@ def test_dmg_replaced_only_after_successful_notarization(monkeypatch, tmp_path, 
     monkeypatch.setattr(mac.subprocess, 'run', run)
     result = mac.main(['--release', '--sign-identity', IDENTITY, '--notary-profile', 'profile'])
     assert result == (0 if accepted else 1)
+    assert any(cmd[0] == 'codesign' and '--sign' in cmd and cmd[-1] == str(app) for cmd in commands)
     assert output.read_bytes() == (b'new artifact' if accepted else b'previous successful artifact')
     assert not list(output.parent.glob('.macos-build-*'))

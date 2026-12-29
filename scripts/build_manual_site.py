@@ -528,7 +528,7 @@ PRODUCT_COPY = {
         "quality_body": "水模 QA 分组查看 CT 值、均匀性、水中噪声与模体外空气。圆形区域可移动、缩放及撤销重做，编辑后自动计算，失败可重试；PDF 报告含影像与统计表，可自定义署名。点源 MTF 和斜坡线 FWHM 随工作区保存。从 2.10.0 起，CSV 和 PDF 报告按原始 X、Y 方向列出 MTF50 和 MTF10，使用 lp/mm。导出前会核对原图，缺少像素指纹的旧结果需重新计算。",
         "quality_captions": ("水模 QA · CT 值与均匀性", "点源 MTF · 曲线与指标"),
         "mac_download": "DMG", "win_setup": "安装版", "win_portable": "便携版",
-        "mac_help": "临时签名，未经 Apple 公证，首次打开可能被拦截。建议 macOS 15 或更高版本。",
+        "mac_help": "临时签名，未经 Apple 公证，首次打开可能被拦截。需要 macOS 15 或更高版本。",
         "win_help": "安装版和便携版均未签名。便携版无需安装。",
         "first_run": "快速开始",
         "releases": "发布记录", "github": "GitHub 仓库", "alt_hero": "VoxPlane 中联动的 MR 轴位、冠状位和矢状位",
@@ -610,7 +610,7 @@ PRODUCT_COPY = {
         "quality_body": "Separate water CT number, uniformity, noise, and external-air groups. Move or resize circles, undo edits, calculate automatically, and retry failures. Export images and tables as PDF with optional branding. Save point-source MTF, ramp FWHM, and analysis records in workspaces. Starting with 2.10.0, export verifies the original images. Recalculate older results that lack a pixel fingerprint. CSV and PDF reports show MTF50 and MTF10 along the original X and Y axes in lp/mm.",
         "quality_captions": ("Water-phantom QA · CT values and uniformity", "Point-source MTF · curve and metrics"),
         "mac_download": "DMG", "win_setup": "Installer", "win_portable": "Portable",
-        "mac_help": "Ad hoc signed and not notarized by Apple. macOS may block the first launch. Use macOS 15 or later.",
+        "mac_help": "Ad hoc signed and not notarized by Apple. macOS may block the first launch. Requires macOS 15 or later.",
         "win_help": "Both builds are unsigned. The portable app runs without installation.",
         "first_run": "Quick start",
         "releases": "Releases", "github": "GitHub repository", "alt_hero": "Linked axial, coronal and sagittal MR views in VoxPlane",
@@ -715,8 +715,10 @@ def performance_section(code: str, readings: dict, preview: bool) -> str:
             if zh else "Apple M5 · 32 GiB · Synthetic CT. App open, file cache retained. Each median covers six separate imports, including scanning and ZIP extraction.")
     if preview:
         note = ("2.14.0 开发版实测。" if zh else "Measured on a 2.14.0 development build. ") + note
-    limit = ("* 3,600 层的 3D 为 2,048 层预览，2D 保留全部原始切片。MPR 长轴最多采样 1,024 点。"
-             if zh else "* At 3,600 slices, 3D shows a 2,048-slice preview. 2D retains all slices. MPR samples up to 1,024 points on the long axis.")
+    else:
+        note = ("2.14.0 阅片代码，完整扫描后打开。" if zh else "2.14.0 viewer code. Each view opened after a complete scan. ") + note
+    limit = ("* 3,600 层的 3D 为 2,048 层预览，2D 保留全部原始切片。本次测试的 MPR 长轴最多采样 1,024 点。"
+             if zh else "* At 3,600 slices, 3D shows a 2,048-slice preview. 2D retains all slices. This test sampled up to 1,024 points on the long MPR axis.")
     full = "完整实测" if zh else "Full results"
     report = "performance.html" if zh else f"{REPO}/blob/main/docs/performance.en.md"
     unit = "秒" if zh else "s"
@@ -812,7 +814,7 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
     readings = ct_timings(BENCHMARKS / "import.csv")
     mb, first, *_ = readings["folder", 1000]
     preview = tuple(map(int, release["version"].split("."))) < (2, 14, 0)
-    badge = ("2.14.0 开发版 · " if zh else "2.14.0 preview · ") if preview else ""
+    badge = ("2.14.0 开发版 · " if zh else "2.14.0 preview · ") if preview else "v2.14.0 · "
     if zh:
         heading = f'1,000 层 CT<br>首图 <em>{first} 秒</em>'
         context = f'Apple M5 · {float(mb):.0f} MB 合成 CT 实测'

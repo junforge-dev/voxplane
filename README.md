@@ -2,7 +2,7 @@
 
 [English](README.en.md) · [官网](https://junforge-dev.github.io/voxplane/) · [下载](#下载) · [快速开始](https://junforge-dev.github.io/voxplane/zh/quick-start.html) · [60 秒演示](https://junforge-dev.github.io/voxplane/assets/voxplane-zh.mp4?v=2.14.0) · [操作手册](https://junforge-dev.github.io/voxplane/zh/)
 
-**1,000 层 CT，0.565 秒看到首图。** 同一序列从 ZIP 打开，含解压 0.771 秒。Mac 和 Windows 安装包均小于 85 MB，可在本机浏览 CT、MR 和 PET，完成重建、测量与导出。
+**1,000 层 CT，0.565 秒看到首图。** 同一序列从 ZIP 打开，含解压 0.771 秒。2.14.0 的 Mac 和 Windows 安装包均小于 85 MB，可在本机浏览 CT、MR 和 PET，完成重建、测量与导出。
 
 [格式与 PACS](#导入与格式) · [对比与重建](#阅片与重建) · [PET/CT](#融合与定量) · [测量与分割](#测量与分割) · [AI 与批处理](#科研与批处理) · [质控与导出](#质控与导出) · [工作区与设置](#工作区与设置)
 
@@ -13,13 +13,13 @@
 | 3,600 层 · 文件夹 1.89 GB | **1.479** | 4.055 | 4.671* |
 | 3,600 层 · ZIP 1.08 GB | **2.268** | 4.348 | 5.990* |
 
-Apple M5，32 GiB，合成 CT。应用已打开，保留系统缓存。从导入到 2D 首图、MPR 三面或 3D 体绘制就绪，各取 6 次中位数。\* 3,600 层的 3D 使用 2,048 层预览，2D 可逐层查看全部原图。[测试条件与复测结果](docs/performance.md)
+2.14.0 阅片代码实测，Apple M5，32 GiB，合成 CT。应用已打开，保留系统缓存。各项从导入开始，完整扫描后打开，取 6 次中位数。\* 3,600 层的 3D 使用 2,048 层预览，2D 可逐层查看全部原图。[测试条件与复测结果](docs/performance.md)
 
 ## 下载
 
 **2.14.0**　[macOS · Apple 芯片 · 80.2 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-macos-arm64.dmg) · [Windows x64 · 安装版 · 84.5 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-windows-x64-setup.exe) · [便携版 · 124.1 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-windows-x64-portable.exe)
 
-Mac 包采用临时签名，**未经 Apple 公证**，首次启动可能被拦截。建议使用 macOS 15 或更高版本。Windows 包未签名。升级前请备份工作区并保留原始影像。[发布说明与校验文件](https://github.com/junforge-dev/voxplane/releases/tag/v2.14.0)
+Mac 包采用临时签名，**未经 Apple 公证**，首次启动可能被拦截。Apple 芯片版需要 macOS 15 或更高版本。Windows 包未签名。升级前请备份工作区并保留原始影像。[发布说明与校验文件](https://github.com/junforge-dev/voxplane/releases/tag/v2.14.0)
 
 ## 功能速查
 

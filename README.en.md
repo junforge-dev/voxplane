@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [Website](https://junforge-dev.github.io/voxplane/en-us/) · [Download](#download) · [Quick start](https://junforge-dev.github.io/voxplane/en/quick-start.html) · [Demo](https://junforge-dev.github.io/voxplane/assets/voxplane-en.mp4?v=2.14.0) · [Manual](https://junforge-dev.github.io/voxplane/en/)
 
-**First image in 0.565 seconds for a 1,000-slice CT.** From a ZIP, it took 0.771 seconds including extraction. Mac and Windows installers are each under 85 MB. View, reconstruct and measure CT, MR and PET scans locally.
+**First image in 0.565 seconds for a 1,000-slice CT.** From a ZIP, it took 0.771 seconds including extraction. Both 2.14.0 installers are under 85 MB. View, reconstruct and measure CT, MR and PET scans locally.
 
 [Files and PACS](#import-and-formats) · [MPR and 3D](#viewing-and-reconstruction) · [PET/CT](#fusion-and-quantification) · [ROI and masks](#measurement-and-segmentation) · [AI and batch](#research-and-batch-analysis) · [QA and export](#quality-assurance-and-export) · [Workspaces](#workspaces-and-settings)
 
@@ -13,13 +13,13 @@
 | 3,600 slices · 1.89 GB folder | **1.479** | 4.055 | 4.671* |
 | 3,600 slices · 1.08 GB ZIP | **2.268** | 4.348 | 5.990* |
 
-Apple M5, 32 GiB, synthetic CT. App open, file cache retained. Each median covers six imports to the first image, all three MPR planes or a 3D rendering. \* For 3,600 slices, 3D uses a 2,048-slice preview. All original slices remain available in 2D. [Methods and repeat measurements](docs/performance.en.md)
+Measured with the 2.14.0 viewer code on an Apple M5 with 32 GiB and synthetic CT. App open, file cache retained. Each median covers six runs from import through a complete scan to opening the chosen view. \* For 3,600 slices, 3D uses a 2,048-slice preview. All original slices remain available in 2D. [Methods and repeat measurements](docs/performance.en.md)
 
 ## Download
 
 **2.14.0** · [macOS · Apple silicon · 80.2 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-macos-arm64.dmg) · [Windows x64 · Installer · 84.5 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-windows-x64-setup.exe) · [Portable · 124.1 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-windows-x64-portable.exe)
 
-The Mac build is ad hoc signed and **has no Apple notarization**. macOS may block the first launch. We recommend macOS 15 or later. Windows builds are unsigned. Back up workspaces and keep the source images before upgrading. [Release notes and checksums](https://github.com/junforge-dev/voxplane/releases/tag/v2.14.0)
+The Mac build is ad hoc signed and **has no Apple notarization**. macOS may block the first launch. The Apple silicon build requires macOS 15 or later. Windows builds are unsigned. Back up workspaces and keep the source images before upgrading. [Release notes and checksums](https://github.com/junforge-dev/voxplane/releases/tag/v2.14.0)
 
 ## Find a feature
 

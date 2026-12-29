@@ -112,6 +112,10 @@ def main(argv: list[str] | None = None) -> int:
         metadata.update(CFBundleShortVersionString=app_version(PROJECT_ROOT),
                         CFBundleVersion=app_version(PROJECT_ROOT),
                         CFBundleDisplayName=APP_NAME, CFBundleName=APP_NAME)
+        # PyInstaller's bootloader targets older systems than the required
+        # arm64 PySide6 and Shiboken extensions. Declare their floor before signing.
+        if platform.machine() == "arm64":
+            metadata["LSMinimumSystemVersion"] = "15.0.0"
         with plist_path.open("wb") as stream:
             plistlib.dump(metadata, stream)
         signing = ["codesign", "--force", "--sign", args.sign_identity or "-"]

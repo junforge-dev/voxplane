@@ -32,6 +32,8 @@
 
 ## macOS
 
+Apple 芯片版需要 macOS 15 或更高版本。更新 PySide6 或 Shiboken 后，在签名前核对打包扩展的 `LC_BUILD_VERSION` 与 `Info.plist` 中的 `LSMinimumSystemVersion`。只检查启动程序会低估系统要求。
+
 在目标架构的 Mac 上执行：
 
 ```bash

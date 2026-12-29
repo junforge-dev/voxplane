@@ -362,10 +362,10 @@
     <file>src/voxplane/qml/assets/help/en/tutorials/freehand-roi-voxplane-2.6.0.png</file>
     <file>src/voxplane/qml/assets/help/en/tutorials/language-pack-voxplane-2.6.0.gif</file>
     <file>src/voxplane/qml/assets/help/en/tutorials/language-pack-voxplane-2.6.0.png</file>
-    <file>src/voxplane/qml/assets/help/en/tutorials/lung-nodule-voxplane-2.8.0.gif</file>
-    <file>src/voxplane/qml/assets/help/en/tutorials/lung-nodule-voxplane-2.8.0.png</file>
-    <file>src/voxplane/qml/assets/help/en/tutorials/lung-radiomics-voxplane-2.8.0.gif</file>
-    <file>src/voxplane/qml/assets/help/en/tutorials/lung-radiomics-voxplane-2.8.0.png</file>
+    <file>src/voxplane/qml/assets/help/en/tutorials/lung-nodule-voxplane-2.15.0.gif</file>
+    <file>src/voxplane/qml/assets/help/en/tutorials/lung-nodule-voxplane-2.15.0.png</file>
+    <file>src/voxplane/qml/assets/help/en/tutorials/lung-radiomics-voxplane-2.15.0.gif</file>
+    <file>src/voxplane/qml/assets/help/en/tutorials/lung-radiomics-voxplane-2.15.0.png</file>
     <file>src/voxplane/qml/assets/help/en/tutorials/mpr-layout-voxplane-2.6.0.gif</file>
     <file>src/voxplane/qml/assets/help/en/tutorials/mpr-layout-voxplane-2.6.0.png</file>
     <file>src/voxplane/qml/assets/help/en/tutorials/organ-segmentation-voxplane-2.8.0.gif</file>
@@ -418,10 +418,10 @@
     <file>src/voxplane/qml/assets/help/tutorials/freehand-roi-voxplane-2.6.0.png</file>
     <file>src/voxplane/qml/assets/help/tutorials/language-pack-voxplane-2.6.0.gif</file>
     <file>src/voxplane/qml/assets/help/tutorials/language-pack-voxplane-2.6.0.png</file>
-    <file>src/voxplane/qml/assets/help/tutorials/lung-nodule-voxplane-2.8.0.gif</file>
-    <file>src/voxplane/qml/assets/help/tutorials/lung-nodule-voxplane-2.8.0.png</file>
-    <file>src/voxplane/qml/assets/help/tutorials/lung-radiomics-voxplane-2.8.0.gif</file>
-    <file>src/voxplane/qml/assets/help/tutorials/lung-radiomics-voxplane-2.8.0.png</file>
+    <file>src/voxplane/qml/assets/help/tutorials/lung-nodule-voxplane-2.15.0.gif</file>
+    <file>src/voxplane/qml/assets/help/tutorials/lung-nodule-voxplane-2.15.0.png</file>
+    <file>src/voxplane/qml/assets/help/tutorials/lung-radiomics-voxplane-2.15.0.gif</file>
+    <file>src/voxplane/qml/assets/help/tutorials/lung-radiomics-voxplane-2.15.0.png</file>
     <file>src/voxplane/qml/assets/help/tutorials/mpr-layout-voxplane-2.6.0.gif</file>
     <file>src/voxplane/qml/assets/help/tutorials/mpr-layout-voxplane-2.6.0.png</file>
     <file>src/voxplane/qml/assets/help/tutorials/organ-segmentation-voxplane-2.8.0.gif</file>

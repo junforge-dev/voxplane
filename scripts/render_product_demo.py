@@ -84,8 +84,9 @@ def images(key, locale, motion, count):
             else:
                 yield source, QRectF(source.rect())
     elif key in ("organs", "review"):
-        name = "organ-segmentation" if key == "organs" else "lung-nodule"
-        frame = photo(tutorials / f"{name}-voxplane-2.8.0.png")
+        # The review cuts use the historical LIDC-IDRI frame, independent of the live manual.
+        frame = photo(tutorials / "organ-segmentation-voxplane-2.8.0.png" if key == "organs"
+                      else MEDIA / "2.14" / f"lung-candidate-{language or 'zh'}.png")
         # Show the verified overlay from two planes. Do not imply inference time.
         assert (frame.width(), frame.height()) == (1440, 900)
         cuts = ([(335, 150, 327, 275), (690, 328, 338, 307)] if key == "organs"

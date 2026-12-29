@@ -3938,7 +3938,7 @@
         "initialDisplay.previewHint": "Example image only; the current view is unchanged. Actual window values come from the opened image or selected template.",
         "manual.ai-setup.caption": "Enable local AI and install the tools you need in Settings → AI. Radiomics can run independently.",
         "manual.tutorial.organ-segmentation.caption": "Select organs to segment liver, spleen, and kidneys locally and inspect overlays in three planes (data: Jakob Wasserthal et al., TotalSegmentator reference CT example_ct.nii.gz).",
-        "manual.tutorial.lung-nodule.caption": "Run MONAI lung nodule candidate detection and jump to the top-scored candidate (image: Armato SG III et al., LIDC-IDRI, TCIA 2015, CC BY 3.0). This example uses a crop of the left lung from a public CT. Start or cancel at the bottom of the right panel in the current version.",
-        "manual.tutorial.lung-radiomics.caption": "Confirm the 3D lesion mask and extract 14 PyRadiomics shape, intensity, and texture features (data: LIDC-IDRI & Fedorov A et al., DICOM-LIDC-IDRI-Nodules, TCIA 2018, CC BY 3.0). In the current version, start analysis or export CSV below the results table."
+        "manual.tutorial.lung-nodule.caption": "Run MONAI lung nodule detection on a synthetic CT. Start or cancel at the bottom of the right panel. Select Locate to review the candidate box in all three planes. For research only.",
+        "manual.tutorial.lung-radiomics.caption": "Confirm the predefined 3D mask on a synthetic CT. Run PyRadiomics to extract 14 shape, intensity and texture features. Select Export CSV below the table."
     }
 }

@@ -3938,7 +3938,7 @@
         "initialDisplay.previewHint": "示例影像，不改变当前视图。实际窗值以打开的影像或所选模板为准。",
         "manual.ai-setup.caption": "在设置的 AI 页启用本地 AI，按任务安装所需工具。影像组学可独立使用。",
         "manual.tutorial.organ-segmentation.caption": "选择器官并本机分割肝、脾和双肾，在三切面核查轮廓（数据来源：Jakob Wasserthal et al., TotalSegmentator reference CT example_ct.nii.gz）。",
-        "manual.tutorial.lung-nodule.caption": "运行 MONAI 肺结节候选检测并定位评分最高的候选框（影像来源：Armato SG III et al., LIDC-IDRI, TCIA 2015, CC BY 3.0）。示例使用公开 CT 的左肺局部。当前版在右侧分析面板底部启动或取消任务。",
-        "manual.tutorial.lung-radiomics.caption": "确认三维病灶掩膜并计算 14 项 PyRadiomics 形状、灰度与纹理指标（数据来源：LIDC-IDRI & Fedorov A et al., DICOM-LIDC-IDRI-Nodules, TCIA 2018, CC BY 3.0）。当前版在结果表下方启动分析或导出 CSV。"
+        "manual.tutorial.lung-nodule.caption": "在合成 CT 上运行 MONAI 肺结节候选检测。在右栏底部开始或取消任务，完成后点击「定位」，在三个切面复核候选框。仅供研究。",
+        "manual.tutorial.lung-radiomics.caption": "在合成 CT 上确认预设的三维掩膜，运行 PyRadiomics 提取 14 项形状、灰度和纹理指标。点击结果表下方的「导出 CSV」。"
     }
 }

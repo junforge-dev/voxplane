@@ -55,8 +55,8 @@ for language, pack in (("", "zh-CN"), ("en", "en-US")):
         "feature-focus.gif": guide / "tutorials/focus-view-voxplane-2.6.0.gif",
         "feature-focus.png": gallery / "54-focus-view-voxplane-2.6.0.png",
         "feature-fusion.png": gallery / "05-pet-ct-fusion-voxplane-2.6.0.png",
-        "feature-lung-nodule.png": guide / "tutorials/lung-nodule-voxplane-2.8.0.png",
-        "feature-lung-radiomics.png": guide / "tutorials/lung-radiomics-voxplane-2.8.0.png",
+        "feature-lung-nodule.png": guide / "tutorials/lung-nodule-voxplane-2.15.0.png",
+        "feature-lung-radiomics.png": guide / "tutorials/lung-radiomics-voxplane-2.15.0.png",
         "feature-measurements.png": guide / "measurement-voxplane-2.6.0.png",
         "feature-mr-reading.png": gallery / "07-mr-reading-voxplane-2.6.0.png",
         "feature-mtf.png": gallery / "67-mtf-analysis-voxplane-2.6.0.png",
@@ -90,17 +90,18 @@ LANGUAGES = {
 }
 
 
+def versioned_url(url: str, source: Path) -> str:
+    """Keep cached site assets in sync with their content."""
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()[:12]
+    return f"{url}?v={digest}"
+
+
 def site_asset(prefix: str, name: str) -> str:
-    """Change the URL when CSS or JS changes so cached layouts stay in sync."""
-    digest = hashlib.sha256((SITE / name).read_bytes()).hexdigest()[:12]
-    return f"{prefix}assets/{name}?v={digest}"
+    return versioned_url(f"{prefix}assets/{name}", SITE / name)
 
 
 def product_image_asset(prefix: str, name: str) -> str:
-    """Refresh product screenshots when their source file changes."""
-    source = PRODUCT_SCREENSHOTS[name]
-    digest = hashlib.sha256(source.read_bytes()).hexdigest()[:12]
-    return f"{prefix}assets/{name}?v={digest}"
+    return versioned_url(f"{prefix}assets/{name}", PRODUCT_SCREENSHOTS[name])
 
 
 def product_image_size(name: str) -> str:
@@ -229,7 +230,10 @@ def search_results(messages: dict[str, str]) -> str:
 
 
 def tutorial(item: dict, code: str) -> str:
-    name = f'{code}-{item["name"]}'
+    # The site keeps stable names even when a new recording replaces its source.
+    stem = f'../assets/tutorials/{code}-{item["name"]}'
+    still = versioned_url(f"{stem}.png", HELP / item["posters"][code])
+    animation = versioned_url(f"{stem}.gif", HELP / item["sources"][code])
     caption = item["captions"][code]
     if code == "en" and item.get("chinese_ui"):
         caption += " Recorded with the Chinese interface; follow the steps above in English."
@@ -239,12 +243,12 @@ def tutorial(item: dict, code: str) -> str:
     play, stop = (("播放演示", "停止并返回静态图") if code == "zh" else ("Play demo", "Stop and show still image"))
     full = "查看完整动图" if code == "zh" else "Open full animation"
     # The GIF is not requested until the reader explicitly starts it.
-    return (f'<figure class="tutorial"><img src="../assets/tutorials/{name}.png" '
-            f'data-still="../assets/tutorials/{name}.png" data-animation="../assets/tutorials/{name}.gif" '
+    return (f'<figure class="tutorial"><img src="{still}" '
+            f'data-still="{still}" data-animation="{animation}" '
             f'{image_size(HELP / item["posters"][code])} alt="{escape(caption)}" loading="lazy">'
             f'<figcaption>{escape(caption)}</figcaption><div class="tutorial-controls">'
             f'<button type="button" hidden aria-pressed="false" data-play="{play}" data-stop="{stop}">{play}</button>'
-            f'<a href="../assets/tutorials/{name}.gif" target="_blank" rel="noopener">{full}</a>'
+            f'<a href="{animation}" target="_blank" rel="noopener">{full}</a>'
             '</div></figure>')
 
 
@@ -490,10 +494,10 @@ PRODUCT_COPY = {
         "ai_scope": "模型单独下载，安装后可离线运行。器官和肾囊肿分割共用 TotalSegmentator，要求规则正交且 HU 标定有效的 CT。自动结果须人工复核。",
         "lesion_title": "CT 病灶分析与 14 项影像组学",
         "lesion_body": "在规则正交、HU 标定的 CT MPR / 4D 中运行 MONAI 肺结节检测（输出三维候选框与置信度评分；可定位、标记复核状态并点击「编辑病灶」手绘三维掩膜）与 TotalSegmentator 肾囊肿分割（直接输出可精修三维掩膜）。病灶组学以固定预设 CT-native-25HU-v1（25 HU 分箱、GLCM 距离 1 个体素、要求三维掩膜每轴至少 2 个体素）提取 4 项形状、8 项灰度与 2 项纹理共 14 项 PyRadiomics 指标并导出 CSV；关闭 AI 时也支持手绘、导入或 2D→MPR 掩膜，修改掩膜自动标记旧报告过期。",
-        "lesion_nodule_caption": "MONAI 肺结节候选框与评分。图为 2.8 版左肺局部演示，当前版在右栏底部启动或取消分析。",
-        "lesion_radiomics_caption": "PyRadiomics 的 14 项 CT 病灶指标。图为 2.8 版，当前版在结果表下方启动分析或导出 CSV。",
+        "lesion_nodule_caption": "定位肺结节候选框，在三个切面核对位置与范围。",
+        "lesion_radiomics_caption": "从三维掩膜提取 14 项指标，直接导出 CSV。",
         "lesion_link": "查看病灶分析与组学教程",
-        "lesion_attribution": "肺结节与影像组学演示数据来源：Armato SG III et al., LIDC-IDRI (TCIA, 2015) 与 Fedorov A et al., DICOM-LIDC-IDRI-Nodules (TCIA, 2018)（CC BY 3.0）。",
+        "lesion_attribution": "演示使用合成 CT。MONAI 在本机检出候选，PyRadiomics 使用独立预设的三维掩膜。结果仅供研究，需人工复核。",
         "topics": (("导入与工作区", "workflow"), ("PACS 连接", "pacs"), ("AI 分割与组学", "ai"), ("阅片与重建", "viewing"), ("PET/CT 融合", "fusion"), ("测量与导出", "analysis"), ("工作区结果与批量统计", "research"), ("图像质量分析", "quality")),
         "workflow_title": "导入与工作区",
         "workflow_intro": "拖入文件、文件夹或压缩包，也可以连接 PACS。保存工作区后，请同时保留原始影像。",
@@ -572,10 +576,10 @@ PRODUCT_COPY = {
         "ai_scope": "Download models separately for offline use. Organ and kidney cyst segmentation share TotalSegmentator and require a regular, orthogonal CT volume with calibrated HU values. Review every automated result.",
         "lesion_title": "CT lesion analysis and 14-feature radiomics",
         "lesion_body": "On regular orthogonal HU-calibrated CT MPR / 4D views, run MONAI lung nodule detection (outputs 3D boxes and confidence scores; locate, record review status, and click Edit lesion to outline a 3D mask before radiomics) and TotalSegmentator renal cyst segmentation (outputs editable 3D masks). Using fixed preset CT-native-25HU-v1 (native voxels, 25 HU bins, 1-voxel GLCM distance; requires >= 2 voxels on every axis), PyRadiomics extracts 14 features (4 shape, 8 intensity, 2 GLCM) with CSV export—also supporting manual or 2D→MPR masks with AI off, flagging stale reports after edits.",
-        "lesion_nodule_caption": "MONAI candidates and scores in a cropped left lung (2.8). Start or cancel analysis at the bottom of the right panel in the current version.",
-        "lesion_radiomics_caption": "14 CT lesion features from PyRadiomics (2.8). Start analysis or export CSV below the results table in the current version.",
+        "lesion_nodule_caption": "Locate a lung nodule candidate and review its extent in all three planes.",
+        "lesion_radiomics_caption": "Extract 14 features from a 3D mask and export them as CSV.",
         "lesion_link": "CT lesion & radiomics tutorial",
-        "lesion_attribution": "Lung nodule and radiomics demo imagery: Armato SG III et al., LIDC-IDRI (TCIA, 2015) and Fedorov A et al., DICOM-LIDC-IDRI-Nodules (TCIA, 2018) (CC BY 3.0).",
+        "lesion_attribution": "The demo uses a synthetic CT. MONAI detects the candidate locally. PyRadiomics uses a separate, predefined 3D mask. Results are for research only and require human review.",
         "topics": (("Import & workspace", "workflow"), ("PACS connections", "pacs"), ("AI & radiomics", "ai"), ("Viewing & reconstruction", "viewing"), ("PET/CT fusion", "fusion"), ("Measurement & export", "analysis"), ("Results & CT batch", "research"), ("Image-quality analysis", "quality")),
         "workflow_title": "Import and workspace",
         "workflow_intro": "Drop files, folders or archives into VoxPlane, or connect to PACS. Keep the source images alongside your workspace.",
@@ -908,12 +912,6 @@ def render_features(code: str, release: dict[str, str]) -> str:
     radiomics_image = localized_image_asset(prefix, "feature-lung-radiomics.png")
     ts_ref_label = "示例 CT · Jakob Wasserthal et al., TotalSegmentator" if code == "zh" else "Reference CT · Jakob Wasserthal et al., TotalSegmentator"
     ts_license_label = "许可说明" if code == "zh" else "License"
-    lesion_links = (
-        f'<a href="{prefix}{code}/segmentation.html#step-14">{escape(copy["lesion_link"])}</a> · '
-        '<a href="https://doi.org/10.7937/K9/TCIA.2015.LO9QL9SX" target="_blank" rel="noopener">Armato SG III et al., LIDC-IDRI (TCIA, 2015)</a> · '
-        '<a href="https://doi.org/10.7937/TCIA.2018.H7UMFURQ" target="_blank" rel="noopener">Fedorov A et al., DICOM-LIDC-IDRI-Nodules (TCIA, 2018)</a> · '
-        '<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>'
-    )
     feature_rows = [
         f'''<section class="product-feature product-feature-wide" id="ai">
 <div class="product-feature-copy"><h2>{escape(copy["ai_title"])}</h2><p>{escape(copy["ai_body"])}</p></div>
@@ -922,7 +920,7 @@ def render_features(code: str, release: dict[str, str]) -> str:
         f'''<section class="product-feature product-feature-wide" id="lesion-ai">
 <div class="product-feature-copy"><h2>{escape(copy["lesion_title"])}</h2><p>{escape(copy["lesion_body"])}</p></div>
 <div class="feature-media-grid"><figure><a href="{nodule_image}" target="_blank" rel="noopener"><img {localized_image_attributes(prefix, "feature-lung-nodule.png")} {localized_image_size("feature-lung-nodule.png")} alt="{escape(copy["lesion_nodule_caption"])}" loading="lazy"></a><figcaption>{escape(copy["lesion_nodule_caption"])}</figcaption></figure><figure><a href="{radiomics_image}" target="_blank" rel="noopener"><img {localized_image_attributes(prefix, "feature-lung-radiomics.png")} {localized_image_size("feature-lung-radiomics.png")} alt="{escape(copy["lesion_radiomics_caption"])}" loading="lazy"></a><figcaption>{escape(copy["lesion_radiomics_caption"])}</figcaption></figure></div>
-<div class="ai-details"><p>{escape(copy["lesion_attribution"])}</p>{lesion_links}</div></section>''',
+<div class="ai-details"><p>{escape(copy["lesion_attribution"])}</p><a href="{prefix}{code}/segmentation.html#step-14">{escape(copy["lesion_link"])}</a></div></section>''',
     ]
     # New workflow captures have real, separately recorded English interfaces.
     media_prefix = 'en-' if code == 'en' else ''

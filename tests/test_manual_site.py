@@ -1,5 +1,6 @@
 """Check that the published manual stays complete and self-contained."""
 
+from hashlib import sha256
 from html.parser import HTMLParser
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -204,6 +205,7 @@ def test_product_home_is_bilingual_and_keeps_manual_urls(tmp_path):
         prefix, language = ('', 'zh') if page.parent == tmp_path else ('../', 'en')
         movie = f'voxplane-{language}.mp4'
         assert SITE.site_asset(prefix, movie) in homepage.references
+        assert any(href.endswith('/docs/screenshots/2.14') for href in homepage.references)
         assert SITE.site_asset(prefix, 'product.js') in homepage.references
         assert (tmp_path / 'assets' / movie).read_bytes()[4:8] == b'ftyp'
         assert 'aria-controls="product-demo"' in source
@@ -242,12 +244,11 @@ def test_product_home_is_bilingual_and_keeps_manual_urls(tmp_path):
         assert ("feature-lung-nodule.png?v=" if page.parent == tmp_path else "en-feature-lung-nodule.png?v=") in source
         assert ("feature-lung-radiomics.png?v=" if page.parent == tmp_path else "en-feature-lung-radiomics.png?v=") in source
         assert ("feature-ai-settings.png?v=" if page.parent == tmp_path else "en-feature-ai-settings.png?v=") in source
-        assert "https://doi.org/10.7937/K9/TCIA.2015.LO9QL9SX" in source
-        assert "https://doi.org/10.7937/TCIA.2018.H7UMFURQ" in source
-        assert "https://creativecommons.org/licenses/by/3.0/" in source
+        lesion = source.split('id="lesion-ai"', 1)[1].split("</section>", 1)[0]
+        assert ("合成 CT" if language == "zh" else "synthetic CT") in lesion
+        assert "LIDC-IDRI" not in lesion
+        assert f'{language}/segmentation.html#step-14' in lesion
         assert "Jakob Wasserthal" in source
-        assert "Armato SG III" in source
-        assert "Fedorov A" in source
         assert ("一键安装器官分割工具" if page.parent == tmp_path else "install the organ segmentation tool in Settings → AI") in source
         assert "feature-water-qa.png" in source
         assert "feature-mtf.png" in source
@@ -278,12 +279,14 @@ def test_product_home_is_bilingual_and_keeps_manual_urls(tmp_path):
         ai_setup_page = (tmp_path / f"{code}/ai-setup.html").read_text()
         assert "ai-settings-voxplane-2.13.0.png" in ai_setup_page
         assert f"../assets/tutorials/{code}-organ-segmentation.gif" in ai_setup_page
-        assert "https://creativecommons.org/licenses/by/3.0/" in ai_setup_page
+        assert "TotalSegmentator" in ai_setup_page
         seg_page = (tmp_path / f"{code}/segmentation.html").read_text()
         assert f"../assets/tutorials/{code}-lung-nodule.gif" in seg_page
         assert f"../assets/tutorials/{code}-lung-radiomics.gif" in seg_page
-        assert "https://doi.org/10.7937/K9/TCIA.2015.LO9QL9SX" in seg_page
-        assert "https://doi.org/10.7937/TCIA.2018.H7UMFURQ" in seg_page
+        for page in (ai_setup_page, seg_page):
+            assert "LIDC-IDRI" not in page
+            assert "https://huggingface.co/MONAI/lung_nodule_ct_detection" in page
+            assert "https://pyradiomics.readthedocs.io/" in page
         cpr_page = (tmp_path / f"{code}/cpr.html").read_text()
         assert "当前 CPR 导出格式为 PNG" not in cpr_page
         assert "CSV / PDF" in cpr_page
@@ -338,13 +341,43 @@ def test_ai_instructions_use_current_controls_and_preserve_demo_guidance(locale)
     for section in ("manual.ai-setup.section5", "manual.segmentation.ctTasks", "manual.segmentation.auto2"):
         assert messages["autoSeg.cancel"] in messages[f"{section}.body"]
 
-    # These older recordings show controls that moved. Keep the directions
-    # visible with both the offline poster and the opt-in web animation.
+    synthetic = {"zh-CN": "合成 CT", "en-US": "synthetic CT", "pt-BR": "TC sintética"}[locale]
+    for name, action in (("lung-nodule", "ctAi.locate"), ("lung-radiomics", "ctAi.export")):
+        text = messages[f"manual.tutorial.{name}.caption"]
+        assert synthetic in text and messages[action] in text
+        assert "LIDC-IDRI" not in text
+
+    # Keep the in-app and web descriptions aligned, including older recordings.
     for item in SITE.load_json(SITE.HELP / "tutorials.json"):
         if item["name"] in {"lung-radiomics", "lung-nodule", "toolbar-customization", "language-pack"}:
             caption = messages[f"manual.tutorial.{item['name']}.caption"]
             if locale[:2] in item["captions"]:
                 assert item["captions"][locale[:2]] == caption
+
+
+def test_ct_analysis_fallback_matches_the_localized_instructions():
+    chapters = SITE.load_json(SITE.HELP / "chapters/mpr-segmentation.json")
+    fallback = {s["messageId"]: s for chapter in chapters for s in chapter["sections"]}
+    messages = SITE.load_json(SITE.ASSETS / "languages/zh-CN.json")["messages"]
+    for key in ("manual.ai-setup.section3", "manual.ai-setup.section5",
+                "manual.segmentation.auto2", "manual.segmentation.ctTasks"):
+        for field in ("title", "body"):
+            assert fallback[key][field] == messages[f"{key}.{field}"]
+
+
+def test_ct_examples_use_the_same_current_captures_for_product_and_tutorials():
+    demos = {d["name"]: d for d in SITE.load_json(SITE.HELP / "tutorials.json")}
+    for code, prefix in (("zh", ""), ("en", "en-")):
+        for name in ("lung-nodule", "lung-radiomics"):
+            item = demos[name]
+            section = SITE.tutorial(item, code)
+            poster = SITE.HELP / item["posters"][code]
+            assert SITE.PRODUCT_SCREENSHOTS[f"{prefix}feature-{name}.png"] == poster
+            for key, ext in (("sources", "gif"), ("posters", "png")):
+                asset = SITE.HELP / item[key][code]
+                assert asset.name == f"{name}-voxplane-2.15.0.{ext}"
+                version = sha256(asset.read_bytes()).hexdigest()[:12]
+                assert f"../assets/tutorials/{code}-{name}.{ext}?v={version}" in section
 
 
 def test_tutorials_are_opt_in_and_all_assets_and_section_targets_exist(tmp_path):
@@ -514,6 +547,12 @@ def test_downloadable_manual_is_self_contained_without_the_product_site(tmp_path
         assert bundle.testzip() is None
         assert b"Chris Rorden" in bundle.read("assets/dcm_qa_mprage-LICENSE.txt")
         assert not any(name.endswith(('.mp4', '.zip')) for name in bundle.namelist())
+        for item in SITE.load_json(SITE.HELP / "tutorials.json"):
+            if item["name"] in ("lung-nodule", "lung-radiomics"):
+                for lang in ("zh", "en"):
+                    for key, ext in (("sources", "gif"), ("posters", "png")):
+                        dest = f'assets/tutorials/{lang}-{item["name"]}.{ext}'
+                        assert bundle.read(dest) == (SITE.HELP / item[key][lang]).read_bytes()
         bundle.extractall(offline)
     assert (offline / 'index.html').is_file()
     assert len(list(offline.rglob('*.gif'))) == 2 * len(SITE.load_json(SITE.HELP / 'tutorials.json'))
@@ -526,3 +565,13 @@ def test_downloadable_manual_is_self_contained_without_the_product_site(tmp_path
             if not url.scheme and url.path:
                 dest = (page.parent / url.path).resolve()
                 assert dest.is_relative_to(offline.resolve()) and dest.is_file(), (page, ref)
+
+
+def test_public_ct_in_the_214_films_keeps_its_own_credits_and_frames():
+    credits = (SITE.SCREENS / "2.14/README.md").read_text(encoding="utf-8")
+    assert "Armato SG III" in credits and "https://doi.org/10.7937/K9/TCIA.2015.LO9QL9SX" in credits
+    assert "Fedorov A" in credits and "https://doi.org/10.7937/TCIA.2018.H7UMFURQ" in credits
+    assert "https://creativecommons.org/licenses/by/3.0/" in credits
+    for code in ("zh", "en"):
+        with Image.open(SITE.SCREENS / f"2.14/lung-candidate-{code}.png") as frame:
+            assert frame.size == (1440, 900)  # render_product_demo uses fixed pixel crops.

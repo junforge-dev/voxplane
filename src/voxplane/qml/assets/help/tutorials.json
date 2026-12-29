@@ -238,16 +238,16 @@
     "section": "manual.segmentation.ctTasks",
     "name": "lung-nodule",
     "sources": {
-      "zh": "tutorials/lung-nodule-voxplane-2.8.0.gif",
-      "en": "en/tutorials/lung-nodule-voxplane-2.8.0.gif"
+      "zh": "tutorials/lung-nodule-voxplane-2.15.0.gif",
+      "en": "en/tutorials/lung-nodule-voxplane-2.15.0.gif"
     },
     "posters": {
-      "zh": "tutorials/lung-nodule-voxplane-2.8.0.png",
-      "en": "en/tutorials/lung-nodule-voxplane-2.8.0.png"
+      "zh": "tutorials/lung-nodule-voxplane-2.15.0.png",
+      "en": "en/tutorials/lung-nodule-voxplane-2.15.0.png"
     },
     "captions": {
-      "zh": "运行 MONAI 肺结节候选检测并定位评分最高的候选框（影像来源：Armato SG III et al., LIDC-IDRI, TCIA 2015, CC BY 3.0）。示例使用公开 CT 的左肺局部。当前版在右侧分析面板底部启动或取消任务。",
-      "en": "Run MONAI lung nodule candidate detection and jump to the top-scored candidate (image: Armato SG III et al., LIDC-IDRI, TCIA 2015, CC BY 3.0). This example uses a crop of the left lung from a public CT. Start or cancel at the bottom of the right panel in the current version."
+      "zh": "在合成 CT 上运行 MONAI 肺结节候选检测。在右栏底部开始或取消任务，完成后点击「定位」，在三个切面复核候选框。仅供研究。",
+      "en": "Run MONAI lung nodule detection on a synthetic CT. Start or cancel at the bottom of the right panel. Select Locate to review the candidate box in all three planes. For research only."
     },
     "chinese_ui": false
   },
@@ -256,16 +256,16 @@
     "section": "manual.segmentation.ctTasks",
     "name": "lung-radiomics",
     "sources": {
-      "zh": "tutorials/lung-radiomics-voxplane-2.8.0.gif",
-      "en": "en/tutorials/lung-radiomics-voxplane-2.8.0.gif"
+      "zh": "tutorials/lung-radiomics-voxplane-2.15.0.gif",
+      "en": "en/tutorials/lung-radiomics-voxplane-2.15.0.gif"
     },
     "posters": {
-      "zh": "tutorials/lung-radiomics-voxplane-2.8.0.png",
-      "en": "en/tutorials/lung-radiomics-voxplane-2.8.0.png"
+      "zh": "tutorials/lung-radiomics-voxplane-2.15.0.png",
+      "en": "en/tutorials/lung-radiomics-voxplane-2.15.0.png"
     },
     "captions": {
-      "zh": "确认三维病灶掩膜并计算 14 项 PyRadiomics 形状、灰度与纹理指标（数据来源：LIDC-IDRI & Fedorov A et al., DICOM-LIDC-IDRI-Nodules, TCIA 2018, CC BY 3.0）。当前版在结果表下方启动分析或导出 CSV。",
-      "en": "Confirm the 3D lesion mask and extract 14 PyRadiomics shape, intensity, and texture features (data: LIDC-IDRI & Fedorov A et al., DICOM-LIDC-IDRI-Nodules, TCIA 2018, CC BY 3.0). In the current version, start analysis or export CSV below the results table."
+      "zh": "在合成 CT 上确认预设的三维掩膜，运行 PyRadiomics 提取 14 项形状、灰度和纹理指标。点击结果表下方的「导出 CSV」。",
+      "en": "Confirm the predefined 3D mask on a synthetic CT. Run PyRadiomics to extract 14 shape, intensity and texture features. Select Export CSV below the table."
     },
     "chinese_ui": false
   }

@@ -3938,7 +3938,7 @@
         "screenshot.overlays": "Conteúdo da imagem",
         "manual.ai-setup.caption": "Ative a IA local em Configurações → IA e instale as ferramentas necessárias. A radiômica pode ser usada de forma independente.",
         "manual.tutorial.organ-segmentation.caption": "Selecione órgãos para segmentar fígado, baço e rins localmente e inspecione os contornos nos três planos (dados: Jakob Wasserthal et al., TotalSegmentator reference CT example_ct.nii.gz).",
-        "manual.tutorial.lung-nodule.caption": "Execute a detecção de candidatos a nódulos pulmonares com MONAI e vá ao candidato com maior pontuação (imagem: Armato SG III et al., LIDC-IDRI, TCIA 2015, CC BY 3.0). O exemplo usa um recorte do pulmão esquerdo de uma TC pública. Na versão atual, inicie ou cancele a tarefa na parte inferior do painel à direita.",
-        "manual.tutorial.lung-radiomics.caption": "Confirme a máscara 3D da lesão e extraia 14 métricas PyRadiomics de forma, intensidade e textura (dados: LIDC-IDRI & Fedorov A et al., DICOM-LIDC-IDRI-Nodules, TCIA 2018, CC BY 3.0). Na versão atual, inicie a análise ou exporte o CSV abaixo da tabela de resultados."
+        "manual.tutorial.lung-nodule.caption": "Execute a detecção de nódulos pulmonares com o MONAI em uma TC sintética. Inicie ou cancele a tarefa na parte inferior do painel direito. Selecione Localizar para revisar a caixa do candidato nos três planos. Apenas para pesquisa.",
+        "manual.tutorial.lung-radiomics.caption": "Confirme a máscara 3D predefinida em uma TC sintética. Execute o PyRadiomics para extrair 14 características de forma, intensidade e textura. Selecione Exportar CSV abaixo da tabela."
     }
 }

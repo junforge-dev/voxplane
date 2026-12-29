@@ -95,13 +95,15 @@ def images(key, locale, motion, count):
     else:
         name, region = {
             "volume": ("volume-presets", (285, 143, 452, 452)),
-            "phases": ("4d-playback", (205, 229, 292, 284)),
+            "phases": ("4d-playback", (738, 292, 380, 406)),
             "fusion": ("05-pet-ct-fusion", (239, 429, 193, 196)),
             "edit": ("refinement", (266, 225, 249, 319)),
         }[key]
         folder = MEDIA / language if key == "fusion" else tutorials
-        frames = movie(folder / f"{name}-voxplane-2.6.0.gif")
-        if frames[0].width() != 1100:
+        version = "2.15.0" if key == "phases" else "2.6.0"
+        frames = movie(folder / f"{name}-voxplane-{version}.gif")
+        expected = 1456 if key == "phases" else 1100
+        if any(frame.width() != expected for frame in frames):
             raise ValueError(f"Review crop of {name}")
         if key == "volume":
             frames = frames[4:]  # The rotation after applying the bone preset.

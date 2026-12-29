@@ -40,7 +40,7 @@ PRODUCT_SCREENSHOTS = {}
 for language, pack in (("", "zh-CN"), ("en", "en-US")):
     gallery, guide = SCREENS / language, HELP / language
     for asset, source in {
-        "feature-4d.gif": guide / "tutorials/4d-playback-voxplane-2.6.0.gif",
+        "feature-4d.gif": guide / "tutorials/4d-playback-voxplane-2.15.0.gif",
         "feature-ai-segmentation.gif": guide / "tutorials/ai-workflow-voxplane-2.6.0.gif",
         "feature-ai-segmentation.png": gallery / "48-ai-complete-voxplane-2.6.0.png",
         "feature-ai-settings.png": SCREENS / f"2.14/ai-settings-{pack}.png",

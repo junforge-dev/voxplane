@@ -76,12 +76,12 @@
     "section": "manual.4d.section1",
     "name": "4d-playback",
     "sources": {
-      "zh": "tutorials/4d-playback-voxplane-2.6.0.gif",
-      "en": "en/tutorials/4d-playback-voxplane-2.6.0.gif"
+      "zh": "tutorials/4d-playback-voxplane-2.15.0.gif",
+      "en": "en/tutorials/4d-playback-voxplane-2.15.0.gif"
     },
     "posters": {
-      "zh": "tutorials/4d-playback-voxplane-2.6.0.png",
-      "en": "en/tutorials/4d-playback-voxplane-2.6.0.png"
+      "zh": "tutorials/4d-playback-voxplane-2.15.0.png",
+      "en": "en/tutorials/4d-playback-voxplane-2.15.0.png"
     },
     "captions": {
       "zh": "播放多个时相，观察同一位置随时相变化。",

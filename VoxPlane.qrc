@@ -350,8 +350,8 @@
     <file>src/voxplane/qml/assets/help/en/segmentation-ct-voxplane-2.6.0.png</file>
     <file>src/voxplane/qml/assets/help/en/segmentation-pt-voxplane-2.6.0.png</file>
     <file>src/voxplane/qml/assets/help/en/segmentation-refinement-voxplane-2.6.0.gif</file>
-    <file>src/voxplane/qml/assets/help/en/tutorials/4d-playback-voxplane-2.6.0.gif</file>
-    <file>src/voxplane/qml/assets/help/en/tutorials/4d-playback-voxplane-2.6.0.png</file>
+    <file>src/voxplane/qml/assets/help/en/tutorials/4d-playback-voxplane-2.15.0.gif</file>
+    <file>src/voxplane/qml/assets/help/en/tutorials/4d-playback-voxplane-2.15.0.png</file>
     <file>src/voxplane/qml/assets/help/en/tutorials/ai-workflow-voxplane-2.6.0.gif</file>
     <file>src/voxplane/qml/assets/help/en/tutorials/ai-workflow-voxplane-2.6.0.png</file>
     <file>src/voxplane/qml/assets/help/en/tutorials/curve-voxplane-2.6.0.gif</file>
@@ -406,8 +406,8 @@
     <file>src/voxplane/qml/assets/help/segmentation-ct-voxplane-2.6.0.png</file>
     <file>src/voxplane/qml/assets/help/segmentation-pt-voxplane-2.6.0.png</file>
     <file>src/voxplane/qml/assets/help/segmentation-refinement-voxplane-2.6.0.gif</file>
-    <file>src/voxplane/qml/assets/help/tutorials/4d-playback-voxplane-2.6.0.gif</file>
-    <file>src/voxplane/qml/assets/help/tutorials/4d-playback-voxplane-2.6.0.png</file>
+    <file>src/voxplane/qml/assets/help/tutorials/4d-playback-voxplane-2.15.0.gif</file>
+    <file>src/voxplane/qml/assets/help/tutorials/4d-playback-voxplane-2.15.0.png</file>
     <file>src/voxplane/qml/assets/help/tutorials/ai-workflow-voxplane-2.6.0.gif</file>
     <file>src/voxplane/qml/assets/help/tutorials/ai-workflow-voxplane-2.6.0.png</file>
     <file>src/voxplane/qml/assets/help/tutorials/curve-voxplane-2.6.0.gif</file>

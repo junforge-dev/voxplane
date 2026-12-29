@@ -2,11 +2,23 @@
 
 [双语功能演示](https://junforge-dev.github.io/voxplane/features.html) · [中文首页](../../README.md) · [English README](../../README.en.md)
 
+## 2.15.0 候选版 · 4D CT 与多帧影像
+
+| 任务 | 简体中文 | English |
+| --- | --- | --- |
+| 多期 CT | [第 3/5 时相](../../src/voxplane/qml/assets/help/tutorials/4d-playback-voxplane-2.15.0.png) | [Phase 3 of 5](../../src/voxplane/qml/assets/help/en/tutorials/4d-playback-voxplane-2.15.0.png) |
+| 多帧超声 | [第 1 段第 13/24 帧](2.15/cine-13-zh-CN.png) | [Frame 13 of 24 in clip 1](2.15/cine-13-en-US.png) |
+| CT 三平面 | [三栏联动](2.15/mpr-columns-zh-CN.png) | [Linked columns](2.15/mpr-columns-en-US.png) |
+
+以上为合成数据在候选版中的实际界面。4D 示意动画按时相排列五张原始截图，每张停留 0.5 秒。图中的 2 FPS 是播放目标。超声片段中的 600 ms 是相对首帧的时间。
+
+These screenshots use synthetic DICOM files. The 4D animation shows all five phases at a fixed position, one capture every 0.5 seconds. The 2 FPS control sets the target rate. The ultrasound timestamp is relative to the first frame.
+
 ## 2.14.0 阅片、结果与研究
 
 | 任务 | 简体中文 | English |
 | --- | --- | --- |
-| MR 多平面联动 | [当前外观](2.14/reader-dark-zh-CN.png) | [Linked MR views](2.14/reader-dark-en-US.png) |
+| MR 多平面联动 | [深色外观](2.14/reader-dark-zh-CN.png) | [Linked MR views](2.14/reader-dark-en-US.png) |
 | 最大化阅片 | [隐藏面板](2.14/focus-zh-CN.png) | [Focus view](2.14/focus-en-US.png) |
 | 中性深灰 | [中性深灰外观](2.14/reader-graphite-zh-CN.png) | [Graphite](2.14/reader-graphite-en-US.png) |
 | 浅色 | [浅色外观](2.14/reader-light-zh-CN.png) | [Light](2.14/reader-light-en-US.png) |
@@ -32,7 +44,7 @@
 | 任务 | 简体中文 | English |
 | --- | --- | --- |
 | 拖入 ZIP | [动画](../../src/voxplane/qml/assets/help/tutorials/zip-import-voxplane-2.6.0.gif) | [Open a ZIP](../../src/voxplane/qml/assets/help/en/tutorials/zip-import-voxplane-2.6.0.gif) |
-| 动态 CT | [动画](../../src/voxplane/qml/assets/help/tutorials/4d-playback-voxplane-2.6.0.gif) | [Play 4D CT](../../src/voxplane/qml/assets/help/en/tutorials/4d-playback-voxplane-2.6.0.gif) |
+| 动态 CT | [动画](../../src/voxplane/qml/assets/help/tutorials/4d-playback-voxplane-2.15.0.gif) | [Play 4D CT](../../src/voxplane/qml/assets/help/en/tutorials/4d-playback-voxplane-2.15.0.gif) |
 | 切换 MPR 布局 | [动画](../../src/voxplane/qml/assets/help/tutorials/mpr-layout-voxplane-2.6.0.gif) | [Change the MPR layout](../../src/voxplane/qml/assets/help/en/tutorials/mpr-layout-voxplane-2.6.0.gif) |
 | 三维体绘制 | [动画](../../src/voxplane/qml/assets/help/tutorials/volume-presets-voxplane-2.6.0.gif) | [Rotate a 3D volume](../../src/voxplane/qml/assets/help/en/tutorials/volume-presets-voxplane-2.6.0.gif) |
 | PET/CT 融合 | [动画](05-pet-ct-fusion-voxplane-2.6.0.gif) | [Blend PET and CT](en/05-pet-ct-fusion-voxplane-2.6.0.gif) |

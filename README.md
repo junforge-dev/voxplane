@@ -32,7 +32,7 @@ Mac 包采用临时签名，**未经 Apple 公证**，首次启动可能被拦�
 - [本地打开](https://junforge-dev.github.io/voxplane/zh/local-import.html)　拖入文件、文件夹、ZIP、RAR、7z、TAR 或 GZ，支持混合导入、追加补片、重复影像去重和目录收藏。
 - [PACS](https://junforge-dev.github.io/voxplane/zh/pacs.html)　DICOMweb 查询和下载（QIDO-RS、WADO-RS），传统 DICOM（DIMSE）支持 C-ECHO、C-FIND、C-MOVE 和导入期间的 C-STORE 接收。
 - [影像类型](https://junforge-dev.github.io/voxplane/zh/supported-images.html)　经典与增强 CT/MR、静态或全身 PET、彩色 2D。[增强 MR](https://junforge-dev.github.io/voxplane/zh/mr.html) 按回波、扩散方向、b 值和时相分组。
-- [2.15.0 候选版](docs/image-support.md)　CR／DX X 光、内镜静态图 ES、照片 XC、二次采集 SC、超声 US、造影 XA 与透视 RF。可逐帧核对、暂停标注、导出当前帧。仅限受支持的 DICOM 对象，尚未发布。
+- [2.15.0 候选版](docs/image-support.md)　扫描中可先看 2D。新增 CR、供显示的 DX、内镜静态图 ES、照片 XC、二次采集 SC、超声 US、经典造影 XA 和透视 RF。支持的灰度或彩色 DICOM 片段可逐帧浏览、暂停标注和导出单帧 PNG。
 - [压缩与标签](docs/compressed-dicom.md)　RLE、JPEG、JPEG-LS、JPEG 2000、HTJ2K 整帧解码。查看 DICOM Tag、传输语法和有损压缩记录。
 
 ### 阅片与重建
@@ -42,7 +42,13 @@ Mac 包采用临时签名，**未经 Apple 公证**，首次启动可能被拦�
 - [MPR 多平面重建](https://junforge-dev.github.io/voxplane/zh/mpr.html)　正交与斜切面、十字定位、含 3D 的四宫格，厚层投影可选 MIP、MinIP、Mean、Sum。
 - [CPR 曲面重建](https://junforge-dev.github.io/voxplane/zh/cpr.html)　在 CT 或 MR 上编辑多条三维路径，沿路径查看曲面图、横截面并测量。
 - [3D 体绘制](https://junforge-dev.github.io/voxplane/zh/volume.html)　CT、MR、PET 三维浏览，CT 提供 20 种预设、去床板和自由裁剪。重建需要规则的空间采样。
-- [4D CT](https://junforge-dev.github.io/voxplane/zh/4d.html)　2.14.0 可播放几何匹配的多序列经典 CT。开发版还可识别同一序列中标记明确、切片完整的时相。
+- [4D CT](https://junforge-dev.github.io/voxplane/zh/4d.html)　在同一位置对比经典 CT 的匹配时相。2.14.0 支持多序列，2.15.0 候选版还支持同一序列内标记明确、切片完整的时相。
+
+[2.15.0 候选版图集](docs/screenshots/README.md) · 合成影像实拍
+
+| 4D CT · 第 3/5 时相 | 多帧超声 · 第 1 段第 13/24 帧 |
+| :---: | :---: |
+| [<img src="src/voxplane/qml/assets/help/tutorials/4d-playback-voxplane-2.15.0.png" alt="固定位置查看 CT 的五个时相" width="420">](src/voxplane/qml/assets/help/tutorials/4d-playback-voxplane-2.15.0.png) | [<img src="docs/screenshots/2.15/cine-13-zh-CN.png" alt="按原始帧号查看超声，当前为 600 毫秒" width="420">](docs/screenshots/2.15/cine-13-zh-CN.png) |
 
 ### 融合与定量
 
@@ -71,7 +77,7 @@ Mac 包采用临时签名，**未经 Apple 公证**，首次启动可能被拦�
 - [CT 质控](https://junforge-dev.github.io/voxplane/zh/water-qa.html)　水模 QA 包括[水 CT 值与均匀性](https://junforge-dev.github.io/voxplane/zh/qa-water.html)、[水中噪声](https://junforge-dev.github.io/voxplane/zh/qa-noise.html)和[模体外空气](https://junforge-dev.github.io/voxplane/zh/qa-air.html)测量。
 - [空间分辨率与层厚](https://junforge-dev.github.io/voxplane/zh/mtf.html)　[MTF](https://junforge-dev.github.io/voxplane/zh/point-mtf.html) 查看 X/Y 曲线及 MTF50、MTF10，[FWHM](https://junforge-dev.github.io/voxplane/zh/ramp-fwhm.html) 测量半高宽与层厚。
 - [SR 与 GSPS 复核](docs/document-review.md)　在 2D 原始切片上只读查看能匹配到单帧源图的测量、图形和文字，逐项定位原图。
-- [影像导出](https://junforge-dev.github.io/voxplane/zh/export.html)　当前视口或整页 PNG/JPEG、整序列 PNG、原始或匿名 DICOM。分享前请核对像素中烧录的身份信息。
+- [影像导出](https://junforge-dev.github.io/voxplane/zh/export.html)　当前视口或整页 PNG/JPEG、整序列 PNG、原始或匿名 DICOM。匿名 DICOM 保留源文件的所有帧。分享前请逐帧检查文字和人脸。
 - [测量报告](https://junforge-dev.github.io/voxplane/zh/measurement-report.html)　CSV、带切片参考图的 PDF、DICOM SEG 与 TID 1500 SR。SEG 和 SR 保留患者身份及原图引用。
 
 ### 工作区与设置

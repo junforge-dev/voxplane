@@ -32,7 +32,7 @@ The Mac build is ad hoc signed and **has no Apple notarization**. macOS may bloc
 - [Local files](https://junforge-dev.github.io/voxplane/en/local-import.html) — Drop files, folders, ZIP, RAR, 7z, TAR or GZ archives together. Add slices, skip duplicates and bookmark folders.
 - [PACS](https://junforge-dev.github.io/voxplane/en/pacs.html) — Query and retrieve via DICOMweb (QIDO-RS, WADO-RS) or DIMSE (C-ECHO, C-FIND, C-MOVE and a C-STORE receiver during import).
 - [Image types](https://junforge-dev.github.io/voxplane/en/supported-images.html) — Classic and Enhanced CT/MR, static or whole-body PET, and color 2D images. Browse [Enhanced MR](https://junforge-dev.github.io/voxplane/en/mr.html) by echo, diffusion direction, b-value and phase.
-- [2.15.0 release candidate](docs/image-support.md) — CR/DX radiographs, ES endoscopy stills, XC photos, SC captures, US ultrasound, XA angiography and RF fluoroscopy. Step through supported DICOM clips, pause to annotate and export a frame. These changes are unreleased.
+- [2.15.0 release candidate](docs/image-support.md) — Open 2D during import. View CR, DX for presentation, ES endoscopy stills, XC photos, SC captures, US ultrasound, classic XA and RF. Step through supported grayscale or color DICOM clips, pause to annotate and save one frame as PNG.
 - [Compression and tags](docs/compressed-dicom.md) — Decode RLE, JPEG, JPEG-LS, JPEG 2000 and full HTJ2K frames. Inspect DICOM tags, transfer syntax and lossy compression history.
 
 ### Viewing and reconstruction
@@ -42,7 +42,13 @@ The Mac build is ad hoc signed and **has no Apple notarization**. macOS may bloc
 - [Multiplanar reconstruction](https://junforge-dev.github.io/voxplane/en/mpr.html) — Orthogonal and oblique MPR, linked crosshairs, a four-pane layout with 3D and adjustable MIP, MinIP, Mean and Sum slabs.
 - [Curved planar reformation](https://junforge-dev.github.io/voxplane/en/cpr.html) — Edit multiple CPR paths in CT or MR, inspect cross-sections and measure along a path.
 - [3D rendering](https://junforge-dev.github.io/voxplane/en/volume.html) — Explore CT, MR and PET volumes. CT offers 20 presets, table removal and freehand cropping. Reconstruction requires regular spatial sampling.
-- [4D CT](https://junforge-dev.github.io/voxplane/en/4d.html) — Version 2.14.0 plays matching classic CT series, one per phase. The development build also recognizes complete, explicitly labeled phases within a single series.
+- [4D CT](https://junforge-dev.github.io/voxplane/en/4d.html) — Compare matched classic CT phases at the same location. Version 2.14.0 uses separate series. The 2.15.0 candidate also recognizes complete, explicitly labeled phases within one series.
+
+[2.15.0 candidate gallery](docs/screenshots/README.md) · Screenshots with synthetic images
+
+| 4D CT · Phase 3 of 5 | Ultrasound · Clip 1, frame 13 of 24 |
+| :---: | :---: |
+| [<img src="src/voxplane/qml/assets/help/en/tutorials/4d-playback-voxplane-2.15.0.png" alt="Review five CT phases at a fixed position" width="420">](src/voxplane/qml/assets/help/en/tutorials/4d-playback-voxplane-2.15.0.png) | [<img src="docs/screenshots/2.15/cine-13-en-US.png" alt="Ultrasound source frame at 600 ms" width="420">](docs/screenshots/2.15/cine-13-en-US.png) |
 
 ### Fusion and quantification
 
@@ -71,7 +77,7 @@ The Mac build is ad hoc signed and **has no Apple notarization**. macOS may bloc
 - [CT quality assurance](https://junforge-dev.github.io/voxplane/en/water-qa.html) — Measure [water CT number and uniformity](https://junforge-dev.github.io/voxplane/en/qa-water.html), [noise in water](https://junforge-dev.github.io/voxplane/en/qa-noise.html) and [air outside the phantom](https://junforge-dev.github.io/voxplane/en/qa-air.html).
 - [Resolution and slice thickness](https://junforge-dev.github.io/voxplane/en/mtf.html) — Inspect X/Y curves, MTF50 and MTF10 with [MTF](https://junforge-dev.github.io/voxplane/en/point-mtf.html) and measure [FWHM and slice thickness](https://junforge-dev.github.io/voxplane/en/ramp-fwhm.html).
 - [SR and GSPS review](https://junforge-dev.github.io/voxplane/en-us/features.html#documents) — Step through supported measurements, graphics and text linked to original single-frame images in read-only 2D views.
-- [Image export](https://junforge-dev.github.io/voxplane/en/export.html) — Save a viewport or tab as PNG/JPEG, all slices as PNG, or DICOM with original or anonymized metadata. Check pixels for burned-in identifiers before sharing.
+- [Image export](https://junforge-dev.github.io/voxplane/en/export.html) — Save a viewport or tab as PNG/JPEG, all slices as PNG, or DICOM with original or anonymized metadata. Anonymized DICOM retains every frame in each source file. Check all frames for text and faces before sharing.
 - [Measurement reports](https://junforge-dev.github.io/voxplane/en/measurement-report.html) — Save CSV or illustrated PDF reports, DICOM SEG and TID 1500 SR. SEG and SR retain patient identity and image references.
 
 ### Workspaces and settings

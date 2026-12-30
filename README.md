@@ -1,38 +1,40 @@
 # VoxPlane · DICOM 阅片器
 
-[English](README.en.md) · [官网](https://junforge-dev.github.io/voxplane/) · [下载](#下载) · [快速开始](https://junforge-dev.github.io/voxplane/zh/quick-start.html) · [60 秒演示](https://junforge-dev.github.io/voxplane/assets/voxplane-zh.mp4?v=2.14.0) · [操作手册](https://junforge-dev.github.io/voxplane/zh/)
+[English](README.en.md) · [官网](https://junforge-dev.github.io/voxplane/) · [下载](#下载) · [快速开始](https://junforge-dev.github.io/voxplane/zh/quick-start.html) · [60 秒演示](https://junforge-dev.github.io/voxplane/assets/voxplane-zh.mp4?v=2.15.0) · [操作手册](https://junforge-dev.github.io/voxplane/zh/)
 
-**1,000 层 CT，0.565 秒看到首图。** 同一序列从 ZIP 打开，含解压 0.771 秒。2.14.0 的 Mac 和 Windows 安装包均小于 85 MB，可在本机浏览 CT、MR 和 PET，完成重建、测量与导出。
+**3,600 层 CT，0.418 秒看到首图。** 在 Apple M5 上拖入 1.89 GB 文件夹，扫描其余切片时就能开始阅片。直接打开 1.08 GB ZIP，首图用时 1.108 秒。Mac 和 Windows 安装包均小于 85 MB。
 
 [格式与 PACS](#导入与格式) · [对比与重建](#阅片与重建) · [PET/CT](#融合与定量) · [测量与分割](#测量与分割) · [AI 与批处理](#科研与批处理) · [质控与导出](#质控与导出) · [工作区与设置](#工作区与设置)
 
-| CT 输入 | 2D 首图（秒） | MPR（秒） | 3D（秒） |
-| :--- | ---: | ---: | ---: |
-| 1,000 层 · 文件夹 525 MB | **0.565** | 1.195 | 1.570 |
-| 1,000 层 · ZIP 300 MB | **0.771** | 1.376 | 1.787 |
-| 3,600 层 · 文件夹 1.89 GB | **1.479** | 4.055 | 4.671* |
-| 3,600 层 · ZIP 1.08 GB | **2.268** | 4.348 | 5.990* |
+| CT 输入 | 2D 首图 | 扫描完成并核对 | MPR | 3D |
+| :--- | ---: | ---: | ---: | ---: |
+| 3,600 层 · 文件夹 1.89 GB | **0.418** | 1.740 | 3.703 | 4.522* |
+| 3,600 层 · ZIP 1.08 GB | **1.108** | 2.448 | 4.215 | 5.214* |
+| 1,000 层 · 文件夹 525 MB | **0.308** | 0.729 | 1.140 | 1.592 |
+| 1,000 层 · ZIP 300 MB | **0.494** | 0.913 | 1.335 | 1.760 |
 
-2.14.0 阅片代码实测，Apple M5，32 GiB，合成 CT。应用已打开，保留系统缓存。各项从导入开始，完整扫描后打开，取 6 次中位数。\* 3,600 层的 3D 使用 2,048 层预览，2D 可逐层查看全部原图。[测试条件与复测结果](docs/performance.md)
+2.15 阅片代码 · Apple M5 · 32 GiB · 合成 CT。应用已打开，保留文件缓存。各列从导入开始，取 6 次中位数（秒）。扫描结束后核对首图来源。MPR、3D 独立计时。\* 3,600 层的 MPR 保留全分辨率，3D 用 2,048 层预览。[Windows、Mac 与发布版复测](docs/performance.md)
 
 ## 下载
 
-**2.14.0**　[macOS · Apple 芯片 · 80.2 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-macos-arm64.dmg) · [Windows x64 · 安装版 · 84.5 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-windows-x64-setup.exe) · [便携版 · 124.1 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-windows-x64-portable.exe)
+**2.15.0**　[macOS · Apple 芯片 · 80.5 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.15.0/VoxPlane-2.15.0-macos-arm64.dmg) · [Windows x64 · 安装版 · 84.9 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.15.0/VoxPlane-2.15.0-windows-x64-setup.exe) · [便携版 · 124.5 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.15.0/VoxPlane-2.15.0-windows-x64-portable.exe)
 
-Mac 包采用临时签名，**未经 Apple 公证**，首次启动可能被拦截。Apple 芯片版需要 macOS 15 或更高版本。Windows 包未签名。升级前请备份工作区并保留原始影像。[发布说明与校验文件](https://github.com/junforge-dev/voxplane/releases/tag/v2.14.0)
+Mac 包采用临时签名，**未经 Apple 公证**，首次启动可能被拦截。Apple 芯片版需要 macOS 15 或更高版本。Windows 包未签名。升级前请备份工作区并保留原始影像。[发布说明与校验文件](https://github.com/junforge-dev/voxplane/releases/tag/v2.15.0)
+
+**升级提醒**　2.14.0 Windows 便携版请先退出，手动下载到独立文件夹。旧版匿名导出、去床板图像和历史配准请对照原片复核。
 
 ## 功能速查
 
 | MR 三平面联动 | PET/CT 融合 |
 | :---: | :---: |
-| [<img src="docs/screenshots/2.14/reader-dark-zh-CN.png" alt="轴位、冠状位与矢状位联动" width="420">](docs/screenshots/2.14/reader-dark-zh-CN.png) | [<img src="docs/screenshots/05-pet-ct-fusion-voxplane-2.6.0.png" alt="CT、PET、融合与 PET MIP 四视图" width="420">](docs/screenshots/05-pet-ct-fusion-voxplane-2.6.0.png) |
+| [<img src="docs/screenshots/2.15/reader-dark-zh-CN.png" alt="轴位、冠状位与矢状位联动" width="420">](docs/screenshots/2.15/reader-dark-zh-CN.png) | [<img src="docs/screenshots/05-pet-ct-fusion-voxplane-2.6.0.png" alt="CT、PET、融合与 PET MIP 四视图" width="420">](docs/screenshots/05-pet-ct-fusion-voxplane-2.6.0.png) |
 
 ### 导入与格式
 
 - [本地打开](https://junforge-dev.github.io/voxplane/zh/local-import.html)　拖入文件、文件夹、ZIP、RAR、7z、TAR 或 GZ，支持混合导入、追加补片、重复影像去重和目录收藏。
 - [PACS](https://junforge-dev.github.io/voxplane/zh/pacs.html)　DICOMweb 查询和下载（QIDO-RS、WADO-RS），传统 DICOM（DIMSE）支持 C-ECHO、C-FIND、C-MOVE 和导入期间的 C-STORE 接收。
 - [影像类型](https://junforge-dev.github.io/voxplane/zh/supported-images.html)　经典与增强 CT/MR、静态或全身 PET、彩色 2D。[增强 MR](https://junforge-dev.github.io/voxplane/zh/mr.html) 按回波、扩散方向、b 值和时相分组。
-- [2.15.0 候选版](docs/image-support.md)　扫描中可先看 2D。新增 CR、供显示的 DX、内镜静态图 ES、照片 XC、二次采集 SC、超声 US、经典造影 XA 和透视 RF。支持的灰度或彩色 DICOM 片段可逐帧浏览、暂停标注和导出单帧 PNG。
+- [投照与动态影像](docs/image-support.md)　扫描中可先看 2D。新增 CR、供显示的 DX、内镜静态图 ES、照片 XC、二次采集 SC、超声 US、经典造影 XA 和透视 RF。支持的灰度或彩色 DICOM 片段可逐帧浏览、暂停标注和导出单帧 PNG。
 - [压缩与标签](docs/compressed-dicom.md)　RLE、JPEG、JPEG-LS、JPEG 2000、HTJ2K 整帧解码。查看 DICOM Tag、传输语法和有损压缩记录。
 
 ### 阅片与重建
@@ -42,9 +44,9 @@ Mac 包采用临时签名，**未经 Apple 公证**，首次启动可能被拦�
 - [MPR 多平面重建](https://junforge-dev.github.io/voxplane/zh/mpr.html)　正交与斜切面、十字定位、含 3D 的四宫格，厚层投影可选 MIP、MinIP、Mean、Sum。
 - [CPR 曲面重建](https://junforge-dev.github.io/voxplane/zh/cpr.html)　在 CT 或 MR 上编辑多条三维路径，沿路径查看曲面图、横截面并测量。
 - [3D 体绘制](https://junforge-dev.github.io/voxplane/zh/volume.html)　CT、MR、PET 三维浏览，CT 提供 20 种预设、去床板和自由裁剪。重建需要规则的空间采样。
-- [4D CT](https://junforge-dev.github.io/voxplane/zh/4d.html)　在同一位置对比经典 CT 的匹配时相。2.14.0 支持多序列，2.15.0 候选版还支持同一序列内标记明确、切片完整的时相。
+- [4D CT](https://junforge-dev.github.io/voxplane/zh/4d.html)　在同一位置对比经典 CT 的匹配时相。支持独立序列，也能识别同一序列内标记明确、切片完整的时相。
 
-[2.15.0 候选版图集](docs/screenshots/README.md) · 合成影像实拍
+[2.15.0 图集](docs/screenshots/README.md) · 合成影像实拍
 
 | 4D CT · 第 3/5 时相 | 多帧超声 · 第 1 段第 13/24 帧 |
 | :---: | :---: |
@@ -70,7 +72,7 @@ Mac 包采用临时签名，**未经 Apple 公证**，首次启动可能被拦�
 
 | 本地器官分割 | CT 批处理预检 |
 | :---: | :---: |
-| [<img src="src/voxplane/qml/assets/help/tutorials/organ-segmentation-voxplane-2.8.0.png" alt="三切面核对器官轮廓" width="460">](src/voxplane/qml/assets/help/tutorials/organ-segmentation-voxplane-2.8.0.png) | [<img src="docs/screenshots/2.14/batch-zh-CN.png" alt="选择输出前核对样表" width="350">](docs/screenshots/2.14/batch-zh-CN.png) |
+| [<img src="src/voxplane/qml/assets/help/tutorials/organ-segmentation-voxplane-2.8.0.png" alt="三切面核对器官轮廓" width="460">](src/voxplane/qml/assets/help/tutorials/organ-segmentation-voxplane-2.8.0.png) | [<img src="docs/screenshots/2.15/batch-zh-CN.png" alt="选择输出前核对样表" width="350">](docs/screenshots/2.15/batch-zh-CN.png) |
 
 ### 质控与导出
 

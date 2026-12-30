@@ -6,7 +6,7 @@
 
 | 素材 | 建议图注 | 中文 | English |
 | --- | --- | --- | --- |
-| AI 设置 | 按阅片任务查看可安装的工具与当前支持的功能。 | [截图](../2.14/ai-settings-zh-CN.png) | [Screenshot](../2.14/ai-settings-en-US.png) |
+| AI 设置 | 按阅片任务查看可安装的工具与当前支持的功能。 | [截图](../2.15/ai-settings-zh-CN.png) | [Screenshot](../2.15/ai-settings-en-US.png) |
 | 器官分割 | 在 CT 中选择器官，本地分割肝、脾和双肾，在三个切面核查轮廓。 | [截图](../../../src/voxplane/qml/assets/help/tutorials/organ-segmentation-voxplane-2.8.0.png) · [动图](../../../src/voxplane/qml/assets/help/tutorials/organ-segmentation-voxplane-2.8.0.gif) | [Screenshot](../../../src/voxplane/qml/assets/help/en/tutorials/organ-segmentation-voxplane-2.8.0.png) · [Animation](../../../src/voxplane/qml/assets/help/en/tutorials/organ-segmentation-voxplane-2.8.0.gif) |
 | 肺结节候选 | 从右侧 **CT AI 分析** 面板底部开始或取消任务。点击 **定位**，在三个切面核对候选框。 | [截图](../../../src/voxplane/qml/assets/help/tutorials/lung-nodule-voxplane-2.15.0.png) · [动图](../../../src/voxplane/qml/assets/help/tutorials/lung-nodule-voxplane-2.15.0.gif) | [Screenshot](../../../src/voxplane/qml/assets/help/en/tutorials/lung-nodule-voxplane-2.15.0.png) · [Animation](../../../src/voxplane/qml/assets/help/en/tutorials/lung-nodule-voxplane-2.15.0.gif) |
 | 病灶组学 | 在 **分割 → 病灶组学** 确认掩膜，在结果表下方开始分析或导出 CSV。 | [截图](../../../src/voxplane/qml/assets/help/tutorials/lung-radiomics-voxplane-2.15.0.png) · [动图](../../../src/voxplane/qml/assets/help/tutorials/lung-radiomics-voxplane-2.15.0.gif) | [Screenshot](../../../src/voxplane/qml/assets/help/en/tutorials/lung-radiomics-voxplane-2.15.0.png) · [Animation](../../../src/voxplane/qml/assets/help/en/tutorials/lung-radiomics-voxplane-2.15.0.gif) |
@@ -23,7 +23,7 @@
 
 ## 历史演示与许可
 
-[2.14 视频](../2.14/README.md) 第 36–41 秒沿用 2.8 版真实公开病例的[中文原图](../2.14/lung-candidate-zh.png)和[英文原图](../2.14/lung-candidate-en.png)。以下记录对应这段视频及旧版演示。
+[2.15 视频](../2.15/README.md) 第 36–41 秒沿用 2.8 版真实公开病例的[中文原图](../2.14/lung-candidate-zh.png)和[英文原图](../2.14/lung-candidate-en.png)。以下记录对应这段视频及旧版演示。
 
 **肺部 CT。** Armato SG III et al., LIDC-IDRI, The Cancer Imaging Archive (2015)。本例为 LIDC-IDRI-0001 的 133 层公开 CT，来自 NCI Imaging Data Commons。候选检测演示选取公开结节标注附近的 160 × 160 × 32 体素作为输入，保留原始 HU、间距与患者坐标，得到 2 个候选。动图定位的是评分最高的一项，其中心与参考轮廓包围盒中心相距约 2.3 mm。这段演示用于说明局部候选复核。整套 133 层影像的 CPU 检测在本轮录制的 15 分钟等待时限内未完成。组学演示使用完整 CT 和原始 DICOM SEG。截图与动画中的窗位、切面、十字线和模型叠加由 VoxPlane 生成。使用这些素材时，请在图片说明或主页的素材来源中保留数据署名、数据链接和许可链接。[原始 CT](https://doi.org/10.7937/K9/TCIA.2015.LO9QL9SX) · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
 

@@ -110,11 +110,13 @@ a { text-underline-offset: .2em; }
 .benchmarks tbody th { font-weight: inherit; }
 .benchmarks .featured { color: #006760; font-weight: 700; background: #d9faf6; }
 .bench-note { margin-top: 15px; }
+.timings main > p { max-width: 78ch; margin: 0 0 1.5em; color: var(--body); font-size: 1.08rem; line-height: 1.65; }
+.timings .benchmarks { border-top: 1px solid var(--line); }
 @supports selector(:has(input:checked)) {
   .formats { display: flex; gap: 1.25em; }
   .benchmarks caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .benchmarks:has([value="zip"]:checked) #folder-data,
-  .benchmarks:has([value="folder"]:checked) #zip-data { display: none; }
+  .benchmarks:has([value="zip"]:checked) .folder-data,
+  .benchmarks:has([value="folder"]:checked) .zip-data { display: none; }
 }
 .feature-link { padding-block: clamp(24px, 2.35vw, 36px); border-top: 1px solid var(--line); }
 .feature-link h2 { margin: 0; font-size: clamp(20px, 2vw, 31px); letter-spacing: -.025em; text-wrap: balance; }

@@ -43,9 +43,9 @@ for language, pack in (("", "zh-CN"), ("en", "en-US")):
         "feature-4d.gif": guide / "tutorials/4d-playback-voxplane-2.15.0.gif",
         "feature-ai-segmentation.gif": guide / "tutorials/ai-workflow-voxplane-2.6.0.gif",
         "feature-ai-segmentation.png": gallery / "48-ai-complete-voxplane-2.6.0.png",
-        "feature-ai-settings.png": SCREENS / f"2.14/ai-settings-{pack}.png",
+        "feature-ai-settings.png": SCREENS / f"2.15/ai-settings-{pack}.png",
         "feature-analysis.gif": guide / "tutorials/refinement-voxplane-2.6.0.gif",
-        "feature-batch.png": SCREENS / f"2.14/batch-{pack}.png",
+        "feature-batch.png": SCREENS / f"2.15/batch-{pack}.png",
         "feature-cpr-reference.png": guide / "cpr-reference-voxplane-2.6.0.png",
         "feature-dimse-import.gif": guide / "tutorials/pacs-dimse-voxplane-2.6.0.gif",
         "feature-dimse-import.png": gallery / "52-dimse-import-voxplane-2.6.0.png",
@@ -62,10 +62,10 @@ for language, pack in (("", "zh-CN"), ("en", "en-US")):
         "feature-mtf.png": gallery / "67-mtf-analysis-voxplane-2.6.0.png",
         "feature-organ-segmentation.png": guide / "tutorials/organ-segmentation-voxplane-2.8.0.png",
         "feature-pacs.png": gallery / "16-pacs-browser-voxplane-2.6.0.png",
-        "feature-results.png": SCREENS / f"2.14/results-{pack}.png",
-        "feature-theme-dark.png": SCREENS / f"2.14/reader-dark-{pack}.png",
-        "feature-theme-graphite.png": SCREENS / f"2.14/reader-graphite-{pack}.png",
-        "feature-theme-light.png": SCREENS / f"2.14/reader-light-{pack}.png",
+        "feature-results.png": SCREENS / f"2.15/results-{pack}.png",
+        "feature-theme-dark.png": SCREENS / f"2.15/reader-dark-{pack}.png",
+        "feature-theme-graphite.png": SCREENS / f"2.15/reader-graphite-{pack}.png",
+        "feature-theme-light.png": SCREENS / f"2.15/reader-light-{pack}.png",
         "feature-toolbar.gif": guide / "tutorials/toolbar-customization-voxplane-2.6.0.gif",
         "feature-toolbar.png": gallery / "53-toolbar-customization-voxplane-2.6.0.png",
         "feature-water-qa.png": guide / "water-qa-voxplane-2.6.0.png",
@@ -73,7 +73,7 @@ for language, pack in (("", "zh-CN"), ("en", "en-US")):
         "feature-workspace-overview.png": gallery / "69-workspace-home-voxplane-2.6.0.png",
         "feature-zip-drag.gif": guide / "tutorials/zip-import-voxplane-2.6.0.gif",
         "feature-zip-drop.png": gallery / "35-zip-drop-voxplane-2.6.0.png",
-        "hero-mpr.png": SCREENS / f"2.14/focus-{pack}.png",
+        "hero-mpr.png": SCREENS / f"2.15/focus-{pack}.png",
         "hero-volume.png": guide / "tutorials/volume-presets-voxplane-2.6.0.png",
     }.items():
         PRODUCT_SCREENSHOTS["en-" + asset if language else asset] = source
@@ -278,7 +278,9 @@ def site_header(code: str, section: str, chapter_id: str | None = None, *, offli
             if chapter_id else "")
     active = ' aria-current="page"' if section == "gallery" else ""
     features = f'<a class="site-nav-features" href="{gallery}"{active}>{labels[0]}</a>'
-    if section in ("product", "gallery"):
+    if section == "timings":
+        alternate = alternate.replace("index.html", "performance.html")
+    if section in ("product", "gallery", "timings"):
         target = "#performance" if section == "product" else f"{home}#performance"
         features = f'<a class="site-nav-bench" href="{target}">{"性能" if code == "zh" else "Speed"}</a>' + features
     if offline:
@@ -464,7 +466,7 @@ PRODUCT_COPY = {
     "zh": {
         'demo_play': '60 秒演示',
         'demo_title': 'VoxPlane 操作演示',
-        "demo_note": "2.14 版无声演示，含放大细节和合成样例。片中计时为 2.14 阅片代码的开发版基准。",
+        "demo_note": "2.15 无声演示。部分画面经放大与剪辑。片尾为 Apple M5 合成 CT 的独立实测。",
         'demo_credits': '示例数据与许可',
         'demo_close': '关闭演示',
         'demo_fallback': '无法播放？下载 MP4',
@@ -481,7 +483,7 @@ PRODUCT_COPY = {
         "lang": "zh-CN", "title": "VoxPlane · 轻量高性能 DICOM 阅片器",
         "description": "轻量 DICOM 阅片器，支持 macOS 和 Windows。可直接打开大体积 CT 文件夹和 ZIP，在本机完成 MPR、3D 体绘制、PET/CT 融合与测量。",
         "features": "功能", "manual": "操作手册", "language": "English",
-        "intro": "轻量 DICOM 阅片器。拖入文件夹或 ZIP，在本机完成阅片、重建和测量。",
+        "intro": "轻量 DICOM 阅片器。拖入文件夹或 ZIP，边导入边看图，在本机完成重建与测量。",
         "download": "下载 VoxPlane",
         "research_title": "从工作区结果到 CT 批量统计",
         "research_body": "关闭页签后，也能从“结果”找到已完成的测量。点“定位”回到原图。可以为一位患者预览 PDF，或汇总多位患者的科研 CSV。只选已复核的 CT 分割和 VOI，核对预检样表后再运行统计。",
@@ -533,7 +535,7 @@ PRODUCT_COPY = {
         "quality_captions": ("水模 QA · CT 值与均匀性", "点源 MTF · 曲线与指标"),
         "mac_download": "DMG", "win_setup": "安装版", "win_portable": "便携版",
         "mac_help": "临时签名，未经 Apple 公证，首次打开可能被拦截。需要 macOS 15 或更高版本。",
-        "win_help": "安装版和便携版均未签名。便携版无需安装。",
+        "win_help": "两个版本均未签名。使用 2.14.0 便携版时，请先退出，再手动下载到独立文件夹。",
         "first_run": "快速开始",
         "releases": "发布记录", "github": "GitHub 仓库", "alt_hero": "VoxPlane 中联动的 MR 轴位、冠状位和矢状位",
         "alt_viewing": "VoxPlane 中的 MR 原始切片视图", "alt_fusion": "VoxPlane 中的 CT、PET 与融合视图",
@@ -546,7 +548,7 @@ PRODUCT_COPY = {
     "en": {
         'demo_play': '60-second demo',
         'demo_title': 'VoxPlane demo',
-        "demo_note": "Silent 2.14 tour with close-ups and synthetic examples. Timings use a development build with the 2.14 viewer code.",
+        "demo_note": "Silent 2.15 tour with close-ups and edited timing. The final benchmark used synthetic CT on Apple M5.",
         'demo_credits': 'Sample data and licenses',
         'demo_close': 'Close demo',
         'demo_fallback': 'Having trouble playing? Download MP4',
@@ -563,7 +565,7 @@ PRODUCT_COPY = {
         "lang": "en-US", "title": "VoxPlane · Fast, lightweight DICOM viewer",
         "description": "VoxPlane is a fast, lightweight DICOM viewer for macOS and Windows. Open large CT series from a folder or ZIP and explore MPR and 3D locally.",
         "features": "Features", "manual": "Manual", "language": "简体中文",
-        "intro": "Lightweight DICOM viewer. Drop in a folder or ZIP to view, reconstruct and measure images locally.",
+        "intro": "Lightweight DICOM viewer. Drop in a folder or ZIP and start reading while it loads. Reconstruct and measure locally.",
         "download": "Download VoxPlane",
         "research_title": "From workspace results to CT batch statistics",
         "research_body": "Find measurements even after closing a tab. Jump back to the source image, preview a PDF for one patient or export research CSV across patients. For batch statistics, select reviewed CT masks and VOIs, then check the sample table before running.",
@@ -615,7 +617,7 @@ PRODUCT_COPY = {
         "quality_captions": ("Water-phantom QA · CT values and uniformity", "Point-source MTF · curve and metrics"),
         "mac_download": "DMG", "win_setup": "Installer", "win_portable": "Portable",
         "mac_help": "Ad hoc signed and not notarized by Apple. macOS may block the first launch. Requires macOS 15 or later.",
-        "win_help": "Both builds are unsigned. The portable app runs without installation.",
+        "win_help": "Both builds are unsigned. For 2.14.0 portable, quit the app and download the new build to a separate folder.",
         "first_run": "Quick start",
         "releases": "Releases", "github": "GitHub repository", "alt_hero": "Linked axial, coronal and sagittal MR views in VoxPlane",
         "alt_viewing": "MR original-slice view in VoxPlane", "alt_fusion": "CT, PET, and fused views in VoxPlane",
@@ -630,29 +632,41 @@ PRODUCT_COPY = {
 
 REPO = "https://github.com/junforge-dev/voxplane"
 PAGES = "https://junforge-dev.github.io/voxplane/"
-BENCHMARKS = ROOT / "docs/validation/performance-39821751"
-BENCHMARK_SLICES = (100, 500, 1000, 2000, 3600)
+BENCHMARKS = ROOT / "docs/validation/performance-215"
+BENCHMARK_SLICES = (3600, 1000, 100)
+BENCHMARK_BUILDS = {"mac": "89b45ffb", "win": "7de0a455"}
 
 
-def ct_timings(path: Path) -> dict[tuple[str, int], tuple[str, ...]]:
-    """Read independent runs, including scanning and (for ZIP) extraction."""
-    runs = defaultdict(list)
+def ct_timings(path: Path, host: str = "mac") -> dict[tuple[str, int], tuple[str, ...]]:
+    """Check individual trials before showing a median. Early and verified share a run."""
+    groups = defaultdict(list)
     with path.open(encoding="utf-8", newline="") as stream:
         for row in csv.DictReader(stream):
-            if row["sample"] == "ct":
-                runs[row["source"], int(row["frames"]), row["view"]].append(row)
+            if (row["host"] not in BENCHMARK_BUILDS or row["build"] != BENCHMARK_BUILDS[row["host"]]
+                    or row["source"] not in ("folder", "zip") or int(row["slices"]) not in BENCHMARK_SLICES
+                    or row["view"] not in ("live", "2d", "mpr", "3d")):
+                raise ValueError("Unexpected CT sample metadata")
+            if row["host"] == host:
+                groups[row["source"], int(row["slices"]), row["view"]].append(row)
     results = {}
     for source in ("folder", "zip"):
         for count in BENCHMARK_SLICES:
             sizes, times = set(), []
-            for view in ("2d", "mpr", "3d"):
-                group = runs[source, count, view]
+            for view in ("live", "2d", "mpr", "3d"):
+                group = groups[source, count, view]
+                trials = 6 if host == "mac" or view == "live" else 4
                 preview = count == 3600 and view == "3d"
-                if (sorted(int(r["trial"]) for r in group) != list(range(1, 7))
-                        or any(int(r["selected"]) != count or r["preview"] != str(preview) for r in group)):
+                if (sorted(int(r["trial"]) for r in group) != list(range(1, trials + 1))
+                        or any(r["preview"] != str(preview) or int(r["input_bytes"]) <= 0
+                               or not 0 < float(r["confirmed_ms"]) < float("inf")
+                               for r in group)):
                     raise ValueError(f"Unexpected CT sample: {source}, {count}, {view}")
                 sizes.update(int(r["input_bytes"]) for r in group)
                 times.append(f'{median(float(r["confirmed_ms"]) for r in group) / 1000:.3f}')
+                if view == "live":
+                    if not all(float(r["confirmed_ms"]) <= float(r["full_ms"]) < float("inf") for r in group):
+                        raise ValueError("Unexpected CT sample completion time")
+                    times.append(f'{median(float(r["full_ms"]) for r in group) / 1000:.3f}')
             size, = sizes
             results[source, count] = (f"{size / 1e6:,.2f}", *times)
     return results
@@ -709,48 +723,85 @@ def product_preview(code: str) -> str:
             f'role="group" aria-label="{group}">{"".join(links)}</figcaption></figure>')
 
 
-def performance_section(code: str, readings: dict, preview: bool) -> str:
+def performance_section(code: str, readings: dict, preview: bool, *, host: str = "mac", detail=False) -> str:
     zh = code == "zh"
+    mac = host == "mac"
+    key = host if detail else "performance"
     title = "大序列加载实测" if zh else "Large CT series"
+    if detail:
+        title = "Mac · Apple M5" if mac else "Windows Server 2022 · x64"
     sources = (("folder", "文件夹" if zh else "Folder"), ("zip", "ZIP"))
-    labels = (("CT 层数", "大小", "2D 首图", "MPR 三面", "3D 体绘制") if zh
-              else ("Slices", "Size", "First 2D", "MPR", "3D render"))
-    note = ("Apple M5 · 32 GiB · 合成 CT。应用已打开，保留系统缓存。含扫描和 ZIP 解压，各项独立测 6 次，取中位数。"
-            if zh else "Apple M5 · 32 GiB · Synthetic CT. App open, file cache retained. Each median covers six separate imports, including scanning and ZIP extraction.")
-    if preview:
-        note = ("2.14.0 开发版实测。" if zh else "Measured on a 2.14.0 development build. ") + note
+    labels = (("层数", "大小", "首图", "扫完", "MPR", "3D") if zh
+              else ("Slices", "Size", "First", "Ready", "MPR", "3D"))
+    if mac:
+        note = ("Apple M5 · 32 GiB · Metal。合成 CT，应用已打开，保留文件缓存。每项从导入开始计时，取 6 次中位数。"
+                if zh else "Apple M5 · 32 GiB · Metal. Synthetic CT, app open, file cache retained. Medians of six runs from import.")
     else:
-        note = ("2.14.0 阅片代码，完整扫描后打开。" if zh else "2.14.0 viewer code. Each view opened after a complete scan. ") + note
-    limit = ("* 3,600 层的 3D 为 2,048 层预览，2D 保留全部原始切片。本次测试的 MPR 长轴最多采样 1,024 点。"
-             if zh else "* At 3,600 slices, 3D shows a 2,048-slice preview. 2D retains all slices. This test sampled up to 1,024 points on the long MPR axis.")
-    full = "完整实测" if zh else "Full results"
-    report = "performance.html" if zh else f"{REPO}/blob/main/docs/performance.en.md"
+        note = ("约 16 GiB · Qt 软件渲染。首图与扫完取 6 次中位数，MPR 和 3D 各测 4 次。"
+                if zh else "16 GiB · Qt software rendering. Six runs for first image and ready, four each for MPR and 3D.")
+    if not detail:
+        note += ("首图可在扫描中打开，扫完后再做 MPR 和 3D，ZIP 含解压时间。"
+                 if zh else " First images can appear during import. MPR and 3D open after a complete scan. ZIP times include extraction.")
+    if preview:
+        note = ("2.15.0 开发版实测。" if zh else "Measured on a 2.15.0 development build. ") + note
+    depth = "2,048" if mac else "1,791"
+    limit = (f"* 3,600 层时，MPR 保留全部切片，3D 显示 {depth} 层预览。"
+             if zh else f"* At 3,600 slices, MPR keeps all slices. The 3D preview uses {depth} slices.")
     unit = "秒" if zh else "s"
     heads = f'<th scope="col">{labels[0]}</th>'
-    for label, suffix in zip(labels[1:], ("MB", unit, unit, unit), strict=True):
+    for label, suffix in zip(labels[1:], ("MB", unit, unit, unit, unit), strict=True):
         heads += f'<th scope="col">{label} <span>({suffix})</span></th>'
     options, tables = [], []
     for source, label in sources:
+        table_id = f"{key}-{source}-data" if detail else f"{source}-data"
+        name = f"{key}-input" if detail else "input-format"
         selected = ' checked' if source == "folder" else ''
-        options.append(f'<label><input type="radio" name="input-format" value="{source}" '
-                       f'aria-controls="{source}-data"{selected}><span>{label}</span></label>')
+        options.append(f'<label><input type="radio" name="{name}" value="{source}" '
+                       f'aria-controls="{table_id}"{selected}><span>{label}</span></label>')
         rows = []
         for count in BENCHMARK_SLICES:
-            size, *times = readings[source, count]
-            style = ' class="featured"' if count == 1000 else ''
+            size, first, ready, _, mpr, volume = readings[source, count]
+            style = ' class="featured"' if count == 3600 else ''
             if count == 3600:
-                times[-1] += '*'
-            cells = ''.join(f'<td>{time}</td>' for time in times)
-            rows.append(f'<tr{style}><th scope="row">{count:,}</th><td>{size}</td>{cells}</tr>')
-        tables.append(f'<table id="{source}-data"><caption>{label} · MB · {unit}</caption>'
+                volume += '*'
+            cells = ''.join(f'<td>{time}</td>' for time in (size, first, ready, mpr, volume))
+            rows.append(f'<tr{style}><th scope="row">{count:,}</th>{cells}</tr>')
+        tables.append(f'<table id="{table_id}" class="{source}-data"><caption>{label} · MB · {unit}</caption>'
                       f'<thead><tr>{heads}</tr></thead><tbody>{"".join(rows)}</tbody></table>')
-    return f'''<section class="benchmarks" id="performance" aria-labelledby="bench-title">
-<div class="section-heading"><h2 id="bench-title">{title}</h2>
+    full = "Mac 与 Windows 完整实测" if zh else "Mac and Windows results"
+    link = "" if detail else f'<a href="performance.html">{full} {product_icon("next")}</a>'
+    return f'''<section class="benchmarks" id="{key}" aria-labelledby="{key}-title">
+<div class="section-heading"><h2 id="{key}-title">{title}</h2>
 <div class="formats" role="radiogroup" aria-label="{'输入类型' if zh else 'Input format'}">{"".join(options)}</div></div>
 <p class="conditions">{note}</p>
 {"".join(tables)}
-<div class="bench-note"><p>{limit}</p><a href="{report}">{full} {product_icon("next")}</a></div>
+<div class="bench-note"><p>{limit}</p>{link}</div>
 </section>'''
+
+
+def render_performance(code: str, release: dict[str, str]) -> str:
+    zh = code == "zh"
+    prefix = "" if zh else "../"
+    title = "从导入到看见影像" if zh else "From import to first image"
+    intro = ("512 × 512 合成 CT。文件夹和 ZIP 内的原片相同。首图出现后仍在扫描，扫完一栏包含核对首图来源的时间。"
+             "MPR 和 3D 分别从空工作区开始，等扫描完成再打开。各列都从导入计时，包含解压时间。"
+             if zh else "The folder and ZIP contain identical synthetic 512 × 512 CT images. First marks the first visible image. "
+             "Ready includes completing the scan and matching that image to its source. MPR and 3D each start in a fresh workspace "
+             "and open after scanning. All times start at import and include ZIP extraction.")
+    context = ("两台机器的硬件和渲染方式不同。Mac 使用 2.15 阅片代码 89b45ffb，Windows 使用发布提交 7de0a455。"
+               "应用已启动，磁盘缓存未清空。结果仅代表所列环境。"
+               if zh else "Hardware and renderers differ. Mac ran the 2.15 viewer code at 89b45ffb. Windows ran release commit 7de0a455. "
+               "The app was open and disk caches were retained. Results apply to the systems shown.")
+    sections = ''.join(performance_section(code, ct_timings(BENCHMARKS / "import.csv", host),
+                                           False, host=host, detail=True) for host in BENCHMARK_BUILDS)
+    report = "performance.md" if zh else "performance.en.md"
+    body = f'''<main class="product-container" id="main">
+<div class="gallery-title"><h1>{title}</h1><a href="{prefix}import.csv" download>{"逐次记录" if zh else "All runs"} · CSV</a></div>
+<p>{intro}</p>{sections}<p>{context}</p>
+<div class="feature-link"><a href="{REPO}/blob/main/docs/{report}">{"测试方法与波动范围" if zh else "Methods and ranges"} {product_icon("next")}</a>
+<a href="index.html#download">{"下载 VoxPlane" if zh else "Download VoxPlane"} {product_icon("download")}</a></div></main>
+{product_footer(code, release)}'''
+    return product_document(code, "timings", title + " · VoxPlane", body)
 
 
 def download_section(code: str, release: dict[str, str]) -> str:
@@ -792,7 +843,7 @@ def product_footer(code: str, release: dict[str, str]) -> str:
 def product_document(code: str, section: str, title: str, body: str) -> str:
     copy = PRODUCT_COPY[code]
     prefix = "" if code == "zh" else "../"
-    page = "index.html" if section == "product" else "features.html"
+    page = {"product": "index.html", "gallery": "features.html", "timings": "performance.html"}[section]
     address = PAGES + ("" if code == "zh" else "en-us/") + ("" if section == "product" else page)
     share_image = product_image_asset(PAGES, "hero-mpr.png" if code == "zh" else "en-hero-mpr.png")
     script = (f'<script defer src="{site_asset(prefix, "product.js")}"></script>'
@@ -816,17 +867,18 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
     prefix = "" if zh else "../"
     demo_url = site_asset(prefix, f"voxplane-{code}.mp4")
     readings = ct_timings(BENCHMARKS / "import.csv")
-    mb, first, *_ = readings["folder", 1000]
-    preview = tuple(map(int, release["version"].split("."))) < (2, 14, 0)
-    badge = ("2.14.0 开发版 · " if zh else "2.14.0 preview · ") if preview else "v2.14.0 · "
+    mb, first, *_ = readings["folder", 3600]
+    gb = float(mb.replace(",", "")) / 1000
+    preview = tuple(map(int, release["version"].split("."))) < (2, 15, 0)
+    badge = ("2.15.0 开发版 · " if zh else "2.15.0 preview · ") if preview else "v2.15.0 · "
     if zh:
-        heading = f'1,000 层 CT<br>首图 <em>{first} 秒</em>'
-        context = f'Apple M5 · {float(mb):.0f} MB 合成 CT 实测'
+        heading = f'3,600 层 CT<br>首图 <em>{first} 秒</em>'
+        context = f'Apple M5 · {gb:.2f} GB 合成 CT 实测'
         work = "从阅片到定量分析"
         tools = "PACS · MPR 与 CPR · PET/CT · 分割 · 影像组学"
     else:
-        heading = f'1,000 CT slices<br>First image in <em>{first} s</em>'
-        context = f'Apple M5 · {float(mb):.0f} MB synthetic CT'
+        heading = f'3,600 CT slices<br>First image in <em>{first} s</em>'
+        context = f'Apple M5 · {gb:.2f} GB synthetic CT'
         work = "From image review to quantitative analysis"
         tools = "PACS · MPR and CPR · PET/CT · Segmentation · Radiomics"
     mac = int(release["macos_bytes"]) / 1e6
@@ -845,7 +897,7 @@ def render_product_home(code: str, release: dict[str, str]) -> str:
 <dialog id="product-demo" aria-labelledby="demo-title">
 <header><h2 id="demo-title">{escape(copy["demo_title"])}</h2><form method="dialog"><button aria-label="{escape(copy["demo_close"])}" autofocus>×</button></form></header>
 <video controls playsinline preload="none" aria-labelledby="demo-title"></video>
-<footer><span>{escape(copy['demo_note'])}</span><a href="{REPO}/tree/main/docs/screenshots/2.14" target="_blank" rel="noopener">{escape(copy['demo_credits'])}</a>
+<footer><span>{escape(copy['demo_note'])}</span><a href="{REPO}/tree/main/docs/screenshots/2.15" target="_blank" rel="noopener">{escape(copy['demo_credits'])}</a>
 <a href="{demo_url}" download hidden>{escape(copy['demo_fallback'])}</a></footer></dialog>
 <div class="product-container">{performance_section(code, readings, preview)}
 <section class="feature-link" id="features"><div><h2>{work}</h2><p>{tools}</p></div>
@@ -1103,9 +1155,10 @@ def build(output: Path) -> None:
             shutil.copy2(HELP / item["sources"][code], tutorial_output / f'{code}-{item["name"]}.gif')
             shutil.copy2(HELP / item["posters"][code], tutorial_output / f'{code}-{item["name"]}.png')
     (output / ".nojekyll").touch()
-    shutil.copy2(BENCHMARKS / "performance.html", output / "performance.html")
+    shutil.copy2(BENCHMARKS / "import.csv", output / "import.csv")
     for code, directory in (("zh", output), ("en", output / "en-us")):
         directory.mkdir(exist_ok=True)
+        (directory / "performance.html").write_text(render_performance(code, release), encoding="utf-8")
         (directory / "index.html").write_text(render_product_home(code, release), encoding="utf-8")
         (directory / "features.html").write_text(render_features(code, release), encoding="utf-8")
     with ZipFile(output / OFFLINE_ARCHIVE, "w", ZIP_DEFLATED, compresslevel=3) as guide:

@@ -1,6 +1,6 @@
 # 支持的影像与格式
 
-本页列出 2.15.0 候选版已包含的功能和使用限制。使用 2.14.0 安装包时请查阅[已发布的支持表](https://github.com/junforge-dev/voxplane/blob/v2.14.0/docs/image-support.md)。
+本页列出 VoxPlane 2.15.0 支持的影像与使用限制。使用 2.14.0 安装包时请查阅[2.14.0 支持表](https://github.com/junforge-dev/voxplane/blob/v2.14.0/docs/image-support.md)。
 
 ### 基础阅片
 

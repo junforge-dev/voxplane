@@ -115,7 +115,7 @@ PACS 支持 **DICOMweb** 与 **传统 DICOM（DIMSE）**，在 **设置 → 数�
 | 显示设置 | 外观与语言、新增语言包（含中英文动画）、伪彩、窗模板、十字线、四角信息、比例尺 |
 | 导出与常见问题 | PNG、JPEG、DICOM、测量 CSV/PDF 与自动配图、[SR 与 GSPS 复核](document-review.md)、匿名范围及结果文件定位 |
 
-查看[全部手册章节](https://junforge-dev.github.io/voxplane/zh/)或[一分钟双语演示](screenshots/2.14/README.md)。详细的实现和文件语义另见 [本地导入](local-import.md)、[工作区与测量结果](workspaces.md)、[导出](export.md)。手册只说明已经支持的能力。
+查看[全部手册章节](https://junforge-dev.github.io/voxplane/zh/)或[一分钟双语演示](screenshots/2.15/README.md)。详细的实现和文件语义另见 [本地导入](local-import.md)、[工作区与测量结果](workspaces.md)、[导出](export.md)。手册只说明已经支持的能力。
 
 ## 维护
 

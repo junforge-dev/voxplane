@@ -156,7 +156,7 @@ async function search(page, selector, target) {
   const browser = await chromium.launch({headless: true,
     ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? {executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE} : {})});
   const inputs = {};
-  for (const name of ['index.html', 'en-us/index.html', 'features.html', 'en-us/features.html', 'performance.html', 'zh/index.html', 'en/index.html', 'zh/local-import.html', 'en/local-import.html', 'assets/manual.css', 'assets/manual.js', 'assets/product.css', 'assets/product.js', 'assets/voxplane-zh.mp4', 'assets/voxplane-en.mp4', 'assets/site-shell.css'])
+  for (const name of ['index.html', 'en-us/index.html', 'features.html', 'en-us/features.html', 'performance.html', 'en-us/performance.html', 'import.csv', 'zh/index.html', 'en/index.html', 'zh/local-import.html', 'en/local-import.html', 'assets/manual.css', 'assets/manual.js', 'assets/product.css', 'assets/product.js', 'assets/voxplane-zh.mp4', 'assets/voxplane-en.mp4', 'assets/site-shell.css'])
     inputs[name] = createHash('sha256').update(await fs.readFile(path.join(site, name))).digest('hex');
   await fs.writeFile(path.join(evidence, 'environment.json'), JSON.stringify({browser: browser.version(), playwright: require('playwright/package.json').version, widths, inputs}, null, 2));
   try {
@@ -183,10 +183,21 @@ async function search(page, selector, target) {
       await zip.click();
       assert.equal(await page.locator('table:visible').getAttribute('id'), 'zip-data');
       assert.deepEqual(await page.locator('table:visible tr.featured td').allTextContents(),
-        ['299.75', '0.771', '1.376', '1.787']);
+        ['1,079.23', '1.108', '2.448', '4.215', '5.214*']);
       await zip.press('ArrowLeft');
       assert.deepEqual(await page.locator('table:visible tr.featured td').allTextContents(),
-        ['525.17', '0.565', '1.195', '1.570']);
+        ['1,890.74', '0.418', '1.740', '3.703', '4.522*']);
+      await page.locator('.bench-note a').click();
+      await layout(page, `${language}-performance-${width}`);
+      assert.equal(await page.locator('.benchmarks table:visible').count(), 2);
+      await page.locator('#win input[value="zip"]').click();
+      assert.deepEqual(await page.locator('#win table:visible tr.featured td').allTextContents(),
+        ['1,079.23', '3.690', '9.924', '16.525', '17.813*']);
+      assert.equal(await page.locator('#mac table:visible').getAttribute('id'), 'mac-folder-data');
+      await page.locator('.site-nav-language').click();
+      assert.equal(path.basename(new URL(page.url()).pathname), 'performance.html');
+      assert.equal(await page.locator('html').getAttribute('lang'), language === 'zh' ? 'en-US' : 'zh-CN');
+      await page.goto(pathToFileURL(path.join(site, product)).href);
       await page.locator('.primary-action').click();
       assert.equal(new URL(page.url()).hash, '#download');
       assert.equal(await page.locator('#download a[href*="/releases/download/"]').count(), 3);

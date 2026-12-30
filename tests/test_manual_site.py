@@ -205,7 +205,7 @@ def test_product_home_is_bilingual_and_keeps_manual_urls(tmp_path):
         prefix, language = ('', 'zh') if page.parent == tmp_path else ('../', 'en')
         movie = f'voxplane-{language}.mp4'
         assert SITE.site_asset(prefix, movie) in homepage.references
-        assert any(href.endswith('/docs/screenshots/2.14') for href in homepage.references)
+        assert any(href.endswith('/docs/screenshots/2.15') for href in homepage.references)
         assert SITE.site_asset(prefix, 'product.js') in homepage.references
         assert (tmp_path / 'assets' / movie).read_bytes()[4:8] == b'ftyp'
         assert 'aria-controls="product-demo"' in source
@@ -213,18 +213,27 @@ def test_product_home_is_bilingual_and_keeps_manual_urls(tmp_path):
         assert all('feature-fusion' not in img['src'] for img in homepage.images)
         assert 'href="features.html"' in source
         assert 'href="#performance"' in source
-        assert '0.565' in source.split('</h1>', 1)[0]
+        assert '0.418' in source.split('</h1>', 1)[0]
         assert source.count('name="input-format"') == 2
         for key in ("macos", "windows_installer", "windows_portable"):
             assert f'{int(release[key + "_bytes"]) / 1e6:.1f} MB' in source
         for source_type, expected in (
-            ("folder", ("525.17", "0.565", "1.195", "1.570", "1,890.60", "1.479", "4.055", "4.671*")),
-            ("zip", ("299.75", "0.771", "1.376", "1.787", "1,079.10", "2.268", "4.348", "5.990*")),
+            ("folder", ("525.21", "0.308", "0.729", "1.140", "1.592", "1,890.74", "0.418", "1.740", "3.703", "4.522*")),
+            ("zip", ("299.78", "0.494", "0.913", "1.335", "1.760", "1,079.23", "1.108", "2.448", "4.215", "5.214*")),
         ):
             table = source.split(f'id="{source_type}-data"')[1].split("</table>")[0]
-            assert table.count('<th scope="row">') == 5
+            assert table.count('<th scope="row">') == 3
             assert all('>' + value + '<' in table for value in expected)
-        assert "2,048" in source and "1,024" in source
+        assert "2,048" in source and "1,024" not in source
+        report = page.with_name("performance.html")
+        details = report.read_text(encoding="utf-8")
+        assert 'href="performance.html"' in source
+        for expected in ("0.418", "1.740", "0.942", "4.642", "3.690", "9.924", "16.525", "17.813*"):
+            assert f">{expected}<" in details
+        assert "2,048" in details and "1,791" in details
+        assert "89b45ffb" in details and "7de0a455" in details
+        assert (tmp_path / "import.csv").read_bytes() == (SITE.BENCHMARKS / "import.csv").read_bytes()
+        check_page_links(report, tmp_path)
         check_page_links(page, tmp_path)
         page = page.with_name("features.html")
         source = page.read_text(encoding="utf-8")
@@ -308,13 +317,18 @@ def check_page_links(page, tmp_path):
             assert f'id="{parsed.fragment}"' in target.read_text(encoding="utf-8")
 
 
-def test_home_rejects_missing_benchmark_trials_and_wrong_preview_metadata(tmp_path):
+@pytest.mark.parametrize("host", ["mac", "win"])
+def test_home_rejects_missing_benchmark_trials_and_wrong_preview_metadata(tmp_path, host):
     rows = (SITE.BENCHMARKS / "import.csv").read_text().splitlines()
     path = tmp_path / "sample.csv"
-    for bad in (rows[2:], [rows[1], *rows[1:]], [rows[1].replace(",False,", ",True,"), *rows[2:]]):
+    rows = [rows[0], *(row for row in rows if row.startswith(host + ","))]
+    earlier = rows[1].rsplit(",", 1)[0] + ",0"
+    wrong_build = rows[1].replace(SITE.BENCHMARK_BUILDS[host], "other")
+    for bad in (rows[2:], [rows[1], *rows[1:]], [rows[1].replace(",False,", ",True,"), *rows[2:]],
+                [earlier, *rows[2:]], [wrong_build, *rows[2:]]):
         path.write_text("\n".join([rows[0], *bad]))
         with pytest.raises(ValueError, match="Unexpected CT sample"):
-            SITE.ct_timings(path)
+            SITE.ct_timings(path, host)
 
 
 def test_manual_rich_text_escapes_untrusted_markup():
@@ -499,11 +513,11 @@ def test_home_connects_workspace_results_to_the_guide_and_current_downloads():
                                                     for k, v in release.items()})
             home = SITE.render_product_home(lang, {k: v.replace(release["version"], version)
                                                    for k, v in release.items()})
-            notice = "2.14.0 开发版" if lang == "zh" else "2.14.0 preview"
-            assert (notice in home) == (version in ("2.10.0", "2.13.0"))
-            if version in ("2.14.0", "2.15.0"):
-                assert "v2.14.0 · Apple M5" in home
-                assert ("完整扫描后打开" if lang == "zh" else "after a complete scan") in home
+            notice = "2.15.0 开发版" if lang == "zh" else "2.15.0 preview"
+            assert (notice in home) == (version != "2.15.0")
+            if version == "2.15.0":
+                assert "v2.15.0 · Apple M5" in home
+                assert ("首图可在扫描中打开" if lang == "zh" else "during import") in home
             assert 'href="#research"' in page and 'id="research"' in page
             assert ('class="development-note' in page) == (version == "2.10.0")
             viewing = page.split('id="viewing"')[1].split("</section>")[0]
@@ -517,7 +531,7 @@ def test_home_connects_workspace_results_to_the_guide_and_current_downloads():
             assert f'/releases/download/v{version}/VoxPlane-{version}-macos-arm64.dmg' in page
             for image in ("feature-results.png", "feature-batch.png", "hero-mpr.png"):
                 name = ("en-" if lang == "en" else "") + image
-                assert SITE.PRODUCT_SCREENSHOTS[name].parent == SITE.SCREENS / "2.14"
+                assert SITE.PRODUCT_SCREENSHOTS[name].parent == SITE.SCREENS / "2.15"
                 assert SITE.PRODUCT_SCREENSHOTS[name].name.endswith(f"{SITE.LANGUAGES[lang]['pack']}.png")
             assert ("未经 Apple 公证" if lang == "zh" else "not notarized") in page
 
@@ -567,8 +581,9 @@ def test_downloadable_manual_is_self_contained_without_the_product_site(tmp_path
                 assert dest.is_relative_to(offline.resolve()) and dest.is_file(), (page, ref)
 
 
-def test_public_ct_in_the_214_films_keeps_its_own_credits_and_frames():
-    credits = (SITE.SCREENS / "2.14/README.md").read_text(encoding="utf-8")
+@pytest.mark.parametrize("version", ["2.14", "2.15"])
+def test_public_ct_in_the_films_keeps_its_own_credits_and_frames(version):
+    credits = (SITE.SCREENS / version / "README.md").read_text(encoding="utf-8")
     assert "Armato SG III" in credits and "https://doi.org/10.7937/K9/TCIA.2015.LO9QL9SX" in credits
     assert "Fedorov A" in credits and "https://doi.org/10.7937/TCIA.2018.H7UMFURQ" in credits
     assert "https://creativecommons.org/licenses/by/3.0/" in credits

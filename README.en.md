@@ -1,38 +1,40 @@
 # VoxPlane · DICOM viewer
 
-[简体中文](README.md) · [Website](https://junforge-dev.github.io/voxplane/en-us/) · [Download](#download) · [Quick start](https://junforge-dev.github.io/voxplane/en/quick-start.html) · [Demo](https://junforge-dev.github.io/voxplane/assets/voxplane-en.mp4?v=2.14.0) · [Manual](https://junforge-dev.github.io/voxplane/en/)
+[简体中文](README.md) · [Website](https://junforge-dev.github.io/voxplane/en-us/) · [Download](#download) · [Quick start](https://junforge-dev.github.io/voxplane/en/quick-start.html) · [Demo](https://junforge-dev.github.io/voxplane/assets/voxplane-en.mp4?v=2.15.0) · [Manual](https://junforge-dev.github.io/voxplane/en/)
 
-**First image in 0.565 seconds for a 1,000-slice CT.** From a ZIP, it took 0.771 seconds including extraction. Both 2.14.0 installers are under 85 MB. View, reconstruct and measure CT, MR and PET scans locally.
+**First image in 0.418 seconds for a 3,600-slice CT.** On an Apple M5, you can start reading while VoxPlane scans the rest of a 1.89 GB folder. The first image took 1.108 seconds from a 1.08 GB ZIP. Both installers are under 85 MB.
 
 [Files and PACS](#import-and-formats) · [MPR and 3D](#viewing-and-reconstruction) · [PET/CT](#fusion-and-quantification) · [ROI and masks](#measurement-and-segmentation) · [AI and batch](#research-and-batch-analysis) · [QA and export](#quality-assurance-and-export) · [Workspaces](#workspaces-and-settings)
 
-| CT input | First 2D (s) | MPR (s) | 3D (s) |
-| :--- | ---: | ---: | ---: |
-| 1,000 slices · 525 MB folder | **0.565** | 1.195 | 1.570 |
-| 1,000 slices · 300 MB ZIP | **0.771** | 1.376 | 1.787 |
-| 3,600 slices · 1.89 GB folder | **1.479** | 4.055 | 4.671* |
-| 3,600 slices · 1.08 GB ZIP | **2.268** | 4.348 | 5.990* |
+| CT input | First 2D | Scan verified | MPR | 3D |
+| :--- | ---: | ---: | ---: | ---: |
+| 3,600 slices · 1.89 GB folder | **0.418** | 1.740 | 3.703 | 4.522* |
+| 3,600 slices · 1.08 GB ZIP | **1.108** | 2.448 | 4.215 | 5.214* |
+| 1,000 slices · 525 MB folder | **0.308** | 0.729 | 1.140 | 1.592 |
+| 1,000 slices · 300 MB ZIP | **0.494** | 0.913 | 1.335 | 1.760 |
 
-Measured with the 2.14.0 viewer code on an Apple M5 with 32 GiB and synthetic CT. App open, file cache retained. Each median covers six runs from import through a complete scan to opening the chosen view. \* For 3,600 slices, 3D uses a 2,048-slice preview. All original slices remain available in 2D. [Methods and repeat measurements](docs/performance.en.md)
+Median seconds from import over six runs with the 2.15 viewer code. Apple M5, 32 GiB, synthetic CT, app open, file cache retained. “Scan verified” includes checking the first image against the final series. MPR and 3D are separate runs. \* At 3,600 slices, MPR uses the full volume and 3D uses a 2,048-slice preview. [Windows, Mac and release build results](docs/performance.en.md)
 
 ## Download
 
-**2.14.0** · [macOS · Apple silicon · 80.2 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-macos-arm64.dmg) · [Windows x64 · Installer · 84.5 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-windows-x64-setup.exe) · [Portable · 124.1 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.14.0/VoxPlane-2.14.0-windows-x64-portable.exe)
+**2.15.0** · [macOS · Apple silicon · 80.5 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.15.0/VoxPlane-2.15.0-macos-arm64.dmg) · [Windows x64 · Installer · 84.9 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.15.0/VoxPlane-2.15.0-windows-x64-setup.exe) · [Portable · 124.5 MB](https://github.com/junforge-dev/voxplane/releases/download/v2.15.0/VoxPlane-2.15.0-windows-x64-portable.exe)
 
-The Mac build is ad hoc signed and **has no Apple notarization**. macOS may block the first launch. The Apple silicon build requires macOS 15 or later. Windows builds are unsigned. Back up workspaces and keep the source images before upgrading. [Release notes and checksums](https://github.com/junforge-dev/voxplane/releases/tag/v2.14.0)
+The Mac build is ad hoc signed and **has no Apple notarization**. macOS may block the first launch. The Apple silicon build requires macOS 15 or later. Windows builds are unsigned. Back up workspaces and keep the source images before upgrading. [Release notes and checksums](https://github.com/junforge-dev/voxplane/releases/tag/v2.15.0)
+
+**Windows portable 2.14.0** · Quit first and download the new app to a separate folder. Recheck older anonymized exports, table removal and saved registrations against the originals.
 
 ## Find a feature
 
 | Linked MR planes | PET/CT fusion |
 | :---: | :---: |
-| [<img src="docs/screenshots/2.14/reader-dark-en-US.png" alt="Axial, coronal and sagittal MR views" width="420">](docs/screenshots/2.14/reader-dark-en-US.png) | [<img src="docs/screenshots/en/05-pet-ct-fusion-voxplane-2.6.0.png" alt="CT, PET, fusion and PET MIP" width="420">](docs/screenshots/en/05-pet-ct-fusion-voxplane-2.6.0.png) |
+| [<img src="docs/screenshots/2.15/reader-dark-en-US.png" alt="Axial, coronal and sagittal MR views" width="420">](docs/screenshots/2.15/reader-dark-en-US.png) | [<img src="docs/screenshots/en/05-pet-ct-fusion-voxplane-2.6.0.png" alt="CT, PET, fusion and PET MIP" width="420">](docs/screenshots/en/05-pet-ct-fusion-voxplane-2.6.0.png) |
 
 ### Import and formats
 
 - [Local files](https://junforge-dev.github.io/voxplane/en/local-import.html) — Drop files, folders, ZIP, RAR, 7z, TAR or GZ archives together. Add slices, skip duplicates and bookmark folders.
 - [PACS](https://junforge-dev.github.io/voxplane/en/pacs.html) — Query and retrieve via DICOMweb (QIDO-RS, WADO-RS) or DIMSE (C-ECHO, C-FIND, C-MOVE and a C-STORE receiver during import).
 - [Image types](https://junforge-dev.github.io/voxplane/en/supported-images.html) — Classic and Enhanced CT/MR, static or whole-body PET, and color 2D images. Browse [Enhanced MR](https://junforge-dev.github.io/voxplane/en/mr.html) by echo, diffusion direction, b-value and phase.
-- [2.15.0 release candidate](docs/image-support.md) — Open 2D during import. View CR, DX for presentation, ES endoscopy stills, XC photos, SC captures, US ultrasound, classic XA and RF. Step through supported grayscale or color DICOM clips, pause to annotate and save one frame as PNG.
+- [Projection images and cine](docs/image-support.md) — Open 2D during import. View CR, DX for presentation, ES endoscopy stills, XC photos, SC captures, US ultrasound, classic XA and RF. Step through supported grayscale or color DICOM clips, pause to annotate and save one frame as PNG.
 - [Compression and tags](docs/compressed-dicom.md) — Decode RLE, JPEG, JPEG-LS, JPEG 2000 and full HTJ2K frames. Inspect DICOM tags, transfer syntax and lossy compression history.
 
 ### Viewing and reconstruction
@@ -42,9 +44,9 @@ The Mac build is ad hoc signed and **has no Apple notarization**. macOS may bloc
 - [Multiplanar reconstruction](https://junforge-dev.github.io/voxplane/en/mpr.html) — Orthogonal and oblique MPR, linked crosshairs, a four-pane layout with 3D and adjustable MIP, MinIP, Mean and Sum slabs.
 - [Curved planar reformation](https://junforge-dev.github.io/voxplane/en/cpr.html) — Edit multiple CPR paths in CT or MR, inspect cross-sections and measure along a path.
 - [3D rendering](https://junforge-dev.github.io/voxplane/en/volume.html) — Explore CT, MR and PET volumes. CT offers 20 presets, table removal and freehand cropping. Reconstruction requires regular spatial sampling.
-- [4D CT](https://junforge-dev.github.io/voxplane/en/4d.html) — Compare matched classic CT phases at the same location. Version 2.14.0 uses separate series. The 2.15.0 candidate also recognizes complete, explicitly labeled phases within one series.
+- [4D CT](https://junforge-dev.github.io/voxplane/en/4d.html) — Compare matched classic CT phases at the same location. Use separate series or complete, explicitly labeled phases within a single series.
 
-[2.15.0 candidate gallery](docs/screenshots/README.md) · Screenshots with synthetic images
+[2.15.0 gallery](docs/screenshots/README.md) · Screenshots with synthetic images
 
 | 4D CT · Phase 3 of 5 | Ultrasound · Clip 1, frame 13 of 24 |
 | :---: | :---: |
@@ -70,7 +72,7 @@ The Mac build is ad hoc signed and **has no Apple notarization**. macOS may bloc
 
 | Local organ segmentation | CT batch preview |
 | :---: | :---: |
-| [<img src="src/voxplane/qml/assets/help/en/tutorials/organ-segmentation-voxplane-2.8.0.png" alt="Review contours across three planes" width="460">](src/voxplane/qml/assets/help/en/tutorials/organ-segmentation-voxplane-2.8.0.png) | [<img src="docs/screenshots/2.14/batch-en-US.png" alt="Check sample rows before running" width="350">](docs/screenshots/2.14/batch-en-US.png) |
+| [<img src="src/voxplane/qml/assets/help/en/tutorials/organ-segmentation-voxplane-2.8.0.png" alt="Review contours across three planes" width="460">](src/voxplane/qml/assets/help/en/tutorials/organ-segmentation-voxplane-2.8.0.png) | [<img src="docs/screenshots/2.15/batch-en-US.png" alt="Check sample rows before running" width="350">](docs/screenshots/2.15/batch-en-US.png) |
 
 ### Quality assurance and export
 

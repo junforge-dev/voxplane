@@ -23,10 +23,11 @@ from voxplane.model import DicomFolderScanSnapshot, MprPlane, WindowLevel
 
 def public_mprage(path):
     manifest = (path / "manifest.json").read_bytes()
-    # Two verified copies of the same upstream ZIP, with original or numbered DICOM filenames.
+    # Verified manifests of the same upstream ZIP, with original or numbered DICOM filenames.
     assert sha256(manifest).hexdigest() in {
         "0bdd9ef569f4c091a011a564b0010cf90faf6130a8c294ead102585604434f0c",
         "108980a46156362e2c1f98b5d7654d063967ef372d5cc95fd42d2f3047c5d2d4",
+        "d9cc25bf3d51afcafebdc41eff27e98f557870537ac3b0f302889300e729145b",
     }
     files = []
     for entry in json.loads(manifest)["extracted"]:

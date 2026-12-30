@@ -2,10 +2,10 @@
 
 Use tests/manual/capture_reader_film.py for the MR frame directory and
 tests/manual/capture_results.py for the bilingual application screenshots.
-Copy reviewed screenshots into docs/screenshots/2.14, then run
+Copy reviewed screenshots into docs/screenshots/2.15, then run
 .venv/bin/python scripts/render_product_demo.py --frames build/reader-captures/frames
 Pass --ffmpeg /path/to/ffmpeg if needed. Pages uses only the reviewed MP4s.
-See docs/screenshots/2.14/README.md for credits and license details.
+See docs/screenshots/2.15/README.md for credits and license details.
 """
 from __future__ import annotations
 
@@ -166,7 +166,7 @@ def indicator(p, point, elapsed):
 
 def result_scene(p, locale, key, text, seconds):
     """Enlarge real controls and measurements instead of shrinking a whole dialog."""
-    source = MEDIA / "2.14"
+    source = MEDIA / "2.15"
     zh = locale == "zh-CN"
     headline(p, text, 640, 124, 84, centered=True)
     if key == "results":
@@ -241,7 +241,7 @@ def render(language, ffmpeg, output, motion):
     args = [ffmpeg, "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgra",
             "-s", f"{WIDTH}x{HEIGHT}", "-r", str(FPS), "-i", "-", "-an", "-c:v", "libx264",
             "-threads", "4", "-preset", "slow", "-crf", "22", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-            "-metadata", "title=VoxPlane", "-metadata", "comment=Image credits: https://github.com/junforge-dev/voxplane/tree/main/docs/screenshots/2.14",
+            "-metadata", "title=VoxPlane", "-metadata", "comment=Image credits: https://github.com/junforge-dev/voxplane/tree/main/docs/screenshots/2.15",
             str(output)]
     with subprocess.Popen(args, stdin=subprocess.PIPE) as movie:
         for seconds, key, cn, en in SHOTS:
@@ -258,13 +258,13 @@ def render(language, ffmpeg, output, motion):
                     p.setOpacity(min(1., (i+1)/6 if key != "volume" else 1., (count-i)/6 if key != "end" else 1.))
                     if key == "end":
                         zh = language == "zh"
-                        headline(p, "1,000 层 CT" if zh else "1,000 CT slices",
+                        headline(p, "3,600 层 CT" if zh else "3,600 CT slices",
                                  640, 157, 79, centered=True)
-                        headline(p, "首图 0.565 秒" if zh else "First image in 0.565 s",
+                        headline(p, "首图 0.418 秒" if zh else "First image in 0.418 s",
                                  640, 321, 116, centered=True, color="#7be6d9")
-                        headline(p, "525 MB 文件夹  ·  Apple M5" if zh else "525 MB folder  ·  Apple M5",
+                        headline(p, "1.89 GB 文件夹  ·  Apple M5" if zh else "1.89 GB folder  ·  Apple M5",
                                  640, 477, 65, centered=True)
-                        headline(p, "应用已启动，取 6 次中位数" if zh else "App open · Median of 6 runs",
+                        headline(p, "合成 CT · 应用已打开 · 6 次中位数" if zh else "Synthetic CT · App open · Median of 6",
                                  640, 571, 60, centered=True)
                     elif source is None:
                         result_scene(p, locale, key, title, i/FPS)
